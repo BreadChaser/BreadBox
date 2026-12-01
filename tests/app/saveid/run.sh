@@ -11,11 +11,11 @@ cc -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -fsanitize=address,un
   -I"$repo_root/app/ui" -I"$repo_root/include/breadbox" -I"$repo_root/platform/3ds" "$repo_root/tests/app/saveid/check.c" \
   "$repo_root/app/ui/safefile.c" -o "$tmp/check"
 ASAN_OPTIONS=detect_leaks=1 "$tmp/check"
-# the same saves folders started on trunk 1b975a54's saveid.c and on this one (differential.c)
+# the same saves folders started on the earlier saveid.c (saveid_reference.c: trunk 1b975a54's file, kept word for
+# word so the test needs no git history) and on this one (differential.c)
 inc=(-I"$repo_root/tests/app/host" -I"$repo_root/core/deps/libretro-common/include" -I"$repo_root/app/ui"
   -I"$repo_root/include/breadbox" -I"$repo_root/platform/3ds" -I"$repo_root/systems/ps1")
-git -C "$repo_root" show 1b975a54:systems/ps1/saveid.c > "$tmp/saveid-trunk.c"
-cc -std=gnu11 -g -O1 -w -D_GNU_SOURCE -fsanitize=address,undefined "${inc[@]}" -DSIDE=trunk -DSIDE_SOURCE="\"$tmp/saveid-trunk.c\"" \
+cc -std=gnu11 -g -O1 -w -D_GNU_SOURCE -fsanitize=address,undefined "${inc[@]}" -DSIDE=trunk -DSIDE_SOURCE="\"$repo_root/tests/app/saveid/saveid_reference.c\"" \
   -c "$repo_root/tests/app/saveid/diff_side.c" -o "$tmp/trunk.o"
 cc -std=gnu11 -g -O1 -w -D_GNU_SOURCE -fsanitize=address,undefined "${inc[@]}" -DSIDE=branch \
   -DSIDE_SOURCE="\"$repo_root/systems/ps1/saveid.c\"" -c "$repo_root/tests/app/saveid/diff_side.c" -o "$tmp/branch.o"

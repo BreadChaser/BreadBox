@@ -62,8 +62,7 @@ muts = {
 tmp = tempfile.mkdtemp()
 missed = 0
 inc = ['-Itests/app/host', '-Icore/deps/libretro-common/include', '-Iapp/ui', '-Iinclude/breadbox', '-Iplatform/3ds', '-Isystems/ps1']
-trunk_src = tmp + '/saveid-trunk.c'
-open(trunk_src, 'w').write(subprocess.check_output(['git', 'show', '1b975a54:systems/ps1/saveid.c'], text=True))
+trunk_src = os.path.abspath('tests/app/saveid/saveid_reference.c')   # trunk 1b975a54's file, word for word
 def side(name, source):
     subprocess.run(['cc', '-std=gnu11', '-g', '-O1', '-w', '-D_GNU_SOURCE', *inc, '-DSIDE=' + name, '-DSIDE_SOURCE="' + source + '"',
         '-c', 'tests/app/saveid/diff_side.c', '-o', tmp + '/' + name + '.o'], check=True)
