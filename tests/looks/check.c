@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <citro2d.h>
 #include "app_config.h"
+#include "cover_wait.h"
 #include "ui.h"
 #include "ui_list.h"
 #include "ui_style.h"
@@ -89,52 +90,68 @@ static void library_checks(void)
  assert(!bb_library_actions(BB_LIBRARY_LIST+1,true,NULL,actions,BB_LIBRARY_ACTIONS));
  assert(list_look_library_in_rows(&v,UI_LIST_TOP+UI_LIST_ROW*2+4) && !list_look_library_in_rows(&v,letters_y) && !list_look_library_in_rows(&v,UI_LIST_TOP+4));
  ndrawn=0;list_look_library_bottom(&v,actions,4);assert(saw("Play") && saw("Options") && saw(boxes[11].title));
+ /* Both looks draw the same three dots for the selection. Ready art and an
+    idle placeholder do not have dots. Neighbor placeholders stay quiet. */
+ v.sel[0] = 5;
+ for (cover_phase = 0; cover_phase <= COVER_WAIT_STEPS; cover_phase++) {
+  cover_dots = cover_holes = 0;
+  list_look_library_top(&v);
+  assert(cover_dots == (cover_phase ? COVER_WAIT_DOTS : 0));
+  assert(cover_holes == (cover_phase ? COVER_WAIT_STEPS - cover_phase : 0));
+ }
+ cover_phase = 1;
+ cover_dots = cover_holes = 0;
+ cover_cached = true;
+ list_look_library_top(&v);
+ assert(!cover_dots && !cover_holes);
+ cover_cached = false;
+ cover_phase = 0;
  v.level=SHELF_ALL;row.n=1;v.sel[0]=0;ndrawn=0;list_look_library_top(&v);assert(saw("1 game"));
  row.n=0;ndrawn=0;list_look_library_top(&v);assert(saw("0 games"));
 }
 static void geometry_checks(void)
 {
  static float expected[8192][5];int count=0;unsigned expected_hits=0;
- scene_refused=true;   /* both on the plain page: PSX3D's scene is its own picture, the screens over it are compared */
+ scene_refused=true;   /* compare the shared Collection components over their fallback backdrop */
  for(int look=BB_LOOK_PSX3D;look<=BB_LOOK_SIMPLE;look++) {
   theme_select_look(look);geometry_n=0;geometry_on=true;hit_hash=2166136261u;
-  home_checks();library_checks();geometry_on=false;
+  library_checks();geometry_on=false;
   if(look==BB_LOOK_PSX3D){count=geometry_n;expected_hits=hit_hash;memcpy(expected,geometry,sizeof(expected));}
   else {assert(expected_hits==hit_hash);assert(count==geometry_n);for(int i=0;i<count;i++)for(int k=0;k<5;k++)if(expected[i][k]!=geometry[i][k]){fprintf(stderr,"rectangle %d coordinate %d differs\n",i,k);assert(0);}}
  }
- printf("PASS: identical PSX3D/Simple geometry (%d rectangles), rows, tiles, footer slots and every logical touch target\n",count);
+ printf("PASS: identical PSX3D/Simple geometry (%d rectangles), rows, footer slots and every logical touch target\n",count);
 }
-/* The list looks' home: the D-pad goes to the tile that stands that way (up, down, left, right), nothing past an edge. */
-static void home_move_checks(void)
+/* The vertical list has full-width, separate touch rows. Only the grid moves sideways. */
+static void home_layout_checks(void)
 {
- enum { N=-1 };
- static const struct { bool cont; int from, to[4]; } map[]={
-  {true,E_CONTINUE,{N,E_LIBRARY,N,N}},{true,E_LIBRARY,{E_CONTINUE,E_TOGETHER,N,N}},
-  {true,E_TOGETHER,{E_LIBRARY,E_SHARE,N,E_SETTINGS}},{true,E_SETTINGS,{E_LIBRARY,E_QUIT,E_TOGETHER,N}},
-  {true,E_SHARE,{E_TOGETHER,N,N,E_QUIT}},{true,E_QUIT,{E_SETTINGS,N,E_SHARE,N}},
-  {false,E_LIBRARY,{N,E_TOGETHER,N,N}},{false,E_TOGETHER,{E_LIBRARY,E_SHARE,N,E_SETTINGS}},
-  {false,E_SETTINGS,{E_LIBRARY,E_QUIT,E_TOGETHER,N}},{false,E_SHARE,{E_TOGETHER,N,N,E_QUIT}},
-  {false,E_QUIT,{E_SETTINGS,N,E_SHARE,N}},
- };
- for(int look=BB_LOOK_PSX3D;look<=BB_LOOK_SIMPLE;look++) {
+ for (int look = BB_LOOK_PSX3D; look <= BB_LOOK_SIMPLE; look++) {
   theme_select_look(look);
-  for(unsigned i=0;i<sizeof(map)/sizeof(*map);i++)for(int d=LIST_UP;d<=LIST_RIGHT;d++) {
-   bb_home_picture h={.have_continue=map[i].cont,.action=map[i].from};
-   assert(list_look_home_move(&h,d)==map[i].to[d]);
-   if(map[i].to[d]<0)continue;
-   /* the move goes the way it is pressed on screen */
-   int a[4],b[4];
-   for(int k=0;k<bb_home_count(map[i].cont);k++) {
-    if(bb_home_at(k,map[i].cont)->action==map[i].from)list_look_home_bounds(&h,k,a);
-    if(bb_home_at(k,map[i].cont)->action==map[i].to[d])list_look_home_bounds(&h,k,b);
+  for (int available = 0; available < 2; available++) {
+   bb_home_picture h = {.have_continue = available};
+   int previous_bottom = 0;
+   for (int i = 0; i < bb_home_count(available); i++) {
+    int r[4];
+    list_look_home_bounds(&h, i, r);
+    h.action = bb_home_at(i, available)->action;
+    assert(list_look_home_hit(&h, r[0] + r[2] / 2, r[1] + r[3] / 2) == h.action);
+    if (look == BB_LOOK_PSX3D) {
+     assert(r[0] == UI_LOOK_TILE_X && r[2] == UI_LOOK_TILE_W && r[3] >= 32);
+     assert(r[1] >= previous_bottom + UI_LOOK_HOME_ROW_GAP && r[1] + r[3] <= UI_SCREEN_HEIGHT);
+     assert(list_look_home_move(&h, LIST_LEFT) == -1 && list_look_home_move(&h, LIST_RIGHT) == -1);
+     if (i) assert(list_look_home_hit(&h, r[0] + r[2] / 2, r[1] - 1) == -1);   /* the gap above belongs to no row */
+     assert(list_look_home_hit(&h, r[0] + r[2] - 1, r[1] + r[3] - 1) == h.action);   /* the whole row width is touchable */
+     previous_bottom = r[1] + r[3];
+    } else {
+     int cell = i - (available ? 2 : 1);
+     int left = cell >= 0 && cell % 2 ? bb_home_at(i - 1, available)->action : -1;
+     int right = cell >= 0 && !(cell % 2) ? bb_home_at(i + 1, available)->action : -1;
+     assert(list_look_home_move(&h, LIST_LEFT) == left);
+     assert(list_look_home_move(&h, LIST_RIGHT) == right);
+    }
    }
-   if(d==LIST_UP)assert(b[1]+b[3]<=a[1]);
-   if(d==LIST_DOWN)assert(b[1]>=a[1]+a[3]);
-   if(d==LIST_LEFT)assert(b[0]+b[2]<=a[0] && b[1]==a[1]);
-   if(d==LIST_RIGHT)assert(b[0]>=a[0]+a[2] && b[1]==a[1]);
   }
  }
- puts("PASS: list looks' home: every D-pad move lands on the tile that way on screen, none past an edge");
+ puts("PASS: PSX3D Home has full-width touch rows; Simple Home has two side-by-side pairs");
 }
 /* PSX3D's top screen is its moving scene; Simple, both bottom screens and a scene without memory get the plain page. */
 static void backdrop_checks(void)
@@ -161,7 +178,7 @@ static void picture_checks(void)
 int main(void)
 {
  backdrop_checks();picture_checks();
- home_move_checks();
+ home_layout_checks();
  geometry_checks();scene_refused=false;
  for(int look=BB_LOOK_PSX3D;look<BB_LOOK_COUNT;look++) {
   theme_select_look(look);home_checks();library_checks();

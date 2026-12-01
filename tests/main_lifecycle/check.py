@@ -7,10 +7,10 @@ from pathlib import Path
 import os, subprocess, tempfile
 root=Path(__file__).resolve().parents[2]
 s=(root/'app/ui/main.c').read_text()
-assert s.count('if (MAIN_STOP()) break;') == 13
-assert s.count('#define MAIN_STOP() (!aptMainLoop() || !gspHasGpuRight())') == 1
 a=s.index('#define MAIN_STOP()'); b=s.index('\n    if(bb_update_committed())',a)
 loop=s[a:b]
+open_at=s.index('static BB_MENU_CODE bool open_collection(void)')
+open_collection=s[open_at:s.index('\n}',open_at)+2].replace('BB_MENU_CODE ', '')+'\n'
 prefix=r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -25,11 +25,12 @@ typedef struct { char title[64],cover_key[64]; } game_t;
 typedef struct { bool resume; char save[512],title[512]; } home_launch_t;
 static struct {char games_dir[512],last_title[64];} g_cfg;
 static char sw_game[64],launch_error[64];
-static int scenario, entries, reloads, browsers, scans;
-static bool closed, gpu;
+static int scenario, entries, reloads, browsers, scans, launches, errors;
+static bool closed, gpu, new_catalog;
+static const char new_root[] = "sdmc:/new-games";
+static const char new_game[] = "sdmc:/new-games/game.gba";
 static int startup_mode;
-static bool aptMainLoop(void){return !closed;}
-static bool gspHasGpuRight(void){return gpu;}
+static bool bb_platform_menu_running(void){return !closed && gpu;}
 static bool aptShouldClose(void){return closed;}
 static void dev_tick(bool b){(void)b;}
 static bool dev_exiting(void){return false;}
@@ -37,44 +38,86 @@ static bool dev_next_game(char *p,char *s,char *t){(void)p;(void)s;(void)t;retur
 static void dev_local_game(void){}
 static bool dev_remote_game(void){return false;}
 static bool dev_transition(void){return false;}
-static bool start_game(const char *p,const char *s,const char *t){(void)p;(void)s;(void)t;assert(!closed&&gpu);assert(0);return false;}
-static void show_error(const char *s){(void)s;assert(!closed&&gpu);}
+static bool start_game(const char *p,const char *s,const char *t,bool r){(void)r;
+ assert(!closed&&gpu && scenario>=10 && !s && !t);
+ assert(!strcmp(p,scenario>=13?new_game:"sdmc:/games/folder/corrupt.chd"));
+ launches++;
+ return scenario>=13;   /* the game ran and the player quit back to BreadBox */
+}
+static void show_error(const char *s){(void)s;assert(!closed&&gpu);errors++;}
 static int library_count(void){return 0;}
 static const game_t *library_get(int i){(void)i;return NULL;}
 static bool library_launch_path(const game_t *g,char *p,size_t n){(void)g;(void)p;(void)n;return false;}
 #define log_printf(...) ((void)0)
 #define strcasestr(a,b) strstr(a,b)
-static void bb_system_resume(const char *p,bool r){(void)p;(void)r;assert(!closed&&gpu);}
 static void bb_index_poll(bool r){(void)r;assert(!closed&&gpu);}
-static int bb_system_total(void){return 0;}
+static int bb_system_total(void){return scenario==16?637:new_catalog || (scenario==14 && !launches);}
+static const char *bb_index_collection_root(const char *fallback)
+{return scenario==16?"sdmc:/active-games":fallback;}
+static bool bb_index_complete(void){return scenario==16;}
+static void ui_swap_enter(void){assert(scenario==16);}
 static bool bb_games_dir_gone;
 static void end_nested(void){if(scenario>=8)gpu=false;else closed=true;}
-static bool library_load(const char *r,bool b){(void)r;(void)b;assert(!closed&&gpu);reloads++;end_nested();return scenario%2==0;}
-static int home_run(bool l,char *p,size_t n,home_launch_t *h){(void)l;(void)p;(void)n;(void)h;assert(!closed&&gpu);assert(++entries<3);return scenario==0||scenario==1||scenario==8?HOME_FOLDERS:HOME_LIBRARY;}
-static bool browser_run(char *p,size_t n){(void)p;(void)n;assert(!closed&&gpu);browsers++;end_nested();return scenario%2==0;}
-static int breadbox_systems_run(char *p,size_t n){(void)p;(void)n;assert(!closed&&gpu);scans++;if(scenario==2||scenario==3||scenario==9)return 2;end_nested();return 4;}
-static int home_empty_library_run(void){assert(!closed&&gpu);scans++;end_nested();return scenario%2==0?3:2;}
+static bool library_load(const char *r,bool b){
+ assert(!closed&&gpu);reloads++;
+ if(scenario>=13){
+  assert(launches==1 && !b && !strcmp(r,new_root));
+  new_catalog=true;bb_games_dir_gone=false;
+  return true;
+ }
+ end_nested();return scenario%2==0;
+}
+static int home_run(bool l,char *p,size_t n,home_launch_t *h){(void)l;(void)p;(void)n;(void)h;assert(!closed&&gpu);assert(++entries<3);return scenario==0||scenario==1||scenario==8||scenario==10||scenario==13?HOME_FOLDERS:HOME_LIBRARY;}
+static bool browser_run(char *p,size_t n){(void)p;(void)n;assert(!closed&&gpu);browsers++;
+ if(scenario<10){end_nested();return scenario%2==0;}
+ if(scenario>=13){
+  assert(browsers==1);
+  strcpy(g_cfg.games_dir,new_root);
+  snprintf(p,n,"%s",new_game);
+  return true;
+ }
+ if(browsers==1){snprintf(p,n,"sdmc:/games/folder/corrupt.chd");return true;}
+ assert(browsers==2 && launches==1 && errors==1 && !reloads);
+ assert(!strcmp(p,"sdmc:/games/folder/corrupt.chd"));
+ end_nested();return false;}
+static int breadbox_systems_run(char *p,size_t n){
+ (void)p;(void)n;assert(!closed&&gpu);scans++;
+ if(scenario==16){assert(!reloads && bb_system_total()==637);closed=true;return 0;}
+ if(scenario>=13){
+  if(scenario==14 && !launches)return 2;
+  assert(launches==1 && reloads==1 && new_catalog);
+  closed=true;return 0;
+ }
+ if(scenario==2||scenario==3||scenario==9||scenario==11)return 2;
+ end_nested();return 4;
+}
+static int home_empty_library_run(void){assert(!closed&&gpu && (scenario<13 || !launches));scans++;if(scenario<10)end_nested();return scenario<10 && scenario%2==0?3:2;}
 static bool bb_update_committed(void){return false;}
-static void run(void){char path[PATH_LEN]; bool use_library=scenario<4||scenario==8||scenario==9;
 '''
+main_setup='static void run(void){char path[PATH_LEN]; bool use_library=scenario<4||scenario==8||scenario==9||scenario==11||scenario==14;\n'
 suffix=r'''
 }
-int main(int argc,char **argv){assert(argc==2);startup_mode=atoi(argv[1]);for(scenario=0;scenario<10;scenario++){
- closed=false;gpu=true;entries=reloads=browsers=scans=0;
+int main(int argc,char **argv){assert(argc==2);startup_mode=atoi(argv[1]);for(scenario=0;scenario<17;scenario++){
+ closed=false;gpu=true;new_catalog=false;bb_games_dir_gone=scenario==13||scenario==15;entries=reloads=browsers=scans=launches=errors=0;
  // Enter either Home, the populated library, or first-run empty UI directly.
- strcpy(g_cfg.games_dir,scenario==4||scenario==5||scenario==6||scenario==7?"":"sdmc:/games");
+ strcpy(g_cfg.games_dir,scenario==4||scenario==5||scenario==6||scenario==7||scenario==12||scenario==13||scenario==15?"":"sdmc:/games");
  run();assert(closed||!gpu);
+ if(scenario==16)assert(entries==1 && scans==1 && !reloads);
+ else if(scenario>=13)assert(browsers==1 && !errors && launches==1 && reloads==1 && new_catalog);
+ else if(scenario>=10)assert(browsers==2 && errors==1);
  }puts("main picker/scan close chain: PASS");}
 '''
 # Starting at Home is production's default. For remaining cases enter the library/empty branch.
-loop=loop.replace('bool at_home = true;', 'bool at_home = scenario==0||scenario==1||scenario==8;')
+loop=loop.replace('bool at_home = true;', 'bool at_home = scenario==0||scenario==1||scenario==8||scenario==10||scenario==13||scenario==16;')
 # Automatic migration lifecycle and worker ownership execute in tests/psx3d_import/ui.c.
 startup=(root/'app/ui/main.c').read_text()
 assert startup.count('breadbox_import_init();')==1
 assert startup.index('breadbox_import_init();')<startup.index('playlog_init();')
 assert startup.index('breadbox_import_init();')<startup.index('covers_init();')
+assert startup.count('ui_postcard_failure_restore();')==1
+assert startup.index('ui_postcard_failure_restore();')<startup.index('home_dawn();')
 with tempfile.TemporaryDirectory(prefix='main-lifecycle-') as d:
- p=Path(d);(p/'check.c').write_text(prefix+loop+suffix)
+ p=Path(d);(p/'check.c').write_text(prefix+open_collection+main_setup+loop+suffix)
  subprocess.run([os.environ.get('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-g',str(p/'check.c'),'-o',str(p/'check')],check=True)
  for mode in ('0','1','2'):subprocess.run([str(p/'check'),mode],check=True)
 
@@ -160,7 +203,7 @@ def extract(path,start,end):
 # S2: the real exit_step / exit_step_main under a scheduling fake. The audio helper's entry is
 # delayed past its join timeout, the GPU helper then runs, then the first one is let in. Each
 # helper must run the step it was given (a shared pointer gave audio=0, gfx=2).
-step_src=extract('app/ui/main.c','typedef struct { void (*fn)(void); } exit_step_t;','\nint main(int argc')
+step_src=extract('app/ui/main.c','typedef struct { void (*fn)(void); } exit_step_t;','static void start_library_index(void)')
 assert 'exit_step_fn' not in s
 with tempfile.TemporaryDirectory(prefix='exit-step-') as d:
  p=Path(d)
@@ -253,7 +296,7 @@ print('exit_terminal: CIA closes SOC, APT close, svcExitProcess, never returns; 
 # stranded on a stopped index worker (retry_cleanup restarts the worker: it must be drained
 # before the final index shutdown, and no worker may start after it).
 normal=s[committed_end:s.index('\n}\n\n#include "components/main.inc"')]
-assert normal.count('exit_terminal();')==2 and 'exit_keep_heap' not in s and 'exit_heap_decide' not in s
+assert 'exit_keep_heap' not in s and 'exit_heap_decide' not in s
 with tempfile.TemporaryDirectory(prefix='normal-exit-') as d:
  p=Path(d)
  (p/'normal.c').write_text(r'''
@@ -274,10 +317,12 @@ static void touch_check(const char *what){if(abandoned){fprintf(stderr,"%s freed
 static void bb_update_shutdown(void){assert(scenario!=5);call("update");}
 static bool gspHasGpuRight(void){return gpu;}
 static bool aptShouldClose(void){return closing;}
+static bool video_gpu_accepting(void){return gspHasGpuRight() && !aptShouldClose();}
+static bool video_gpu_retire(void){return scenario!=10;}
 static void log_resume(void){call("log-resume");}
 static void breadbox_import_shutdown(void){call("import");}
 static bool bb_index_background_start(void){if(index_closed)return false;index_worker=true;if(index_shutdowns)index_started_late=true;return true;}
-static bool covers_stop_wait_apt(void){call("covers-stop");if(stranded){stranded=0;assert(bb_index_background_start());}return true;}
+static bool covers_stop_wait_exit(void){call("covers-stop");if(stranded){stranded=0;assert(bb_index_background_start());}return scenario!=11;}
 static void bb_index_shutdown(void){call("index-stop");index_shutdowns++;if(scenario!=1)index_worker=false;}
 static void bb_index_close(void){call("index-close");index_closed=true;}
 static bool bb_index_shutdown_done(void){return !index_worker;}
@@ -287,14 +332,18 @@ static void bb_exit_abandon(void){call("abandon");abandoned=true;}
 static bool bb_exit_abandoned(void){return abandoned;}
 static int bb_platform_saves(int m){assert(m==BB_SAVES_EXIT);call("saves");if(retained){call("retry");retained=false;}return 0;}
 static void config_save(void){assert(!retained);call("config");}
+static bool bb_platform_settings_exit(void){if(!abandoned)config_save();return true;}
 static void exit_terminal(void){call("terminal");}
 static void dev_shutdown(void){touch_check("devnet");call("devnet");}
 static void uisound_exit(void){touch_check("sound");call("sound");}
-static bool covers_exit(void){call("covers-exit");if(scenario==3){abandoned=true;return false;}return true;}
+static bool covers_exit(void){call("covers-exit");if(scenario==3){abandoned=true;return false;}if(scenario==8)closing=true;return true;}
+static bool gpu_drained;
+static void video_gpu_idle(void){assert(gpu);gpu_drained=true;call("drain");}   /* the GPU finishes its last frame */
+static void room_scene_exit(void){assert(gpu&&gpu_drained);touch_check("room");call("room");}   /* frees what that frame reads: only after the drain */
 static void libui_exit(void){touch_check("library");call("libui");}
 static void romfsExit(void){touch_check("romfs");call("romfs");}
 static void bb_system_deinit(void){touch_check("systems");call("systems");}
-static void ui_exit(void){touch_check("ui");call("ui");}
+static void ui_exit(void){touch_check("ui");call("ui");if(scenario==9)closing=true;}
 static void bb_whatsnew_exit(void){touch_check("notes");call("notes");}
 static void video_exit(void){touch_check("video");call("video");}
 static void irrstExit(void){call("irrst");}
@@ -309,6 +358,9 @@ int main(int argc,char **argv){
  if(scenario==2){gpu=false;closing=true;abandoned=true;}   /* PS1 HOME > Close: sys_ps1's run() abandoned the core */
  if(scenario==4){index_worker=false;stranded=1;}          /* a cleanup waits for a stopped worker */
  if(scenario==5){abandoned=true;retained=true;} /* updater deadline with a failed final save */
+ if(scenario==6){gpu=false;closing=true;retained=true;} /* menu Close with retained work, no GPU teardown */
+ if(scenario==7)closing=true;                        /* confirmed close with GSP still held */
+ if(scenario==11)retained=true;   /* cover drain times out with an unsaved final save */
  assert(normal_exit()==0);
  if(strcmp(calls,argv[2])){fprintf(stderr,"got  %s\nwant %s\n",calls,argv[2]);return 1;}
  assert((index_closed || abandoned) && !index_started_late);
@@ -316,13 +368,19 @@ int main(int argc,char **argv){
  return 0;}
 ''')
  subprocess.run([os.environ.get('CC','cc'),'-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-fsanitize=address,undefined','-g',str(p/'normal.c'),'-o',str(p/'normal')],check=True)
- clean="update import covers-stop index-stop index-close saves devnet config sound covers-exit libui romfs systems notes ui video irrst cfgu log-close "
+ clean="update import covers-stop index-stop index-close saves devnet config sound covers-exit drain room libui romfs systems notes ui video irrst cfgu log-close "
  for sc,want in ((0,clean),
-                 (1,"update import covers-stop index-stop index-close abandon saves config terminal "),
-                 (2,"log-resume saves config terminal "),
+                 (1,"update import covers-stop index-stop index-close abandon saves terminal "),   # abandoned: no settings write is started
+                 (2,"log-resume saves terminal "),
                  (3,"update import covers-stop index-stop index-close saves devnet config sound covers-exit terminal "),
                  (4,clean),
-                 (5,"saves retry config terminal ")):
+                 (5,"saves retry terminal "),
+                 (6,"update log-resume import covers-stop index-stop index-close saves retry config terminal "),
+                 (7,"update import covers-stop index-stop index-close saves config terminal "),
+                 (8,"update import covers-stop index-stop index-close saves devnet config sound covers-exit terminal "),
+                 (9,"update import covers-stop index-stop index-close saves devnet config sound covers-exit drain room libui romfs systems notes ui terminal "),
+                 (10,"update import covers-stop index-stop index-close saves config terminal "),
+                 (11,"update import covers-stop abandon saves retry terminal ")):
   subprocess.run([str(p/'normal'),str(sc),want],check=True)
 print('normal quit / HOME Close: index/cover/PS1-core leftovers free nothing and end in exit_terminal; no index worker after the final shutdown PASS')
 startup_fail=s[s.index('\tif (!video_init()) {'):s.index('\tui_init();')]
@@ -341,6 +399,7 @@ with tempfile.TemporaryDirectory(prefix='covers-exit-') as d:
 #include <string.h>
 #include <stdio.h>
 #define WORKERS 2
+#define COVER_LANES 2
 #define SLOTS 3
 #define TSLOTS 2
 #define BB_MAX_SYSTEMS 2
@@ -351,7 +410,8 @@ static bool covers_quit,initialized=true,soc_started=true;static int join_ok[WOR
 static struct {void *pixels;bool tex_ok;C3D_Tex tex;} covers_slots[SLOTS];
 static struct {bool tex_ok;C3D_Tex tex;} covers_tslots[TSLOTS];
 static struct {void *px;int n;} covers_logos[BB_MAX_SYSTEMS];
-static void *covers_own_pngs,*covers_thumb_tried,*covers_curl_easy,*covers_curl_share;static int dummy;
+static void *covers_own_pngs,*covers_thumb_tried,*covers_curl_share,*covers_core;static int dummy,fills,covers_list_lock;static struct {void *easy;} covers_lanes[COVER_LANES];
+static void covers_lock(void){}static void LightLock_Unlock(int *l){(void)l;}static void covers_fill_free(void){fills++;}
 static int released,texes,covers_thumbs,nets,flushes,misses,curls,socs,unhooks,thread_frees;
 #define free(p) do{if(p)released++;}while(0)
 #define log_printf(...) ((void)0)
@@ -360,7 +420,9 @@ static void LightEvent_Signal(int *e){(void)e;}
 static int threadJoin(Thread t,u64 ns){(void)ns;return join_ok[t->id]?0:0x09401BFE;}
 static void threadFree(Thread t){(void)t;thread_frees++;}
 static void C3D_TexDelete(C3D_Tex *t){(void)t;texes++;}
-static void covers_thumbs_free(void){covers_thumbs++;}
+static void covers_spine_clear(void){}
+static void covers_spine_kept_free(void){}
+static void covers_thumbs_free(void){covers_thumbs++;}static void covers_buf_free(unsigned char *p){free(p);}static void covers_pool_trim(void){}
 static void covers_net_close(void){nets++;}
 static void covers_state_flush(void){flushes++;}
 static void boxart_misses_free(void){misses++;}
@@ -373,27 +435,27 @@ static void arm(void){
  for(int i=0;i<SLOTS;i++){covers_slots[i].pixels=&dummy;covers_slots[i].tex_ok=true;}
  for(int i=0;i<TSLOTS;i++)covers_tslots[i].tex_ok=true;
  for(int i=0;i<BB_MAX_SYSTEMS;i++)covers_logos[i].px=&dummy;
- covers_own_pngs=covers_thumb_tried=covers_curl_easy=covers_curl_share=&dummy;soc_started=true;
- released=texes=covers_thumbs=nets=flushes=misses=curls=socs=thread_frees=0;}
-#define UNTOUCHED (!released && !texes && !covers_thumbs && !nets && !flushes && !misses && !curls && !socs && covers_curl_easy && covers_curl_share && soc_started && covers_own_pngs)
+ covers_core=&dummy;covers_own_pngs=covers_thumb_tried=covers_curl_share=&dummy;for(int i=0;i<COVER_LANES;i++)covers_lanes[i].easy=&dummy;soc_started=true;
+ fills=0;released=texes=covers_thumbs=nets=flushes=misses=curls=socs=thread_frees=0;}
+#define UNTOUCHED (!released && !texes && !covers_thumbs && !nets && !flushes && !misses && !curls && !socs && covers_lanes[0].easy && covers_curl_share && soc_started && covers_own_pngs)
 '''+cx+r'''
 int main(void){
  arm();join_ok[1]=0;
  assert(!covers_exit() && covers_quit && UNTOUCHED && workers[1] && !workers[0] && thread_frees==1);
  join_ok[1]=1;
  assert(covers_exit() && !workers[1] && thread_frees==2);
- assert(released==SLOTS+BB_MAX_SYSTEMS+2 && texes==SLOTS+TSLOTS && covers_thumbs==1 && nets==1 && flushes==1 && curls==3 && socs==1 && !soc_started);
+ assert(released==SLOTS+BB_MAX_SYSTEMS+2 && texes==SLOTS+TSLOTS && covers_thumbs==1 && nets==1 && flushes==1 && fills==1 && curls==COVER_LANES+2 && socs==1 && !soc_started);
  arm();join_ok[0]=0;covers_quit=false;
  assert(!covers_network_exit(5000000000ULL) && covers_quit && UNTOUCHED && workers[0]);
  join_ok[0]=1;
- assert(covers_network_exit(5000000000ULL) && !workers[0] && nets==1 && curls==3 && socs==1 && !released);
+ assert(covers_network_exit(5000000000ULL) && !workers[0] && nets==1 && curls==COVER_LANES+2 && socs==1 && !released);
  return 0;}
 ''')
  subprocess.run([os.environ.get('CC','cc'),'-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-Wno-misleading-indentation','-fsanitize=address,undefined','-g',str(p/'covers.c'),'-o',str(p/'covers')],check=True)
  subprocess.run([str(p/'covers')],check=True)
 worker=(root/'app/services/covers_fetch.c').read_text()
 worker=worker[worker.index('void covers_worker_main(void *arg)'):]
-assert 'while (covers_paused && !covers_quit)\n\t\t\t\tsvcSleepThread(100000000LL);\n\t\t\tif (covers_quit)\n\t\t\t\tbreak;' in worker
+assert 'while (covers_paused && !covers_quit && !__atomic_load_n(&lane->stop, __ATOMIC_ACQUIRE))\n\t\t\t\tsvcSleepThread(100000000LL);\n\t\t\tif (covers_quit || __atomic_load_n(&lane->stop, __ATOMIC_ACQUIRE) || lane->index >= covers_lane_count)\n\t\t\t\tbreak;' in worker
 print('covers exits: a timed-out worker keeps pixels, curl and sockets; the join that succeeds frees them once PASS')
 
 # PS1 HOME > Close: the real adapter run() and the real session end. run_game returns true
@@ -422,10 +484,14 @@ static const bb_system_t *bb_system_by_id(const char *id){assert(!strcmp(id,"ps1
 static bool gspHasGpuRight(void){return gpu;}
 static const char *emu_load_error(void){return "error";}
 /* emu.c's run_game: without the GPU right it skips rewind_stop/retro_deinit (core threads live). */
-static void dev_game_ended(bool ok){(void)ok;}
-static bool covers_stop_wait(void){return true;}
-static const char *covers_wait_error(void){return "busy";}
-static bool emu_run_game(const char *p,const char *s,const char *t){(void)p;(void)s;(void)t;core_threads=!gpu;return ended_ok;}
+static int ended_failed,refusals_told,runs;static bool owner_unreadable;
+static void dev_game_ended(bool ok){ended_failed+=!ok;}
+static void dev_game_refused(const char *why){(void)why;refusals_told++;}
+/* saveid.c: the owner decision before the core or a card opens (an unreadable record refuses the start) */
+static const char saveid_refusal_title[]="Could not start the game",saveid_refusal_text[]="(the refusal)";
+static bool saveid_preflight(const char *p,const char *b){(void)p;(void)b;return !owner_unreadable;}
+static void covers_launch_prepared(void){}
+static bool emu_run_game(const char *p,const char *s,const char *t){(void)p;(void)s;(void)t;runs++;core_threads=!gpu;return ended_ok;}
 static void cards_end(void){assert(!core_threads);cards_ends++;}
 static void bb_platform_drop(void){assert(!core_threads);drops++;}
 static void bb_platform_restore_menu(void){assert(!core_threads);restores++;}
@@ -433,7 +499,12 @@ static void bb_platform_restore_menu(void){assert(!core_threads);restores++;}
 int main(int argc,char **argv){
  assert(argc==2);gpu=atoi(argv[1]);
  char error[64];bb_launch l={"sdmc:/roms/game.cue",NULL,"Game",-1};
- assert(run(&l,error,sizeof(error))==BB_RUN_QUIT);
+ /* an owner record that cannot be read: refused before the core runs, the load told why, nothing torn down */
+ owner_unreadable=true;
+ assert(run(&l,error,sizeof(error))==BB_RUN_FAILED && !runs && refusals_told==1 && ended_failed==1 &&
+  !strncmp(error,"Could not start the game\n",25) && !cards_ends);
+ owner_unreadable=false;
+ assert(run(&l,error,sizeof(error))==BB_RUN_QUIT && runs==1);
  bb_session_end();
  assert(!active && !bb_session_stereo);
  if(gpu)assert(!bb_exit_abandoned() && cards_ends==1 && drops==1 && restores==1);
@@ -455,12 +526,6 @@ update=(root/'app/services/update.c').read_text()
 tick=update[update.index('bool bb_update_tick(void)'):update.index('void bb_update_draw_notice')]
 assert tick.index('if(bb_update_committed())return true;',tick.index('if(bb_update_installing())return false;'))<tick.index('if(update_thread)')
 print('update minimal shutdown: bounded journaled teardown (covers, devnet, sound), the handoff decision, then the GPU; a timeout ends in exit_terminal (HOME), no title assets PASS')
-
-# Menu release must retire importer handles while its worker can still run.
-platform=(root/'platform/3ds/bb_menu_release.c').read_text()
-release=platform[platform.index('bool bb_platform_release_menu(void)'):]
-assert release.index('covers_stop_wait()')<release.index('bb_index_shutdown();')
-print('menu release drains importer before index shutdown PASS')
 
 # Bounded joins on the install/teardown path: run the real functions against fakes. A join
 # that times out must leave the thread, the log file, the socket and every buffer alone

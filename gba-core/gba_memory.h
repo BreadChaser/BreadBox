@@ -311,6 +311,7 @@ float rumble_active_pct();
 
 /* EDIT: Shouldn't this be extern ?! */
 extern const u32 def_seq_cycles[16][2];
+void reload_timing_info(void);
 /* Cycles can change depending on WAITCNT */
 extern u8 ws_cyc_seq[16][2];
 extern u8 ws_cyc_nseq[16][2];
@@ -328,7 +329,7 @@ u32 load_gamepak(const struct retro_game_info* info, const char *name,
                  int force_rtc, int force_rumble, int force_serial);
 s32 load_bios(char *name);
 void init_memory(void);
-void init_gamepak_buffer(void);
+void init_gamepak_buffer(unsigned blocks);
 void rtc_set_time_source(rtc_time_source_type source);
 bool gamepak_must_swap(void);
 void memory_term(void);

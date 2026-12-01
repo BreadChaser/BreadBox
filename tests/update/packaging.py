@@ -20,24 +20,31 @@ with tempfile.TemporaryDirectory() as d:
  struct.pack_into('<IHHIII',data,0,0x2020,0,0,0,0,sig+0x9e)
  struct.pack_into('>I',data,tmd,0x10004)
  struct.pack_into('>Q',data,tmd+sig+0x4c,0x000400000B0B0B00)
- struct.pack_into('>H',data,tmd+sig+0x9c,16401)
+ struct.pack_into('>H',data,tmd+sig+0x9c,32847)
  cia.write_bytes(data)
  official='https://github.com/BreadChaser/BreadBox/releases/download/test/BreadBox.cia'
- def manifest(version=16401,url=official,*extra):
+ def manifest(version=32847,url=official,*extra):
   return subprocess.run(['python3','tools/build/update-manifest.py',str(cia),
    '--title-version',str(version),'--version','1.0.1','--url',url,'--out',str(out),*extra],capture_output=True,text=True)
  result=manifest();assert result.returncode==0,result.stderr
  m=json.loads((out/'update.json').read_text())
  assert set(m)=={'title_id','title_version','version','size','sha256','url'}
  assert m['sha256']==hashlib.sha256(data).hexdigest() and m['sha256'] in result.stdout
- assert m['title_version']=='16401' and m['size']=='9000' and m['url']==official
+ assert m['title_version']=='32847' and m['size']=='9000' and m['url']==official
  assert not (out/'update.json.sig').exists()
  for tag in ['../../../../Evil/Repo/raw/main', 'v1/../../../Evil', '%2e%2e/%2e%2e/x', '.', '..', '%2e', 'v1%2f..', 'v1%2Fother', 'v1%5cother', '', 'v1/extra', 'v1?x', 'v1#x']:
-  assert manifest(16401,official.replace('/test/','/'+tag+'/')).returncode!=0,tag
- assert manifest(16401,official.replace('/test/','/v1.2_3+rc-4/')).returncode==0
+  assert manifest(32847,official.replace('/test/','/'+tag+'/')).returncode!=0,tag
+ assert manifest(32847,official.replace('/test/','/v1.2_3+rc-4/')).returncode==0
  for url in [official.replace('https:','http:'),official.replace('BreadChaser/','Other/'),official+'?x',official.replace('BreadBox.cia','Other.cia')]:
-  assert manifest(16401,url).returncode!=0
- assert manifest(16402).returncode!=0
+  assert manifest(32847,url).returncode!=0
+ assert manifest(32848).returncode!=0
+ # Release numbers only, and they must match the display version (tools/build/title-version.py).
+ struct.pack_into('>H',data,tmd+sig+0x9c,32848);cia.write_bytes(data)
+ result=manifest(32848);assert result.returncode and 'release numbers only' in result.stderr   # test build 1.0.1.1
+ struct.pack_into('>H',data,tmd+sig+0x9c,32847);cia.write_bytes(data)
+ result=subprocess.run(['python3','tools/build/update-manifest.py',str(cia),'--title-version','32847','--version','1.0.2',
+   '--url',official,'--out',str(out)],capture_output=True,text=True)
+ assert result.returncode and 'release numbers only' in result.stderr
  struct.pack_into('>Q',data,tmd+sig+0x4c,0x000400000C3D3D00);cia.write_bytes(data)
  assert manifest().returncode!=0
  struct.pack_into('>Q',data,tmd+sig+0x4c,0x000400000B0B0B00)

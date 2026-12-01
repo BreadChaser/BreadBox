@@ -17,7 +17,8 @@ fi
 base=$(python3 -I tools/layout/reference.py) || exit 2
 printf 'baseline: verified public 0.9.0 reference %s (build-2650 acceptance lineage retained)\n' "$base"
 status=0
-python3 tools/layout/compare.py "$base" "$new" || status=1
+python3 tools/layout/check-data-pins.py "$new" || status=1
+python3 tools/layout/compare.py --accepted-core "$base" "$new" || status=1
 python3 tools/layout/check-pinned.py "$base" "$new" "$newbuild" || status=1
 python3 tools/layout/check-system-pinned.py "$base" "$new" "$newbuild" || status=1
 exit "$status"

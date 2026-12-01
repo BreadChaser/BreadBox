@@ -5,6 +5,15 @@
 #include <stdio.h>
 #include <math.h>
 #include <limits.h>
+#include "cold_code.h"
+/* Game Boy builds (-DBB_RUNNER_GAPS, build/3ds/Makefile): the functions below marked BB_GB_GAP serve only the Game Boy
+ * runner and go to the layout's gaps, so such a build keeps the shipping layout; the GBA uses the others. Other builds
+ * never link the marked ones. */
+#ifdef BB_RUNNER_GAPS
+#define BB_GB_GAP BB_MENU_CODE
+#else
+#define BB_GB_GAP
+#endif
 static bb_retro_host *active;
 static void rh_core_log(enum retro_log_level level,const char *fmt,...)
 {
@@ -106,14 +115,12 @@ void bb_retro_unbind(bb_retro_host *h)
 {
  if(h && active==h){if(h->desc->core->deactivate)h->desc->core->deactivate();active=NULL;}
 }
-bool bb_retro_open(bb_retro_host *h,const bb_retro_desc *d,const bb_retro_services *s,const struct retro_game_info *game)
+BB_GB_GAP bool bb_retro_open(bb_retro_host *h,const bb_retro_desc *d,const bb_retro_services *s,const struct retro_game_info *game)
 {
  if(!game || (d && d->video_refresh) || !bb_retro_bind(h,d,s))return false;
  const bb_retro_core *c=d->core;
  if(d->ext && d->ext->prepare && !d->ext->prepare(game))goto fail;
- if(s->log)s->log("core init\n");
  c->init();h->initialized=true;
- if(s->log)s->log("core load\n");
  h->loaded=c->load_game(game);if(!h->loaded)goto fail;
  c->get_system_av_info(&h->av);
  if(!isfinite(h->av.timing.fps) || h->av.timing.fps<1 || h->av.timing.fps>1000 || !isfinite(h->av.timing.sample_rate) || h->av.timing.sample_rate<1 || h->av.timing.sample_rate>384000)goto fail;
@@ -121,7 +128,7 @@ bool bb_retro_open(bb_retro_host *h,const bb_retro_desc *d,const bb_retro_servic
  bb_retro_rebase(h);return true;
 fail:bb_retro_close(h);return false;
 }
-void bb_retro_close(bb_retro_host *h)
+BB_GB_GAP void bb_retro_close(bb_retro_host *h)
 {
  if(!h || active!=h)return;
  if(h->loaded)h->desc->core->unload_game();
@@ -131,7 +138,7 @@ void bb_retro_close(bb_retro_host *h)
  if(ext && ext->release)ext->release();
  memset(h,0,sizeof(*h));
 }
-bool bb_retro_step(bb_retro_host *h,uint32_t held)
+BB_GB_GAP bool bb_retro_step(bb_retro_host *h,uint32_t held)
 {
  if(!h || active!=h || !h->loaded || h->invalid || h->desc->video_refresh || h->shutdown || h->stalled)return false;
  h->held=held;h->skip=bb_retro_clock_skip(&h->clock,h->services.ticks());h->picture=false;
@@ -147,13 +154,13 @@ void bb_retro_run_frame(bb_retro_host *h,uint32_t held,bool skip)
  h->held=held;h->skip=skip;h->picture=false;
  h->desc->core->run();h->frames++;
 }
-size_t bb_retro_rtc_size(bb_retro_host *h)
+BB_GB_GAP size_t bb_retro_rtc_size(bb_retro_host *h)
 {return h && active==h && h->desc->ext && h->desc->ext->rtc_size?h->desc->ext->rtc_size():0;}
-bool bb_retro_rtc_get(bb_retro_host *h,void *p,size_t n)
+BB_GB_GAP bool bb_retro_rtc_get(bb_retro_host *h,void *p,size_t n)
 {return p && n && n==bb_retro_rtc_size(h) && h->desc->ext->rtc_get && h->desc->ext->rtc_get(p,n);}
-bool bb_retro_rtc_set(bb_retro_host *h,const void *p,size_t n)
+BB_GB_GAP bool bb_retro_rtc_set(bb_retro_host *h,const void *p,size_t n)
 {return p && n && n==bb_retro_rtc_size(h) && h->desc->ext->rtc_set && h->desc->ext->rtc_set(p,n);}
-void bb_retro_pace(bb_retro_host *h)
+BB_GB_GAP void bb_retro_pace(bb_retro_host *h)
 {
  if(!h || active!=h || h->desc->video_refresh)return;
  uint64_t now=h->services.ticks();bb_retro_clock_advance(&h->clock,now);
@@ -172,9 +179,16 @@ bool bb_retro_state_save(bb_retro_host *h,void *buf,size_t cap,size_t *len)
  if(!h->desc->core->serialize(buf,n))return false;
  if(len)*len=n;return true;
 }
+BB_MENU_CODE size_t bb_retro_legacy_state_size(const bb_retro_host *h)
+{
+ if(!h->loaded || !h->desc->ext || !h->desc->ext->state_size_growth)return 0;
+ size_t size=h->desc->core->serialize_size(),growth=h->desc->ext->state_size_growth;
+ return size>growth?size-growth:0;
+}
 bb_state_result bb_retro_state_load(bb_retro_host *h,const void *buf,size_t len,bool keep)
 {
- if(!h || active!=h || !h->loaded || h->invalid || !buf || len!=h->desc->core->serialize_size())return BB_STATE_DAMAGED;
+ if(!h || active!=h || !h->loaded || h->invalid || !buf || !len ||
+    (len!=h->desc->core->serialize_size() && len!=bb_retro_legacy_state_size(h)))return BB_STATE_DAMAGED;
  void *ram=NULL,*saved=NULL;size_t n=0;
  if(keep && bb_retro_battery(h,&ram,&n)){
   saved=malloc(n);if(!saved)return BB_STATE_OTHER;memcpy(saved,ram,n);
@@ -189,12 +203,51 @@ bb_state_result bb_retro_state_load(bb_retro_host *h,const void *buf,size_t len,
  if(!ok)h->invalid=true;
  bb_retro_rebase(h);return ok?BB_STATE_OK:BB_STATE_PARTLY;
 }
+BB_GB_GAP void bb_retro_defer(bb_retro_deferred *d,const void *data,unsigned w,unsigned h,size_t pitch,enum retro_pixel_format format)
+{*d=(bb_retro_deferred){data,w,h,pitch,format,true};}
+BB_GB_GAP bool bb_retro_flush(bb_retro_deferred *d,bool (*upload)(const void *,unsigned,unsigned,size_t,enum retro_pixel_format))
+{
+ if(!d->valid)return true;
+ if(!upload(d->data,d->w,d->h,d->pitch,d->format))return false;   /* stays pending: the next shown picture or a later flush settles it */
+ d->valid=false;return true;
+}
+BB_GB_GAP bool bb_retro_snapshot(bb_retro_deferred *d,bool (*upload)(const void *,unsigned,unsigned,size_t,enum retro_pixel_format),bool (*read)(void *),void *context)
+{return bb_retro_flush(d,upload) && read(context);}
+BB_GB_GAP bool bb_retro_present(bb_retro_deferred *d,bool track,bool skipped,bool (*upload)(const void *,unsigned,unsigned,size_t,enum retro_pixel_format),
+ const void *data,unsigned w,unsigned h,size_t pitch,enum retro_pixel_format format)
+{
+ if(track && skipped){bb_retro_defer(d,data,w,h,pitch,format);return true;}
+ if(upload(data,w,h,pitch,format)){d->valid=false;return true;}
+ /* A refused upload leaves the older picture on the texture: this one is the newest, so it stays pending and a
+  * checkpoint refuses until it is shown (otherwise it would record the older picture as current). */
+ if(track)bb_retro_defer(d,data,w,h,pitch,format);else d->valid=false;
+ return false;
+}
 static unsigned rh_morton(unsigned x,unsigned y)
 {return (x&1)|((y&1)<<1)|((x&2)<<1)|((y&2)<<2)|((x&4)<<2)|((y&4)<<3);}
-bool bb_retro_upload(uint16_t *out,unsigned tw,unsigned th,const void *data,unsigned w,unsigned h,size_t pitch,enum retro_pixel_format format)
+/* RGB565 pictures whose size is a whole number of 8x8 tiles (every Game Boy and
+ * NES picture) skip the per-pixel work: in a tile the Morton order puts pixel
+ * pairs (0,1) (2,3) (4,5) (6,7) of a row at halfword offsets 0 4 16 20 from the
+ * row's own offset ((y&1)<<1 | (y&2)<<2 | (y&4)<<3), so a row is four 32-bit
+ * moves with constant offsets. The same bytes as the general loop below. */
+#define RH_MOVE(o,i,r,k) do{uint32_t v_;memcpy(&v_,(const char *)(r)+4*(k),4);memcpy((char *)(o)+4*(i),&v_,4);}while(0)
+#define RH_ROW(y) do{ \
+  const uint16_t *r=__builtin_assume_aligned(s+(size_t)(y)*stride,4);uint16_t *o=__builtin_assume_aligned(d+(((y)&1)<<1|((y)&2)<<2|((y)&4)<<3),4); \
+  RH_MOVE(o,0,r,0);RH_MOVE(o,2,r,1);RH_MOVE(o,8,r,2);RH_MOVE(o,10,r,3);}while(0)
+static void rh_upload_tiles565(uint16_t *out,unsigned tw,const uint16_t *in,size_t stride,unsigned w,unsigned h)
+{
+ for(unsigned ty=0;ty<h/8;ty++)for(unsigned tx=0;tx<w/8;tx++){
+  const uint16_t *s=in+(size_t)ty*8*stride+tx*8;uint16_t *d=out+((size_t)ty*(tw>>3)+tx)*64;
+  RH_ROW(0);RH_ROW(1);RH_ROW(2);RH_ROW(3);RH_ROW(4);RH_ROW(5);RH_ROW(6);RH_ROW(7);
+ }
+}
+BB_GB_GAP bool bb_retro_upload(uint16_t *out,unsigned tw,unsigned th,const void *data,unsigned w,unsigned h,size_t pitch,enum retro_pixel_format format)
 {
  unsigned bpp=format==RETRO_PIXEL_FORMAT_XRGB8888?4:2;
  if(!out || !data || !w || !h || tw%8 || th%8 || w>tw || h>th || pitch<(size_t)w*bpp || (format!=RETRO_PIXEL_FORMAT_RGB565 && format!=RETRO_PIXEL_FORMAT_0RGB1555 && format!=RETRO_PIXEL_FORMAT_XRGB8888))return false;
+ if(format==RETRO_PIXEL_FORMAT_RGB565 && !(w%8) && !(h%8) && !(((uintptr_t)out|(uintptr_t)data|pitch)&3)){
+  rh_upload_tiles565(out,tw,data,pitch/2,w,h);return true;
+ }
  for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
   const unsigned char *in=(const unsigned char *)data+y*pitch+x*bpp;
   uint16_t p;
@@ -204,14 +257,14 @@ bool bb_retro_upload(uint16_t *out,unsigned tw,unsigned th,const void *data,unsi
  }
  return true;
 }
-void bb_retro_scale(unsigned w,unsigned h,unsigned mode,float *sx,float *sy)
+BB_GB_GAP void bb_retro_scale(unsigned w,unsigned h,unsigned mode,float *sx,float *sy)
 {
  *sx=*sy=1;if(!w || !h)return;
  if(mode==2){*sx=400.0f/w;*sy=240.0f/h;}
  else if(mode==1){float x=400.0f/w,y=240.0f/h;*sx=*sy=x<y?x:y;}
 }
 
-void bb_retro_scale_aspect(unsigned w,unsigned h,float aspect,unsigned mode,float *sx,float *sy)
+BB_GB_GAP void bb_retro_scale_aspect(unsigned w,unsigned h,float aspect,unsigned mode,float *sx,float *sy)
 {
  bb_retro_scale(w,h,mode,sx,sy);
  if(mode!=1 || !w || !h || !(aspect>0))return;

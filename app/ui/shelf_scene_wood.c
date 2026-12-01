@@ -1,3 +1,4 @@
+#include "cold_code.h"
 #include "shelf_scene_internal.h"
 
 const short shelf_scene_grain_region[G_COUNT][4] = {
@@ -139,7 +140,7 @@ static void make_grain_part(u8 *g,int part,int first,int end,wood_state *state)
 /* Missing grain used to generate all 262144 texels and write the SD cache in
  * the first Library frame (~714 ms in Azahar). Worker-owned bytes outlive the
  * GPU texture; two rows per low-lane job, cancellable between rows. */
-static struct {u8 *buf;size_t size;int state,part,row;bool ready;wood_state wood;} grain_job;
+static struct {u8 *buf;size_t size;int state,part,row;bool ready;wood_state wood;} grain_job;   /* row: the copy offset once done */
 static void grain_work(void *unused)
 {
  (void)unused;
@@ -171,14 +172,21 @@ static void grain_work(void *unused)
  if(grain_job.row==0)log_printf("shelf: grain worker part=%d chunk-ms=%lu\n",grain_job.part,(unsigned long)((svcGetSystemTick()-start)/(SYSCLOCK_ARM11/1000)));
  __atomic_store_n(&grain_job.state,grain_job.ready?2:0,__ATOMIC_RELEASE);
 }
-void shelf_scene_grain_step(void)
+/* The finished grain reaches the texture in 32 KiB slices, one per frame (a whole 256 KiB copy and cache
+ * store took ~4-7 ms of one Old 3DS menu frame, over its ~1.5 ms step budget). */
+enum { GRAIN_SLICE = 32 * 1024 };
+BB_MENU_CODE void shelf_scene_grain_step(void)
 {
  int state=__atomic_load_n(&grain_job.state,__ATOMIC_ACQUIRE);
  if(!shelf_scene_state.grain.data)return;
  if(state==2 && grain_job.buf) {
-  memcpy(shelf_scene_state.grain.data,grain_job.buf,shelf_scene_state.grain.size);
-  svcStoreProcessDataCache(CUR_PROCESS_HANDLE,(u32)shelf_scene_state.grain.data,shelf_scene_state.grain.size);
-  free(grain_job.buf);grain_job.buf=NULL;return;
+  size_t total=shelf_scene_state.grain.size,at=(size_t)grain_job.row;   /* the job is done: row is free, 0 at the start */
+  size_t n=total-at<GRAIN_SLICE?total-at:GRAIN_SLICE;
+  memcpy((u8 *)shelf_scene_state.grain.data+at,grain_job.buf+at,n);
+  svcStoreProcessDataCache(CUR_PROCESS_HANDLE,(u32)shelf_scene_state.grain.data+at,n);
+  grain_job.row=(int)(at+n);
+  if(at+n>=total){free(grain_job.buf);grain_job.buf=NULL;grain_job.row=0;}
+  return;
  }
  if(state || !grain_job.buf)return;
  __atomic_store_n(&grain_job.state,1,__ATOMIC_RELEASE);
@@ -186,6 +194,7 @@ void shelf_scene_grain_step(void)
   /* No index worker (missing root / thread allocation failure): one CPU-only
    * row per frame. Never perform cache I/O on this fallback. */
   if(!bb_index_cancelled() && grain_job.part<G_COUNT) {
+   if(!grain_job.part && !grain_job.row)memset(grain_job.buf,128,grain_job.size);   /* what grain_work does */
    make_grain_part(grain_job.buf,grain_job.part,grain_job.row,grain_job.row+1,&grain_job.wood);
    grain_job.row++;
    if(grain_job.row>=shelf_scene_grain_region[grain_job.part][3]){grain_job.part++;grain_job.row=0;}
@@ -194,11 +203,22 @@ void shelf_scene_grain_step(void)
   __atomic_store_n(&grain_job.state,grain_job.ready?2:0,__ATOMIC_RELEASE);
  }
 }
+/* At a game launch, after the library index has drained (its worker ran every queued job and exited, so
+ * no job can touch these bytes again). An unfinished grain job used to keep its buffer (up to 256 KiB)
+ * through the whole game, at whatever address it had: after a few launches that split the free heap
+ * (Old 3DS: 9.7 MB -> 4.8 MB largest block). The next shelf visit starts the grain again (from its cache). */
+BB_MENU_CODE void shelf_scene_grain_release(void)
+{
+ free(grain_job.buf);
+ grain_job.buf=NULL;grain_job.size=0;grain_job.part=grain_job.row=0;grain_job.ready=false;
+ __atomic_store_n(&grain_job.state,0,__ATOMIC_RELEASE);
+}
 void shelf_scene_grain_start(C3D_Tex *t)
 {
  memset(t->data,128,t->size);
  if(!grain_job.buf) {
-  grain_job.buf=malloc(t->size);if(grain_job.buf)memset(grain_job.buf,128,t->size);grain_job.size=t->size;grain_job.part=grain_job.row=0;grain_job.ready=false;
+  /* No pre-fill: grain_work reads the whole cache over it or fills it with 128 itself before generating. */
+  grain_job.buf=malloc(t->size);grain_job.size=t->size;grain_job.part=grain_job.row=0;grain_job.ready=false;
   __atomic_store_n(&grain_job.state,0,__ATOMIC_RELEASE);
  }
  shelf_scene_grain_step();

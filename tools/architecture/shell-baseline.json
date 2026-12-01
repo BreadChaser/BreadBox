@@ -1,6 +1,7 @@
 {
   "app_main.h:gba_3d_available": 1,
   "app_main.h:ps1_3d_available": 1,
+  "bb_index.c:\"gb\"": 1,
   "bb_index.c:\"nes\"": 1,
   "bb_index.h:bb_index_gba_count": 1,
   "bb_index.h:bb_index_ps1_count": 1,

@@ -4,6 +4,7 @@
 /* The list looks' (PSX3D, Simple) paint for the shared components; the Room draws its own paper. */
 typedef struct {
  u32 row_edge,tile_edge,continue_edge,rule[4],icon;
+ int home_row_height;  /* 0 uses the tile grid. */
 } bb_look_style;
 const bb_look_style *look_style(void);
 /* Four short color strokes from x, then a quiet line to right (a title's or a section's rule). */
@@ -18,6 +19,5 @@ const char *look_bar_label(const ui_button_t *button);
    (drawing and touch both use these). Returns the cell count. */
 int look_bar_cells(const ui_button_t *buttons, const int *order, int count, float *x, float *w);
 /* A notice in its own row above the bar, never over the rows. */
-void look_notice(const char *text, u32 ink);
 /* A bar cell's word under its icon. */
 void look_bar_word(const char *label,float cx,float w,u32 ink);

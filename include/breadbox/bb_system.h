@@ -20,7 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BB_SYSTEM_ABI 13       /* bump when the struct below changes */
+#define BB_SYSTEM_ABI 13      /* bump when the struct below changes */
 #define BB_KEY_LEN 32          /* content key incl. NUL: [A-Z0-9-] only */
 #define BB_TITLE_LEN 96
 
@@ -29,8 +29,11 @@ typedef struct {
  int (*count)(void);
  const char *(*label)(int);
  const char *(*value)(int);
- void (*toggle)(int);
+ const char *(*toggle)(int);   /* NULL: done; else why nothing changed */
  const char *(*add)(void);
+ const char *(*note)(int);   /* what row i is, for the top screen (NULL: nothing to add) */
+ void (*enter)(void);        /* the screen opens / closes: the bundled list is read only in between (may be NULL) */
+ void (*leave)(void);
 } bb_cheat_ops;
 
 /* ---- Console models ----------------------------------------------------- */
@@ -44,8 +47,7 @@ enum { BB_OLD = 0, BB_NEW = 1, BB_MODELS = 2 };
  *   saves/<id>/<key>.*, states/<id>/<key>.*, backups/<id>/<key>/,
  *   games/<id>/<key>.ini, playlog/favorites "<id>:<key>".
  * PS1: serial ("SLUS-00594", saveid suffix on collision).
- * GBA: game code + revision + size class ("AXVE-01-8M"); the owner record
- *      (saveid-style: header CRC + sampled ROM CRC) adds "-<crc>" on collision. */
+ * GBA: full-cartridge storage key, bound to the full fingerprint by its owner file. */
 typedef struct {
 	char key[BB_KEY_LEN];
 	uint32_t crc;              /* system-defined strong check, 0 = none */
@@ -86,7 +88,7 @@ enum { BB_CAT_DISPLAY, BB_CAT_AUDIO, BB_CAT_CONTROLS, BB_CAT_PERFORMANCE, BB_CAT
 #define BB_SET_GAME_ONLY 2u    /* not on the system page */
 typedef struct {
 	const char *key;           /* stable config/preset key */
-	const char *label, *help;
+	const char *label, *desc_key;   /* desc_key: this setting's text in the description table (bb_text.h) */
 	const char *const *values; /* CHOICE labels; NULL for TOGGLE/SLIDER */
 	uint8_t kind, category, models, flags, nvalues;
 	int16_t def[BB_MODELS];    /* built-in default per console model */
@@ -146,6 +148,9 @@ typedef struct {
   * is padded with battery_fill to the core's size. */
  bool (*battery_native)(size_t bytes);
  unsigned char battery_fill;
+ /* Optional full content owner for version-2 on-disk states. */
+ bool (*state_owner)(const char *key, unsigned char *digest);
+ size_t (*legacy_state_size)(void);             /* optional older payload length, core bytes only */
 } bb_save_ops;
 
 /* ---- Optional hooks ------------------------------------------------------- */
@@ -205,10 +210,12 @@ typedef struct {
  void (*resume)(bool enabled);
  const char *(*title)(void);
  int (*count)(void);
- bool (*continue_path)(const char *path, unsigned *saved);
+ bool (*continue_path)(const char *path, uint32_t *saved, bool (*cancel)(void *), void *arg);
  bool (*resolve)(const char *title, char *path, size_t cap);
  bool (*parse_switch)(const char *arg);
  const char *(*autostart)(void);
+ void (*capture_launch)(const char *path); /* Copy index data before shutdown, without SD access. NULL releases it. */
+ bool (*library_final)(void); /* UI thread: this system's published list is complete for the current scan (NULL: the index's) */
 } bb_shell_ops;
 
 /* ---- Packaging: how the system's games stand on the BreadBox shelf --------- */
@@ -216,17 +223,30 @@ enum { BB_PACKAGE_CARTON, BB_PACKAGE_CASE };   /* cardboard box; clear case with
 typedef struct {
 	float width, height, depth;  /* mm: cover width and height, spine thickness */
 	uint8_t style;               /* BB_PACKAGE_* */
-	uint32_t spine_head, band;   /* colours (r | g<<8 | b<<16 | a<<24): spine top, cover side band */
-	const char *band_label;      /* printed down the cover's side band; NULL = no band */
+	uint32_t spine_head, band;   /* colours (r | g<<8 | b<<16 | a<<24) of the band on the box's back: its edges, its middle */
+	const char *band_label;      /* a system name printed at the spine's foot and down a band on the back; NULL (as on
+	                                the retail boxes, which print neither): no foot text, no band */
 } bb_package;
 
 /* ---- The descriptor --------------------------------------------------------- */
 struct bb_settings_ops;
+/* Per-release art on carton spines. Eligibility and publisher identification
+ * run on a cover lane. The menu uses only the optional publisher name table. */
+typedef struct {
+	bool raw_first;
+	bool library_rows;   /* the shell's own library rows (cover ids under 65536) are this system's games */
+	bool (*eligible)(const char *path);
+	uint8_t (*publisher_id)(const char *path);
+	const char *(*publisher_name)(uint8_t id);
+} bb_spine_art;
+
 struct bb_system {
  const struct bb_settings_ops *settings_model;
 	const bb_shell_ops *shell;
  bool control_shoulders;
  bool controls; /* shared physical remaps/hotkeys; PS1 retains its extended controller */
+ bool fast_forward, rewind; /* the runner offers them (retro_speed.c, Game Boy builds): the Button mappings page lists the shared FF / Rewind keys.
+                               Both sit in what was padding before `cheats`: the descriptor's size and layout are unchanged. */
  const bb_cheat_ops *cheats;
  const char *(*setting_source)(unsigned);
  void (*setting_clear)(unsigned);
@@ -284,6 +304,7 @@ struct bb_system {
 	const bb_mp_ops *mp;
 	const bb_package *package;   /* optional (NULL = a plain carton); shelf theme only */
 	void (*picture_box)(float *box);   /* the game's picture on the top screen (x, y, w, h); NULL = all of it */
+	const bb_spine_art *spine_art; /* NULL: the system uses the typeset spine */
 };
 enum { BB_STEREO_NONE, BB_STEREO_SCREEN, BB_STEREO_LAYERS };
 
@@ -294,8 +315,10 @@ int bb_system_cover_id(const bb_system_t *s,int index);  /* cover id of a librar
  * while it is not on the SD card yet (the first call asks the cover downloader; offline stays
  * NULL). Owned by the cover code. */
 const uint32_t *covers_logo(const bb_system_t *s,int *w,int *h);   /* menus only */
+bool covers_logo_due(const bb_system_t *s);   /* menus only: its file is on the card (or not looked for yet), not decoded */
 const bb_system_t *bb_system_by_id(const char *id);   /* menus/dev only */
 uint32_t bb_heap_available(void);
+size_t bb_mem_heap_largest(void);   /* the largest single block malloc could return now (the free total counts every hole) */
 unsigned bb_platform_model(void);
 bool bb_platform_release_menu(void);
 void bb_platform_restore_menu(void);

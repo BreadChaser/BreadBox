@@ -54,14 +54,11 @@ static void room_bottom(void)
 	// The place's name and what it holds at a glance (the games per system, the version and
 	// updates, today's play): place_rows, nothing else: no kicker naming the furniture, no "A: ..."
 	// hint the bar and the room already make plain. Kept: the Share steps, Play together's "coming" note.
-	const bb_home_place *focused=bb_home_find(room_quit_on ? E_QUIT : bb_home_place_at(place)->action);
- shelf_card c = {.title=focused ? focused->card_title : ""};
+	bool quit_focused = room_quit_on && room.mode == ROOM_HOME;
+	const bb_home_place *focused = quit_focused ? bb_home_find(E_QUIT) : bb_home_place_at(place);
+	shelf_card c = {.title = focused ? focused->card_title : ""};
 	bool postcard = false;
-	(void)here;
-	if (room_quit_on && room.mode == ROOM_HOME) {   // the bar's last tab: Quit
-
-		place = ROOM_QUIT_PLACE;
-	}
+	if (quit_focused) place = ROOM_QUIT_PLACE;
 	switch (place) {
 	case ROOM_QUIT_PLACE:
 		break;
@@ -116,7 +113,7 @@ static void room_bottom(void)
 		}
 		const bb_home_place *quit=bb_home_find(E_QUIT);
   b[nt] = (ui_button_t){ 0, quit->name, quit->icon, false };   // the last tab, after Share
-		if (room_quit_on && room.mode == ROOM_HOME) lit = nt;
+		if (quit_focused) lit = nt;
 		// the chosen place's tab carries the A button's glyph: A enters it (or quits); not for a place where A does
 		// nothing (an empty TV, Play together still to come). The other tabs are places, not buttons.
 		bool a_acts = lit == nt || !((tabs[lit] == ROOM_CONTINUE && !cont_ok) || (tabs[lit] == ROOM_TOGETHER && !HOME_PLAY_TOGETHER));
@@ -154,10 +151,9 @@ PSX3D_COLD void home_slow_banner(void)
 
 static void soon_bottom(void *ud)
 {
-	const theme_t *th = theme();
-	scene_draw(true);
-	ui_menu_header("Play together", ud);
-	ui_text_wrap(16, 52, UI_FONT_BODY, th->help_text, 288, "Coming soon. Playing together with a friend's 3DS arrives in a later version.");
+	static const char *const text="Coming soon. Playing together with a friend's 3DS arrives in a later version.";
+	if(theme_is_room())ui_room_card_message("Play together",ud,text);
+	else {scene_draw(true);ui_menu_header("Play together",ud);ui_text_wrap(16,52,UI_FONT_BODY,theme()->help_text,288,text);}
 	static const ui_button_t back = { KEY_B, "Back", 0, false };
 	ui_bar_draw(&back, 1);
 }

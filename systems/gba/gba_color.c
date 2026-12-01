@@ -1,5 +1,6 @@
 /* GPL-2.0-or-later. Color transforms are independent of the renderer and SDK. */
 #include "gba_color.h"
+#include "gba_upload.h"
 #include <math.h>
 #include <string.h>
 /* The core's existing correction table, in RGB555 index order. */
@@ -35,17 +36,41 @@ void gba_color_table(uint16_t table[65536], int color)
   } else table[i]=i;
  }
 }
+static inline uint16_t lookup_pixel(const unsigned char *in, const uint16_t *table)
+{
+ uint16_t source;
+ memcpy(&source,in,sizeof(source));
+ return table[source];
+}
+
+static inline void upload_color_block(uint16_t *out, const unsigned char *top,
+                                      const unsigned char *bottom, const uint16_t *table)
+{
+ out[0]=lookup_pixel(top,table);
+ out[1]=lookup_pixel(top+2,table);
+ out[2]=lookup_pixel(bottom,table);
+ out[3]=lookup_pixel(bottom+2,table);
+}
+
+#ifdef __3DS__
+__attribute__((section(".gba_upload.text")))
+#endif
 void gba_color_upload(uint16_t *out,const void *pixels,size_t pitch,const uint16_t table[65536])
 {
- for(unsigned ty=0;ty<20;ty++)for(unsigned tx=0;tx<30;tx++) {
-  uint16_t *tile=out+(ty*32+tx)*64;
-  const unsigned char *src=(const unsigned char *)pixels+ty*8*pitch+tx*16;
-  for(unsigned y=0;y<8;y++) {
-   unsigned row=((y&1)<<1)|((y&2)<<2)|((y&4)<<3);
-   for(unsigned x=0;x<8;x++) {
-    uint16_t c;memcpy(&c,src+y*pitch+x*2,2);
-    tile[row+(x&1)+((x&2)<<1)+((x&4)<<2)]=table[c];
-   }
+ if(!table) {
+  gba_upload_tiles_paired(out,pixels,pitch);
+  return;
+ }
+ for(unsigned y=0;y<160;y+=2) {
+  const unsigned char *top=(const unsigned char *)pixels+y*pitch;
+  const unsigned char *bottom=top+pitch;
+  unsigned row=((y&2)<<2)|((y&4)<<3);
+  uint16_t *tile=out+(y>>3)*32*64+row;
+  for(unsigned x=0;x<240;x+=8,tile+=64,top+=16,bottom+=16) {
+   upload_color_block(tile,top,bottom,table);
+   upload_color_block(tile+4,top+4,bottom+4,table);
+   upload_color_block(tile+16,top+8,bottom+8,table);
+   upload_color_block(tile+20,top+12,bottom+12,table);
   }
  }
 }

@@ -18,6 +18,7 @@
 // to a letter never shows empty cards while the full size ones come from the
 // SD card.
 #include "covers_internal.h"
+#include "cover_wait.h"
 #include "cold_code.h"
 
 
@@ -41,7 +42,6 @@ tslot_t covers_tslots[TSLOTS];
 static u32 pump_frame;            // frames the covers were drawn in
 static int thumb_uploads_left;    // this frame's budget
 unsigned covers_thumb_made, covers_thumb_filled, covers_thumb_load_ms, covers_thumb_save_ms;
-static Thread workers[WORKERS];
 LightLock covers_list_lock;
 
 LightEvent covers_wake;
@@ -96,8 +96,8 @@ static void on_apt(APT_HookType hook, void *param)
 		apt_suspended &= ~(hook == APTHOOK_ONRESTORE ? 1u : 2u);
 		if (apt_suspended) break;
         if(bb_update_installing() || bb_update_committed()){covers_paused=true;break;}
+		__atomic_store_n(&covers_net_retry_at, osGetTime() + 1000, __ATOMIC_RELAXED);   // the network needs a moment back (before the lanes may run)
 		covers_paused = apt_was_paused || library_changes;
-		covers_net_retry_at = osGetTime() + 1000;   // the network needs a moment back
 		LightEvent_Signal(&covers_wake);
 		LightEvent_Signal(&covers_wake);
 		break;
@@ -121,12 +121,21 @@ static bool soc_started;
 // suspended, the HOME Menu's. That froze the 3DS on HOME. So curl is driven
 // by hand with nonblocking polls and 10ms sleeps, and every socket
 // is closed (net_close) before HOME or sleep.
-LightLock covers_net_lock;
-CURL *covers_curl_easy;
-CURLM *covers_curl_multi;
-CURLSH *covers_curl_share;            // DNS and TLS sessions, kept across net_close
-volatile bool covers_net_open;   // multi holds connections
+covers_core_t *covers_core BB_LATE_BSS;
+#define workers (covers_core->workers)
+CURLSH *covers_curl_share BB_LATE_BSS;            // DNS and TLS sessions of all lanes, kept across net_close
 covers_logo_state covers_logos[BB_MAX_SYSTEMS];
+
+static void share_lock(CURL *h, curl_lock_data data, curl_lock_access access, void *user)
+{
+	(void)h; (void)access; (void)user;
+	LightLock_Lock(&covers_core->share_locks[(unsigned)data & 7]);
+}
+static void share_unlock(CURL *h, curl_lock_data data, void *user)
+{
+	(void)h; (void)user;
+	LightLock_Unlock(&covers_core->share_locks[(unsigned)data & 7]);
+}
 
 // ---------------------------------------------------------------- small covers
 
@@ -173,39 +182,47 @@ static int logo_index(const bb_system_t *s)
 		if (bb_systems[i] == s) return (int)i;
 	return -1;
 }
-const u32 *covers_logo(const bb_system_t *s, int *w, int *h)
+BB_MENU_CODE const u32 *covers_logo(const bb_system_t *s, int *w, int *h)
 {
+	if (!initialized || sw_nocovers) return NULL;
 	int i = s && s->logo_url ? logo_index(s) : -1;
 	if (i < 0) return NULL;
-	if (!covers_logos[i].px) {
-		char path[128];
-		logo_path(s, ".png", path, sizeof(path));
-		if (!covers_logos[i].checked) {
-			struct stat st;
-			covers_logos[i].checked = true;
-			if (!stat(path, &st)) covers_logos[i].have = true;
-		}
-		if (covers_logos[i].have && !covers_logos[i].decode) {   // decoded by the worker: a PNG decode is frames of the UI
-			covers_logos[i].decode = true;
-			LightEvent_Signal(&covers_wake);
-		}
+
+	covers_lock();
+	covers_logo_state *logo = &covers_logos[i];
+	const u32 *px = logo->px;
+	bool wake = !px && !logo->wanted;
+	logo->wanted = true;
+	if (px) {
+		*w = logo->w;
+		*h = logo->h;
 	}
-	if (covers_logos[i].px) {
-		*w = covers_logos[i].w;
-		*h = covers_logos[i].h;
-		return covers_logos[i].px;
-	}
-	if (!covers_logos[i].have && !covers_logos[i].wanted) {
-		covers_logos[i].wanted = true;
-		LightEvent_Signal(&covers_wake);
-	}
-	return NULL;
+	LightLock_Unlock(&covers_list_lock);
+	if (wake) LightEvent_Signal(&covers_wake);
+	return px;
+}
+
+// A system logo that will come from the card without the network: the file was found before (or has not
+// been looked for) and its pixels are not decoded yet. A covered shelf return waits for it; a download never.
+BB_MENU_CODE bool covers_logo_due(const bb_system_t *s)
+{
+	int i = covers_core && !sw_nocovers && s && s->logo_url ? logo_index(s) : -1;
+	if (i < 0) return false;
+	covers_lock();
+	const covers_logo_state *logo = &covers_logos[i];
+	bool due = !logo->px && (logo->have || !logo->checked);
+	LightLock_Unlock(&covers_list_lock);
+	return due;
 }
 
 // ---------------------------------------------------------------- API
 
 void covers_init(void)
 {
+	if (!covers_core && !(covers_core = calloc(1, sizeof(*covers_core)))) {
+		sw_nocovers = true;   // no memory for the covers: the shelf draws without them
+		return;
+	}
 	mkdir(COVER_DIR, 0777);
  mkdir(COVER_DIR "/gba",0777);
 	covers_paused = true; // library entry explicitly resumes after SOC/control init
@@ -215,41 +232,109 @@ void covers_init(void)
 		covers_tslots[i].game = -1;
 	LightLock_Init(&covers_list_lock);
 	LightLock_Init(&covers_state_lock);
-	boxart_misses_load(COVER_STATE, BB_VERSION);
+	boxart_misses_load(COVER_STATE, BB_VERSION COVER_STATE_SUFFIX);
 	LightEvent_Init(&covers_wake, RESET_ONESHOT);   // each Signal wakes one worker
 	// the network: 3dslink logging may already have started it
 	// (3dslink logging may already have started the network)
 	if (!dev_remote && !sw_nonet && !soc_buf && (soc_buf = memalign(0x1000, 0x100000)))
 		soc_started = R_SUCCEEDED(socInit(soc_buf, 0x100000));
 	curl_global_init(CURL_GLOBAL_DEFAULT);
-	LightLock_Init(&covers_net_lock);
-	initialized = true;
-	covers_curl_easy = curl_easy_init();
-	if ((covers_curl_share = curl_share_init())) {
-		curl_share_setopt(covers_curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
-		curl_share_setopt(covers_curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+	LightLock_Init(&covers_cpu_lock);
+	for (int i = 0; i < COVER_LANES; i++) {
+		LightLock_Init(&covers_lanes[i].lock);
+		covers_lanes[i].index = i;
 	}
+	// The Old 3DS has one busy core and little heap: one lane beside the one the player waits on.
+	covers_lane_count = g_new3ds ? COVER_LANES : 2;
+	initialized = true;
+	for (int i = 0; i < 8; i++)
+		LightLock_Init(&covers_core->share_locks[i]);
+	LightLock_Init(&covers_core->source_lock);
+	LightLock_Init(&covers_core->pool_lock);
+	covers_share_open();
 	aptHook(&apt_cookie, on_apt, NULL);
 	// Publish immutable conversion tables before either worker can use them.
 	covers_gamma_init();
+	covers_lanes_start();
+}
+
+// The DNS and TLS session cache all lanes share (curl's share handle; the locks are ours).
+void covers_share_open(void)
+{
+	if (covers_curl_share || !(covers_curl_share = curl_share_init()))
+		return;
+	curl_share_setopt(covers_curl_share, CURLSHOPT_LOCKFUNC, share_lock);
+	curl_share_setopt(covers_curl_share, CURLSHOPT_UNLOCKFUNC, share_unlock);
+	curl_share_setopt(covers_curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+	curl_share_setopt(covers_curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+}
+
+// Only with every lane's curl handle freed (a handle holds its share).
+void covers_share_close(void)
+{
+	if (covers_curl_share && curl_share_cleanup(covers_curl_share) == CURLSHE_OK)
+		covers_curl_share = NULL;   // (a handle that still holds it keeps it alive: the pointer stays, freed at exit)
+}
+
+// Start the lane threads that are not running (covers_init, and covers_resume after a game took them down).
+// The New 3DS's spare core 2 when we have it: on core 0 under the UI, TLS got so little CPU that covers came in
+// at 20KB/s. (The old HOME freeze blamed on core 2 was the blocking socket calls, see net_lock.) On the Old 3DS
+// everything is core 0: lane 0 at the UI's priority (the cover the player waits for must get time slices; a lower
+// priority thread never runs while the UI uses the whole refresh interval: the 3DS does not age priorities), the
+// other lane one step below it, so background fetching only takes what the UI leaves.
+void covers_lanes_start(void)
+{
 	s32 prio = 0x30;
 	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-	// The New 3DS's spare core 2 when we have it: on core 0 under the UI,
-	// TLS got so little CPU that covers came in at 20KB/s. (The old HOME
-	// freeze blamed on core 2 was the blocking socket calls, see net_lock.)
-	// On core 0 the UI may consume the full refresh interval. A lower
-	// priority worker never runs then (3DS does not age thread priorities).
-	// Equal priority gives TLS/decode bounded time slices on Old 3DS.
-	// (The Old 3DS has no core 2: straight to core 0 there, which is where the
-	// failed core 2 call used to end up; Azahar's Old mode stops at that call.)
-	for (int i = 0; i < WORKERS; i++) {
+	for (int i = 0; i < covers_lane_count; i++) {
+		if (workers[i])
+			continue;
 		int core = 2;
-		workers[i] = g_new3ds ? threadCreate(covers_worker_main, NULL, 64 * 1024, prio + 4, core, false) : NULL;
+		__atomic_store_n(&covers_lanes[i].stop, false, __ATOMIC_RELEASE);
+		workers[i] = g_new3ds ? threadCreate(covers_worker_main, (void *)(intptr_t)i, 64 * 1024, prio + 4, core, false) : NULL;
 		if (!workers[i])
-			workers[i] = threadCreate(covers_worker_main, NULL, 64 * 1024, prio, core = 0, false);
+			workers[i] = threadCreate(covers_worker_main, (void *)(intptr_t)i, 64 * 1024, i ? prio + 1 : prio, core = 0, false);
 		log_printf("covers: worker %d on core %d\n", i, workers[i] ? core : -1);
 	}
+}
 
+// A game is about to start (covers_release_gpu, after the drain): end every lane thread but the first and free
+// every curl handle and the TLS session cache, so no stack, TLS context or session survives into the game (the Old
+// 3DS has under 1 MB of largest free block in game). covers_resume starts them again. Nothing is done unless the
+// lanes are paused and idle.
+void covers_lanes_stop_extra(void)
+{
+	if (!covers_core || !covers_paused || covers_busy_workers > 0)
+		return;
+	for (int i = 1; i < COVER_LANES; i++)
+		if (workers[i])
+			__atomic_store_n(&covers_lanes[i].stop, true, __ATOMIC_RELEASE);
+	LightEvent_Signal(&covers_wake);
+	LightEvent_Signal(&covers_wake);
+	for (int i = 1; i < COVER_LANES; i++) {
+		if (!workers[i])
+			continue;
+		// a lane notices within 100 ms; one that does not is joined at exit
+		if (threadJoin(workers[i], 1000000000LL) == 0) {
+			threadFree(workers[i]);
+			workers[i] = NULL;
+		}
+	}
+	int locked = 0;
+	while (locked < COVER_LANES && LightLock_TryLock(&covers_lanes[locked].lock) == 0) locked++;
+	if (locked == COVER_LANES) {
+		for (int i = 0; i < COVER_LANES; i++)
+			covers_lane_free(&covers_lanes[i]);
+		covers_share_close();
+	}
+	while (locked > 0) LightLock_Unlock(&covers_lanes[--locked].lock);
+}
+
+// Borrow the release key from the library or the caller's scratch record.
+static const char *cover_release_key(int game, cover_record *scratch)
+{
+	const game_t *g = cover_game(game, scratch);
+	return g ? g->cover_key : NULL;
 }
 
 /* After successful self-install, workers are already paused and drained.
@@ -260,6 +345,7 @@ void covers_init(void)
  * reach (curl, the sockets, the pixels) is left as it is for main's exit_terminal. */
 bool covers_network_exit(u64 timeout)
 {
+ if(!covers_core)return true;   /* covers_init found no memory: nothing runs */
  video_pre_draw=NULL;
  aptUnhook(&apt_cookie);
  covers_quit=true;
@@ -272,8 +358,8 @@ bool covers_network_exit(u64 timeout)
  }
  if(!stopped)return false;
  covers_net_close();
- if(covers_curl_easy)curl_easy_cleanup(covers_curl_easy);covers_curl_easy=NULL;
- if(covers_curl_share)curl_share_cleanup(covers_curl_share);covers_curl_share=NULL;
+ for(int i=0;i<COVER_LANES;i++){if(covers_lanes[i].easy)curl_easy_cleanup(covers_lanes[i].easy);covers_lanes[i].easy=NULL;}
+ if(covers_curl_share){curl_share_cleanup(covers_curl_share);covers_curl_share=NULL;}
  curl_global_cleanup();
  if(soc_started){socExit();soc_started=false;}
  return true;
@@ -281,6 +367,8 @@ bool covers_network_exit(u64 timeout)
 
 bool covers_exit(void)
 {
+	if (!covers_core)
+		return true;   // covers_init found no memory: nothing runs
 	video_pre_draw = NULL;
 	aptUnhook(&apt_cookie);
 	covers_quit = true;
@@ -306,8 +394,10 @@ bool covers_exit(void)
 	// sockets) is freed or closed; main's exit_terminal ends it with the app.
 	if (!stopped)
 		return false;
+	covers_spine_clear();
+	covers_spine_kept_free();
 	for (int i = 0; i < SLOTS; i++) {
-		free(covers_slots[i].pixels);
+		covers_buf_free(covers_slots[i].pixels);
 		if (covers_slots[i].tex_ok)
 			C3D_TexDelete(&covers_slots[i].tex);
 	}
@@ -319,6 +409,10 @@ bool covers_exit(void)
 		memset(&covers_logos[i], 0, sizeof(covers_logos[i]));
 	}
 	covers_thumbs_free();
+	covers_pool_trim();
+	covers_lock();
+	covers_fill_free();
+	LightLock_Unlock(&covers_list_lock);
 	free(covers_own_pngs);
 	covers_own_pngs = NULL;
 	free(covers_thumb_tried);
@@ -326,11 +420,13 @@ bool covers_exit(void)
 	covers_net_close();
 	covers_state_flush();
 	boxart_misses_free();
-	if (covers_curl_easy)
-		curl_easy_cleanup(covers_curl_easy);
+	for (int i = 0; i < COVER_LANES; i++)
+		if (covers_lanes[i].easy)
+			curl_easy_cleanup(covers_lanes[i].easy);
 	if (covers_curl_share)
 		curl_share_cleanup(covers_curl_share);
-	covers_curl_easy = NULL;
+	for (int i = 0; i < COVER_LANES; i++)
+		covers_lanes[i].easy = NULL;
 	covers_curl_share = NULL;
 	curl_global_cleanup();
 	initialized = false;
@@ -343,14 +439,17 @@ bool covers_exit(void)
 	return true;
 }
 
+
 // The small copy of a game's cover, while drawing (caller holds lock). Its
 // subtexture has the full cover's size, so it shows exactly where and as large
 // as the full one will. Textures are reused least recently drawn first; one
 // drawn earlier in this frame is never rewritten (the frame began after the
 // GPU finished the previous ones, see video_present_screens).
+static int color_want_of(int game);
 static C3D_Tex *thumb_get(int game, Tex3DS_SubTexture *sub)
 {
-	if (!covers_thumbs_loaded || !covers_nthumbs || covers_slow)
+	// before the small covers are loaded: only one read for a waiting return (color_one_read)
+	if ((!covers_thumbs_loaded && color_want_of(game) < 0) || !covers_nthumbs || covers_slow)
 		return NULL;
 	tslot_t *t = NULL, *lru = NULL;
 	for (int i = 0; i < TSLOTS; i++) {
@@ -363,8 +462,8 @@ static C3D_Tex *thumb_get(int game, Tex3DS_SubTexture *sub)
 	}
 	if (!t) {
 		cover_record scratch;
-		const game_t *g = cover_game(game, &scratch);
-		int k = g && lru && thumb_uploads_left > 0 ? covers_thumb_find(covers_name_hash(g->cover_key)) : -1;
+		const char *key = cover_release_key(game, &scratch);
+		int k = key && lru && thumb_uploads_left > 0 ? covers_thumb_find(covers_name_hash(key)) : -1;
 		if (k < 0)
 			return NULL;
 		t = lru;
@@ -409,8 +508,8 @@ C3D_Tex *covers_get(int game, Tex3DS_SubTexture *sub)
 	if (sw_nocovers || library_changes)
 		return NULL;
 	slot_t *s = NULL;
-	covers_use_clock++;
 	covers_lock();
+	covers_use_clock++;
 	for (int i = 0; i < SLOTS; i++)
 		if (covers_slots[i].game == game) {
 			s = &covers_slots[i];
@@ -423,7 +522,7 @@ C3D_Tex *covers_get(int game, Tex3DS_SubTexture *sub)
 			if (!s || covers_slots[i].last_used < s->last_used)
 				s = &covers_slots[i];
 		if (s) {
-			free(s->pixels);
+			covers_buf_free(s->pixels);
 			s->pixels = NULL;
 			s->game = game;
 			s->state = 1;
@@ -436,6 +535,13 @@ C3D_Tex *covers_get(int game, Tex3DS_SubTexture *sub)
 		}
 	}
 	if (s) {
+		if (s->cache_only) {   // asked for properly now (a neighbour that became the selection)
+			s->cache_only = false;
+			if (s->state == 4) {   // it was not on the card: it is fetched now
+				s->state = 1;
+				s->retry_at = 0;
+			}
+		}
 		// keep the best rank it got this frame (drawing asks again, later)
 		u32 r = covers_use_clock - frame_base;
 		if (s->last_used < frame_base || r < s->rank)
@@ -453,6 +559,47 @@ C3D_Tex *covers_get(int game, Tex3DS_SubTexture *sub)
 	return tex;
 }
 
+// A box beside the selection (the shelf asks for these after the selection, every frame): its full cover is loaded from the
+// card into a slot, so taking it out is instant. A cover that is not on the card is not fetched for it (the fill brings it,
+// nearest first): a download for a neighbour would only share the link with the box he is on.
+BB_MENU_CODE void covers_preload(int game)
+{
+	if (sw_nocovers || library_changes)
+		return;
+	covers_lock();
+	covers_use_clock++;
+	slot_t *s = NULL;
+	for (int i = 0; i < SLOTS && !s; i++)
+		if (covers_slots[i].game == game)
+			s = &covers_slots[i];
+	if (s) {
+		s->last_used = covers_use_clock;   // it stays in memory while the player is around it
+		if (s->cache_only && s->state == 4 && osGetTime() >= s->retry_at)
+			s->state = 1;   // the fill may have brought it since: look at the card again
+	} else {
+		for (int i = 0; i < SLOTS; i++)
+			if (!s || covers_slots[i].last_used < s->last_used)
+				s = &covers_slots[i];
+		// only a slot that has not been asked for lately, and none a lane is on
+		if (s && s->last_used + 40 < covers_use_clock && s->state != 5) {
+			covers_buf_free(s->pixels);
+			s->pixels = NULL;
+			s->game = game;
+			s->state = 1;
+			s->retry_at = 0;
+			s->refresh = false;
+			s->shown = false;
+			s->lowres = false;
+			s->upgrading = false;
+			s->cache_only = true;
+			s->last_used = covers_use_clock;
+			s->rank = covers_use_clock - frame_base;
+			LightEvent_Signal(&covers_wake);
+		}
+	}
+	LightLock_Unlock(&covers_list_lock);
+}
+
 // true: game's full-size cover is on its texture, or none is coming (no cover); false while it
 // loads (the shelf waits a moment for it before a box is taken out: never the small one in a hand)
 bool covers_full(int game)
@@ -461,7 +608,7 @@ bool covers_full(int game)
 	bool done = false;
 	covers_lock();
 	for (int i = 0; i < SLOTS; i++)
-		if (covers_slots[i].game == game) { done = (covers_slots[i].shown && covers_slots[i].tex_ok && !covers_slots[i].lowres) || covers_slots[i].state == 4; break; }
+		if (covers_slots[i].game == game) { done = (covers_slots[i].shown && covers_slots[i].tex_ok && !covers_slots[i].lowres) || (covers_slots[i].state == 4 && !covers_slots[i].cache_only); break; }
 	LightLock_Unlock(&covers_list_lock);
 	return done;
 }
@@ -484,11 +631,24 @@ static void covers_pump_in_frame(void)
 			frames_over_25ms += us > 25000;
 			frames_over_40ms += us > 40000;
 			if (us > frame_max_us) frame_max_us = us;
+			if (us > 100000 && covers_core) covers_core->frames_over_100ms++;
+		} else if (covers_core) {
+			covers_core->gaps_over_1s++;
+			if (us > covers_core->gap_max_us) covers_core->gap_max_us = us;
 		}
 	}
 	frame_last = now;
 	pump_frame++;
 	thumb_uploads_left = 12;
+	if (covers_core && __atomic_load_n(&covers_core->fg_jobs, __ATOMIC_RELAXED) > 0) {
+		// a lane loading a cover for a box he has scrolled past: its transfer ends, the lane is free for the one he is on
+		covers_lock();
+		for (int i = 0; i < SLOTS; i++)
+			if (covers_slots[i].state == 5 && covers_slots[i].last_used + 40 < covers_use_clock)
+				__atomic_store_n(&covers_lanes[(int)covers_core->slot_lane[i] % COVER_LANES].abandon, true, __ATOMIC_RELAXED);
+		LightLock_Unlock(&covers_list_lock);
+	}
+	if (covers_core) covers_spine_upload();
 	int done = 0;
 	for (int i = 0; i < SLOTS && done < 2; i++) {
 		slot_t *s = &covers_slots[i];
@@ -508,7 +668,7 @@ static void covers_pump_in_frame(void)
 		bool still = s->state == 2 && s->pixels;
 		if (still) {
 			memcpy(s->tex.data, s->pixels, COVER_PACK_BYTES);
-			free(s->pixels);
+			covers_buf_free(s->pixels);
 			s->pixels = NULL;
 			s->shown = true;
 			s->state = 3;
@@ -537,6 +697,7 @@ void covers_stats_reset(void)
 {
 	frame_last = 0;
 	frames = frames_over_25ms = frames_over_40ms = frame_max_us = 0;
+	if (covers_core) covers_core->frames_over_100ms = covers_core->gaps_over_1s = covers_core->gap_max_us = 0;
 	frame_total_us = 0;
 	uploads = upload_max_us = upload_total_us = 0;
 }
@@ -553,7 +714,7 @@ bool covers_refresh(int game)
 	bool ok = false;
 	covers_lock();
 	for (int i = 0; i < SLOTS; i++) if (covers_slots[i].game == game && covers_slots[i].state != 5 && !covers_slots[i].upgrading) {
-		free(covers_slots[i].pixels);
+		covers_buf_free(covers_slots[i].pixels);
 		covers_slots[i].pixels = NULL;
 		covers_slots[i].lowres = false;
 		covers_slots[i].refresh = true;
@@ -573,27 +734,31 @@ bool covers_busy(void)
  if(bb_update_net_busy())return true;
 	if (sw_nocovers)
 		return false;
-	return covers_busy_workers > 0 || covers_net_open;
+	return covers_busy_workers > 0 || covers_net_is_open();
 }
 
 // Pause the workers and close the network. Doesn't block: call it each
 // frame until it returns true (the network loop checks pause every 10ms).
-PSX3D_COLD const char *covers_stop_pending(void)
+BB_MENU_CODE const char *covers_stop_pending(void)
 {
  /* Request all stops together, even if the importer has not settled yet. */
  bool importing = !breadbox_import_pause();
  bool updating = !bb_update_net_stop();
  const char *pending = importing ? "importer" : updating ? "update network" : NULL;
- if (sw_nocovers) return pending;
- /* A stuck filesystem/decode operation may hold either lock. Never block here. */
- if (LightLock_TryLock(&covers_list_lock) != 0) return pending ? pending : "cover list";
+ if (sw_nocovers || !initialized) return pending;
+ /* Stop admission and interrupt a transfer even when the claim lock is held. Report cover work first
+  * because forced APT transitions must wait for it even if the importer has also missed its deadline. */
  covers_paused = true;
+ if (LightLock_TryLock(&covers_list_lock) != 0) return "cover list";
  bool active = covers_busy_workers > 0;
  LightLock_Unlock(&covers_list_lock);
- if (active) return pending ? pending : "cover loader";
- if (LightLock_TryLock(&covers_net_lock) != 0) return pending ? pending : "cover network";
- covers_net_close();
- LightLock_Unlock(&covers_net_lock);
+ if (active) return "cover loader";
+ int locked = 0;
+ while (locked < COVER_LANES && LightLock_TryLock(&covers_lanes[locked].lock) == 0) locked++;
+ bool all = locked == COVER_LANES;
+ if (all) covers_net_close();
+ while (locked > 0) LightLock_Unlock(&covers_lanes[--locked].lock);
+ if (!all) return "cover network";
  return pending;
 }
 
@@ -609,6 +774,10 @@ void covers_resume(void)
 	// otherwise try_begin's old pause snapshot stops the workers at its end.
 	if (try_open) try_was_paused = false;
 	if (library_changes) {library_was_paused = false;return;}
+	if (covers_core) {
+		covers_share_open();
+		covers_lanes_start();
+	}
 	covers_paused = false;
 	LightEvent_Signal(&covers_wake);
 	LightEvent_Signal(&covers_wake);
@@ -635,13 +804,84 @@ bool covers_home_frame(void)
 	return true;
 }
 
+BB_MENU_CODE int covers_arriving(int game)
+{
+	if (sw_nocovers || sw_nonet || !covers_core || __atomic_load_n(&covers_core->offline_now, __ATOMIC_RELAXED) ||
+	    osGetTime() < __atomic_load_n(&covers_net_retry_at, __ATOMIC_RELAXED))
+		return 0;
+	int wait = 0;
+	covers_lock();
+	for (int i = 0; i < SLOTS; i++)
+		if (covers_slots[i].game == game && !covers_slots[i].cache_only &&
+		    (covers_slots[i].state == 1 || covers_slots[i].state == 5)) {
+			wait = cover_wait_phase(osGetTime());
+			break;
+		}
+	LightLock_Unlock(&covers_list_lock);
+	return wait;
+}
+
+// the network did not answer at all (no Wi-Fi, no route): the one note, once; a picture clears it
+BB_MENU_CODE void covers_offline_note(void)
+{
+	if (!covers_core)
+		return;
+	__atomic_store_n(&covers_core->offline_now, true, __ATOMIC_RELAXED);
+	int unseen = 0;
+	__atomic_compare_exchange_n(&covers_core->offline_frames, &unseen, COVER_OFFLINE_FRAMES,
+	                            false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+}
+BB_MENU_CODE void covers_online_note(void)
+{
+	if (covers_core)
+		__atomic_store_n(&covers_core->offline_now, false, __ATOMIC_RELAXED);
+}
+BB_MENU_CODE int covers_offline_frames(void)
+{
+	if (!covers_core)
+		return 0;
+	int frames = __atomic_load_n(&covers_core->offline_frames, __ATOMIC_RELAXED);
+	while (frames > 0)
+		if (__atomic_compare_exchange_n(&covers_core->offline_frames, &frames, frames == 1 ? -1 : frames - 1,
+		                                false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+			return frames;
+	return 0;
+}
+
+// The games whose covers the shelf will want, nearest the selection first (the selected shelf outward, then the
+// others): the lanes fetch what is missing in this order while nothing on screen waits. Cheap when unchanged.
+void covers_hint(const int *games, int n, unsigned key)
+{
+	if (sw_nocovers || library_changes || n < 0 || !covers_core)
+		return;
+	covers_lock();
+	covers_core->hint_key = key;
+	covers_core->hint_key_set = true;
+	covers_hint_set(games, n);
+	LightLock_Unlock(&covers_list_lock);
+}
+
+// true: the shelf's wish list must be built and sent again (its key changed, or the library did): the shelf
+// computes a key from what decides the order (shelf, selection, level, how the boxes lie)
+bool covers_hint_stale(unsigned key)
+{
+	if (sw_nocovers || library_changes || !covers_core)
+		return false;
+	covers_lock();
+	bool stale = !covers_core->hint_key_set || covers_core->hint_key != key;
+	LightLock_Unlock(&covers_list_lock);
+	return stale;
+}
+
 // a new UI frame: covers_get calls from now on rank from the selection out
 void covers_focus(int game)
 {
 	if (sw_nocovers)
 		return;
+	covers_lock();
 	covers_focus_game = game;
 	frame_base = covers_use_clock + 1;
+	LightLock_Unlock(&covers_list_lock);
 	LightEvent_Signal(&covers_wake);
 	LightEvent_Signal(&covers_wake);
 }
@@ -651,12 +891,102 @@ void covers_focus(int game)
 // keeps pixels that were decoded but not uploaded yet; the Old 3DS needs
 // that heap for emulation too.
 // Call with no GPU frame using them in flight.
-void covers_release_gpu(void)
+// Decoded covers (COVER_PACK_BYTES each) wait for their upload in a fixed pool: one block of linear memory, bought when the
+// first cover comes and given back when the lanes are done for the game. They used to be 128 KB heap blocks made and freed
+// by every lane for every cover: in the middle of the Old 3DS's small heap, where they cut holes the game's own memory
+// could not use. More than the pool holds (or no linear memory) falls back to the heap, so nothing waits on it.
+BB_MENU_CODE u8 *covers_buf_alloc(void)
 {
-	if (sw_nocovers)
+	u8 *p = NULL;
+	if (covers_core) {
+		LightLock_Lock(&covers_core->pool_lock);
+		if (!covers_core->pool)
+#ifdef __3DS__
+			covers_core->pool = linearAlloc((size_t)COVER_POOL_N * COVER_PACK_BYTES);
+#else
+			covers_core->pool = malloc((size_t)COVER_POOL_N * COVER_PACK_BYTES);
+#endif
+		for (int i = 0; covers_core->pool && i < COVER_POOL_N && !p; i++)
+			if (!covers_core->pool_used[i]) {
+				covers_core->pool_used[i] = 1;
+				p = covers_core->pool + (size_t)i * COVER_PACK_BYTES;
+			}
+		LightLock_Unlock(&covers_core->pool_lock);
+	}
+	return p ? p : malloc(COVER_PACK_BYTES);
+}
+
+BB_MENU_CODE void covers_buf_free(u8 *p)
+{
+	if (!p)
 		return;
+	if (covers_core) {
+		LightLock_Lock(&covers_core->pool_lock);
+		u8 *base = covers_core->pool;
+		if (base && p >= base && p < base + (size_t)COVER_POOL_N * COVER_PACK_BYTES) {
+			covers_core->pool_used[(size_t)(p - base) / COVER_PACK_BYTES] = 0;
+			LightLock_Unlock(&covers_core->pool_lock);
+			return;
+		}
+		LightLock_Unlock(&covers_core->pool_lock);
+	}
+	free(p);
+}
+
+// the pool goes back when no buffer of it is in use (a game starts: the lanes are stopped, the buffers freed)
+BB_MENU_CODE void covers_pool_trim(void)
+{
+	if (!covers_core)
+		return;
+	LightLock_Lock(&covers_core->pool_lock);
+	bool used = false;
+	for (int i = 0; i < COVER_POOL_N; i++)
+		used |= covers_core->pool_used[i] != 0;
+	if (covers_core->pool && !used) {
+#ifdef __3DS__
+		linearFree(covers_core->pool);
+#else
+		free(covers_core->pool);
+#endif
+		covers_core->pool = NULL;
+	}
+	LightLock_Unlock(&covers_core->pool_lock);
+}
+
+BB_MENU_CODE void covers_return_offered(void)
+{
+	if (!covers_core || covers_core->offers_ready) return;
+	__atomic_store_n(&covers_core->offers_ready, true, __ATOMIC_RELEASE);
+	for (int i = 0; i < COVER_LANES; i++) LightEvent_Signal(&covers_wake);   // one per lane (a signal wakes one)
+}
+
+BB_MENU_CODE bool covers_return_waits(void) { return covers_core && __atomic_load_n(&covers_core->priming, __ATOMIC_ACQUIRE); }
+
+BB_MENU_CODE void covers_priming(bool on)
+{
+	if (!covers_core) return;
+	if (on && !__atomic_load_n(&covers_core->priming, __ATOMIC_ACQUIRE)) __atomic_store_n(&covers_core->offers_ready, false, __ATOMIC_RELEASE);
+	__atomic_store_n(&covers_core->priming, on, __ATOMIC_RELEASE);
+	if (!on) {
+		covers_core->priming_sys = NULL;
+		for (int i = 0; i < COVER_LANES; i++) LightEvent_Signal(&covers_wake);   // the background work held meanwhile
+	}
+}
+
+BB_MENU_CODE void covers_release_gpu(void)
+{
+	if (sw_nocovers || !initialized)
+		return;
+	// Completing an open library transaction during core entry must leave its workers paused.
+	library_was_paused = true;
+	try_was_paused = true;
 	covers_lock();
 	gpu_generation++;
+	covers_priming(false);   // a covered return left before its reveal must not hold the lanes through the game
+	memset(covers_core->color_want, 0, sizeof(covers_core->color_want));
+	if (!covers_core->gpu_released) covers_spine_keep();   // PlayStation releases twice (the menu, then its video)
+	covers_core->gpu_released = true;
+	covers_spine_clear();
 	for (int i = 0; i < SLOTS; i++) {
 		slot_t *s = &covers_slots[i];
 		if (s->tex_ok)
@@ -666,7 +996,7 @@ void covers_release_gpu(void)
 		s->upgrading = false;
 		s->lowres = false;
 		if (!g_new3ds) {
-			free(s->pixels);
+			covers_buf_free(s->pixels);
 			s->pixels = NULL;
 			s->retry_at = 0;
 			s->state = s->game >= 0 ? 1 : 0;
@@ -681,6 +1011,9 @@ void covers_release_gpu(void)
 		covers_tslots[i].game = -1;
 	}
 	covers_own_pngs_ok = false;  // and the player's PNGs looked for again
+	free(covers_own_pngs);   // listed again after the game: a list made during a return must not ride through it
+	covers_own_pngs = NULL;
+	covers_nown_pngs = 0;
 	LightLock_Unlock(&covers_list_lock);
 	// The small covers' memory (8 KiB a game, 1.6 MB for 200) goes to the game
 	// too; they are read again in the library (one file). Unsaved new ones
@@ -690,6 +1023,82 @@ void covers_release_gpu(void)
 	free(covers_thumb_tried);
 	covers_thumb_tried = NULL;
 	covers_thumb_tried_n = 0;
+	// the shelf's wish list and the fill's memory go too: the shelf sends the list again when it is back
+	covers_fill_free();
+	covers_core->hint_key_set = false;
+	LightLock_Unlock(&covers_list_lock);
+	covers_lanes_stop_extra();   // and the lane threads, curl handles and TLS sessions (nothing may stay in the game's heap)
+	covers_pool_trim();
+}
+
+BB_MENU_CODE unsigned covers_thumbs_made(void) { return __atomic_load_n(&covers_thumb_made, __ATOMIC_RELAXED); }
+
+
+// List lock held: this game's one small cover was looked up for a waiting return.
+static BB_MENU_CODE int color_want_of(int game)
+{
+	for (int i = 0; i < COLOR_WANTS; i++)
+		if (covers_core->color_want[i].state && covers_core->color_want[i].game == game) return i;
+	return -1;
+}
+
+BB_MENU_CODE int covers_small_known(int game)
+{
+	if (sw_nocovers) return 0;
+	if (!initialized || covers_slow) return -1;
+	cover_record scratch;
+	covers_lock();
+	int want = covers_thumbs_loaded ? -1 : color_want_of(game);
+	if (!covers_thumbs_loaded && (want < 0 || covers_core->color_want[want].state != 3)) {
+		LightLock_Unlock(&covers_list_lock);
+		return -1;
+	}
+	const char *key = cover_release_key(game, &scratch);
+	int known = key && covers_thumb_find(covers_name_hash(key)) >= 0;
+	LightLock_Unlock(&covers_list_lock);
+	return known;
+}
+
+BB_MENU_CODE bool covers_cached_art_ready(void)
+{
+	return sw_nocovers || !initialized || covers_slow || covers_thumbs_loaded;
+}
+
+// Menu thread: a spine's small cover is settled (the small covers are loaded, or, while a return waits, its own one
+// was looked up). While a return waits, the first ask registers it: the lanes read that one record, not the file.
+BB_MENU_CODE bool covers_small_settled(int game)
+{
+	if (covers_cached_art_ready()) return true;
+	if (!covers_core || game < 0 || LightLock_TryLock(&covers_list_lock)) return false;
+	int want = color_want_of(game);
+	bool settled = want >= 0 && covers_core->color_want[want].state == 3;
+	bool file_coming = covers_core->pack_want || covers_core->pack_need || covers_core->pack_read;   // its colour may be in it
+	if (want < 0 && !file_coming && __atomic_load_n(&covers_core->priming, __ATOMIC_ACQUIRE))
+		for (int i = 0; i < COLOR_WANTS; i++)
+			if (!covers_core->color_want[i].state) {
+				covers_core->color_want[i].game = game;
+				covers_core->color_want[i].state = 1;
+				LightEvent_Signal(&covers_wake);
+				break;
+			}
+	LightLock_Unlock(&covers_list_lock);
+	return settled;
+}
+
+// Game launch only (bb_platform_release_menu, after the launch drain stopped the cover workers): a decoded
+// system logo (up to 256 KiB) is made on the worker whenever the shelf first wants it, so it could land
+// mid-heap and stay for the whole session. It is decoded again from its file on the next visit.
+BB_MENU_CODE void covers_release_logos(void)
+{
+	if (sw_nocovers)
+		return;
+	covers_lock();
+	for (int i = 0; i < BB_MAX_SYSTEMS; i++) {
+		free(covers_logos[i].px);
+		covers_logos[i].px = NULL;
+		// keep the file status and the request: the workers sleep through the game, and after it the logo is
+		// read first (logo_pick_card), before the small covers, so a covered return is not held for it
+	}
 	LightLock_Unlock(&covers_list_lock);
 }
 
@@ -698,13 +1107,15 @@ void covers_release_gpu(void)
 static void invalidate_library(void)
 {
 	covers_lock();
+	covers_spine_invalidate();
+	memset(covers_core->color_want, 0, sizeof(covers_core->color_want));   // game numbers of the old library
 	for (int i = 0; i < SLOTS; i++) {
 		covers_slots[i].game = -1;
 		covers_slots[i].state = 0;
 		covers_slots[i].shown = false;
 		covers_slots[i].lowres = false;
 		covers_slots[i].upgrading = false;
-		free(covers_slots[i].pixels);
+		covers_buf_free(covers_slots[i].pixels);
 		covers_slots[i].pixels = NULL;
 	}
 	for (int i = 0; i < TSLOTS; i++)
@@ -713,11 +1124,13 @@ static void invalidate_library(void)
 	covers_thumb_tried = NULL;
 	covers_thumb_tried_n = 0;
 	covers_own_pngs_ok = false;   // the worker looks at the folder again
+	covers_fill_clear();
+	covers_core->hint_key_set = false;
 	LightLock_Unlock(&covers_list_lock);
 }
 
-// A library mutation is a transaction on the UI thread. Workers may borrow
-// game_t only while busy; drain them BEFORE freeing or sorting any entries.
+// A library mutation is a transaction on the UI thread. Drain first so no lane
+// can take a new copy of a row or publish a result while the library changes.
 // BreadBox keeps this transaction open across incremental import frames.
 bool covers_library_begin(void)
 {
@@ -754,6 +1167,16 @@ void covers_library_end(void)
 	if (!library_was_paused) covers_resume();
 }
 
+// Game launch only (a system's release_menu, after the launch drain paused the covers): drop a library hold
+// without covers_library_end's resume. The workers and the importer stay paused through the game; the menu
+// resumes them on return as usual (covers_resume, which no longer sees an open hold).
+BB_MENU_CODE void covers_library_end_launch(void)
+{
+	if (sw_nocovers || !initialized) return;
+	library_was_paused = try_was_paused = true;   // a hold still open elsewhere must not resume either
+	if (library_changes) library_changes--;
+}
+
 // A user rescan also forgets remembered database misses. It can be requested
 // while covers are active, so use the same drain boundary as list replacement.
 void covers_reset(void)
@@ -763,13 +1186,17 @@ void covers_reset(void)
 	LightLock_Lock(&covers_state_lock);
 	boxart_misses_clear();
 	LightLock_Unlock(&covers_state_lock);
+	covers_lock();   // a rescan forgets the kept shelf and the card listing too (the lanes are stopped)
+	covers_spine_forget();
+	LightLock_Unlock(&covers_list_lock);
+	covers_spine_files_forget();
 	covers_state_flush();
 	covers_library_end();
 }
 
 // Token-gated developer diagnostics. No arbitrary SD reads; report only this
 // subsystem's cache files and bounded slot/counter snapshots.
-void covers_debug(char *out, size_t len)
+BB_MENU_CODE void covers_debug(char *out, size_t len, bool scan)
 {
  room_pace_diagnostic();
 	unsigned heap_used = 0, heap_arena = 0, linear_free = 0;
@@ -779,21 +1206,33 @@ void covers_debug(char *out, size_t len)
 	heap_arena = mi.arena;
 	linear_free = linearSpaceFree();
 #endif
-	int ready = 0, wanted = 0, missing = 0, cached = 0, invalid = 0, legacy = 0, textures = 0, pixels = 0;
-	for (int i = 0; i < library_count(); i++) {
-		char path[PATH_LEN];
-		struct stat st;
-		covers_cache_path(library_get(i)->cover_key, ".cv2", path, sizeof(path));
-		if (!stat(path, &st)) {
-			if (st.st_size == CV2_BYTES) cached++;
+	int ready = 0, wanted = 0, textures = 0, pixels = 0, thumbs = 0, own_pngs = 0;
+	// Two stat() calls per game on the card are far too slow to do on every report while lanes write to it (50-370 ms each on a
+	// console): the main thread would stop for seconds. Only `covers scan` looks at the card; the report shows the last scan.
+	if (scan && covers_core) {
+		int missing = 0, cached = 0, invalid = 0, legacy = 0;
+		for (int i = 0; i < library_count(); i++) {
+			char path[PATH_LEN];
+			struct stat st;
+			covers_cache_path(library_get(i)->cover_key, ".cv2", path, sizeof(path));
+			if (!stat(path, &st)) {
+				if (st.st_size == CV2_BYTES) cached++;
+				else invalid++;
+				continue;
+			}
+			covers_cache_path(library_get(i)->cover_key, ".bin", path, sizeof(path));
+			if (stat(path, &st)) missing++;
+			else if (st.st_size == COVER_LEGACY_SIZE * COVER_LEGACY_SIZE * 4) legacy++;
 			else invalid++;
-			continue;
 		}
-		covers_cache_path(library_get(i)->cover_key, ".bin", path, sizeof(path));
-		if (stat(path, &st)) missing++;
-		else if (st.st_size == COVER_LEGACY_SIZE * COVER_LEGACY_SIZE * 4) legacy++;
-		else invalid++;
+		covers_core->scan_cached = cached;
+		covers_core->scan_missing = missing;
+		covers_core->scan_invalid = invalid;
+		covers_core->scan_legacy = legacy;
+		covers_core->scanned = true;
 	}
+	int cached = covers_core ? covers_core->scan_cached : 0, missing = covers_core ? covers_core->scan_missing : 0;
+	int invalid = covers_core ? covers_core->scan_invalid : 0, legacy = covers_core ? covers_core->scan_legacy : 0;
 	if (!sw_nocovers) {
 		covers_lock();
 		for (int i = 0; i < SLOTS; i++) {
@@ -802,8 +1241,12 @@ void covers_debug(char *out, size_t len)
 			textures += covers_slots[i].tex_ok && covers_slots[i].shown;
 			pixels += covers_slots[i].pixels != NULL;
 		}
+		thumbs = covers_nthumbs;
+		own_pngs = covers_nown_pngs;
 		LightLock_Unlock(&covers_list_lock);
 	}
+	// Transfer diagnostics are sampled independently. The worker uses its own result.
+#define COVER_STAT(name) __atomic_load_n(&covers_##name, __ATOMIC_RELAXED)
 	snprintf(out, len, "{\"ok\":true,\"gpu_generation\":%u,\"library_depth\":%u,\"textures\":%d,\"pixels\":%d,\"paused\":%s,\"busy\":%d,\"net_open\":%s,"
 	         "\"attempts\":%u,\"downloaded\":%u,\"cache_hits\":%u,\"aborted\":%u,"
 	         "\"failures\":%u,\"curl\":%d,\"http\":%ld,\"stop_ms\":%u,\"max_stop_ms\":%u,"
@@ -811,13 +1254,32 @@ void covers_debug(char *out, size_t len)
 	         "\"legacy\":%d,\"upgraded\":%u,\"miss_skips\":%u,\"other_names\":%u,\"uploads\":%u,\"upload_avg_us\":%u,\"upload_max_us\":%u,"
 	         "\"frames\":%u,\"frame_avg_us\":%u,\"frame_max_us\":%u,\"frames_over_25ms\":%u,\"frames_over_40ms\":%u,"
 	         "\"thumbs\":%d,\"thumbs_loaded\":%s,\"thumb_made\":%u,\"thumb_filled\":%u,\"thumb_load_ms\":%u,\"thumb_save_ms\":%u,\"own_pngs\":%d,\"fast\":%s,"
-	         "\"heap_used\":%u,\"heap_arena\":%u,\"linear_free\":%u}",
-	         gpu_generation, library_changes, textures, pixels, covers_paused ? "true" : "false", covers_busy_workers, covers_net_open ? "true" : "false", covers_attempts,
-	         covers_downloaded, covers_cache_hits, covers_aborted_count, covers_failures, covers_last_curl, covers_last_http,
+	         "\"over_100ms\":%u,\"gaps_over_1s\":%u,\"gap_max_us\":%u,\"scanned\":%s,"
+	         "\"lanes\":%d,\"hint\":%d,\"heap_used\":%u,\"heap_arena\":%u,\"linear_free\":%u}",
+	         gpu_generation, library_changes, textures, pixels, covers_paused ? "true" : "false", covers_busy_workers, covers_net_is_open() ? "true" : "false", COVER_STAT(attempts),
+	         COVER_STAT(downloaded), COVER_STAT(cache_hits), COVER_STAT(aborted_count), COVER_STAT(failures), COVER_STAT(last_curl), COVER_STAT(last_http),
 	         covers_stop_ms, covers_max_stop_ms, ready, wanted, cached, missing, invalid,
-	         legacy, covers_upgraded, covers_miss_skips, covers_other_names, uploads, uploads ? upload_total_us / uploads : 0, upload_max_us,
+	         legacy, COVER_STAT(upgraded), COVER_STAT(miss_skips), COVER_STAT(other_names), uploads, uploads ? upload_total_us / uploads : 0, upload_max_us,
 	         frames, frames ? (unsigned)(frame_total_us / frames) : 0, frame_max_us, frames_over_25ms, frames_over_40ms,
-	         covers_nthumbs, covers_thumbs_loaded ? "true" : "false", covers_thumb_made, covers_thumb_filled,
-	         covers_thumb_load_ms, covers_thumb_save_ms, covers_nown_pngs, covers_slow ? "false" : "true",
-	         heap_used, heap_arena, linear_free);
+	         thumbs, covers_thumbs_loaded ? "true" : "false", COVER_STAT(thumb_made), COVER_STAT(thumb_filled),
+	         COVER_STAT(thumb_load_ms), COVER_STAT(thumb_save_ms), own_pngs, covers_slow ? "false" : "true",
+	         covers_core ? covers_core->frames_over_100ms : 0, covers_core ? covers_core->gaps_over_1s : 0, covers_core ? covers_core->gap_max_us : 0,
+	         covers_core && covers_core->scanned ? "true" : "false",
+	         covers_core ? covers_lane_count : 0, covers_core ? covers_hint_n : 0, heap_used, heap_arena, linear_free);
+#undef COVER_STAT
+}
+
+// The release name the covers know a game by ("gba/Advance Wars (USA)"), copied for the spine's stock (spine_paper.c).
+// Menu thread. false: none, or longer than `cap` (never shortened into another name).
+BB_MENU_CODE bool covers_release_name(int game, char *out, size_t cap)
+{
+	if (!cap) return false;
+	out[0] = 0;
+	cover_record scratch;
+	const char *key = cover_release_key(game, &scratch);
+	if (!key || !*key) return false;
+	size_t len = strlen(key);
+	if (len >= cap) return false;
+	memcpy(out, key, len + 1);
+	return true;
 }

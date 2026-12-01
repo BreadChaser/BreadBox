@@ -24,6 +24,8 @@
 static char title[80], lines[ROWS][128], brief[128], speed_label[32];
 static C2D_Text text[ROWS], footer;
 static C2D_TextBuf buf;
+/* The launch cleanup needs the same storage. Keep the frame code's local symbol. */
+extern C2D_TextBuf statsview_release_buffer __attribute__((alias("buf")));
 static unsigned emulated;
 static bool dirty = true;
 static bool reset_interval = true;

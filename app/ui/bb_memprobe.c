@@ -14,6 +14,13 @@
 #include "app_log.h"
 #include "bb_memprobe.h"
 #include "bb_smallheap.h"
+#ifdef BB_REMOTE_LAUNCH_MEMORY
+#include "cold_code.h"
+/* Game Boy builds: in the layout's gaps, so the shipping string pool keeps its addresses. */
+BB_MENU_CONST static const char menu_released[] = "menu released";
+static bb_mem launch_room BB_LATE_BSS;
+static bool launch_room_known BB_LATE_BSS;
+#endif
 
 extern char *__malloc_sbrk_base;     /* newlib mallocr: first byte it got from sbrk */
 extern void *__malloc_av_[];         /* bins; __malloc_av_[2] is the top chunk */
@@ -116,4 +123,16 @@ void bb_mem_probe(const char *where, bb_mem *out)
 		sh.peak[0], sh.peak[1], sh.peak[2], sh.overflow, live[0] ? live : " none");
 	if (out)
 		*out = m;
+#ifdef BB_REMOTE_LAUNCH_MEMORY
+	if (!strncmp(where, menu_released, sizeof(menu_released) - 1))
+		launch_room = m, launch_room_known = true;
+#endif
 }
+
+#ifdef BB_REMOTE_LAUNCH_MEMORY
+BB_MENU_CODE bool bb_mem_launch_room(size_t *linear_largest, size_t *heap_largest)
+{
+	*linear_largest = launch_room.linear_largest, *heap_largest = launch_room.heap_largest;
+	return launch_room_known;
+}
+#endif

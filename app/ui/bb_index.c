@@ -194,7 +194,7 @@ static bool append(snapshot *s,const bb_system_t *system,const char *path,const 
 }
 static void cache_magic(unsigned char magic[8])
 {
- memcpy(magic,"BBI6",4);uint32_t h=2166136261u;
+ memcpy(magic,"BBI7",4);uint32_t h=2166136261u;
  for(unsigned i=0;i<bb_system_count;i++)for(const char *p=bb_systems[i]->id;;p++) {
   h=(h^(unsigned char)*p)*16777619u;if(!*p)break;
  }
@@ -746,10 +746,16 @@ bool bb_index_background_start(void)
 void bb_index_start(const char *root, bool refresh)
 {
     if(!root || !*root || strlen(root)>=PATH_CAP) return;
-    if(stopping && !reap_worker()){snprintf(restart_root,sizeof(restart_root),"%s",root);restart_force=refresh;LOCK();busy=true;status=BB_INDEX_SCANNING;UNLOCK();return;}
-    /* Grouped presentation caches validate their content signature. No UI-thread I/O. */
     char normalized[PATH_CAP]; strcpy(normalized,root);
     size_t n=strlen(normalized); while(n>1 && normalized[n-1]=='/') normalized[--n]=0;
+    if(stopping && !reap_worker()){
+        restart_force=refresh || (restart_force && !strcmp(restart_root,normalized));
+        strcpy(restart_root,normalized);
+        LOCK();busy=true;status=BB_INDEX_SCANNING;UNLOCK();
+        return;
+    }
+    restart_root[0]=0;   /* a newer request can arrive before the queued restart is serviced */
+    /* Grouped presentation caches validate their content signature. No UI-thread I/O. */
     if(!bb_index_background_start())return;
     LOCK();
     if(!refresh && have_worker && request_id && !strcmp(normalized,requested)) { UNLOCK(); return; }
@@ -789,6 +795,11 @@ unsigned bb_index_scans(void) { if(!initialized) return 0; LOCK(); unsigned v=sc
 bool bb_index_complete(void) { if(!initialized) return false; LOCK(); bool v=complete && !stopping && current && current_id==request_id; UNLOCK(); return v; }
 unsigned bb_index_generation(void) { if(!initialized) return 0; LOCK(); unsigned v=generation; UNLOCK(); return v; }
 const char *bb_index_root(void) { return requested; } /* main-thread-owned string */
+BB_MENU_CODE const char *bb_index_collection_root(const char *fallback)
+{
+    if(restart_root[0])return restart_root;
+    return requested[0]?requested:fallback;
+}
 /* What bb_index_count returns for every system, as one value: a caller (the room's Collection card) keeps the last
  * key and redraws its counts only when it changes, whether games appeared during a first scan, a background check
  * replaced the list or the list was put away for a game. Read under the same lock, no I/O. */
@@ -829,11 +840,16 @@ bool bb_index_get(const bb_system_t *system,int index,char *path,size_t cap,bb_e
  if(ok){strcpy(path,found->path);if(entry)*entry=found->entry;}
  UNLOCK();return ok;
 }
+void bb_index_stop_request(void)
+{
+ if(!initialized)return;
+ LOCK();stopping=true;busy=false;complete=false;status=BB_INDEX_IDLE;signal_worker();UNLOCK();
+}
 void bb_index_shutdown(void)
 {
  if(!initialized)return;
  uint64_t start=millis();
- LOCK();stopping=true;busy=false;complete=false;status=BB_INDEX_IDLE;signal_worker();UNLOCK();
+ bb_index_stop_request();
 #ifdef BB_INDEX_TEST
  for(int i=0;have_worker && i<45;i++){LOCK();bool done=worker_done;UNLOCK();if(done)break;usleep(1000);}
 #else

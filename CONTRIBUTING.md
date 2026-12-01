@@ -8,7 +8,7 @@ Open an [issue](https://github.com/BreadChaser/BreadBox/issues/new/choose) and f
 
 - Your console: Old 3DS, Old 3DS XL, Old 2DS, New 3DS, New 3DS XL or New 2DS XL
 - The BreadBox version (shown on the Settings card in the room, and in Settings → About → Credits)
-- The system (PlayStation or Game Boy Advance), the game and its region
+- The system (PlayStation, Game Boy Advance or Game Boy / Color), the game and its region
 - If you can, the PlayStation disc serial (for example SCUS-94900) or the Game Boy Advance game code (for example AMKE)
 - What happened, what you expected, and how to make it happen again
 - `sdmc:/3ds/BreadBox/log.txt`
@@ -29,7 +29,7 @@ A game that isn't listed hasn't been tested. Tell us how it ran with the **Game 
 
 - Open an issue first for anything bigger than a small fix.
 - The app is in `app/`, `platform/3ds/` and `include/breadbox/`. Each system lives in `systems/<id>/`.
-- The PlayStation emulator is in `core/` and the Game Boy Advance emulator in `gba-core/`. Both are edited directly; they started as PCSX-ReARMed and gpSP and keep their GPL licenses and credits.
+- The PlayStation emulator is in `core/`, the Game Boy Advance emulator in `gba-core/` and the Game Boy / Color emulator in `systems/gb/core/`. They started as PCSX-ReARMed, gpSP and Gambatte and keep their GPL licenses and credits. The PlayStation and Game Boy Advance emulators are edited directly.
 - [docs/dev/code-map.md](docs/dev/code-map.md) has a one-page map of the code. Build steps and tests: [docs/building.md](docs/building.md). Developer docs: [docs/dev/](docs/dev/README.md).
 - Run the host tests before you send a change: `make host-tests`.
 - Keep a change to one thing, with a message that says what and why.

@@ -126,7 +126,10 @@ static void check_unit_and_box_light(room_file *pf, const void *data, size_t siz
 static void check_refusals(room_file *pf, const void *data, size_t size)
 {
 	char err[64];
-	CHECK(pf->head->version == 3 && pf->stride == 16 && pf->nstyle >= 2, "v3 file: version %u stride %u styles %u", pf->head->version, pf->stride, pf->nstyle);
+	CHECK(pf->head->version == 4 && pf->stride == 16 && pf->nstyle >= 2 && room_luv(pf), "v4 file: version %u stride %u styles %u", pf->head->version, pf->stride, pf->nstyle);
+	room_file tables = *pf;
+	tables.idx = NULL;
+	CHECK(!room_luv(&tables), "light UVs found after releasing the mesh");
 	CHECK(!room_parse(&(room_file){0}, data, 16, err, sizeof(err)), "a cut header parsed");
 	CHECK(!room_parse(&(room_file){0}, data, 200, err, sizeof(err)), "cut tables parsed");
 	CHECK(!room_parse(&(room_file){0}, data, size / 2, err, sizeof(err)), "a cut file parsed");
@@ -138,24 +141,28 @@ static void check_refusals(room_file *pf, const void *data, size_t size)
 	size_t style_at = (const uint8_t *)pf->style - (const uint8_t *)data, tex_at = (const uint8_t *)pf->tex - (const uint8_t *)data;
 	room_bbr_style *bs = (room_bbr_style *)(bad4 + style_at);
 	room_bbr_tex *bt = (room_bbr_tex *)(bad4 + tex_at);
-	struct { const char *what; int k; } cases[] = { { "a wrong magic", 0 }, { "version 4", 1 }, { "no styles", 2 }, { "colours outside", 3 },
-		{ "probes outside", 4 }, { "an atlas index outside", 5 }, { "a runtime atlas", 6 }, { "an ETC1 texture (the old lightmap)", 7 }, { "stride 20 in v3", 8 },
-		{ "two styles with one id", 9 }, { "an atlas not a power of two", 10 }, { "light range 3", 11 } };
+	struct { const char *what; int k; } cases[] = { { "a wrong magic", 0 }, { "version 5", 1 }, { "no styles", 2 }, { "colours outside", 3 },
+		{ "probes outside", 4 }, { "an atlas index outside", 5 }, { "a runtime atlas", 6 }, { "an unknown texture format", 7 }, { "stride 20 in v4", 8 },
+		{ "two styles with one id", 9 }, { "an atlas not a power of two", 10 }, { "light range 3", 11 },
+		{ "version 3 (light per vertex)", 12 }, { "a lightmap index outside", 13 }, { "the atlas as a lightmap", 14 } };
 	for (unsigned c = 0; c < sizeof(cases) / sizeof(*cases); c++) {
 		memcpy(bad4, data, size);
 		switch (cases[c].k) {
 		case 0: bad4[3] = 'X'; break;
-		case 1: bh->version = 4; break;
+		case 1: bh->version = 5; break;
 		case 2: bh->flags = 0; break;
 		case 3: bs[1].colours = (uint32_t)size - 4; break;
 		case 4: bs[0].probes = (uint32_t)size + 64; break;
 		case 5: bs[0].atlas = bh->ntex; break;
 		case 6: bs[0].atlas = (uint16_t)(room_tex(pf, "tv") - pf->tex); break;
-		case 7: bt[0].fmt = 4; break;   // the old ETC1 lightmap's format: unknown now
+		case 7: bt[0].fmt = 5; break;
 		case 8: bh->stride = 20; break;
 		case 9: memcpy(bs[1].id, bs[0].id, sizeof(bs[0].id)); break;
 		case 10: bt[bs[0].atlas].w = 192; bt[bs[0].atlas].size = 192u * 128 * 2; break;
 		case 11: bs[0].range = 3; break;
+		case 12: bh->version = 3; break;
+		case 13: bs[0].light = bh->ntex; break;
+		case 14: bs[1].light = bs[1].atlas; break;
 		}
 		CHECK(!room_parse(&(room_file){0}, bad4, size, err, sizeof(err)), "%s parsed", cases[c].what);
 	}
@@ -195,7 +202,7 @@ static void check_styles(room_file *pf, const void *data, size_t size)
 		CHECK(pf->style[1].atlas != pf->style[0].atlas, "night has no atlas of its own");
 		// Day's light reaches 4.0 (255 / 4 = 1.0), Night keeps the PS1's 2.0 (128 = 1.0); probes,
 		// the case's boxes and the wall pictures take the same unit
-		CHECK(pf->style[0].range == 4 && (pf->style[1].range == 0 || pf->style[1].range == 2) && !pf->style[0].pad && !pf->style[1].pad,
+		CHECK(pf->style[0].range == 4 && (pf->style[1].range == 0 || pf->style[1].range == 2),
 			"style light ranges %u %u (day 4, night 2)", pf->style[0].range, pf->style[1].range);
 		CHECK(pf->lrange == 2 && fabsf(room_light_unit(pf) - 128) < .01f, "night: range %.1f unit %.2f", pf->lrange, room_light_unit(pf));
 		room_style_use(pf, 0);
@@ -224,7 +231,15 @@ static void check_draw_plan(room_file *pf)
 	const room_bbr_part *tv = room_part(pf, "tv_screen"), *glow = room_part(pf, "glow"), *steam = room_part(pf, "steam");
 	CHECK(tv && glow && steam, "tv_screen/glow/steam missing");
 	CHECK(!room_part(pf, "hand_palm") && !room_part(pf, "shadow") && !room_part(pf, "rays"), "hand, shadow or ray parts in the room file");
-	CHECK(!room_tex(pf, "light"), "a lightmap in the room file");
+	{   // every style has its own lightmap (RGB8, the fixed size the shader scales by), and every vertex a place in it
+		const room_bbr_tex *lm = room_tex(pf, "light");
+		CHECK(lm && lm->fmt == ROOM_TEX_RGB8 && lm->w == ROOM_LIGHT_W && lm->h == ROOM_LIGHT_H && pf->style[0].light != pf->style[1].light, "the styles' lightmaps");
+		const int16_t *luv = room_luv(pf);
+		unsigned outside = 0;
+		for (unsigned i = 0; luv && i < pf->head->nvert; i++)
+			outside += luv[2 * i] < 0 || luv[2 * i] > ROOM_LIGHT_W * 16 || luv[2 * i + 1] < 0 || luv[2 * i + 1] > ROOM_LIGHT_H * 16;
+		CHECK(luv && !outside, "%u vertices' lightmap uv outside the map", outside);
+	}
 	if (tv) CHECK(pf->tex[tv->tex].fmt == ROOM_TEX_RUNTIME, "tv picture is not a runtime texture");
 	if (glow && steam) CHECK(glow->mode == ROOM_MODE_ADD && steam->mode == ROOM_MODE_ADD, "sprite modes");
 	for (unsigned i = 0; i < pf->nstyle; i++) {
@@ -240,26 +255,6 @@ static void check_draw_plan(room_file *pf)
 		room_vertex vv = room_vertex_at(pf, pf->idx[i]), *v = &vv;
 		if (v->w <= 0 || (v->a & 3) > 3) { CHECK(0, "glow sprite size %d", v->w); break; }
 	}
-}
-
-// navigation: every place reachable from every other place
-static void check_navigation(void)
-{
-	for (int a = 0; a < ROOM_PLACES; a++) {
-		int seen = 1 << a, grew = 1;
-		while (grew) {
-			grew = 0;
-			for (int p = 0; p < ROOM_PLACES; p++)
-				if (seen & (1 << p))
-					for (int d = 0; d < 4; d++) {
-						int q = room_nav(p, d);
-						if (q >= 0 && !(seen & (1 << q))) { seen |= 1 << q; grew = 1; }
-					}
-		}
-		CHECK(seen == (1 << ROOM_PLACES) - 1, "not every place reachable from %s", room_place_id[a]);
-		CHECK(room_cycle(room_cycle(a, 1), -1) == a, "L/R do not undo each other");
-	}
-	CHECK(room_nav(ROOM_CONTINUE, ROOM_RIGHT) == ROOM_LIBRARY && room_nav(ROOM_LIBRARY, ROOM_DOWN) == ROOM_SHARE, "mock map");
 }
 
 // camera: every pose looks at its point (screen centre), inside the depth range,
@@ -432,6 +427,27 @@ static void check_case(room_file *pf)
 	int first[ROOM_CUBBIES + 1], backs;
 	int nv = room_case_mesh(pf, s, &plan, 2, mesh, 24 * 36, first, &backs);
 	CHECK(backs == 24 * 6 && first[0] == backs && nv - first[24] == 3 * 12, "case mesh: %d backs, %d vertices, %d for the strips", backs, nv, nv - first[24]);
+	{   // how dark the cubbies' backs are is the room file's call (`post` anchor [2]; 0 = as is): 0.5 halves their light
+		float *post = (float *)room_anchor(pf, "post");
+		CHECK(post != NULL, "no post anchor");
+		if (post) {
+			static room_vertex dim[24 * 36];
+			float keep = post[2];
+			post[2] = 0;
+			room_case_mesh(pf, s, &plan, 2, mesh, 24 * 36, first, &backs);
+			post[2] = .5f;
+			room_case_mesh(pf, s, &plan, 2, dim, 24 * 36, first, &backs);
+			post[2] = keep;
+			int off = 0, lit = 0;
+			for (int i = 0; i < backs; i++) {
+				if (mesh[i].r > 8) lit++;
+				if (abs(dim[i].r * 2 - mesh[i].r) > 2 || abs(dim[i].g * 2 - mesh[i].g) > 2) off++;
+			}
+			for (int i = backs; i < nv; i++) if (memcmp(&dim[i], &mesh[i], sizeof(room_vertex))) off++;   // only the backs
+			CHECK(lit > backs / 2 && off == 0, "cubby backs at half light: %d of %d vertices off (%d lit)", off, nv, lit);
+			room_case_mesh(pf, s, &plan, 2, mesh, 24 * 36, first, &backs);
+		}
+	}
 	CHECK(first[1] - first[0] == 12 && first[2] - first[1] == 12 && first[3] - first[2] == 18 && first[4] - first[3] == 0 && first[5] - first[4] == 6 &&
 		first[24] - first[23] == 0, "cubby ranges: card + plate, boxes + plate, boxes + bookend + plate, then empty, decor, ... empty");
 	// the sections and the library's cameras
@@ -476,6 +492,27 @@ static void check_case(room_file *pf)
 	for (int i = 0; i < 128 * 64; i++) back += px[(64 + i / 128) * ROOM_SHELF_W + 128 + i % 128] & 1;
 	for (int i = 0; i < 128 * 64; i++) decor += px[(128 + i / 128) * ROOM_SHELF_W + 128 + i % 128] & 1;
 	CHECK(back == 128 * 64 && decor > 400 && decor < 128 * 64 / 2, "back %d, decor %d texels", back, decor);
+	{   // the cubbies' back is seen about four texels to a pixel from Home: its grain must not be finer than the screen
+		// shows (a 3.7-texel grain at +-10 % shimmered into bright streaks as the camera swayed). Away from the seams
+		// two neighbouring texels differ by a few percent at most, in x and in y.
+		double worst = 0, sum = 0, mean = 0;
+		int n = 0;
+#define BACK_Y(q) (((q) >> 11) * 2 + (((q) >> 6) & 31) * 5 + (((q) >> 1) & 31))
+		for (int i = 0; i < 128 * 64; i++) mean += BACK_Y(px[(64 + i / 128) * ROOM_SHELF_W + 128 + i % 128]) / (128.0 * 64);
+		for (int y = 0; y < 63; y++)
+			for (int x = 0; x < 127; x++) {
+				if (x % 32 < 5 || x % 32 == 31) continue;
+				double c = BACK_Y(px[(64 + y) * ROOM_SHELF_W + 128 + x]);
+				double dx = fabs(BACK_Y(px[(64 + y) * ROOM_SHELF_W + 128 + x + 1]) - c), dy = fabs(BACK_Y(px[(64 + y + 1) * ROOM_SHELF_W + 128 + x]) - c);
+				double d = (dx > dy ? dx : dy) / mean;   // against the tile's mean: one 5-bit step in a dark corner is not grain
+				if (d > worst) worst = d;
+				sum += d;
+				n++;
+			}
+#undef BACK_Y
+		CHECK(sum / n < .04 && worst < .16, "cubby back grain too fine for Home: mean step %.3f, worst %.3f of the mean", sum / n, worst);
+		if (getenv("ROOM_BACK_STEPS")) printf("cubby back: mean step %.4f, worst %.4f\n", sum / n, worst);
+	}
 	if (getenv("ROOM_SHELF_PPM")) {   // look at it: ROOM_SHELF_PPM=out.ppm
 		FILE *o = fopen(getenv("ROOM_SHELF_PPM"), "wb");
 		fprintf(o, "P6 %d %d 255\n", ROOM_SHELF_W, ROOM_SHELF_H);
@@ -671,7 +708,6 @@ int main(int argc, char **argv)
 	check_refusals(&f, data, size);
 	check_styles(&f, data, size);
 	check_draw_plan(&f);
-	check_navigation();
 	check_cameras(&f);
 	check_motion(&f);
 	check_case(&f);

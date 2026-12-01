@@ -3,6 +3,7 @@
 import os
 import re
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -59,9 +60,109 @@ assert ' app platform include assets ' in layout
 assert (ROOT / 'include/breadbox/title_version.h').is_file()
 assert '#include "title_version.h"' in (ROOT / 'app/services/share.c').read_text()
 print('caller jobserver/standalone limits and complete clean contract PASS')
+
+# Exercise the application makefile without the SDK. Each synthetic object
+# target prints the effective optimization, after its target-specific flags.
+with tempfile.TemporaryDirectory() as td:
+    sdk = Path(td)
+    (sdk / '3ds_rules').touch()
+    build = sdk / 'build-breadbox'
+    build.mkdir()
+    app = ROOT / 'build/3ds'
+    menu = ['bb_cheatdb.o', 'bb_cheats.o', 'boxart.o', 'browser.o', 'doodle.o', 'gba_save_scan.o', 'ui_questions.o', 'bb_feature_ui.o', 'bb_profile.o', 'breadbox_import.o', 'cheat_undo.o',
+            'cheats.o', 'config.o', 'covers_disk.o', 'covers_fetch.o', 'covers_jobs.o', 'covers_fill.o', 'covers_match.o', 'covers_png.o',
+            'covers_spine.o', 'devupdate.o', 'gba_cheat_code.o', 'gba_cheats.o', 'gba_library.o', 'gba_saveid.o',
+            'gba_settings.o', 'gba_state_bios.o', 'history.o', 'playlog.o', 'postcard_files.o', 'ps1_library_import.o',
+            'ps1_settings_ui.o', 'safefile.o', 'savestates.o', 'settings_ui.o', 'shelf_frame.o', 'shelf_scene_title.o',
+            'spine_caps.o', 'spine_finish.o', 'spine_kept.o', 'spine_logo.o', 'spine_paper.o', 'statefile.o',
+            'update_model.o']
+    fixtures = ['devcontrol.o', 'devnet.o', 'fixture_lifecycle.o', 'input_fixture.o', 'ui_fixture.o',
+                'ui_trace.o', 'ui_trace_views.o']
+    targets = menu + fixtures + ['ui.o', 'video.o', 'input.o', 'emu.o', 'gba.o', 'gb_retro.o', 'retro_ctr.o',
+                                 'home.o', 'shelf_scene.o', 'page_turn.o', 'page_curl_draw.o', 'bb_pause.o']
+    probes = ' '.join(targets)
+    recipe = f'.PHONY: {probes}\n{probes}:\n\t@echo $@ $(lastword $(filter -O%,$(CFLAGS)))\n'
+    for defines, compact in (('', False), ('-DBB_UI_FIXTURES', True), ('-DBB_UI_FIXTURES=1', True),
+                             ('-DBB_UI_FIXTURES_OTHER', False)):
+        output = subprocess.check_output(
+            ['make', '-s', '-f', str(app / 'Makefile'), '-f', '-', f'TOPDIR={app}', f'DEVKITARM={sdk}',
+             f'EXTRA_DEFS={defines}', *targets], input=recipe, cwd=build, text=True)
+        actual = dict(line.split() for line in output.splitlines())
+        compact_targets = menu + (fixtures if compact else [])
+        expected = {target: '-Oz' if target in compact_targets else '-O2' for target in targets}
+        assert actual == expected, (defines, actual, expected)
+print('menu and fixture size optimization leave frame object flags intact PASS')
+
+# Tightest-fit placement respects both the segment kind and input alignment.
+menu_layout = runpy.run_path(str(ROOT / 'tools/build/menu-layout.py'))
+rename = menu_layout['menu_renames']
+sections = ['.bb_menu_object', '.rodata.str1.4', '.rodata.string_table']
+default, table = rename(sections)
+moved, same_table = rename(sections + ['.bb_menu_text_strings'])
+assert '.bb_menu.rodata.str1.4,' in default
+assert '.bb_menu.text.str1.4,' in moved and 'readonly,data,contents' in moved
+assert table == same_table and '.bb_menu.rodata.string_table,' in table
+all_const = ['.bb_menu_object_text_const', *sections[1:]]
+moved_strings, moved_table = rename(all_const)
+assert '.bb_menu.text.rodata.str1.4,' in moved_strings
+assert '.bb_menu.text.rodata.string_table,' in moved_table
+assert rename(all_const + ['.bb_menu_text_strings']) == [moved_strings, moved_table]
+Input, Slot, pack = (menu_layout[name] for name in ('Input', 'Slot', 'pack'))
+small = Input('menu.o', '.bb_menu.text.0', 'text', 12, 8)
+large = Input('menu.o', '.bb_menu.text.1', 'text', 24, 4)
+slots = [Slot('text', 2, 20), Slot('text', 48, 80), Slot('rodata', 0, 100)]
+assert pack([small, large], slots) == {0: [small], 1: [large]}
+script = '  . = 0x14;'
+packed = menu_layout['packed_script'](script, [('text', 0, len(script))], slots[:1], {0: [small]})
+assert packed == '\t\t[m]enu.o(.bb_menu.text.0)\n\t\t. = ABSOLUTE(0x14);'
+try:
+    pack([Input('menu.o', '.bb_menu.text.2', 'text', 33, 4)], slots)
+except ValueError as error:
+    assert 'largest remaining text slot is 32' in str(error), error
+else:
+    raise AssertionError('oversized text escaped into another segment')
+# Placements are patterns, never plain file names: ld loads a named file early, reordering the constants after it.
+import fnmatch
+packed_script, file_pattern = menu_layout['packed_script'], menu_layout['file_pattern']
+padding = '. = . + ((0x9b0 - .) & 0xfff);'
+script = 'A ' + padding + ' B'
+gap = (2, 2 + len(padding))
+line = packed_script(script, [('rodata', *gap)], [Slot('rodata', 0x10, 0x9b0)], {0: [Input('gba_cart.o', '.bb_menu.rodata.0', 'rodata', 8, 4)]})
+assert '[g]ba_cart.o(.bb_menu.rodata.0)' in line and 'gba_cart.o(' not in line.replace('[g]ba_cart.o(', ''), line
+assert fnmatch.fnmatchcase('gba_cart.o', file_pattern('gba_cart.o')) and not fnmatch.fnmatchcase('xgba_cart.o', file_pattern('gba_cart.o'))
+# A suffix wildcard took same-numbered sections from every object ending alike (ui.o and whatsnew_ui.o).
+assert not fnmatch.fnmatchcase('whatsnew_ui.o', file_pattern('ui.o'))
+# A whole-file menu object is linked from its renamed copy in the layout's temporary folder.
+copy = file_pattern('ui_fixture.o', True)
+assert fnmatch.fnmatchcase('/work/build/menu-layout-x/ui_fixture.o', copy) and not fnmatch.fnmatchcase('/work/build/menu-layout-x/xui_fixture.o', copy)
+line = packed_script(script, [('rodata', *gap)], [Slot('rodata', 0x10, 0x9b0)], {0: [Input('ui_fixture.o', '.bb_menu.rodata.0', 'rodata', 8, 4)]}, frozenset({'ui_fixture.o'}))
+assert '*/ui_fixture.o(.bb_menu.rodata.0)' in line, line
+print('menu padding placement, alignment, and overflow PASS')
+# After the link every packed input must sit in its gap, and no unpacked menu input may be linked
+# (a core archive missing from the packer's inputs, or a member renamed, fails the link loudly).
+core = Input('libcore.a:core.o', '.bb_menu.text.1', 'text', 0x20, 4)
+check_placement = menu_layout['check_placement']
+def link_map(*lines):
+    return 'Discarded input sections\n .bb_menu.text.1 0x0 0x20 old.o\nLinker script and memory map\n' + ''.join(lines)
+good = link_map(' .bb_menu.text.0\n                0x00000004       0xc menu.o\n',
+                ' .bb_menu.text.1\n                0x00000030      0x20 /work/core/libcore.a(core.o)\n')
+check_placement(good, {0: [small], 1: [core]}, slots)
+for broken, reason in (
+        (good, 'was not given to the menu layout'),                                   # archive left off the packer
+        (good.replace('(core.o)', '(renamed.o)'), 'missing or renamed'),               # member renamed
+        (good.replace('0x00000030', '0x00000070'), 'not linked into its gap')):        # outside its gap
+    try:
+        check_placement(broken, {0: [small], 1: [core]} if 'given' not in reason else {0: [small]}, slots)
+    except ValueError as error:
+        assert reason in str(error), error
+    else:
+        raise AssertionError(f'placement check missed: {reason}')
+# A core archive member is placed with its folder, like a menu object's copy: exactly one archive.
+assert menu_layout['file_pattern']('libcore.a:core.o') == '*/libcore.a:core.o'
+print('menu inputs checked against the final link map PASS')
 # Public notices keep their authors/licenses while naming real current paths.
 building = (ROOT / 'docs/building.md').read_text()
-assert '(16 + 16 * major + minor) * 1024 + patch * 16 + 15' in building
+assert 'each patch release is 64 above the previous one' in building and 'tools/build/title-version.py' in building
 assert 'Settings > About > Welcome' in (ROOT / 'docs/dev/code-map.md').read_text()
 room = (ROOT / 'assets/romfs/room/CREDITS.md').read_text()
 assert 'tools/room/lamplight/' in room and (ROOT / 'tools/room/lamplight').is_dir()
@@ -150,6 +251,17 @@ with tempfile.TemporaryDirectory() as td:
     none = subprocess.run(['bash', 'tools/build/host-tests.sh', 'no-such-group'], cwd=ROOT, env=env,
                           capture_output=True, text=True)
     assert none.returncode == 2 and 'no host test group matches' in none.stderr, none.stdout + none.stderr
+# A failed suite whose temp folder was removed while it ran says so in its log (2026-11-20: four suites lost
+# theirs in the same second; six traced runs could not reproduce it, so the next one must name itself).
+note = re.search(r'^scratch_note\(\) \{.*?^\}\n', host, re.S | re.M).group(0)
+with tempfile.TemporaryDirectory() as td:
+    for kept in (True, False):
+        scratch, log = Path(td, f'scratch-{kept}'), Path(td, f'log-{kept}')
+        (scratch / 'tmp').mkdir(parents=True) if kept else scratch.mkdir()
+        log.write_text('')
+        subprocess.run(['bash', '-c', note + 'scratch_note "$1" "$2"', '_', str(scratch), str(log)], check=True)
+        assert ('vanished while the suite ran' in log.read_text()) != kept, (kept, log.read_text())
+print('a failed suite whose temp folder vanished names the outside deletion PASS')
 # Host tests keep temp files under the group's TMPDIR: no fixed /tmp paths.
 needles = ('"' + '/tmp/', 'mktemp ' + '/tmp')   # split so this file does not match itself
 fixed_tmp = sorted(str(f.relative_to(ROOT)) for f in (ROOT / 'tests').rglob('*')
@@ -175,7 +287,13 @@ with tempfile.TemporaryDirectory() as td:
     td = Path(td)
     sdk = td / 'nm-toolchain'
     (sdk / 'bin').mkdir(parents=True)
-    for tool, output in [('nm', '00000000 T hot'), ('objdump', '')]:
+    tools = [
+        ('nm', '00000000 T hot\n00000000 t cold\n00000000 T gap_helper'),
+        ('objdump', '00000000 g F .text.hot 00000004 hot\n'
+                    '00000000 l F .psx3d_cold.text 00000004 cold\n'
+                    '00000000 g F .bb_menu.text.0 00000004 gap_helper'),
+    ]
+    for tool, output in tools:
         path = sdk / ('bin/arm-none-eabi-' + tool)
         path.write_text('#!/bin/sh\necho "' + output + '"\n')
         path.chmod(0o755)
@@ -184,7 +302,7 @@ with tempfile.TemporaryDirectory() as td:
                'assert frontend_names(sys.argv[2],"audio","")=={"hot"}')
     subprocess.run([sys.executable, '-c', command, str(ROOT / 'tools/layout'), str(td)],
                    env=dict(os.environ, DEVKITARM=str(sdk)), check=True)
-print('frontend pin discovery honors the selected SDK for nm and objdump PASS')
+print('frontend pin discovery uses the selected SDK and excludes cold and gap sections PASS')
 
 # Equal-address nm rows are locale-sensitive; identity must canonicalize their
 # order without dropping any symbol, byte, size or address. Use a minimal real

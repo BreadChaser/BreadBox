@@ -1,0 +1,37 @@
+{
+  "comment": "Free alignment-gap room in bytes per build kind, measured at the base commit. Branches never edit these numbers: a branch that takes or frees room declares its draw in tools/layout/gap-budget.d/<feature>.json, and the gate checks measured == free - all declarations within tolerance (tools/layout/gap_budget.py; docs/building.md 'Gap room budget'). The link warns under alarm.warn and fails under alarm.fail; data and late zeroed state have no fail floor because the packer and the linker already stop at zero. gb_on starts from the shipping room at the same base: a Game Boy build holds everything a shipping build holds, so a declaration without a gb_on entry takes its shipping draw there too, and the Game Boy glue declares its own draw (gap-budget.d/sys-gb-blob.json).",
+  "base": "ca19e351",
+  "tolerance": 256,
+  "alarm": {
+    "text": {
+      "warn": 98304,
+      "fail": 49152
+    },
+    "rodata": {
+      "warn": 4096,
+      "fail": 1024
+    },
+    "data": {
+      "warn": 1024,
+      "fail": 0
+    },
+    "late_bss": {
+      "warn": 1024,
+      "fail": 0
+    }
+  },
+  "free": {
+    "shipping": {
+      "text": 263972,
+      "rodata": 14700,
+      "data": 2920,
+      "late_bss": 3228
+    },
+    "gb_on": {
+      "text": 263972,
+      "rodata": 14700,
+      "data": 2920,
+      "late_bss": 3228
+    }
+  }
+}

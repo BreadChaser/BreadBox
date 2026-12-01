@@ -4,6 +4,7 @@
 #include "history.h"
 #include "fs_path.h"
 #include "app_policy.h"
+#include "cold_code.h"
 #include "safefile.h"
 #include <dirent.h>
 #include <errno.h>
@@ -52,7 +53,7 @@ static int history_remove(const char *p)
 static DIR *history_opendir(const char *p)
 {if(!checkpoint()){errno=ECANCELED;return NULL;}safe_observe_io("history:opendir",p,true);return opendir(p);}
 static struct dirent *history_readdir(DIR *d,const char *path)
-{if(!checkpoint()){errno=ECANCELED;return NULL;}safe_observe_io("history:readdir",path,true);return readdir(d);}
+{if(!checkpoint()){errno=ECANCELED;return NULL;}safe_observe_io("history:readdir",path,true);errno=0;return readdir(d);}
 static int history_closedir(DIR *d,const char *path)
 {(void)checkpoint();safe_observe_io("history:closedir",path,true);return closedir(d);}
 static int history_rename(const char *a,const char *b)
@@ -83,39 +84,107 @@ static const char *const kind_name[HIST_KINDS] = {
  * file (even cards/thumbnails), and never subtract trims. No on-disk index. */
 static unsigned long long session_bound;
 static bool session_bound_valid;
-static bool scan_complete;
 static bool quiet_writer;
 static char session_group[300];
 static hist_entry_t session_entries[HIST_RING];
 static int session_count;
 static bool session_group_valid;
-static hist_entry_t *scan(const char *,int *);
-void history_session_begin(bool enable,const char *group)
+static hist_entry_t *scan(const char *,int *,bool *);
+
+#ifdef __3DS__
+enum { HISTORY_DIR_BATCH = 32 };
+
+static BB_MENU_CODE bool history_sd_bound_at(FS_Archive archive, const char *path, FS_DirectoryEntry *entries,
+                                            bool group, unsigned long long *total)
 {
-    session_bound_valid=false; session_bound=0;session_group_valid=false;
-    if(!enable)return;
-    DIR *d=opendir(root); if(!d)return;
+    uint16_t native_path[600];
+    ssize_t units = utf8_to_utf16(native_path, (const uint8_t *)path, 599);
+    if (units <= 0 || units >= 600) return false;
+    native_path[units] = 0;
+    Handle directory;
+    if (!checkpoint() || R_FAILED(FSUSER_OpenDirectory(&directory, archive, fsMakePath(PATH_UTF16, native_path))))
+        return false;
+    bool ok = true;
+    while (ok) {
+        u32 count = 0;
+        ok = checkpoint() && R_SUCCEEDED(FSDIR_Read(directory, &count, HISTORY_DIR_BATCH, entries)) &&
+             count <= HISTORY_DIR_BATCH;
+        if (!ok || !count) break;
+        for (u32 i = 0; ok && i < count; i++) {
+            char name[768];
+            ssize_t length = utf16_to_utf8((uint8_t *)name, entries[i].name, sizeof(name) - 1);
+            if (length <= 0 || length >= (ssize_t)sizeof(name)) { ok = false; break; }
+            name[length] = 0;
+            if (group ? (!strcmp(name, ".") || !strcmp(name, "..")) : name[0] == '.') continue;
+            if (entries[i].attributes & FS_ATTRIBUTE_DIRECTORY) {
+                char child[600];
+                ok = !group && fs_path_join(child, sizeof(child), path, name) &&
+                     history_sd_bound_at(archive, child, entries + HISTORY_DIR_BATCH, true, total);
+            } else {
+                *total += entries[i].fileSize;
+            }
+        }
+    }
+    return R_SUCCEEDED(FSDIR_Close(directory)) && ok;
+}
+
+static BB_MENU_CODE bool history_sd_bound(const char *path, unsigned long long *total)
+{
+    FS_DirectoryEntry *entries = malloc(2 * HISTORY_DIR_BATCH * sizeof(*entries));
+    if (!entries) return false;
+    FS_Archive archive;
+    bool ok = checkpoint() && R_SUCCEEDED(FSUSER_OpenArchive(&archive, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, "")));
+    if (ok) {
+        ok = history_sd_bound_at(archive, path, entries, false, total);
+        if (R_FAILED(FSUSER_CloseArchive(archive))) ok = false;
+    }
+    free(entries);
+    return ok;
+}
+#endif
+
+static BB_MENU_CODE bool history_tree_bound(DIR *d,const char *path,unsigned long long *total)
+{
     bool ok=true;struct dirent *de;
-    while((errno=0,(de=readdir_at(d,root)))) {
+    while((errno=0,(de=readdir_at(d,path)))) {
         if(de->d_name[0]=='.')continue;
         char dir[600];struct stat st;
-        if(!fs_path_join(dir,sizeof(dir),root,de->d_name) || stat(dir,&st)){ok=false;break;}
-        if(!S_ISDIR(st.st_mode)){session_bound+=st.st_size;continue;}
+        if(!fs_path_join(dir,sizeof(dir),path,de->d_name) || stat(dir,&st)){ok=false;break;}
+        if(!S_ISDIR(st.st_mode)){*total+=st.st_size;continue;}
         DIR *g=opendir(dir);if(!g){ok=false;break;}
         struct dirent *ge;
         while((errno=0,(ge=readdir_at(g,dir)))) {
             if(!strcmp(ge->d_name,".") || !strcmp(ge->d_name,".."))continue;
             char file[900];
             if(!fs_path_join(file,sizeof(file),dir,ge->d_name) || stat(file,&st) || !S_ISREG(st.st_mode)){ok=false;break;}
-            session_bound+=(unsigned long long)st.st_size;
+            *total+=(unsigned long long)st.st_size;
         }
         if(!ge && errno)ok=false;
-        closedir_at(g,dir);if(!ok)break;
+        if(closedir_at(g,dir))ok=false;
+        if(!ok)break;
     }
     if(!de && errno)ok=false;
-    closedir_at(d,root);session_bound_valid=ok && session_bound<=HIST_BUDGET;
+    return !closedir_at(d,path) && ok;
+}
+
+BB_MENU_CODE void history_session_begin(bool enable,const char *group)
+{
+    session_bound_valid=false; session_bound=0;session_group_valid=false;
+    if(!enable)return;
+    bool complete = false;
+#ifdef __3DS__
+    /* The SD service returns name, type and size together. If it cannot
+     * complete the scan, go through the ordinary checked inventory. */
+    if (!strncmp(root, "sdmc:/", 6)) complete = history_sd_bound(root + 5, &session_bound);
+#endif
+    if (!complete) {
+        session_bound=0;
+        DIR *d=opendir(root); if(!d)return;
+        complete=history_tree_bound(d,root,&session_bound);
+    }
+    session_bound_valid=complete && session_bound<=HIST_BUDGET;
     if(!group || strlen(group)>=sizeof(session_group))return;
-    int n;hist_entry_t *entries=scan(group,&n);
+    int n;bool scan_complete;hist_entry_t *entries=scan(group,&n,&scan_complete);
     bool cache=scan_complete && n<=HIST_RING;
     for(int i=0;i<n;i++)if(hist_is_card(entries[i].kind))cache=false;
     if(cache) {
@@ -175,47 +244,56 @@ static int newest_first(const void *a, const void *b)
 }
 
 // every entry of a group, newest first, in a new array (count in *n)
-static hist_entry_t *scan(const char *group, int *n)
+static hist_entry_t *scan(const char *group, int *n, bool *complete)
 {
-    scan_complete=false;
+	if (complete)
+		*complete = false;
 	char dir[600];
 	*n = 0;
 	if (!fs_path_join(dir, sizeof(dir), root, group))
 		return NULL;
 	DIR *d = opendir(dir);
-	if (!d)
+	if (!d) {
+		struct stat st;
+		if (complete && errno == ENOENT && stat(dir, &st) && errno == ENOENT)
+			*complete = true;
 		return NULL;
-    scan_complete=true;
+	}
+	bool ok = true;
     int cap = 0;
 	hist_entry_t *all = NULL;
 	struct dirent *de;
     while((errno=0,(de=readdir_at(d,dir)))) {
-        if(!checkpoint()){scan_complete=false;break;}
+        if(!checkpoint()){ok=false;break;}
 		hist_entry_t e;
 		struct stat st;
 		if (!parse(de->d_name, &e))
 			continue;
-		if (!fs_path_join(e.path, sizeof(e.path), dir, de->d_name) || stat(e.path, &st)) {
-            scan_complete=false;
+		if (!fs_path_join(e.path, sizeof(e.path), dir, de->d_name) || stat(e.path, &st) || !S_ISREG(st.st_mode)) {
+            ok=false;
             continue;
         }
 		e.size = (long)st.st_size;
 		char thm[620];
 		snprintf(thm, sizeof(thm), "%s.thm", e.path);
 		e.thumb = stat(thm, &st) == 0;
-        if(!e.thumb && errno!=ENOENT)scan_complete=false;
+        if(!e.thumb && errno!=ENOENT)ok=false;
 		if (*n == cap) {
 			hist_entry_t *more = realloc(all, (cap = cap ? cap * 2 : 16) * sizeof(*all));
 			if (!more) {
-                scan_complete=false;
+                ok=false;
                 break;
             }
 			all = more;
 		}
 		all[(*n)++] = e;
 	}
-    if(!de && errno)scan_complete=false;
-	closedir_at(d,dir);
+	if (!de && errno)
+		ok = false;
+	if (closedir_at(d,dir))
+		ok = false;
+	if (complete)
+		*complete = ok;
 	if (*n)
 		qsort(all, *n, sizeof(*all), newest_first);
 	return all;
@@ -224,7 +302,12 @@ static hist_entry_t *scan(const char *group, int *n)
 int history_list(const char *group, bool cards, hist_entry_t *out, int max)
 {
 	int n, k = 0;
-	hist_entry_t *all = scan(group, &n);
+	bool complete;
+	hist_entry_t *all = scan(group, &n, &complete);
+	if (!complete) {
+		free(all);
+		return -1;
+	}
 	for (int i = 0; i < n && k < max; i++)
 		if (hist_is_card(all[i].kind) == cards)
 			out[k++] = all[i];
@@ -236,6 +319,8 @@ static void drop(const hist_entry_t *e)
 {
 	char thm[620];
 	snprintf(thm, sizeof(thm), "%s.thm", e->path);
+	remove(thm);
+	snprintf(thm, sizeof(thm), "%s.time", e->path);
 	remove(thm);
 	remove(e->path);
 	if(!quiet_writer)
@@ -251,15 +336,20 @@ static long day_of(time_t t)
 
 // The per-group limits, newest kept: HIST_RING ring entries; per card file
 // one session copy, HIST_CARD_DAYS day copies (one per day), HIST_CARD_PINS pins.
-static void trim(const char *group)
+static void trim(const char *group, const char *keep)
 {
 	int n, ring = 0;
-	hist_entry_t *all = scan(group, &n);
+	bool complete;
+	hist_entry_t *all = scan(group, &n, &complete);
+	if (!complete) {
+		free(all);
+		return;
+	}
 	for (int i = 0; i < n; i++) {
         if(!checkpoint())break;
 		hist_entry_t *e = &all[i];
 		if (!hist_is_card(e->kind)) {
-			if (++ring > HIST_RING)
+			if (++ring > HIST_RING && strcmp(e->path, keep))
 				drop(e);
 			continue;
 		}
@@ -295,12 +385,27 @@ static void enforce_budget(const char *keep)
 	unsigned long long total = 0;
 	time_t t = now();
 	struct dirent *de;
+	bool complete = true;
 	while ((de = readdir_at(d,root))) {
         if(!checkpoint()){closedir_at(d,root);free(all);return;}
 		int m, rank = 0;
 		if (de->d_name[0] == '.')
 			continue;
-		hist_entry_t *g = scan(de->d_name, &m);
+		char dir[600];
+		struct stat st;
+		if (!fs_path_join(dir, sizeof(dir), root, de->d_name) || stat(dir, &st)) {
+			complete = false;
+			break;
+		}
+		if (!S_ISDIR(st.st_mode))
+			continue;
+		bool group_complete;
+		hist_entry_t *g = scan(de->d_name, &m, &group_complete);
+		if (!group_complete) {
+			free(g);
+			complete = false;
+			break;
+		}
 		time_t newest = 0;
 		for (int i = 0; i < m; i++)
 			if (!hist_is_card(g[i].kind) && g[i].when > newest)
@@ -311,17 +416,28 @@ static void enforce_budget(const char *keep)
 				continue;
 			if (n == cap) {
 				budget_t *more = realloc(all, (cap = cap ? cap * 2 : 32) * sizeof(*all));
-				if (!more)
+				if (!more) {
+					complete = false;
 					break;
+				}
 				all = more;
 			}
 			all[n++] = (budget_t){ g[i], groups, rank++, newest };
 			total += (unsigned long long)g[i].size;
 		}
 		free(g);
+		if (!complete)
+			break;
 		groups++;
 	}
-	closedir_at(d,root);
+	if (!de && errno)
+		complete = false;
+	if (closedir_at(d,root))
+		complete = false;
+	if (!complete) {
+		free(all);
+		return;
+	}
 	for (int phase = 0; phase < 2 && total > HIST_BUDGET; phase++)
 		while (total > HIST_BUDGET) {
             if(!checkpoint()){free(all);return;}
@@ -346,29 +462,56 @@ static void enforce_budget(const char *keep)
 	free(all);
 }
 
+static bool available(const char *path)
+{
+	struct stat st;
+	return stat(path, &st) && errno == ENOENT;
+}
+
+static bool next_path(const char *dir, unsigned seq, hist_kind_t kind, const char *ext,
+	time_t when, char *out, size_t len)
+{
+	char name[160];
+	int w = snprintf(name, sizeof(name), "%08u-%s-%lld%s", seq, kind_name[kind], (long long)when, ext);
+	if (seq > 99999999 || w <= 0 || (size_t)w >= sizeof(name) || !fs_path_join(out,len,dir,name))
+		return false;
+	char thm[620];
+	w = snprintf(thm, sizeof(thm), "%s.thm", out);
+	return w > 0 && (size_t)w < sizeof(thm) && available(out) && available(thm);
+}
+
 bool history_next(const char *group, hist_kind_t kind, const char *ext, time_t when, char *out, size_t len)
 {
 	char dir[600];
 	int n;
-	if (!group || !*group || strchr(group, '/') || !ext || kind >= HIST_KINDS)
+	if (!group || !*group || !strcmp(group,".") || !strcmp(group,"..") || strchr(group, '/') ||
+	    !ext || ext[0]!='.' || !ext[1] || strlen(ext)>=sizeof(((hist_entry_t *)0)->ext) ||
+	    strchr(ext+1,'.') || strchr(ext,'/') || (unsigned)kind >= HIST_KINDS)
+		return false;
+	if (!when)
+		when = now();
+	if (!fs_path_join(dir, sizeof(dir), root, group))
 		return false;
     if(session_group_valid && !strcmp(group,session_group) && !hist_is_card(kind)) {
         unsigned seq=session_count?session_entries[0].seq+1:1;
-        char name[160];int w=snprintf(name,sizeof(name),"%08u-%s-%lld%s",seq,kind_name[kind],(long long)(when?when:now()),ext);
-        return w>0 && (size_t)w<sizeof(name) && fs_path_join(dir,sizeof(dir),root,group) && fs_path_join(out,len,dir,name);
+        if(!session_count){mkdir(root, 0777);mkdir(dir, 0777);}   /* a first-played game: no folder yet */
+        if(next_path(dir,seq,kind,ext,when,out,len))return true;
+        session_group_valid=false;
     }
 	mkdir(root, 0777);
-	if (!fs_path_join(dir, sizeof(dir), root, group))
-		return false;
 	mkdir(dir, 0777);
 	struct stat st;
 	if (stat(dir, &st) || !S_ISDIR(st.st_mode))
 		return false;
-	hist_entry_t *all = scan(group, &n);
+	bool complete;
+	hist_entry_t *all = scan(group, &n, &complete);
 	unsigned seq = n ? all[0].seq + 1 : 1;
 	free(all);
-	char name[160];int w = snprintf(name, sizeof(name), "%08u-%s-%lld%s", seq, kind_name[kind], (long long)(when ? when : now()), ext);
-	return w > 0 && (size_t)w < sizeof(name) && fs_path_join(out,len,dir,name);
+	/* A partial listing can reuse an old sequence number. Retention could
+	 * then discard the new entry, including the only copy of a postcard. */
+	if (!complete)
+		return false;
+	return next_path(dir,seq,kind,ext,when,out,len);
 }
 
 void history_added(const char *group, const char *path)
@@ -399,49 +542,78 @@ void history_added(const char *group, const char *path)
             }
             memmove(session_entries+1,session_entries,session_count*sizeof(entry));
             session_entries[0]=entry;session_count++;
-        } else {session_group_valid=false;trim(group);}
-    } else trim(group);
+        } else {session_group_valid=false;trim(group,path);}
+    } else trim(group,path);
     if(bounded)return;
     session_group_valid=false;
     enforce_budget(path);
+}
+
+/* Archive writers are serialized. SD/FAT additionally refuses rename onto
+ * an existing file. Never attempt a rename when the destination is unknown. */
+static bool move_into_free_name(const char *from, const char *to)
+{
+	return available(to) && !rename(from, to);
+}
+
+static bool archived_file(const char *path, off_t size)
+{
+	struct stat st;
+	return !stat(path, &st) && S_ISREG(st.st_mode) && st.st_size == size;
+}
+
+static bool archive_present(const char *to, const struct stat *state, bool has_picture,
+	const char *thm, const struct stat *picture)
+{
+	return archived_file(to, state->st_size) && (!has_picture || archived_file(thm, picture->st_size));
 }
 
 bool history_adopt(const char *group, hist_kind_t kind, const char *ext, const char *file, const char *thm,
 	time_t when, hist_entry_t *out)
 {
 	char to[600], to_thm[620];
-	struct stat st;
-	if (!file || stat(file, &st))
+	struct stat state, picture;
+	if (!file || stat(file, &state) || !S_ISREG(state.st_mode))
 		return false;
-	// entries are named so that hist_entry_t holds their path
+	bool has_picture = thm && !stat(thm, &picture);
+	if (thm && (has_picture ? !S_ISREG(picture.st_mode) : errno != ENOENT))
+		return false;
 	if (!when)
 		when = now();
-	if (!history_next(group, kind, ext, when, to, sizeof(((hist_entry_t *)0)->path)) || rename(file, to)) {
+	hist_entry_t entry = {0};
+	if (!history_next(group, kind, ext, when, to, sizeof(entry.path)) || !move_into_free_name(file, to)) {
 		log_printf("backups: could not keep %s\n", file);
 		return false;
 	}
-	if (thm && stat(thm, &st) == 0) {
-		snprintf(to_thm, sizeof(to_thm), "%s.thm", to);
-		rename(thm, to_thm);
+	snprintf(to_thm, sizeof(to_thm), "%s.thm", to);
+	bool picture_moved = has_picture && move_into_free_name(thm, to_thm);
+	if ((!has_picture || picture_moved) && archive_present(to, &state, has_picture, to_thm, &picture)) {
+		history_added(group, to);
+		if (archive_present(to, &state, has_picture, to_thm, &picture)) {
+			parse(strrchr(to, '/') + 1, &entry);
+			strcpy(entry.path, to);  // fits: history_next checked it
+			entry.size = (long)state.st_size;
+			entry.thumb = picture_moved;
+			if (out) *out = entry;
+			log_printf("backups: kept %s as %s\n", file, to);
+			return true;
+		}
 	}
-	log_printf("backups: kept %s as %s\n", file, to);
-	if (out) {
-		memset(out, 0, sizeof(*out));
-		memcpy(out->path, to, strlen(to) + 1);   // fits: history_next checked it
-		out->kind = kind;
-		out->when = when;
-		snprintf(out->ext, sizeof(out->ext), "%s", ext);
-		if (stat(to, &st) == 0)
-			out->size = (long)st.st_size;
-	}
-	history_added(group, to);
-	return true;
+	/* A metadata or retention failure cannot authorize the caller to delete
+	 * its other copies. Restore the old names if possible. */
+	session_group_valid = session_bound_valid = false;
+	bool restored = move_into_free_name(to, file);
+	if (restored && picture_moved)
+		restored = move_into_free_name(to_thm, thm);
+	log_printf("backups: archive failed for %s (%s, destination %s)\n", file,
+		restored ? "original restored" : "check both names", to);
+	return false;
 }
 
 bool history_add(const char *group, hist_kind_t kind, const char *ext, const void *data, size_t size)
 {
 	char to[600];
-	safe_format_t fmt = { size, 0, NULL, NULL, NULL, NULL };
+	safe_format_t fmt = { .size = size };
 	if (!history_next(group, kind, ext, 0, to, sizeof(((hist_entry_t *)0)->path)) || !safe_write(to, &fmt, data, false))
 		return false;
 	history_added(group, to);

@@ -13,8 +13,6 @@ static PSX3D_COLD void empty_top(void *ud)
 static PSX3D_COLD void empty_bottom(void *ud)
 {
 	(void)ud;
-	scene_draw(true);
-	ui_menu_header("Collection", "Empty");
 	static const char *const steps[3] = {
 		"Copy games to any folder on the SD card", "Press Rescan to look for them", "Or press Folders to pick their folder"
 	};
@@ -24,6 +22,16 @@ static PSX3D_COLD void empty_bottom(void *ud)
 		bb_formats_systems(systems, sizeof(systems));
 		bb_formats_extensions(types, sizeof(types));
 	}
+	if(theme_is_room()) {
+	 char text[UI_ROOM_EMPTY_TEXT_MAX];
+	 snprintf(text,sizeof(text),"%s%s%s\n%s\n%s\n%s\n%s",empty_msg_frames?empty_msg:"",empty_msg_frames?"\n":"",
+	          steps[UI_LOOK_ZERO],steps[UI_LOOK_ONE],steps[UI_LOOK_TWO],systems,types);
+	 empty_pages=ui_dialog_pages(text);
+	 if(empty_page>=empty_pages)empty_page=empty_pages-UI_LOOK_ONE;
+	 ui_room_card_text("Collection","Empty",text,empty_page);
+	} else {
+	scene_draw(true);
+	ui_menu_header("Collection", "Empty");
 	const theme_t *th = theme();
 	u32 white = th->text_bright, muted = th->text_muted;
 	for (int i = 0; i < 3; i++) {
@@ -37,6 +45,7 @@ static PSX3D_COLD void empty_bottom(void *ud)
 	ui_text_wrap(14, 152, UI_FONT_SMALL, muted, 292, types);
 		if (empty_msg_frames > 0)
 		ui_text_wrap(8, 170, UI_FONT_SMALL, th->message, 304, empty_msg);   // two lines at most (the path is cut to its end), all above the button bar
+	}
 	ui_bar_draw(empty_bar, 3);
 	if (fade > 0.001f)   // fixed: fade from/to black
 		C2D_DrawRectSolid(0, 0, 0.95f, UI_BOTTOM_SCREEN_WIDTH, UI_SCREEN_HEIGHT, theme_alpha(theme()->shadow, (u8)(255 * fminf(fade, 1))));

@@ -1,3 +1,6 @@
+#include "bb_text.h"
+#include "page_turn.h"
+#include "look_theme.h"
 /* Player updater. Main owns policy/presentation; low lane owns network/staging.
  * A dedicated worker owns verification/AM, with a between-frame commit barrier.
  * A handoff flag publishes the worker's complete result with release/acquire. */
@@ -15,6 +18,7 @@
 #include "ui.h"
 #include "ui_fixture.h"
 #include "whatsnew.h"
+#include "app_version.h"
 #include "covers.h"
 #include "uisound.h"
 #include "playlog.h"
@@ -108,7 +112,7 @@ static _Atomic unsigned update_status;
  * reason of a failed install stays in status.txt and the log. */
 static const char *const update_status_text[]={"Not checked yet","Checking for updates...","Update found","No connection. Check Wi-Fi",
  "Bad update info. Try later","Bad download. Will retry","Install failed. Reopen app","BreadBox is up to date",
- "Try the update tomorrow","Check the SD card. Retry","Battery low. Plug in","Restart or install by hand",
+ "Try the update tomorrow","Check the SD card. Retry","Plug in","Restart or install by hand",
  "Unfinished update removed","Restart or install by hand","Check the date and time","Reopen to retry update",
  "Try again later","Free %u MB on SD card","Needs the installed app"};   /* 16: the server answered, without the update file (404, 503 ...): not Wi-Fi */
 /* Results that are good news are written in ink, not red. */
@@ -122,6 +126,7 @@ static void update_network_close(void)
 static bb_update_manifest update_manifest;
 static int update_preference=1; /* 0 Automatic, 1 Ask first (the default), 2 Off */
 static bool update_initialized,update_checked,update_install_attempted;
+static bool update_settings_asked;   /* this attempt asked for the settings write (menu thread, bb_update_tick) */
 static _Atomic bool update_check_now,update_explicit_check,update_approved;
 static unsigned update_job_busy,update_net_busy,update_net_abort,update_prefs_loaded;
 bool bb_update_net_busy(void){return (__atomic_load_n(&update_net_busy,__ATOMIC_ACQUIRE)&1)!=0;}
@@ -256,19 +261,19 @@ static bool update_title_version(void)
  if(R_FAILED(rc)){update_identity_unavailable=true;update_status=18;log_printf("update: installed version unavailable rc=%08lx\n",(unsigned long)rc);return false;}
  update_installed_version=installed.version;return true;
 }
-/* Percentage is preferred; unavailable telemetry must not strand an update. */
+/* Require a confirmed charger or adequate battery before starting AM. */
 static bool update_power_ready(void)
 {
  bool adapter=false;u8 level=0,percent=0;
  Result init=ptmuInit(),power=init,battery=init;
  if(R_SUCCEEDED(init)){power=PTMU_GetAdapterState(&adapter);battery=PTMU_GetBatteryLevel(&level);ptmuExit();}
- if(R_FAILED(power) || adapter){log_printf("update: power charger=%d rc=%08lx ready=1\n",adapter,(unsigned long)power);return true;}
+ if(R_SUCCEEDED(power) && adapter){log_printf("update: power charger=1 rc=%08lx ready=1\n",(unsigned long)power);return true;}
  Result rc=mcuHwcInit();
  if(R_SUCCEEDED(rc)){rc=MCUHWC_GetBatteryLevel(&percent);mcuHwcExit();}
  bool percentage=R_SUCCEEDED(rc) && percent<=100;
- bool ready=percentage?percent>=10:R_FAILED(battery) || level!=0;
- if(percentage)log_printf("update: power charger=0 battery=%u rc=%08lx ready=%d\n",percent,(unsigned long)rc,ready);
- else log_printf("update: power charger=0 level=%u rc=%08lx level-rc=%08lx ready=%d\n",level,(unsigned long)rc,(unsigned long)battery,ready);
+ bool ready=percentage?percent>=10:R_SUCCEEDED(battery) && level>=2 && level<=5;
+ if(percentage)log_printf("update: power charger-rc=%08lx battery=%u ready=%d\n",(unsigned long)power,percent,ready);
+ else log_printf("update: power charger-rc=%08lx level=%u rc=%08lx level-rc=%08lx ready=%d\n",(unsigned long)power,level,(unsigned long)rc,(unsigned long)battery,ready);
  if(!ready)update_status=10;
  return ready;
 }
@@ -301,6 +306,10 @@ static u64 update_elapsed(u64 now,u64 *since)
 static void update_initialize_job(void *unused)
 {
  (void)unused;
+ bool adapter;
+ Result power=ptmuInit();
+ if(R_SUCCEEDED(power)){power=PTMU_GetAdapterState(&adapter);ptmuExit();}
+ if(R_FAILED(power))log_printf("update: startup charger state unavailable (ptm:u, rc=%08lx)\n",(unsigned long)power);
  update_crypto_disabled=!bb_update_known_answer();
  log_printf("update: SHA-256/manifest known-answer %s\n",update_crypto_disabled?"FAIL":"PASS");
  mkdir(UPDATE_ROOT,0777);
@@ -433,7 +442,8 @@ static bool update_flush(void *unused)
   if(__atomic_load_n(&update_install_abort,__ATOMIC_ACQUIRE) || update_now()-start>=UPDATE_SAVE_MS){log_printf("update: save writer did not finish\n");return false;}
   svcSleepThread(1000000);
  }
- config_save();
+ /* The settings were asked for on the menu thread before this worker started (bb_update_tick); the bounded wait above
+  * covered their write. Only the result is read here. */
  return !bb_save_final_failed() && !playlog_pending() && config_last_save_ok();
 }
 static bool update_install(void *unused)
@@ -561,7 +571,7 @@ static void update_install_job(void *unused)
   }
   bb_update_record(BB_UP_LOG_CLOSE,closed);
   if(!closed){ok=false;strcpy(update_failure_reason,"Log writer did not stop");}
-  else if(!bb_writers_try_exclusive()){strcpy(update_failure_reason,previous_reason);update_install_attempted=false;update_machine.state=BB_UPDATE_READY;__atomic_store_n(&update_install_busy,0,__ATOMIC_RELEASE);return;}
+  else if(!bb_writers_try_exclusive()){strcpy(update_failure_reason,previous_reason);update_install_attempted=false;update_settings_asked=false;update_machine.state=BB_UPDATE_READY;__atomic_store_n(&update_install_busy,0,__ATOMIC_RELEASE);return;}
   else exclusive=true;
  }
  if(__atomic_load_n(&update_install_abort,__ATOMIC_ACQUIRE))ok=false;
@@ -573,7 +583,7 @@ static void update_install_job(void *unused)
   bb_update_record(BB_UP_FAILURE,update_status);update_save_status();
   /* Power/space checks run before AM starts; keep those gates live in the room. */
   bool blocked=update_status==10 || update_status==17;
-  if(blocked){update_install_attempted=false;update_power_checked=0;}
+  if(blocked){update_install_attempted=false;update_settings_asked=false;update_power_checked=0;}
   update_machine.state=blocked?BB_UPDATE_READY:BB_UPDATE_FAILED;
  }
  else update_machine.state=BB_UPDATE_RELAUNCH;
@@ -689,8 +699,8 @@ static bool update_explicit_result(void)
  update_explicit_pending=false;
  if(update_view.state==BB_UPDATE_DOWNLOAD){
   char text[160];snprintf(text,sizeof(text),"BreadBox %s is ready to download and install. Your saved games will be kept.",update_view.display);
-  if(!ui_confirm_choice("Update available",text,"A  Update","B  Later",false)){update_machine.state=BB_UPDATE_IDLE;update_view.state=BB_UPDATE_IDLE;update_explicit_check=false;return false;}
-  update_approved=true;update_postponed=false;update_countdown_since=0;update_install_attempted=false;update_pending_saved=false;log_printf("update: explicit acceptance version=%u\n",update_manifest.version);return true;
+  if(!ui_confirm_notice("Update available",text,"A  Update","B  Later",false)){update_machine.state=BB_UPDATE_IDLE;update_view.state=BB_UPDATE_IDLE;update_explicit_check=false;return false;}
+  update_approved=true;update_postponed=false;update_countdown_since=0;update_install_attempted=false;update_settings_asked=false;update_pending_saved=false;log_printf("update: explicit acceptance version=%u\n",update_manifest.version);return true;
  }
  update_say(update_status==7?"BreadBox is up to date":update_settings_status(),4000);return true;
 }
@@ -767,13 +777,16 @@ bool bb_update_tick(void)
   if(!update_space_cached){update_status=update_space_status;return false;}
   if(update_status==10 || update_status==17)update_status=2;
   if(update_preference==2 && !update_explicit_check)return false;
-  if(!update_approved && (update_preference==1 || update_explicit_check) && !ui_confirm_choice("Update available","BreadBox can update now. Your saved games will be kept.","A  Update","B  Later",false)){update_machine.state=BB_UPDATE_IDLE;return false;}
+  if(!update_approved && (update_preference==1 || update_explicit_check) && !ui_confirm_notice("Update available","BreadBox can update now. Your saved games will be kept.","A  Update","B  Later",false)){update_machine.state=BB_UPDATE_IDLE;return false;}
   if(!update_approved && update_preference==0 && !update_explicit_check){
    if(update_elapsed(now,&update_idle_since)<5000)return false;
    if(!update_countdown_since){update_countdown_since=now;log_printf("update: automatic countdown started\n");}
    u64 countdown=update_elapsed(now,&update_countdown_since);
    if(countdown<3000){snprintf(update_notice,sizeof(update_notice),"Updating in %us. Any key: later",3-(unsigned)(countdown/1000));update_notice_until=osGetTime()+100;return false;}
   }
+  /* The settings go to the card first, on this (the menu) thread: their writer holds a reservation, so the checks below
+   * wait for it frame by frame; the worker then only reads the result (update_flush). */
+  if(!update_settings_asked){config_save();update_settings_asked=true;}
   update_approved=true;
   /* covers_stop cancels LOW import work. Let a reserved writer finish before
    * pausing consumers; retain the second check for a writer starting meanwhile. */
@@ -789,7 +802,7 @@ bool bb_update_tick(void)
   __atomic_store_n(&update_finish_allowed,0,__ATOMIC_RELEASE);
   update_ack_since=0;
   update_machine.state=BB_UPDATE_INSTALL;
-  update_install_attempted=true;
+  update_install_attempted=true;update_settings_asked=false;   /* a later attempt asks again */
   update_thread=threadCreate(update_install_job,NULL,96*1024,0x31,g_new3ds?2:0,false);
   if(!update_thread){__atomic_store_n(&update_install_busy,0,__ATOMIC_RELEASE);update_status=6;strcpy(update_failure_reason,"Could not start update worker");update_save_status();update_machine.state=BB_UPDATE_FAILED;}
  }
@@ -873,18 +886,34 @@ static const char *update_card_notice(void)
 static int update_bar(ui_button_t *bar)
 {bar[0]=(ui_button_t){KEY_B,"Back",UI_ICON_BACK,false};bar[1]=(ui_button_t){KEY_A,update_selected==BB_UPDATE_NOTES_ROW?"Open":update_selected?"Check":"Change",update_selected==BB_UPDATE_NOTES_ROW?UI_ICON_OPEN:UI_ICON_CHANGE,false};return 2;}
 static void update_bottom(void *unused);
+/* The focused row's description on the top screen, as on the other Settings pages. */
+BB_MENU_CODE static void update_box(void *unused)
+{
+ (void)unused;
+ ui_desc_t desc={.text=update_selected==BB_UPDATE_NOTES_ROW?bb_text("app.update_notes"):update_selected?bb_text("app.update_check"):bb_text_value("app.update_install",bb_update_preference()),.lines=UI_DESC_LINES-1};
+ ui_desc_box(&desc);
+}
+BB_LATE_COLD static void update_top(void *unused)
+{
+ static const ui_destination scene={.draw_top=ui_menu_top};   /* the picture rises above the box */
+ (void)unused;
+ ui_top_raise(ui_desc_height(UI_DESC_LINES-1,false));
+ ui_destination_draw_top(&scene,update_box,NULL);
+ ui_top_raise(UI_LOOK_ZERO);
+}
 
 void bb_update_settings(void)
 {
  /* Called only from the app Settings update_row, never while a game is active. */
  if(bb_session_active())return;
- update_selected=0;update_list=(flist_t){0};ui_swap_enter();
+ update_selected=0;update_list=(flist_t){0};ui_page_navigate(PAGE_UPDATES_OPEN);ui_swap_enter();
+ bool back=false;
  while(aptMainLoop()){
   if(dev_tick(false) || dev_ui_pending())break;
   if(!update_initialized && !update_developer_busy() && !__atomic_load_n(&update_job_busy,__ATOMIC_ACQUIRE))update_begin();   /* the room's tick has not started the updater yet */
   ui_button_t bar[2];int nbar=update_bar(bar);
   input_poll();u32 k=ui_card_input(&update_list,BB_UPDATE_ROWS,&update_selected,ui_bar_input(bar,nbar,input_keys_down()));k=ui_swap_keys(k,UI_SWAP_MENU);
-  if(k&KEY_B)break;
+  if(k&KEY_B){back=true;break;}
   if(!update_selected && (k&(KEY_A|KEY_LEFT|KEY_RIGHT)) && !update_prefs_ready())sfx_play(SFX_ERROR);   /* a preference that was not loaded is never written */
   else if(!update_selected && (k&(KEY_A|KEY_LEFT|KEY_RIGHT))){int next=(update_preference+((k&KEY_LEFT)?2:1))%3;
    FILE *f=safe_begin(PREF);if(f){bool wrote=fprintf(f,"%d\n",next)>0;if(safe_finish(f,PREF,wrote)){__atomic_store_n(&update_preference,next,__ATOMIC_RELEASE);if(next==2)bb_update_net_stop();sfx_play(SFX_VALUE);}}
@@ -895,12 +924,14 @@ void bb_update_settings(void)
   else if(k&KEY_A)sfx_cancel();   /* a check is already running: nothing new */   /* "Checking..." at once, even while the library scans */
   /* the room's tick is not running: the same policy runs here, never past READY */
   update_poll(false);
-  ui_card_update(&update_list,update_selected,BB_UPDATE_ROWS);music_update();ui_begin();video_present_vsync(false,ui_menu_top,update_bottom,NULL);
+  ui_card_update(&update_list,update_selected,BB_UPDATE_ROWS);music_update();ui_begin();ui_page_present(false,update_top,update_bottom,NULL);
  }
+ if(back && aptMainLoop())ui_page_navigate(PAGE_UPDATES_BACK);
  ui_swap_enter();
 }
 
 static void update_progress_bottom(void *unused);
+static void update_progress_top(void *unused);
 void bb_update_install_frame(void)
 {
  /* Main acknowledges only between completed frames. From this point even the
@@ -922,7 +953,7 @@ void bb_update_install_frame(void)
   svcSleepThread(1000000);return;
  }
  if(!gspHasGpuRight()){svcSleepThread(1000000);return;}
- input_poll();ui_begin();video_present_vsync(false,update_progress_bottom,update_progress_bottom,NULL);
+ input_poll();ui_begin();video_present_vsync(false,update_progress_top,update_progress_bottom,NULL);
 }
 
 #include "components/update.inc"

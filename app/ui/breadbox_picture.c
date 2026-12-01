@@ -79,7 +79,7 @@ void bb_last_picture_from_screen(const char *game_path)
 {
 	u16 fw, fh;
 	const u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &fw, &fh);   // fw = 240 screen rows, fh = 400 columns
-	if (!fb || fw != 240 || fh < 400) return;
+	if (!fb || fw != 240 || fh < 400 || !gspHasGpuRight() || aptShouldClose()) return;
 	GSPGPU_InvalidateDataCache(fb, fw * fh * 3);
 	u16 *img = malloc(400 * 240 * 2);
 	if (!img) return;

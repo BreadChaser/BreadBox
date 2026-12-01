@@ -7,8 +7,13 @@
 #   gates       size gate and the source-text and UI_METRIC ratchets (tools/architecture; see docs/building.md)
 #   build       3DSX, ELF and CIA, plus the identity record (section hashes, CXI hash)
 #   layout      tools/layout/check.sh (a grown frontend must not move the emulator core) and
-#               baseline-check.sh (frame code and core match the accepted build)
+#               baseline-check.sh (frame code and core match the accepted build); then a report of
+#               the Game Boy-off build held to this build's layout (gb-report.sh: pins, windows, core words);
+#               and this tree with each test-hook patch linked flag-off and flag-on (hooks-link.sh;
+#               skipped unless BB_TEST_HOOKS names the patches)
 #   baseline    required public reference comparison (optional candidate ELF argument)
+#   layout-only a fresh link plus the layout checks, the gap budget and hooks-link.sh only
+#               (merge-to-trunk.sh --rebased)
 #   host-tests  tools/build/host-tests.sh: every check that needs no ROM, BIOS or console
 #
 # Needs no secrets and no game images. Results go to $CI_OUT (default ./artifacts).
@@ -37,7 +42,8 @@ build() {
 	make -j"$jobs"
 	# The CIA contains a randomized ticket, so two CIAs of one build differ. The CXI (the
 	# executable container inside it) is deterministic: compare that and the ELF sections.
-	make -j"$jobs" cxi BANNERTOOL="$(command -v bannertool)" MAKEROM="$(command -v makerom)"
+	# The build is the release package of BB_VERSION (make release: its release title number only).
+	make -j"$jobs" release BANNERTOOL="$(command -v bannertool)" MAKEROM="$(command -v makerom)"
 	cp build/3ds/$name.3dsx build/3ds/$name.cia build/3ds/$name.cxi build/3ds/$name.elf "$out/"
 	python3 -I tools/build/elf-identity.py build/3ds/$name.elf > "$out/identity.txt"
 	(cd "$out" && sha256sum "$name.3dsx" "$name.cia" "$name.elf" "$name.cxi" > SHA256SUMS)
@@ -56,6 +62,28 @@ layout() {
 	bash tools/layout/check.sh
 	python3 tools/layout/test-pinned.py build/3ds/BreadBox.elf build/3ds/BreadBox.elf build/3ds/build-breadbox
 	python3 tools/layout/test-page-only.py
+	# Game Boy ships with its layered 3D (BB_GB_LAYER3D=0 would leave out the right eye and the runner's stereo path).
+	python3 tools/layout/check-gb-layer3d.py build/3ds/BreadBox.elf
+	# Game Boy is on by default; a build without it keeps this layout too (loadable core, docs/dev/loadable-core.md).
+	bash tools/layout/gb-report.sh "$out/gb-layout"
+	# The default (Game Boy-on) rebuild's free gap room, checked as gb_on too.
+	python3 tools/layout/gap_budget.py check gb_on "$out/gb-layout/build-on.log"
+	# Trunk plus the test-hook patches must still link (BB_TEST_HOOKS): test packages stay buildable.
+	bash tools/build/hooks-link.sh "$out/hooks-link"
+}
+# The relink + layout stage alone, for a branch whose rebased patch already passed the full gate
+# (merge-to-trunk.sh --rebased): a fresh link of the ELF, the data pins and fixed windows, the accepted
+# records, core and pinned code (baseline-check.sh), the gap budget of this exact tree and the test-hook link.
+layout_only() {
+	rm -f build/3ds/BreadBox.elf "$out/layout-only.jsonl"
+	make -j"$jobs" 2>&1 | tee "$out/layout-only-build.log"
+	baseline build/3ds/BreadBox.elf
+	python3 tools/layout/check-gb-layer3d.py build/3ds/BreadBox.elf
+	python3 tools/layout/gap_budget.py check shipping "$out/layout-only-build.log"
+	python3 tools/layout/gap_budget.py merge-check
+	cp build/3ds/BreadBox.elf "$out/BreadBox.elf"
+	bash tools/build/hooks-link.sh "$out/hooks-link"
+	printf '%s\n' layout-only > "$out/layout-only.jsonl"
 }
 gates() {
 	python3 tools/architecture/size-gate.py
@@ -71,6 +99,7 @@ gates) gates ;;
 build) build ;;
 baseline) baseline "${2:-build/3ds/BreadBox.elf}" ;;
 layout) layout "${2:-build/3ds/BreadBox.elf}" ;;
+layout-only) layout_only ;;
 host-tests) host_tests ;;
 all)
  rm -f "$out/ci-phases.jsonl"
@@ -79,5 +108,5 @@ all)
   case $phase in host-tests) host_tests ;; *) "$phase" ;; esac
   printf '%s\n' "$phase" >> "$out/ci-phases.jsonl"
  done ;;
-*) echo "usage: ci.sh [toolchain|gates|build|baseline|layout|host-tests|all]" >&2; exit 2 ;;
+*) echo "usage: ci.sh [toolchain|gates|build|baseline|layout|layout-only|host-tests|all]" >&2; exit 2 ;;
 esac

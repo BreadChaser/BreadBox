@@ -18,8 +18,11 @@ for diagnostic_flag in "" "-DBB_UPDATE_TEST_REMOTE" "-DBB_UPDATE_HANDOFF=0" "-DB
 cc -std=gnu11 -Wall -Wextra -Werror -Wno-misleading-indentation -Wno-unused-function -Wno-unused-variable \
  $diagnostic_flag -DBB_UPDATE_HOST -DBB_UPDATE_DEV_URL='"http://127.0.0.1/"' -fsanitize=address,undefined -g \
  -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--wrap=fopen -Itests/app/host -Iapp/ui -Iinclude/breadbox -Iplatform/3ds \
- -Icore/deps/libretro-common/include tests/update/runtime.c app/services/update_model.c app/services/update_phase.c app/ui/safefile.c \
+ -Icore/deps/libretro-common/include tests/update/runtime.c app/services/update_model.c app/services/update_phase.c app/ui/safefile.c app/ui/bb_text.c \
  $(pkg-config --cflags --libs libcurl) -lcrypto -lm -o "$tmp/runtime"
+if [ -n "${BB_UPDATE_GPU_STRESS_LOOPS:-}" ]; then
+ (cd "$tmp" && ./runtime --gpu-stress)
+fi
 (cd "$tmp" && BB_DRAIN_REPRO=gate ./runtime http://127.0.0.1/ && BB_DRAIN_REPRO=1 ./runtime http://127.0.0.1/ && BB_ROBUST=1 python3 "$OLDPWD/tests/update/server.py" ./runtime && python3 "$OLDPWD/tests/update/server.py" ./runtime)
 done
 
@@ -28,6 +31,6 @@ done
 cc -std=gnu11 -Wall -Wextra -Werror -Wno-misleading-indentation -Wno-unused-function -Wno-unused-variable \
  -DBB_UPDATE_RELEASE_TEST -DBB_UPDATE_HOST -fsanitize=address,undefined -g \
  -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--wrap=fopen -Itests/app/host -Iapp/ui -Iinclude/breadbox -Iplatform/3ds \
- -Icore/deps/libretro-common/include tests/update/runtime.c app/services/update_model.c app/services/update_phase.c app/ui/safefile.c \
+ -Icore/deps/libretro-common/include tests/update/runtime.c app/services/update_model.c app/services/update_phase.c app/ui/safefile.c app/ui/bb_text.c \
  $(pkg-config --cflags --libs libcurl) -lcrypto -lm -o "$tmp/release-runtime"
 (cd "$tmp" && python3 "$OLDPWD/tests/update/release_server.py" ./release-runtime)

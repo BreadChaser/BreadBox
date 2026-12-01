@@ -106,8 +106,11 @@ static float model_measure(const char *s, float size, void *ud) { (void)ud; retu
 static int ui_fit_lines(C2D_Font f, const char *s, float size, float min, float w, int max, ui_fit_line *out, float *got) {
  (void)f; return ui_fit_lines_bounded(s, size, min, w, max, model_measure, NULL, out, got);
 }
+static const char *help_message;
+static void ui_help_panel(float y, const char *title, const char *impact, const char *message)
+{ (void)y; (void)title; (void)impact; help_message = message; }
 static int desks;
-static void shelf_scene_desk(bool load) { (void)load; desks++; }
+static void shelf_scene_desk(void) { desks++; }
 static float ui_depth(float d) { (void)d; return 0; }
 static void ui_bar_draw(const ui_button_t *b, int n) { (void)b; (void)n; }
 static theme_room_t room = { .cork = 1 };
@@ -117,6 +120,25 @@ u32 theme_alpha(u32 c, int a) { (void)a; return c; }
 bool theme_is_room(void) { return th.look == BB_LOOK_ROOM; }   /* the Room: postcards (the list themes draw them flat) */
 #define look_style() (&(struct { u32 row_edge; }){ 0 })
 #define ui_format_when(out, cap, when) snprintf(out, cap, "%lu", (unsigned long)(when))
+#include "ui_mark.h"
+static float ui_text_width(C2D_Font f,float size,const char *text){(void)f;return width(text,size);}
+void ui_mark_row(float x0,float x1,float line,int row,float progress,float strength,float z)
+{(void)x0;(void)x1;(void)line;(void)row;(void)progress;(void)strength;(void)z;}
+static void ui_room_card_art(const char *title,void (*draw)(void *),void *ud)
+{
+ C3D_Mtx saved;C2D_ViewSave(&saved);
+ const float x=UI_CARD_X,y=UI_CARD_Y,w=UI_CARD_W,h=UI_CARD_H;
+ C2D_ViewTranslate(x+w/2,y+h/2);C2D_ViewRotate(UI_CARD_TILT);C2D_ViewTranslate(-x-w/2,-y-h/2);
+ C3D_Mtx view;C2D_ViewSave(&view);
+ C2D_ViewTranslate(x,y);
+ C2D_DrawRectSolid(UI_CARD_SHADOW,UI_CARD_SHADOW,UI_CARD_Z_SHADOW,w,h,0);
+ C2D_ViewRestore(&view);
+ for(int i=0;i<=UI_ROOM_CARD_ROWS;i++)
+  C2D_DrawRectSolid(x,UI_ROOM_CARD_RULE_Y+i*UI_CARD_ROW,UI_CARD_Z_RULE,w,UI_PAPER_RULE_PX,0);
+ ui_text_ex(NULL,UI_CARD_TEXT_X,UI_PAPER_TOP(UI_ROOM_CARD_RULE_Y,UI_TEXT_FLOOR),UI_TEXT_FLOOR,0,0,title);
+ draw(ud);
+ C2D_ViewRestore(&saved);
+}
 #include "postcard_palette.h"
 #include "postcard_palette.c"
 #include "components/postcards.inc"

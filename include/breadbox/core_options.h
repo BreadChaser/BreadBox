@@ -14,8 +14,6 @@ void options_register_v1(const struct retro_core_option_definition *defs);
 // whether a key/value is one of them (the PSX3D settings import)
 void options_core_list(void);
 bool options_supported(const char *key, const char *value);
-const char *options_info(int i);
-const char *options_impact(int i);
 void options_fast_forward(bool on);
 const char *options_key(int i);
 int options_index(const char *key);

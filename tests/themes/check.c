@@ -31,6 +31,8 @@ typedef void *C2D_TextBuf;
 typedef struct {int value;} C2D_ImageTint;
 typedef struct {C3D_Tex *tex;Tex3DS_SubTexture *sub;} C2D_Image;
 static bool config_in_game(void){return playing;}
+static bool session;   // a game holds the menu's memory (bb_session.c)
+bool bb_session_active(void){return session;}
 static bool dev_enabled(void){return false;}
 static u64 svcGetSystemTick(void){return now;}
 static void svcStoreProcessDataCache(int p,u32 a,unsigned n){(void)p;(void)a;(void)n;}
@@ -143,6 +145,10 @@ int main(void){
   assert(theme_is_room() ? room_draws==2 && !list_draws : list_draws==2 && !room_draws);
  }
  playing=true;draws=room_draws=0;scene_draw(false);scene_draw(true);assert(!textures&&!texts&&!room_draws&&draws==2);
+ // a launch's loading card and questions (the menu released, the game not yet playing): the plain page, no shelf
+ playing=false;session=true;g_cfg.theme=0;draws=room_draws=list_draws=0;scene_draw(false);scene_draw(true);
+ assert(!room_draws&&!list_draws&&draws==2&&!scene_menu_may_build("shelf")&&scene_menu_refusals()==1);
+ session=false;assert(scene_menu_may_build("shelf"));
  printf("room styles: %d (day default), retired ids load as Day, backdrop per state; PASS\n",theme_count());
  return 0;
 }

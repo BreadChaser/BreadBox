@@ -1,8 +1,10 @@
 #include "shelf_scene_internal.h"
+#include "spine_caps.h"
+#include "spine_finish.h"
+#include "ui_pause.h"
 #include "ui_trace.h"
 #include "look_style.h"
-#include "letter_strip.h"
-#include "ui_pause.h"
+#include "scene.h"
 
 // a render target must be in VRAM; the second atlas only if it fits
 static void atlases_make(void)
@@ -27,8 +29,9 @@ static void back_make(void)
 	}
 }
 static void back_release(void);
-bool shelf_scene_prepare_gpu_now(void)
+BB_MENU_CODE bool shelf_scene_prepare_gpu_now(void)
 {
+	if (!scene_menu_may_build("shelf")) return false;   // not tried: made after the game
 	shelf_scene_state.tried = true;
 	u64 t0 = svcGetSystemTick();
 	const char *step = "grain";
@@ -45,6 +48,9 @@ bool shelf_scene_prepare_gpu_now(void)
 	// deleted and made again when they did not fit, the first frame hung in Azahar)
 	back_make();
 	if (!shelf_scene_state.atlases) goto fail;
+#ifndef BB_SHELF_FLAT_LOOK
+	spine_finish_open();
+#endif
 	step = "far shelves";
 	step = "text";
 	shelf_scene_state.text = C2D_TextBufNew(1024);
@@ -77,9 +83,13 @@ static void back_release(void)
 	if (shelf_scene_case_back.tex.data) C3D_TexDelete(&shelf_scene_case_back.tex);
 	memset(&shelf_scene_case_back, 0, sizeof(shelf_scene_case_back));
 }
-void shelf_scene_release(void)
+BB_MENU_CODE void shelf_scene_release(void)
 {
 	back_release();
+	spine_caps_release();
+#ifndef BB_SHELF_FLAT_LOOK
+	spine_finish_close();
+#endif
 	for (int i = 0; i < ATLASES; i++) {
 		if (shelf_scene_state.atlas_rt[i]) C3D_RenderTargetDelete(shelf_scene_state.atlas_rt[i]);
 		if (shelf_scene_state.atlas[i].data) C3D_TexDelete(&shelf_scene_state.atlas[i]);
@@ -92,6 +102,7 @@ void shelf_scene_release(void)
 	for (int i = 0; i < LOGOS; i++) if (shelf_scene_state.logos[i].ok) C3D_TexDelete(&shelf_scene_state.logos[i].tex);
 	if (shelf_scene_state.text) C2D_TextBufDelete(shelf_scene_state.text);
 	memset(&shelf_scene_state, 0, sizeof(shelf_scene_state));
+	shelf_scene_forget();   // released is a state: no view, no launch, cell_row -1, the camera seeded again
 }
 
 // ---------------------------------------------------------------- drawing primitives
@@ -124,15 +135,6 @@ static void tri(float ax, float ay, u32 a, float bx, float by, u32 b, float cx, 
 {
 	scene_solid_triangle(NULL, ax, ay, a, bx, by, b, cx, cy, c, Z);
 }
-static void line(float x0, float y0, float x1, float y1, float w, u32 c)
-{
-	float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy);
-	if (l < 1e-4f) return;
-	float nx = -dy / l * w / 2, ny = dx / l * w / 2;
-	const float p[4][2] = { { x0 + nx, y0 + ny }, { x1 + nx, y1 + ny }, { x1 - nx, y1 - ny }, { x0 - nx, y0 - ny } };
-	solid(p, c);
-}
-// Filled outline (a star-shaped path round its centroid) with a linear gradient.
 static void poly(float (*p)[2], int n, u32 c0, u32 c1, float gx0, float gy0, float gx1, float gy1)
 {
 	float cx = 0, cy = 0;
@@ -276,28 +278,13 @@ static void desk(void)
 }
 // a paper card, turned by ang about its centre; the caller draws on it in card coordinates
 static C3D_Mtx card_saved;
-static void card_begin(float x, float y, float w, float h, float ang)
+static void card_begin(float x, float y, float w, float h)
 {
-	C2D_ViewSave(&card_saved);
-	C2D_ViewTranslate(x + w / 2, y + h / 2);
-	C2D_ViewRotate(ang);
-	C2D_ViewTranslate(-w / 2, -h / 2);
-	text_on_paper = true;
-	if (!theme_is_room()) {   // the list looks: no paper, the text from the screen's left margin, the title over its rule
-		C2D_ViewTranslate(UI_HEADER_LEFT - x - UI_ROOM_TEXT_X, 0);
-		look_rule(UI_ROOM_TEXT_X, UI_ROOM_RULE_Y + UI_LOOK_HEAD_GAP, w - UI_ROOM_TEXT_X, UI_LOOK_HEAD_STROKE, UI_LOOK_HEAD_RULE_H);
-		return;
-	}
-	rect(4, 5, w, h, 0x73000000);
-	const float p[4][2] = { { 0, 0 }, { w, 0 }, { w, h }, { 0, h } };
-	u32 mid = shelf_scene_mix(shelf_scene_room->paper, shelf_scene_room->paper_edge, .45f);
-	const u32 c[4] = { shelf_scene_room->paper, mid, shelf_scene_room->paper_edge, mid };
-	shelf_scene_solid4(p, c);
-	for (int i = 0; i < 70; i++) rect(rnd(i + 1) * w, rnd(i + 2) * h, 1 + rnd(i + 3) * 3, 1, with_alpha(0xff1e5078, .05f + rnd(i) * .06f));
-	// one pitch for the ruled lines and the lines of text (ui_style.h UI_PAPER_LINE): every baseline is on a line
-	rect(0, UI_ROOM_RULE_Y, w, 1.2f, shelf_scene_room->rule);
-	for (float yy = UI_ROOM_RULE_Y + UI_PAPER_LINE; yy < h - UI_ROOM_RULE_FOOT; yy += UI_PAPER_LINE) rect(0, yy, w, 1, shelf_scene_room->rule_soft);
-	rect(UI_ROOM_MARGIN_X, UI_ROOM_RULE_Y, 1, h - UI_ROOM_RULE_Y, with_alpha(shelf_scene_room->rule, .35f));
+ C2D_ViewSave(&card_saved);
+ C2D_ViewTranslate(UI_HEADER_LEFT-UI_ROOM_TEXT_X,y);
+ text_on_paper=true;
+ look_rule(UI_ROOM_TEXT_X,UI_ROOM_RULE_Y+UI_LOOK_HEAD_GAP,w-UI_ROOM_TEXT_X,UI_LOOK_HEAD_STROKE,UI_LOOK_HEAD_RULE_H);
+ (void)x;(void)h;
 }
 static void card_end(void) { text_on_paper = false; C2D_ViewRestore(&card_saved); }
 static void star(float x, float y, float r, u32 c)
@@ -325,37 +312,23 @@ static void stamp(float x, float y, float a)
 	for (int i = 0; i < 40; i++) rect(-40 + rnd(i + 5) * 80, -14 + rnd(i + 9) * 28, 1.5f, 1.5f, with_alpha(shelf_scene_room->paper, .3f + rnd(i) * .5f));
 	C2D_ViewRestore(&shelf_scene_view_saved);
 }
-static void clip(float x, float y)
-{
-	u32 c = 0xff5ea3c9;
-	line(x + 7, y + 30, x + 7, y + 8, 2.2f, c);
-	for (int i = 0; i < 6; i++) {
-		float a0 = PI + i * PI / 6, a1 = PI + (i + 1) * PI / 6;
-		line(x + 11 + cosf(a0) * 4, y + 8 + sinf(a0) * 4, x + 11 + cosf(a1) * 4, y + 8 + sinf(a1) * 4, 2.2f, c);
-		line(x + 10 + cosf(a0 - PI) * 5, y + 34 + sinf(a0 - PI) * 5, x + 10 + cosf(a1 - PI) * 5, y + 34 + sinf(a1 - PI) * 5, 2.2f, c);
-	}
-	line(x + 15, y + 8, x + 15, y + 34, 2.2f, c);
-	line(x + 5, y + 34, x + 5, y + 12, 2.2f, c);
-	line(x + 6.4f, y + 26, x + 6.4f, y + 10, .8f, 0x99c8f0ff);
-}
-#define strip_len bb_library_strip_length
 #define strip_x shelf_scene_strip_position
-static float home_row_y(const shelf_view *v,int i){(void)v;return UI_ROOM_ROWS_Y+i*UI_ROOM_LIST_STEP;}
-static bool home_foot(const shelf_view *v){return home_row_y(v,v->nrows)<=UI_ROOM_HINT_Y;}
+static flist_t category_paper;
+float shelf_scene_category_scroll(void){return category_paper.scroll;}
 
 #if defined(BB_UI_FIXTURES) || defined(BB_UI_TRACE_HOST)
 PSX3D_COLD void shelf_scene_library_targets(const shelf_view *v)
 {
  int n=v->level==SHELF_ALL?v->nrows:v->rows[v->row].n;
  if(v->level==SHELF_ALL) {
-  for(int i=0;i<n;i++)ui_trace_target(i,0,UI_ROOM_CARD_Y+home_row_y(v,i)-UI_PAPER_LINE+1,320,UI_PAPER_LINE);
+  for(int i=0;i<n;i++)ui_trace_target(i,0,UI_ROOM_CARD_ROWS_Y+(int)((i-category_paper.scroll)*UI_CARD_ROW),320,UI_CARD_ROW);
  } else {
   const shelf_row *r=&v->rows[v->row];
   for(int i=0;i<n;i++) {
    float x=strip_x(r,r->box[i].x);
    int left=i?(int)ceilf((x+strip_x(r,r->box[i-1].x))/2):0;
    int right=i+1<n?(int)ceilf((x+strip_x(r,r->box[i+1].x))/2):320;
-   ui_trace_target(i,left,0,right-left,44);
+   ui_trace_target(i,left,UI_ROOM_SHELF_STRIP_Y,right-left,UI_ROOM_SHELF_STRIP_H);
   }
  }
 }
@@ -364,18 +337,15 @@ PSX3D_COLD void shelf_scene_library_targets(const shelf_view *v)
 static void shelf_bottom(const shelf_view *v);
 void shelf_scene_bottom(const shelf_view *v)
 {
-	shelf_scene_view = v;
 	shelf_scene_room = theme_room(theme());
-	if (!shelf_scene_room || !shelf_scene_prepare_gpu()) {
+	if (!shelf_scene_room || !shelf_scene_prepare_gpu()) {   // a failed prepare releases: the view is set after it
 		C2D_DrawRectSolid(0, 0, Z, 320, 240, theme()->surface);
 		return;
 	}
+	shelf_scene_view = v;
 	u64 t0 = svcGetSystemTick();
 	C2D_TextBufClear(shelf_scene_state.text);
-	depth_off(true);
-	desk();
 	shelf_bottom(v);
-	depth_off(false);
 	u64 dt = svcGetSystemTick() - t0;
 	shelf_scene_state.ticks[1] += dt;
 	room_pace_add(ROOM_PACE_BOTTOM, dt);
@@ -426,86 +396,76 @@ static void info_row(float y, const char *l, const char *v, u32 c)
 	if (l) text_fit(UI_ROOM_TEXT_X, y, tw - UI_ROOM_GAP - vw, UI_ROOM_LINE_PX, UI_ROOM_MIN_PX, c, l);
 	text_fit_at(UI_ROOM_TEXT_R, y, vw, UI_ROOM_VALUE_PX, UI_ROOM_MIN_PX, c, C2D_AlignRight, v);
 }
+typedef struct {
+ const shelf_view *view;
+ ui_fit_line help[UI_ROOM_CARD_ROWS];
+} category_sheet;
+
+static void category_row(int i,void *ud,ui_card_row_t *row)
+{
+ const category_sheet *sheet=ud;
+ const shelf_view *v=sheet->view;
+ if(i>=v->nrows) {
+  *row=(ui_card_row_t){.label=sheet->help[i-v->nrows]};
+  return;
+ }
+ *row=(ui_card_row_t){.label=v->rows[i].name,.icon=v->rows[i].system?UI_ICON_NONE:UI_ICON_STAR};
+}
+
+static void category_card(const shelf_view *v)
+{
+ category_sheet sheet;
+ sheet.view=v;
+ const char *note=v->notice && v->t-v->notice_t<2.5f?v->notice:NULL;
+ int rows=v->nrows, selected=rows?v->hsel:-1;
+ char last[PATH_LEN + 32];
+ if(!note && bb_unreadable_dir[0]) {
+  char tail[24 * 4 + 8];
+  ui_path_tail(tail,sizeof(tail),bb_unreadable_dir,24);
+  snprintf(last, sizeof(last), "Can't read: %s", tail);
+  note=last;
+ }
+ if(!v->total && rows<UI_ROOM_CARD_ROWS) {
+  char where[96];
+  ui_empty_help(where,sizeof(where),g_cfg.games_dir,true);
+  const float width=UI_CARD_X+UI_CARD_W-UI_CARD_RIGHT-UI_CARD_TEXT_X-UI_CARD_NUDGE;
+  rows+=ui_fit_lines(NULL,note?note:where,UI_CARD_ROW_SIZE,UI_CARD_ROW_SIZE,width,
+                     UI_ROOM_CARD_ROWS-rows,sheet.help,NULL);
+  note=NULL;
+ }
+ ui_card_t card={.title="Collection",.notice=note};
+ ui_card_update(&category_paper,selected,rows);
+ ui_card_draw(&category_paper,rows,selected,category_row,&sheet,&card);
+}
+
+static void shelf_game_art(void *ud)
+{
+ const shelf_view *v=ud;
+ const shelf_row *row=&v->rows[v->row];
+ shelf_card_title_draw(v,header_text);
+ shelf_card_sketch(v);
+ const bool letters=shelf_card_letters(v,header_text);
+ const char *note=NULL;
+ u32 ink=shelf_scene_room->ink_soft;
+ if(v->notice && v->t-v->notice_t<2.5f){note=v->notice;ink=shelf_scene_room->rule;}
+ else if(!letters) {
+  bool out=v->pto==1 || v->pull>.002f;
+  note=out?(shelf_scene_hands_open()?UI_HINT_LR_TURN:NULL):UI_HINT_LR_JUMP;
+ }
+ bool wrapped=shelf_card_details(v,header_text,note,ink);
+ if(!wrapped && row->box[v->sel[v->row]].fav)
+  stamp(UI_ROOM_CARD_STAMP_X,UI_ROOM_CARD_STAMP_Y,.82f);
+}
+
 static void shelf_bottom(const shelf_view *v)
 {
-	u32 ink = shelf_scene_room->ink, soft = shelf_scene_room->ink_soft, red = with_alpha(shelf_scene_room->rule, 1);
-	bool notice = v->notice && v->t - v->notice_t < 2.5f;
-	const float tw = UI_ROOM_TEXT_R - UI_ROOM_TEXT_X;
-	if (v->level == SHELF_ALL || !v->nrows) {
-		card_begin(UI_ROOM_CARD_X, UI_ROOM_CARD_Y, UI_ROOM_CARD_W, UI_ROOM_CARD_H, ui_card_tilt());
-		card_title("Collection", tw);
-		for (int i = 0; i < v->nrows; i++) {
-			float y = home_row_y(v, i);
-			bool on = i == v->hsel;
-			float x = UI_ROOM_TEXT_X + (v->rows[i].system ? 0 : UI_ROOM_STAR_W);
-			if (on) list_mark(y, UI_ROOM_TEXT_X, x + text_fit_w(UI_ROOM_TEXT_R - x, UI_ROOM_ROW_PX, UI_ROOM_MIN_PX, v->rows[i].name), i, 0);
-			if (!v->rows[i].system) star(UI_ROOM_TEXT_X + 6, y - UI_ROOM_STAR_UP, UI_ROOM_STAR_R, on ? ink : soft);
-			text_fit(x, y, UI_ROOM_TEXT_R - x, UI_ROOM_ROW_PX, UI_ROOM_MIN_PX, on ? ink : soft, v->rows[i].name);   // no count: nothing to act on
-		}
-		float free_y = home_row_y(v, v->nrows);   // under the last row
-		if (!v->total && !notice) {   // an empty library (first run, or the folder holds no games): what to do, for every system
-			char gone[PATH_LEN + 24];
-			snprintf(gone, sizeof(gone), "Can't read %s", bb_unreadable_dir);
-			char where[96];
-			ui_empty_help(where, sizeof(where), g_cfg.games_dir, true);   // where games go, and Y (the bar's rescan) to look again
-			const char *help = bb_unreadable_dir[0] ? gone : where;   // the saved folder is kept, not forgotten
-			int room_lines = (int)((UI_ROOM_HINT_Y - UI_ROOM_LINE_STEP - free_y) / UI_ROOM_LINE_STEP) + 1;
-			text_lines(UI_ROOM_TEXT_X, free_y, UI_ROOM_LINE_STEP, tw, UI_ROOM_LINE_PX, room_lines < 1 ? 1 : room_lines, ink, help);
-		}
-		// the foot line only for something to act on: a notice, or a folder that cannot be read (no counts, no
-		// Last played time.
-		char last[PATH_LEN + 32];
-		last[0] = 0;
-		if (notice) snprintf(last, sizeof(last), "%s", v->notice);
-		else if (bb_unreadable_dir[0] && v->total) {
-			// the saved folder's end (whole characters); Rescan and Settings are on the bar
-			char tail[24 * 4 + 8];   // 24 whole characters of up to 4 bytes, "..." and the end
-			ui_path_tail(tail, sizeof(tail), bb_unreadable_dir, 24);
-			snprintf(last, sizeof(last), "Can't read: %s", tail);
-		}
-		if (last[0] && (home_foot(v) || notice)) text_fit(UI_ROOM_TEXT_X, UI_ROOM_HINT_Y, tw, UI_ROOM_HINT_PX, UI_ROOM_MIN_PX, red, last);
-		card_end();
-		return;
-	}
-	const shelf_row *row = &v->rows[v->row];
-	// the mini shelf: every spine at scale, a brass pointer under the chosen one (no letters: too small to read)
-	rect(8, 6, 304, 34, 0x66000000);
-	for (int i = 0; i < row->n; i++) {
-		const shelf_box *b = &row->box[i];
-		float x = strip_x(row, b->x - b->t / 2), bw = fmaxf(2, b->t / strip_len(row) * 296 - .6f), hh = b->h * .19f;
-		bool on = i == v->sel[v->row];
-		u32 c = box_color(b);
-		rect(x, 34 - hh - (on ? 3 : 0), bw, hh, shelf_scene_rgba(ch(c, 0) * .7f + 20, ch(c, 1) * .7f + 20, ch(c, 2) * .7f + 20, 255));
-		if (on) tri(x + bw / 2, 35, shelf_scene_room->brass, x + bw / 2 - 3, 40, shelf_scene_room->brass, x + bw / 2 + 3, 40, shelf_scene_room->brass);
-	}
-	vgrad(8, 34, 304, 3, shelf_scene_shade(shelf_scene_room->wood, .85f), shelf_scene_shade(shelf_scene_room->wood, .45f));
-	card_begin(UI_ROOM_GAME_X, UI_ROOM_GAME_Y, UI_ROOM_GAME_W, UI_ROOM_GAME_H, ui_card_tilt());
-	if (!row->n) {
-		card_title("Nothing here yet", tw);
-		text_lines(UI_ROOM_TEXT_X, UI_ROOM_ROWS_Y, UI_ROOM_LINE_STEP, tw, UI_ROOM_LINE_PX, 2, soft, "Games you star wait here for you.");
-		card_end();
-		clip(28, 40);
-		return;
-	}
-	const shelf_box *b = &row->box[v->sel[v->row]];
-	// the title in the header row (one line: smaller down to the floor, then cut with "..."; the focused game's whole
-	// name is on its box above), then the foot line: no system kicker, no "Last played" / "Play time" / "Never played"
-	card_title(b->title, tw);
-	bool foot = true;
-	if (b->fav) stamp(UI_ROOM_STAMP_X, UI_ROOM_STAMP_Y, .82f);   // over the foot line's right end, clear of the rows
-	if (notice) text_fit(UI_ROOM_TEXT_X, UI_ROOM_GAME_HINT_Y, tw, UI_ROOM_HINT_PX, UI_ROOM_MIN_PX, red, v->notice);
-	else if (foot) {   // the L and R glyphs and what they do; nothing when they do nothing (no hands to turn the box)
-		bool out = v->pto == 1 || v->pull > .002f;
-		const char *lr = out ? (shelf_scene_hands_open() ? UI_HINT_LR_TURN : NULL) : UI_HINT_LR_JUMP;
-		letter_strip_place letters;
-		if (shelf_room_letters(v, &letters, 0, 0)) {   // A to Z: the letters, L / R go through them
-			letters.ink = ink; letters.dim = with_alpha(soft, UI_ROOM_LETTER_DIM); letters.text = header_text; letters.z = Z;
-			letters.text_y = UI_PAPER_TOP(UI_ROOM_GAME_HINT_Y, UI_TEXT_FLOOR);
-			letter_strip_draw(row, v->sel[v->row], &letters);
-		} else if (lr) text_fit(UI_ROOM_TEXT_X, UI_ROOM_GAME_HINT_Y, tw, UI_ROOM_HINT_PX, UI_ROOM_MIN_PX, soft, lr);
-	}
-	card_end();
-	clip(28, 40);
+ if(v->level==SHELF_ALL || !v->nrows) {
+  category_card(v);
+  return;
+ }
+ const shelf_row *row=&v->rows[v->row];
+ if(!row->n)ui_room_card_text("Nothing here yet",NULL,"Games you star wait here for you.",0);
+ else ui_room_card_art(NULL,shelf_game_art,(void *)v);   // the title too: shelf_card_title_draw, one line, scrolling when long
 }
 
 // The cold start (k 0..1): the room comes up out of the dark, the lamp first. The black cover has a
@@ -549,8 +509,35 @@ void shelf_scene_dawn(bool top)
 // catalogue card above, so the room and the bookshelf share one look.
 // The focused place's sign at home (UI mock R10 focusTag): a paper tag hanging over the
 // place on a thread, its name and one line, swaying a little; k fades it in.
+typedef struct { const shelf_card *card; ui_fit_line hint[2]; } place_sheet;
+static void place_sheet_row(int i,void *ud,ui_card_row_t *row)
+{
+ const place_sheet *sheet=ud;
+ const shelf_card *c=sheet->card;
+ if(i>=c->nrows) {*row=(ui_card_row_t){.label=sheet->hint[i-c->nrows]};return;}
+ *row=(ui_card_row_t){.label=c->row[i].label,.value=c->row[i].value,
+                       .icon=c->row[i].star?UI_ICON_STAR:c->row[i].icon};
+}
+
+static void draw_place_sheet(const shelf_card *c)
+{
+ static flist_t paper;
+ char counter[24];
+ const char *scope=NULL;
+ if(c->pages>1){snprintf(counter,sizeof(counter),"%u / %u",(unsigned)c->page,(unsigned)c->pages);scope=counter;}
+ place_sheet sheet={.card=c};
+ float size=UI_TEXT_FLOOR;
+ int hints=c->hint?ui_fit_lines(NULL,c->hint,size,size,UI_CARD_X+UI_CARD_W-UI_CARD_RIGHT-UI_CARD_TEXT_X,2,sheet.hint,&size):0;
+ int selected=-1;
+ for(int i=0;i<c->nrows;i++)if(c->row[i].on)selected=i;
+ ui_card_update(&paper,selected,c->nrows+hints);
+ const ui_card_t card={.title=c->title,.eyebrow_right=scope};
+ ui_card_draw(&paper,c->nrows+hints,selected,place_sheet_row,&sheet,&card);
+}
+
 void shelf_scene_card(const shelf_card *c)
 {
+ if(theme_is_room()){draw_place_sheet(c);return;}
 	shelf_scene_room = theme_room(theme());
 	if (!shelf_scene_room || !shelf_scene_prepare_gpu()) {
 		C2D_DrawRectSolid(0, 0, Z, 320, 240, theme()->surface);
@@ -561,23 +548,12 @@ void shelf_scene_card(const shelf_card *c)
 	C2D_TextBufClear(shelf_scene_state.text);
 	depth_off(true);
 	desk();
-	card_begin(UI_ROOM_CARD_X, UI_ROOM_CARD_Y, UI_ROOM_CARD_W, UI_ROOM_CARD_H, ui_card_tilt());
-	card_title(c->title, c->picture ? UI_ROOM_TITLE_W_PICTURE : tw);   // clear of the picture's tape
+	card_begin(UI_ROOM_CARD_X, UI_ROOM_CARD_Y, UI_ROOM_CARD_W, UI_ROOM_CARD_H);
+	card_title(c->title,tw);
 	for (int i = 0; c->pages > 1 && i < c->pages; i++) {   // the page dots on the foot line: this page filled, the others rings
 		float x = UI_ROOM_TEXT_R - (c->pages - 1 - i) * UI_ROOM_DOT_STEP - UI_ROOM_DOT_R, y = UI_ROOM_DOT_Y;
 		C2D_DrawCircleSolid(x, y, Z, UI_ROOM_DOT_R, ink);
 		if (i + 1 != c->page) C2D_DrawCircleSolid(x, y, Z, UI_ROOM_DOT_R - 1.2f, shelf_scene_room->paper);
-	}
-	if (c->picture) {   // the save picture, taped to the card
-		static const Tex3DS_SubTexture sub = { 256, 192, 0, 1, 1, 1 - 192 / 256.0f };
-		const float px = UI_ROOM_PICTURE_X, py = UI_ROOM_PICTURE_Y, pw = UI_ROOM_PICTURE_W, ph = pw * 3 / 4;
-		rect(px - 2, py - 2, pw + 4, ph + 4, 0xff201810);
-		C2D_DrawImageAt((C2D_Image){ c->picture, &sub }, px, py, Z, NULL, pw / 256.0f, ph / 192.0f);
-		if (c->picture_label) {
-			rect(px, py + ph / 2 - UI_PAPER_LINE / 2, pw, UI_PAPER_LINE, 0x99000000);   // on the picture, not the paper
-			shelf_scene_text_at(px + pw / 2, py + ph / 2 + UI_PAPER_CAP / 2, UI_ROOM_TINY_PX, 0xffffffff, C2D_AlignCenter, c->picture_label);
-		}
-		rect(px + 15, py - 5, 30, 7, with_alpha(shelf_scene_room->paper_edge, .8f));   // tape
 	}
 	float y = UI_ROOM_ROWS_Y;
 	for (int i = 0; i < c->nrows && i < SHELF_CARD_ROWS; i++) {
@@ -604,21 +580,16 @@ void shelf_scene_card(const shelf_card *c)
 	depth_off(false);
 }
 
-PSX3D_COLD float shelf_scene_line_width(const char *s) { return text_w(UI_ROOM_LINE_PX, s); }
+PSX3D_COLD float shelf_scene_line_width(const char *s)
+{ return theme_is_room()?ui_text_width(NULL,UI_CARD_ROW_SIZE,s):text_w(UI_ROOM_LINE_PX,s); }
 
-// The desk the room's cards lie on, without a card (the Continue postcard, postcards.inc). Nothing is written
-// to the depth buffer: what is drawn next lies on it. load false: never loads the room's textures (a game's
-// Continue question comes after shelf_scene_release; the game needs that memory): without them the desk is its
-// colour without the grain, lit as desk() lights it (corners measured on a real room still).
-void shelf_scene_desk(bool load)
+// The desk under the list looks' Continue postcard (postcards.inc): the theme's desk colour, else its surface.
+// Nothing is written to the depth buffer: what is drawn next lies on it.
+void shelf_scene_desk(void)
 {
 	shelf_scene_room = theme_room(theme());
-	bool grain = theme_is_room() && shelf_scene_room && (load ? shelf_scene_prepare_gpu() : shelf_scene_state.ready);
 	depth_off(true);
-	if (grain) desk();
-	else if(shelf_scene_room && !theme_is_room())C2D_DrawRectSolid(0,0,Z,320,240,shelf_scene_room->desk);
-	else if (shelf_scene_room) C2D_DrawRectangle(0, 0, Z, 320, 240, shelf_scene_shade(shelf_scene_room->desk, .68f), shelf_scene_shade(shelf_scene_room->desk, .42f), shelf_scene_shade(shelf_scene_room->desk, .62f), shelf_scene_shade(shelf_scene_room->desk, .55f));
-	else C2D_DrawRectSolid(0, 0, Z, 320, 240, theme()->surface);
+	C2D_DrawRectSolid(0, 0, Z, 320, 240, shelf_scene_room ? shelf_scene_room->desk : theme()->surface);
 	depth_off(false);
 }
 

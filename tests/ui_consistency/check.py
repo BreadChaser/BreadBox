@@ -8,13 +8,14 @@ shell=[root/d for d in ('app/ui','app/settings','app/services','platform/3ds','i
 sources=lambda ext:sorted(p for d in shell for p in d.glob('*'+ext))+sorted((root/'systems').glob('*/*'+ext))
 # Rendering a game frame/backdrop/asset is distinct from drawing frontend UI.
 # Hashes make these exceptions closed to new drawing without explicit review.
-exceptions={'card_notice.c','video.c','scene.c','list_scene.c','icons.c','ui_mark.c','statsview.c','stereo.c','shelf_scene.c','shelf_scene_draw.c','shelf_scene_spines.c','room_scene.c'}
+exceptions={'card_notice.c','video.c','scene.c','list_scene.c','icons.c','ui_mark.c','statsview.c','stereo.c','shelf_scene.c','shelf_scene_draw.c','shelf_scene_spines.c','shelf_scene_title.c','room_scene.c'}
+shared_surfaces={src/'ui.c',src/'ui_dialog.c',src/'ui_card.c',src/'desc_note.c',src/'ui_prose.c'}
 lex=re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/')
 def clean(s):return lex.sub(lambda m:' ' if m[0][0]=='"' or m[0][0]=="'" else '\n'*m[0].count('\n'),s)
 primitive=re.compile(r'\b(?:C2D_Draw\w+|ui_text(?:_ex|_wrap|_pixels)?|ui_rect|ui_help_panel|icons_draw|ui_star|ui_menu_header|ui_bar_draw|flist_draw(?:_sections)?)\s*\(')
 errors=[];reviewed={};literals={}
 for p in sources('.c'):
- if p.name=='ui.c':continue
+ if p in shared_surfaces:continue
  s=clean(p.read_text())
  if p.name in exceptions:
   reviewed[p.name]=hashlib.sha256(s.encode()).hexdigest();continue
@@ -26,9 +27,9 @@ for p in sources('.c'):
   if n!=1:errors.append(p.name+': game-frame exception no longer matches')
  if primitive.search(s):errors.append(p.name+': screen/controller must use a shared component')
 component_paths=sorted((src/'components').glob('*.inc'))+sorted((root/'systems').glob('*/components/*.inc'))
-for p in [src/'ui.c',*component_paths]:
+for p in [*sorted(shared_surfaces),*component_paths]:
  s=clean(p.read_text())
- if p.suffix=='.inc':reviewed[str(p.relative_to(src) if p.is_relative_to(src) else p.relative_to(root))]=hashlib.sha256(s.encode()).hexdigest()
+ if p.name!='ui.c':reviewed[str(p.relative_to(src) if p.is_relative_to(src) else p.relative_to(root))]=hashlib.sha256(s.encode()).hexdigest()
  s=re.sub(r'^\s*#.*','',s,flags=re.M)
  n=len(re.findall(r'(?<![\w.])(?:0x[\da-fA-F]+|\d+(?:\.\d*)?|\.\d+)[fFuUlL]*(?![\w.])',s))
  if n:literals[str(p.relative_to(root))]=n
@@ -36,7 +37,7 @@ for p in [src/'ui.c',*component_paths]:
  if p.name!='stereo.inc' and re.search(r'\bC2D_Color32\(\s*[\d.]',s):errors.append(p.name+': use a theme role')
 # Controllers cannot create a local palette or local UI metric macro.
 for p in sources('.c'):
- if p.name in exceptions|{'ui.c','theme.c'}:continue
+ if p in shared_surfaces or p.name in exceptions|{'theme.c'}:continue
  if re.search(r'^\s*#define\s+\w*(?:FONT_SIZE|ROW_HEIGHT|HEADER_HEIGHT|BAR_HEIGHT|UI_COLOR)\w*\s+[.\d]',p.read_text(),re.M):errors.append(p.name+': controller-owned style token')
 for p in sources('.h'):
  if p.name!='ui_style.h' and primitive.search(clean(p.read_text())):

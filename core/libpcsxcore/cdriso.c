@@ -103,7 +103,7 @@ struct trackinfo {
 	unsigned int start;        // sector index in toc
 	unsigned int length;       // readable sectors, excludes gaps
 	unsigned int start_offset; // byte offset from start of file (chd: sector offset)
-	FILE *handle;              // for multi-track images
+	char *path;                // first track in a CUE file; NULL shares the preceding file
 };
 
 #define MAXTRACKS 100 /* How many tracks can a CD hold? */
@@ -111,6 +111,59 @@ struct trackinfo {
 // 1-based array (indexed [1..numtracks])
 static int numtracks = 0;
 static struct trackinfo ti[MAXTRACKS];
+
+// A multi-file image keeps ONE audio track file open at a time (track_file), not one per track: a disc with
+// more than about twenty track files ran out of open files on the 3DS (its last tracks stayed silent, and the
+// memory card opened after them could not be read).
+// Kept outside the pinned core BSS so adding the handle does not move its neighbors.
+#ifdef __3DS__
+#define CUE_FILE_STATE __attribute__((section(".cue_file.bss")))
+#else
+#define CUE_FILE_STATE
+#endif
+static FILE *track_handle CUE_FILE_STATE;
+static int track_handle_of CUE_FILE_STATE;
+
+static void track_file_close(void) {
+	if (track_handle)
+		fclose(track_handle);
+	track_handle = NULL;
+	track_handle_of = 0;
+}
+
+/* The caller holds the disc read lock whenever read-ahead is active. That lock
+ * also covers the sector read, so a different track cannot close this handle. */
+static __attribute__((noinline, section(".psx3d_cold.text")))
+FILE *track_file(unsigned int track) {
+	for (; track > 1; track--)
+		if (ti[track].path)
+			break;
+	if (track == 1)
+		return cdHandle;
+	// An empty owned path marks a failed reopen and still marks the file boundary.
+	char *path = ti[track].path;
+	if (!*path)
+		return NULL;
+	if (track_handle_of != track) {
+		track_file_close();
+		track_handle = fopen(path, "rb");
+		if (track_handle)
+			track_handle_of = track;
+		else
+			*path = '\0';
+	}
+	return track_handle;
+}
+
+static __attribute__((noinline, section(".psx3d_cold.text")))
+void close_cue_tracks(void)
+{
+	track_file_close();
+	for (int i = 1; i <= numtracks; i++) {
+		free(ti[i].path);
+		ti[i].path = NULL;
+	}
+}
 
 // get a sector from a msf-array
 static unsigned int msf2sec(const void *msf_) {
@@ -338,21 +391,24 @@ static int parsetoc(const char *isofile) {
 
 // this function tries to get the .cue file of the given .bin
 // the necessary data is put into the ti (trackinformation)-array
-static int parsecue(const char *isofile) {
+static __attribute__((noinline, section(".psx3d_cold.text")))
+int parsecue(const char *isofile) {
 	char			cuename[MAXPATHLEN];
 	char			filepath[MAXPATHLEN];
 	char			*incue_fname;
 	FILE			*fi;
-	FILE			*ftmp = NULL;
+	FILE			*ftmp = NULL, *data_file = NULL;
 	char			*token;
 	char			time[20];
 	char			*tmp;
 	char			linebuf[256], tmpb[256], dummy[256];
 	unsigned int	incue_max_len;
 	unsigned int	t, mode, toc_sector;
+	boolean			explicit_cue;
 	struct {
 		int index[2], pregap, postgap, sector_size;
 	} tmpinfo[MAXTRACKS];
+	off_t file_sizes[MAXTRACKS];
 	int i;
 
 	numtracks = 0;
@@ -362,7 +418,8 @@ static int parsecue(const char *isofile) {
 	cuename[MAXPATHLEN - 1] = '\0';
 	if (strlen(cuename) < 4)
 		return -1;
-	if (strcasecmp(cuename + strlen(cuename) - 4, ".cue") == 0) {
+	explicit_cue = strcasecmp(cuename + strlen(cuename) - 4, ".cue") == 0;
+	if (explicit_cue) {
 		// it's already open as cdHandle
 		fi = cdHandle;
 	}
@@ -418,7 +475,7 @@ static int parsecue(const char *isofile) {
 		if (!strcmp(token, "TRACK")) {
 			if (numtracks >= MAXTRACKS - 1) {
 				SysPrintf(".cue: too many tracks?\n");
-				break;
+				goto invalid_cue;
 			}
 			numtracks++;
 			memset(&tmpinfo[numtracks], -1, sizeof(tmpinfo[numtracks]));
@@ -470,38 +527,62 @@ static int parsecue(const char *isofile) {
 			tmpinfo[numtracks].postgap = msf2sec(dummy);
 		}
 		else if (!strcmp(token, "FILE")) {
-			t = sscanf(linebuf, " FILE \"%255[^\"]\"", tmpb);
-			if (t != 1)
-				sscanf(linebuf, " FILE %255s", tmpb);
+			const char *opened = tmpb;
+			FILE *file;
+			int track = numtracks + 1;
 
-			// absolute path?
-			ti[numtracks + 1].handle = fopen(tmpb, "rb");
-			if (ti[numtracks + 1].handle == NULL) {
-				// relative to .cue?
+			if (track >= MAXTRACKS) {
+				SysPrintf(".cue: too many tracks?\n");
+				goto invalid_cue;
+			}
+			if (sscanf(linebuf, " FILE \"%255[^\"]\"", tmpb) != 1 &&
+			    sscanf(linebuf, " FILE %255s", tmpb) != 1) {
+				SysPrintf(".cue: missing file name\n");
+				if (explicit_cue)
+					goto invalid_cue;
+				continue;
+			}
+			file = fopen(tmpb, "rb");
+			if (file == NULL) {
+				opened = filepath;
 				tmp = strrchr(tmpb, '\\');
 				if (tmp == NULL)
 					tmp = strrchr(tmpb, '/');
-				if (tmp != NULL)
-					tmp++;
-				else
-					tmp = tmpb;
-				strncpy(incue_fname, tmp, incue_max_len);
-				ti[numtracks + 1].handle = fopen(filepath, "rb");
+				strncpy(incue_fname, tmp ? tmp + 1 : tmpb, incue_max_len);
+				file = fopen(opened, "rb");
 			}
-			if (ti[numtracks + 1].handle == NULL) {
-				SysPrintf(_("\ncould not open: %s\n"), filepath);
+			if (file == NULL) {
+				SysPrintf(_("\ncould not open: %s\n"), opened);
+				if (explicit_cue)
+					goto invalid_cue;
+				// A sidecar can still describe the image already open.
 				continue;
 			}
 
-			if (numtracks + 1 > 1)
-				multifile = 1;
+			file_sizes[track] = get_size(file);
+			if (track == 1 && data_file == NULL)
+				data_file = file;
+			else
+				fclose(file);
+
+			if (ti[track].path != NULL || file_sizes[track] < 0) {
+				SysPrintf(".cue: invalid track file: %s\n", opened);
+				goto invalid_cue;
+			}
+			ti[track].path = strdup(opened);
+			if (ti[track].path == NULL) {
+				SysPrintf(".cue: out of memory for a track file name\n");
+				goto invalid_cue;
+			}
+			multifile |= track > 1;
 		}
 	}
 
+	if ((numtracks < MAXTRACKS - 1 && ti[numtracks + 1].path) ||
+	    (explicit_cue && !ti[1].path))
+		goto invalid_cue;
 	if (ftmp)
 		fclose(ftmp);
-
-	// if there are no tracks detected, then it's not a cue file
 	if (!numtracks)
 		return -1;
 
@@ -516,7 +597,7 @@ static int parsecue(const char *isofile) {
 
 	// complete the actual toc
 	tmpinfo[0].postgap = -1;
-	ftmp = cdHandle;
+	off_t file_size = get_size(cdHandle);   // of the file the current track is in
 	toc_sector = 2*75;
 	for (i = 1; i <= numtracks; i++)
 	{
@@ -526,22 +607,21 @@ static int parsecue(const char *isofile) {
 			pregap += tmpinfo[i].pregap;
 		if (tmpinfo[i-1].postgap != -1)
 			pregap += tmpinfo[i-1].postgap;
-		if (ti[i].handle && tmpinfo[i].index[0] != -1)
+		if (ti[i].path && tmpinfo[i].index[0] != -1)
 			pregap += tmpinfo[i].index[1] - tmpinfo[i].index[0];
 
 		toc_sector += pregap;
 		ti[i].start = toc_sector;
 		ti[i].start_offset = tmpinfo[i].index[1] * sector_size;
 
-		if (ti[i].handle)
-			ftmp = ti[i].handle;
-		if (i+1 <= numtracks && ti[i+1].handle == NULL) {
+		if (ti[i].path)
+			file_size = file_sizes[i];
+		if (i+1 <= numtracks && ti[i+1].path == NULL) {
 			// this track and the next one share the backing file
 			ti[i].length = tmpinfo[i+1].index[1] - tmpinfo[i].index[1];
 		}
 		else {
-			size_t file_size = get_size(ftmp);
-			long left = file_size - ti[i].start_offset;
+			off_t left = file_size - ti[i].start_offset;
 			if (left > 0)
 				ti[i].length = left / sector_size;
 			else
@@ -551,13 +631,25 @@ static int parsecue(const char *isofile) {
 	}
 
 	// the data track handle is always in cdHandle
-	if (ti[1].handle) {
+	if (data_file) {
 		fclose(cdHandle);
-		cdHandle = ti[1].handle;
-		ti[1].handle = NULL;
+		cdHandle = data_file;
 		set_static_stdio_buffer(cdHandle);
 	}
 	return 0;
+
+invalid_cue:
+	if (ftmp)
+		fclose(ftmp);
+	if (data_file)
+		fclose(data_file);
+	for (i = 1; i <= numtracks + 1 && i < MAXTRACKS; i++) {
+		free(ti[i].path);
+		ti[i].path = NULL;
+	}
+	numtracks = 0;
+	multifile = FALSE;
+	return explicit_cue ? -2 : -1;
 }
 
 // this function tries to get the .ccd file of the given .img
@@ -1324,6 +1416,18 @@ static unsigned char *chd_get_sector(unsigned int current_buffer, unsigned int s
 		+ sector_in_hunk * (CD_FRAMESIZE_RAW + SUB_FRAMESIZE);
 }
 
+/* Refills share cache tags between data and subchannel reads. A failed read
+ * may have overwritten its destination, so invalidate that slot on failure. */
+static __attribute__((noinline, section(".psx3d_cold.text")))
+int chd_refill(unsigned int hunk, unsigned int buffer)
+{
+	chd_error err;
+	CDT_HUNK(err = chd_read(chd_img->chd, hunk, chd_img->buffer +
+		buffer * chd_img->header->hunkbytes));
+	chd_img->current_hunk[buffer] = err == CHDERR_NONE ? hunk : (unsigned int)-1;
+	return err == CHDERR_NONE ? 0 : -1;
+}
+
 static int cdread_chd(FILE *f, unsigned int base, void *dest, int sector)
 {
 	int hunk;
@@ -1337,12 +1441,8 @@ static int cdread_chd(FILE *f, unsigned int base, void *dest, int sector)
 		chd_img->current_buffer = 0;
 	else if (hunk == chd_img->current_hunk[1])
 		chd_img->current_buffer = 1;
-	else
-	{
-		CDT_HUNK(chd_read(chd_img->chd, hunk, chd_img->buffer +
-			chd_img->current_buffer * chd_img->header->hunkbytes));
-		chd_img->current_hunk[chd_img->current_buffer] = hunk;
-	}
+	else if (chd_refill(hunk, chd_img->current_buffer))
+		return -1;
 
 	if (dest != NULL)
 		memcpy(dest, chd_get_sector(chd_img->current_buffer, chd_img->sector_in_hunk),
@@ -1369,9 +1469,8 @@ static int cdread_sub_chd(FILE *f, int sector, void *buffer_ptr)
 	else
 	{
 		buffer = chd_img->current_buffer ^ 1;
-		CDT_HUNK(chd_read(chd_img->chd, hunk, chd_img->buffer +
-			buffer * chd_img->header->hunkbytes));
-		chd_img->current_hunk[buffer] = hunk;
+		if (chd_refill(hunk, buffer))
+			return -1;
 	}
 
 	memcpy(buffer_ptr, chd_get_sector(buffer, sector_in_hunk) + CD_FRAMESIZE_RAW, SUB_FRAMESIZE);
@@ -1480,8 +1579,14 @@ int ISOopen(const char *fname)
 	else if (parsemds(fname) == 0) {
 		strcat(image_str, "[+mds]");
 	}
-	else if (parsecue(fname) == 0) {
-		strcat(image_str, "[+cue]");
+	else {
+		int cue_result = parsecue(fname);
+		if (cue_result == 0)
+			strcat(image_str, "[+cue]");
+		else if (cue_result == -2) {
+			ISOclose();
+			return -1;
+		}
 	}
 	if (handlepbp(fname) == 0) {
 		strcat(image_str, "[+pbp]");
@@ -1575,8 +1680,6 @@ int ISOopen(const char *fname)
 
 int ISOclose(void)
 {
-	int i;
-
 	if (cdHandle != NULL) {
 		fclose(cdHandle);
 		cdHandle = NULL;
@@ -1601,12 +1704,7 @@ int ISOclose(void)
 	}
 #endif
 
-	for (i = 1; i <= numtracks; i++) {
-		if (ti[i].handle != NULL) {
-			fclose(ti[i].handle);
-			ti[i].handle = NULL;
-		}
-	}
+	close_cue_tracks();
 	numtracks = 0;
 	ti[1].type = CDRT_UNKNOWN;
 	UnloadSBI();
@@ -1787,16 +1885,8 @@ int ISOreadCDDA(const unsigned char *time, void *buffer)
 		goto clear_return;
 	}
 
-	if (multifile) {
-		// find the file that contains this track
-		unsigned int file;
-		for (file = track; file > 1; file--) {
-			if (ti[file].handle != NULL) {
-				handle = ti[file].handle;
-				break;
-			}
-		}
-	}
+	if (multifile)
+		handle = track_file(track);
 	if (!handle && !chd_img)
 		goto clear_return;
 

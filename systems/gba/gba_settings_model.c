@@ -1,4 +1,6 @@
+#include <stdlib.h>
 /* Settings B adapter. Existing storage and input policy remain authoritative. */
+#include "cold_code.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,23 +13,28 @@
 #include "gba_cart.h"
 #include "gba_saveid.h"
 #include "bb_feature_ui.h"
+#include "cold_code.h"
 #include "bb_registry.h"
 #include <stdio.h>
 #include <string.h>
 #include "ui_format.h"
 extern const char *gba_setting_value(int,void *);
 extern const bb_cheat_ops bb_gba_cheats;
+extern void bb_gba_cheats_open_for(bb_cheats *,const char *,void (*)(void),void (*)(unsigned,bool,const char *));
 static bb_settings_context context;
 static char identity[GBA_ID_LEN];
 static int fields[32];static unsigned count;
 static bb_controls bindings;
-static bb_cheats menu_cheats;
-static int cheat_count(void){return menu_cheats.count;}
-static const char *cheat_label(int i){return menu_cheats.entries[i].name;}
-static const char *cheat_value(int i){return menu_cheats.entries[i].enabled?"On":"Off";}
-static void cheat_toggle(int i){bb_cheats_toggle(&menu_cheats,i);}
-static const char *cheat_add(void){return bb_cheats_keyboard(&menu_cheats);}
-static const bb_cheat_ops menu_cheat_ops={cheat_count,cheat_label,cheat_value,cheat_toggle,cheat_add};
+static bb_cheats *menu_cheats;   /* heap, while the pre-launch cheats page is open: not a zeroed static */
+static int cheat_count(void){return menu_cheats?(int)bb_cheats_count(menu_cheats):0;}
+static const char *cheat_label(int i){return menu_cheats?bb_cheats_label(menu_cheats,(unsigned)i):"";}
+static const char *cheat_value(int i){return menu_cheats && bb_cheats_enabled(menu_cheats,(unsigned)i)?"On":"Off";}
+static void cheat_enter(void){if(menu_cheats)bb_cheats_enter(menu_cheats);}
+static void cheat_leave(void){if(menu_cheats)bb_cheats_leave(menu_cheats);}
+static const char *cheat_toggle(int i){return menu_cheats && bb_cheats_toggle(menu_cheats,(unsigned)i)?NULL:menu_cheats?bb_cheats_refusal(menu_cheats):"Could not save cheats";}
+static const char *cheat_note(int i){return menu_cheats?bb_cheats_note(menu_cheats,(unsigned)i):NULL;}
+static const char *cheat_add(void){return menu_cheats?bb_cheats_keyboard(menu_cheats):NULL;}
+static BB_MENU_CONST const bb_cheat_ops menu_cheat_ops={cheat_count,cheat_label,cheat_value,cheat_toggle,cheat_add,cheat_note,cheat_enter,cheat_leave};
 /* The shared shortcuts (FF keys, Rewind keys, bottom-screen buttons) live once, in Settings > Customize.
    In a running game the pause card owns Controls (Button mappings) and Cheats, so they are not repeated here. */
 static void rebuild_model(void)
@@ -47,53 +54,39 @@ static bool open_model(const bb_settings_context *c)
  context=*c;identity[0]=0;
  if(!c->running) {
   if(c->game) {
-   if(!gba_saveid_path(c->path,identity))return false;
+   if(!gba_saveid_open(c->path,identity))return false;
    gba_settings_for_identity(c->path,identity);
    unsigned char head[192];gba_settings_solar_game=gba_cart_header(c->path,head) &&
     (!memcmp(head+0xac,"U3I",3)||!memcmp(head+0xac,"U32",3)||!memcmp(head+0xac,"U33",3));
   } else {gba_settings_load();gba_settings_solar_game=false;}
  } else if(c->path)gba_saveid_path(c->path,identity);
- if(c->game && !c->running)bb_cheats_open(&menu_cheats,"gba",identity,NULL,NULL);
+ if(c->game && !c->running){if(!menu_cheats)menu_cheats=calloc(1,sizeof(*menu_cheats));if(menu_cheats)bb_gba_cheats_open_for(menu_cheats,identity,NULL,NULL);}
  bb_controls_device_open(&bindings,"gba",c->game?identity:NULL,true);
  rebuild_model();return true;
 }
 static unsigned rows(void){return count;}
 static int legacy_row(int f) {for(int i=0;i<gba_setting_rows();i++)if(gba_setting_field(i)==f)return i;return 0;}
-static const char *const help[]={
- "Original keeps the cartridge picture at its native size. Fit keeps its shape. Stretch fills the screen. GBA depth follows the 3D slider.",
- "Sharp keeps pixel edges. Smooth softens enlarged pixels. Original screen size is pixel-exact.",
- "Original keeps vivid cartridge colors. Corrected matches the GBA LCD. Soft mixes the two. Bright lifts midtones.",
- "Mix this picture with the previous one for flicker transparency. Moving edges can look softer.",
- "GBA depth follows the 3D slider. Unsupported games use a flat picture.",
- "Set the light reaching this cartridge's solar sensor, from covered to bright sunlight.",
- "Keep recent moments to rewind. Needs free memory on New Nintendo 3DS."
-};
-static const char *const short_help[]={
- "Choose the picture's size.", "Choose sharp or smooth pixels.", "Choose cartridge colors.",
- "Blend flickering pictures.", "Set depth with the 3D slider.",
- "Choose the solar sensor light.", "Keep recent moments to rewind."
-};
-static bool read_row(unsigned index,bb_settings_row *out)
+static const char *const descriptions[]={"gba.screen_size","gba.smoothing","gba.color","gba.ghosting","gba.stereo","gba.solar","gba.rewind"};
+BB_MENU_CODE static bool read_row(unsigned index,bb_settings_row *out)
 {
  if(index>=count)return false;int f=fields[index];
  *out=(bb_settings_row){.id=f,.kind=BB_ROW_VALUE,.can_clear=true,.source=BB_SOURCE_SYSTEM};
  if(f>=200) {
   out->section=f==200?"Controls":"Cheats";out->label=f==200?"Button mappings":"Cheats";out->value=">";
-  out->help=f==200?"Change buttons, turbo buttons and pause, quick-save and quick-load shortcuts.":"Turn this game's cheat codes on or off. Saves and cheat definitions are kept when settings reset.";
-  out->short_help=f==200?"Map buttons and shortcuts.":"Choose this game's cheats.";
+  out->desc_key=f==200?"gba.bindings":"gba.cheats";
   out->kind=BB_ROW_ACTION;out->source=BB_SOURCE_NONE;out->can_clear=false;return true;
  }
+ out->notice=gba_settings_problem();
  if(f>=100) {
   control_descriptor_t d;if(!control_describe("gba",f-100,g_new3ds,&d))return false;
   out->section=f==105?"Picture":"Controls";out->label=d.label;out->value="";
   for(unsigned i=0;i<d.binding_count;i++)if(d.bindings[i].value==d.value)out->value=d.bindings[i].label;
-  out->help=f==105?"Show new pictures per second and game speed on the bottom screen.":"Choose this touch control's action. The touch screen accepts one contact at a time.";
-  out->short_help=f==105?"Show game speed and frame rate.":"Choose this touch action.";
+  if(f==105)out->desc_key="gba.fps";else out->no_description=true;
   out->source=context.game && d.overridden?BB_SOURCE_CHANGED:BB_SOURCE_SYSTEM;
   out->system_changed=!context.game && d.overridden;return true;
  }
  int row=legacy_row(f);out->section=f<=GBA_SET_BLEND?"Picture":f==GBA_SET_SOLAR?"Cartridge":"Saves";
- out->label=gba_setting_label(row,NULL);out->value=gba_setting_value(row,NULL);out->help=help[f];out->short_help=short_help[f];
+ out->label=gba_setting_label(row,NULL);out->value=gba_setting_value(row,NULL);out->desc_key=descriptions[f];
  out->source=gba_settings_overridden(f)?BB_SOURCE_CHANGED:BB_SOURCE_SYSTEM;
  if(out->source==BB_SOURCE_SYSTEM) {
   GbaSettings d=GBA_SETTINGS_DEFAULT;
@@ -138,5 +131,5 @@ static void reset_model(bb_settings_reset scope)
  for(unsigned i=0;i<4;i++)gba_touch_setting_clear(i);
  if(scope==BB_RESET_SCOPE)gba_touch_setting_clear(5);
 }
-static void close_model(void){gba_settings_save();if(!context.running){bb_cheats_close(&menu_cheats);gba_settings_load();gba_settings_solar_game=false;}}
+static void close_model(void){if(!context.running){if(menu_cheats){bb_cheats_close(menu_cheats);free(menu_cheats);menu_cheats=NULL;}gba_settings_load();gba_settings_solar_game=false;}}
 const bb_settings_ops bb_gba_settings={open_model,rows,read_row,change_row,clear_row,reset_model,close_model};

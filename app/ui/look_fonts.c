@@ -5,6 +5,7 @@
 #include "theme.h"
 #include "list_look.h"
 #include "cold_code.h"
+#include "ui_prose.h"
 
 extern C2D_Font title_font;
 static C2D_Font display_font __attribute__((section(".theme_game.bss")));
@@ -28,7 +29,7 @@ PSX3D_COLD void libui_init(void)
 
 PSX3D_COLD void libui_release_menu(void)
 {
- font_ready=false;list_look_release();title_font=display_font;
+ font_ready=false;list_look_release();ui_wrap_release();title_font=display_font;
 }
 
 PSX3D_COLD void libui_exit(void)

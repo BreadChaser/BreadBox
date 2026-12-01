@@ -35,14 +35,15 @@ int main(void)
 	assert(UI_MARK_ABOVE < UI_PAPER_LINE && UI_MARK_HEIGHT - UI_MARK_ABOVE + 1 < UI_PAPER_LINE - UI_PAPER_CAP);
 	assert(UI_CARD_TEXT_X == UI_CARD_MARGIN_X + UI_PAPER_MARGIN_GAP);
 	/* the room's place / catalog card and a shelf's game card (shelf_scene_draw.c, card coordinates) */
-	const float place_h = UI_ROOM_CARD_H, game_h = UI_ROOM_GAME_H;
+	const float place_h = UI_ROOM_CARD_H;
 	assert(UI_ROOM_LIST_STEP == UI_PAPER_LINE && UI_ROOM_LINE_STEP == UI_PAPER_LINE);
 	/* their titles stand on the red rule in the header row, as the pause card's (ui_card_header); the body starts on
 	   the first ruled line under it */
 	assert(UI_ROOM_ROWS_Y == UI_ROOM_RULE_Y + UI_PAPER_LINE);
 	for (float y = UI_ROOM_ROWS_Y; y <= UI_ROOM_HINT_Y; y += UI_ROOM_LIST_STEP) assert(room_line(y, place_h));
 	assert(room_line(UI_ROOM_HINT_Y, place_h) && room_line(UI_ROOM_HINT_Y - UI_ROOM_LINE_STEP, place_h));
-	assert(room_line(UI_ROOM_GAME_HINT_Y, game_h) && room_line(UI_ROOM_ROWS_Y, game_h));
+	assert(UI_ROOM_CARD_ROWS_Y==UI_ROOM_CARD_RULE_Y+1);
+ assert(UI_ROOM_FACTS_Y==UI_ROOM_CARD_RULE_Y+3*UI_PAPER_LINE && UI_ROOM_SKETCH_FLOOR==UI_ROOM_CARD_RULE_Y+2*UI_PAPER_LINE);
 	assert(UI_ROOM_TEXT_X == UI_ROOM_MARGIN_X + UI_PAPER_MARGIN_GAP);
 	assert(UI_ROOM_STAR_UP == UI_PAPER_CAP / 2);
 	/* the postcard's back: the writing on its first address line, the lines at the same pitch */

@@ -10,6 +10,7 @@ static int loads, frees, shelves, releases, font;
 static C2D_Font C2D_FontLoad(const char *path) { (void)path;loads++;return &font; }
 static void C2D_FontFree(C2D_Font value) { assert(value==&font);frees++; }
 void log_printf(const char *format,...) { (void)format; }
+void ui_wrap_release(void) {}
 void list_look_release(void){releases++;}
 bool shelf_scene_prepare(void) { shelves++;return true; }
 #include "../../app/ui/theme.c"

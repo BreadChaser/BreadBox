@@ -24,14 +24,7 @@
 typedef struct {pthread_t thread;void *stack;size_t size;} *Thread;
 static size_t host_stack_high_water;
 #define U64_MAX UINT64_MAX
-typedef int aptHookCookie;
-typedef int APT_HookType;
-#define APTHOOK_ONWAKEUP 1
-#define APTHOOK_ONRESTORE 2
-#define APTHOOK_ONSUSPEND 3
-#define APTHOOK_ONSLEEP 4
-#define APTHOOK_ONEXIT 5
-static void aptHook(aptHookCookie *c,void (*fn)(APT_HookType,void *),void *a){(void)c;(void)fn;(void)a;}
+/* aptHook and its types come from the shared host 3ds.h */
 static unsigned join_timeouts,join_calls;
 static int threadJoin(Thread t,u64 timeout){join_calls++;if(join_timeouts){join_timeouts--;return 1;} /* a timeout is a nonzero, non-failure code */
  (void)timeout;pthread_join(t->thread,NULL);unsigned char *p=t->stack;size_t n=0;while(n<t->size && p[n]==0xa5)n++;if(t->size-n>host_stack_high_water)host_stack_high_water=t->size-n;return 0;}
@@ -39,9 +32,14 @@ static void threadFree(Thread t){free(t->stack);free(t);}
 static void (*thread_fn)(void *);
 static void *thread_arg;
 static void *thread_entry(void *arg){(void)arg;thread_fn(thread_arg);return NULL;}
+static void update_install_job(void *unused);
+static unsigned config_saves;   /* the settings asked for on the menu thread, before the install worker starts */
+static pthread_t menu_thread;
 static Thread threadCreate(void (*fn)(void *),void *arg,size_t stack,int prio,int core,bool detached)
 {
- (void)prio;(void)core;(void)detached;Thread t=calloc(1,sizeof(*t));assert(t);
+ (void)prio;(void)core;(void)detached;
+ if(fn==update_install_job)assert(config_saves>0);
+ Thread t=calloc(1,sizeof(*t));assert(t);
  t->size=stack;assert(!posix_memalign(&t->stack,4096,stack));memset(t->stack,0xa5,stack);
  pthread_attr_t attr;assert(!pthread_attr_init(&attr));assert(!pthread_attr_setstack(&attr,t->stack,stack));
  thread_fn=fn;thread_arg=arg;int rc=pthread_create(&t->thread,&attr,thread_entry,NULL);pthread_attr_destroy(&attr);
@@ -75,6 +73,8 @@ static bool gpu_busy;static unsigned gpu_polls;
 bool video_gpu_poll_idle(void){assert(!bb_update_committed());gpu_polls++;if(gpu_busy)return false;gpu_drains++;return true;}
 void music_play(bool on){(void)on;}
 void ui_progress_card_draw(const char *t,const char *m,int percent){assert(!bb_update_committed());progress_frames++;(void)t;(void)m;(void)percent;}
+bool theme_is_room(void){return false;}
+void ui_progress_draw(const char *t,const char *m,int percent){ui_progress_card_draw(t,m,percent);}
 typedef int Result;
 typedef unsigned Handle;
 typedef struct {u64 titleID;u16 version;} AM_TitleInfo;
@@ -111,6 +111,7 @@ void amExit(void){}
 Result AM_GetTitleInfo(int media,unsigned n,u64 *id,AM_TitleInfo *info){(void)media;(void)n;assert(*id==BB_UPDATE_TITLE);info->version=installed;return fail()?-1:0;}
 static bool adapter=true;static u8 battery=5;static bool telemetry_ok=true;
 static Result adapter_result,battery_result,space_result;
+static bool lose_power_telemetry;
 static u8 percent=100;static bool mcu_ok=true;static Result percent_result;
 Result mcuHwcInit(void){return mcu_ok?0:-1;}void mcuHwcExit(void){}
 Result MCUHWC_GetBatteryLevel(u8 *out){*out=percent;return percent_result;}
@@ -124,7 +125,7 @@ Result AM_DeletePendingTitle(int media,u64 id){(void)media;assert(id==BB_UPDATE_
 Result FSUSER_GetSdmcArchiveResource(FS_ArchiveResource *r){*r=(FS_ArchiveResource){.clusterSize=4096,.freeClusters=free_clusters};return space_result;}
 FS_Path fsMakePath(int type,const char *path){(void)type;return path;}
 Result FSUSER_OpenFileDirectly(Handle *h,int archive,FS_Path root,FS_Path path,int mode,int flags){(void)archive;(void)root;(void)mode;(void)flags;if(fail())return -1;char p[512];snprintf(p,sizeof(p),"sdmc:%s",path);source_file=fopen(p,"rb");*h=source_file?1:0;return source_file?0:-1;}
-Result AM_GetCiaFileInfo(int media,AM_TitleInfo *info,Handle h){(void)media;assert(h==1);*info=(AM_TitleInfo){cia_title,candidate};return fail()?-1:0;}
+Result AM_GetCiaFileInfo(int media,AM_TitleInfo *info,Handle h){(void)media;assert(h==1);*info=(AM_TitleInfo){cia_title,candidate};if(lose_power_telemetry)telemetry_ok=mcu_ok=false;return fail()?-1:0;}
 Result AM_StartCiaInstall(int media,Handle *h){(void)media;starts++;if(fail())return -1;*h=2;return 0;}
 Result FSFILE_Read(Handle h,u32 *n,u64 off,void *buf,u32 count){assert(h==1);read_count++;if(fail())return -1;fseek(source_file,off,SEEK_SET);*n=fread(buf,1,count,source_file);return 0;}
 Result FSFILE_Write(Handle h,u32 *n,u64 off,const void *buf,u32 count,int flags){(void)off;(void)buf;(void)flags;assert(h==2);if(fail())return -1;*n=count;return 0;}
@@ -159,7 +160,7 @@ bool bb_save_settle_timeout(uint64_t t){(void)t;if(cancel_save && !--cancel_save
 void bb_save_settle(void){}
 bool bb_save_flush(void){return save_ok;}
 bool bb_save_final_failed(void){return !save_ok;}
-void config_save(void){}
+void config_save(void){assert(pthread_equal(pthread_self(),menu_thread));config_saves++;}   /* never on the worker */
 bool config_last_save_ok(void){return config_ok;}
 bool dev_covers_blocked(void){return false;}
 static bool diagnostic;
@@ -168,7 +169,7 @@ bool dev_enabled(void){return diagnostic;}
 /* The confirm dialog: answer, count, and what the UI would show while it waits (never "Downloading"). */
 static bool confirm_answer=true;static unsigned confirms;static bool confirm_saw_progress;
 static bool update_progress_text(char *text,size_t cap);
-bool ui_confirm_choice(const char *a,const char *b,const char *c,const char *d,bool e){(void)a;(void)b;(void)c;(void)d;(void)e;
+bool ui_confirm_notice(const char *a,const char *b,const char *c,const char *d,bool e){(void)a;(void)b;(void)c;(void)d;(void)e;
  confirms++;char t[48];if(update_progress_text(t,sizeof(t)))confirm_saw_progress=true;return confirm_answer;}
 static unsigned whatsnew_opened;
 void bb_whatsnew_open(void){whatsnew_opened++;}
@@ -182,8 +183,9 @@ static bool accept_queue;static unsigned queued;
 static void (*queued_fn)(void *);
 bool bb_index_defer_low(void (*fn)(void *),void *arg){(void)arg;if(accept_queue){queued++;queued_fn=fn;}return accept_queue;}
 #include <stdarg.h>
-static unsigned journal_logs;static char power_line[192];
+static unsigned journal_logs,startup_power_logs;static char power_line[192];
 void log_printf(const char *fmt,...){if(strstr(fmt,"previous install journal"))journal_logs++;
+ if(strstr(fmt,"startup charger state unavailable (ptm:u"))startup_power_logs++;
  if(strstr(fmt,"update: power")){va_list ap;va_start(ap,fmt);vsnprintf(power_line,sizeof(power_line),fmt,ap);va_end(ap);}}
 static u32 keys[8];static unsigned key_index;
 bool dev_tick(bool playing){(void)playing;return false;}
@@ -201,6 +203,10 @@ void ui_card_update(flist_t *f,int sel,int n){(void)f;(void)sel;(void)n;}
 void music_update(void){}
 void ui_begin(void){}
 void ui_menu_top(void *ud){(void)ud;}
+void ui_desc_box(const ui_desc_t *d){(void)d;}
+void ui_top_raise(float px){(void)px;}
+float ui_desc_height(int lines,int extra){(void)lines;(void)extra;return 0;}
+void ui_destination_draw_top(const ui_destination *scene,void (*overlay)(void *),void *userdata){(void)scene;(void)userdata;if(overlay)overlay(NULL);}
 void ui_card_notice_calm(void){}
 void ui_card_draw(const flist_t *f,int n,int sel,void (*row)(int,void *,ui_card_row_t *),void *ud,const ui_card_t *card){(void)f;(void)n;(void)sel;(void)row;(void)ud;(void)card;}
 void ui_bar_draw(const ui_button_t *b,int n){(void)b;(void)n;}
@@ -235,6 +241,7 @@ static CURLMcode test_curl_add(CURLM *m,CURL *c)
 #define curl_multi_add_handle test_curl_add
 #endif
 #define curl_easy_init test_curl_init
+#include "../../app/services/app_version.c"
 #include "../../app/services/update.c"
 static void abort_install(void){__atomic_store_n(&update_install_abort,1,__ATOMIC_RELEASE);}
 #undef curl_easy_init
@@ -274,6 +281,19 @@ static void arm_install(void)
  update_postponed=false;update_install_attempted=false;update_machine.state=BB_UPDATE_READY;update_initialized=true;update_approved=true;
  update_install_abort=0;update_commit=0;update_power_checked=0;
 }
+static void gpu_never_drains_case(void)
+{
+ arm_install();update_finish_allowed=0;gpu_busy=true;sleep_advances=true;
+ unsigned before_cancels=cancels,before_starts=starts;
+ assert(!bb_update_tick() && update_thread);
+ for(unsigned turn=0;bb_update_installing();turn++){assert(turn<100000);bb_update_install_frame();usleep(200);}
+ sleep_advances=false;gpu_busy=false;
+ bb_update_tick();assert(!update_thread);
+ assert(!bb_update_committed() && cancels==before_cancels+1 && starts==before_starts+1 && !finishes && !source_file);
+ const unsigned want[]={BB_UP_FLUSH,BB_UP_LOG_CLOSE,BB_UP_SECOND_SHA,BB_UP_RECEIPT,BB_UP_AM_START,BB_UP_WRITES_DONE,BB_UP_GPU_ACK,BB_UP_HANDLES_CLOSED,BB_UP_FAILURE};
+ bb_update_phase_record j[BB_UPDATE_PHASE_MAX];assert(bb_update_phase_load(BB_UPDATE_PHASE_PATH,j,BB_UPDATE_PHASE_MAX)==9);
+ for(unsigned i=0;i<9;i++)assert(j[i].phase==want[i]);assert(j[6].result==0);
+}
 static void complete_in_poll(void)
 {
  update_machine.state=BB_UPDATE_READY;__atomic_store_n(&update_job_busy,0,__ATOMIC_RELEASE);
@@ -282,6 +302,7 @@ static void complete_in_poll(void)
 
 int main(int argc,char **argv)
 {
+ menu_thread=pthread_self();
 #ifdef BB_UPDATE_RELEASE_TEST
  return release_transport_test(argc,argv);
 #endif
@@ -299,6 +320,12 @@ int main(int argc,char **argv)
  assert(update_header(h2,1,sizeof(h2)-1,&header)==sizeof(h2)-1 && header.response==206);
  assert(update_header(h3,1,sizeof(h3)-1,&header)==sizeof(h3)-1 && header.response==503);
  assert(argc==2);mkdir("sdmc:",0700);mkdir("sdmc:/3ds",0700);mkdir(APP_SD_ROOT,0700);mkdir(UPDATE_ROOT,0700);
+ if(argc==2 && !strcmp(argv[1],"--gpu-stress")) {
+  const char *requested=getenv("BB_UPDATE_GPU_STRESS_LOOPS");assert(requested && *requested);
+  unsigned loops=(unsigned)strtoul(requested,NULL,10);assert(loops);
+  for(unsigned i=0;i<loops;i++)gpu_never_drains_case();
+  printf("Updater journal worker-join race: %u loops PASS\n",loops);return 0;
+ }
  if(getenv("BB_ROBUST_BOOT"))return robust_boot();
  if(getenv("BB_ROBUST"))return robust_test(argv);
  /* Every precommit drain is bounded/cancellable; no AM or worker release. */
@@ -402,7 +429,9 @@ int main(int argc,char **argv)
  update_preference=0;assert(!strcmp(bb_update_preference(),"Automatic"));
  update_prefs_loaded=1;keys[0]=KEY_RIGHT;keys[1]=KEY_RIGHT;keys[2]=KEY_B;key_index=0;
  bb_update_settings();assert(!strcmp(bb_update_preference(),"Off") && update_net_busy==2);
- update_preference=0;update_initialize_job(NULL);assert(!strcmp(bb_update_preference(),"Off"));
+ update_preference=0;update_initialize_job(NULL);assert(!strcmp(bb_update_preference(),"Off") && !startup_power_logs);
+ telemetry_ok=false;update_initialize_job(NULL);assert(startup_power_logs==1);telemetry_ok=true;
+ adapter_result=-1;update_initialize_job(NULL);assert(startup_power_logs==2);adapter_result=0;
  keys[0]=KEY_LEFT;keys[1]=KEY_B;key_index=0;bb_update_settings();assert(!strcmp(bb_update_preference(),"Ask first"));
  keys[0]=KEY_DOWN;keys[1]=KEY_A;key_index=0;bb_update_settings();assert(update_check_now);
  game=true;key_index=0;bb_update_settings();assert(!key_index);game=false;
@@ -483,15 +512,15 @@ int main(int argc,char **argv)
  /* A writer racing the preflight defers without burning the AM attempt. */
  update_install_attempted=true;assert(bb_writer_begin());update_install_job(NULL);
  assert(!update_install_attempted && update_machine.state==BB_UPDATE_READY && !bb_update_installing());bb_writer_end();
- /* Unplugged below 10% defers; charger and unavailable telemetry permit. */
+ /* Unplugged below 10% defers; confirmed power permits, and unavailable telemetry defers. */
  adapter=false;
  for(percent=0;percent<=100;percent++)assert(update_power_ready()==(percent>=10));
  percent=9;stage();assert(!update_install(NULL) && !starts && update_status==10);
- adapter=true;assert(update_power_ready());telemetry_ok=false;assert(update_power_ready());telemetry_ok=true;
- adapter=false;adapter_result=-1;assert(update_power_ready());adapter_result=0;
+ adapter=true;assert(update_power_ready());telemetry_ok=false;assert(!update_power_ready());telemetry_ok=true;
+ adapter=false;adapter_result=-1;assert(!update_power_ready());adapter_result=0;
  mcu_ok=false;
- for(battery=0;battery<=5;battery++)assert(update_power_ready()==(battery>0));
- battery_result=-1;assert(update_power_ready());battery_result=0;
+ for(battery=0;battery<=5;battery++)assert(update_power_ready()==(battery>=2));
+ battery_result=-1;assert(!update_power_ready());battery_result=0;
  mcu_ok=true;percent_result=-1;battery=0;assert(!update_power_ready());percent_result=0;percent=10;assert(update_power_ready());
  adapter=true;percent=100;
  pending_ours=pending_other=true;assert(update_recover_pending());assert(!pending_ours && pending_other && pending_deleted);
@@ -512,7 +541,7 @@ int main(int argc,char **argv)
  assert(!bb_update_tick() && queued==before && !update_thread);update_crypto_disabled=false;
  /* Persistent install reason survives newer background discovery status. */
  strcpy(update_failure_reason,"AM write or SD read failed");update_status=2;assert(!strcmp(update_settings_status(),"Reopen to retry update") && update_line_bad);   /* plain words; the reason stays in status.txt */
- update_status=10;assert(!strcmp(update_settings_status(),"Battery low. Plug in"));
+ update_status=10;assert(!strcmp(update_settings_status(),"Plug in"));
  /* A warm usable snapshot permits checks while background validation runs. */
  accept_queue=true;update_job_busy=0;update_checked=false;update_check_now=false;update_preference=0;update_retry_after=0;update_approved=false;
  index_busy=true;index_ready=false;before=queued;assert(!bb_update_tick() && queued==before);
@@ -536,16 +565,7 @@ int main(int argc,char **argv)
  assert(starts==1 && cancels==1 && !finishes && !bb_update_committed() && !source_file && !strcmp(update_failure_reason,"GPU handoff timed out"));
  assert(journal_last(NULL)==BB_UP_HANDLES_CLOSED);
  /* The GPU never drains (main bound): main aborts, the worker cancels AM. */
- arm_install();update_finish_allowed=0;gpu_busy=true;sleep_advances=true;
- {unsigned before_cancels=cancels,before_starts=starts;
-  assert(!bb_update_tick() && update_thread);
-  for(unsigned turn=0;bb_update_installing();turn++){assert(turn<100000);bb_update_install_frame();usleep(200);}
-  sleep_advances=false;gpu_busy=false;
-  assert(!bb_update_committed() && cancels==before_cancels+1 && starts==before_starts+1 && !finishes && !source_file);
-  bb_update_tick();assert(!update_thread);
-  {const unsigned want[]={BB_UP_FLUSH,BB_UP_LOG_CLOSE,BB_UP_SECOND_SHA,BB_UP_RECEIPT,BB_UP_AM_START,BB_UP_WRITES_DONE,BB_UP_GPU_ACK,BB_UP_HANDLES_CLOSED,BB_UP_FAILURE};
-   bb_update_phase_record j[BB_UPDATE_PHASE_MAX];assert(bb_update_phase_load(BB_UPDATE_PHASE_PATH,j,BB_UPDATE_PHASE_MAX)==9);
-   for(unsigned i=0;i<9;i++)assert(j[i].phase==want[i]);assert(j[6].result==0);}} /* GPU-ack recorded as failed */
+ gpu_never_drains_case(); /* Worker join settles the final journal record before the assertion reads it. */
  /* Race corner (a): the worker times out first (main never polled). The worker aborts,
   * so a late main frame must neither acknowledge nor journal GPU-ack. */
  arm_install();update_finish_allowed=0;sleep_advances=true;

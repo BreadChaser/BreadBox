@@ -113,6 +113,24 @@ void execute_arm(u32 cycles);
 /* Interpret mutable VRAM until execution leaves it or a frame completes.
  * Returns the same cycle-count/frame-complete encoding as update_gba(). */
 u32 function_cc execute_arm_vram(u32 cycles);
+/* Code-write bursts (arm_stub.S smc_store_burst): ARM dynarec builds only. */
+#if defined(HAVE_DYNAREC) && defined(ARM_ARCH)
+#define GBA_RAM_BURST 1
+#ifdef BREADBOX_ARENA
+#define GBA_RAM_RANGES 1
+void smc_invalidate_range(u32 address, u32 changed);
+cpu_alert_type smc_dma_transfer(unsigned channel, int *cycles);
+int bb_dma_bulk_transfer(unsigned dma_chan, int *usedcycles, cpu_alert_type *alert_out);
+void smc_dma_flush(void);
+u32 smc_scheduled_dma(unsigned channel, int *cycles);
+cpu_alert_type function_cc smc_cheat_write8(u32 address, u8 value);
+cpu_alert_type function_cc smc_cheat_write16(u32 address, u16 value);
+cpu_alert_type function_cc smc_cheat_write32(u32 address, u32 value);
+u32 smc_process_cheats(void);
+#endif
+u32 function_cc execute_ram_burst(u32 cycles);
+void smc_storm_clear(void);
+#endif
 u32 check_and_raise_interrupts(void);
 cpu_alert_type check_interrupt(void);
 cpu_alert_type flag_interrupt(irq_type irq_raised);
@@ -163,6 +181,13 @@ extern u8 ram_translation_cache[RAM_TRANSLATION_CACHE_SIZE];
 #endif
 extern u8 *rom_translation_ptr;
 extern u8 *ram_translation_ptr;
+
+#if defined(BREADBOX_ARENA)
+extern u32 gba_ram_cache_capacity;
+#define RAM_CACHE_CAPACITY gba_ram_cache_capacity
+#else
+#define RAM_CACHE_CAPACITY RAM_TRANSLATION_CACHE_SIZE
+#endif
 
 #define MAX_TRANSLATION_GATES 8
 

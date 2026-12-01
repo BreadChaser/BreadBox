@@ -6,7 +6,7 @@ static void *decoy;
 static psx_import_result run_cursor(void)
 {
  psx_import_cursor *c=psx_import_open(src,dst,false);assert(c);psx_import_result r;
- unsigned ticks=0;while(!psx_import_step(c,&r)){assert(++ticks<100000);assert(state_trailer(decoy,0x440000,NULL));}
+ unsigned ticks=0;while(!psx_import_step(c,&r)){assert(++ticks<100000);{state_trailer_t t;assert(state_trailer_read(decoy,0x440000,NULL,&t));}}
  assert(!r.failed && psx_import_finish(c));psx_import_close(c);return r;
 }
 int main(int argc,char **argv)

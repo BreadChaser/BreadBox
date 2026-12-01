@@ -238,6 +238,8 @@ PSX3D_COLD bool breadbox_import_settled(unsigned *kinds)
 }
 PSX3D_COLD void breadbox_import_notice(void)
 {
+ // This overlay follows the top-screen callback on every BreadBox screen.
+ if(ui_postcard_failure_draw())return;
  if(notice[0] && svcGetSystemTick()>=notice_until && notice_next[0]){
   snprintf(notice,sizeof(notice),"%s",notice_next);notice_next[0]=0;notice_until=svcGetSystemTick()+SYSCLOCK_ARM11*8ULL;
  }

@@ -117,6 +117,7 @@ int main(void)
 	mkdir("sdmc:/3ds", 0700);
 	game_presets_init(PSX3D_TEST_PRESETS, PSX3D_DIR "/presets");
 	mkdir(PSX3D_DIR, 0700);
+	assert(config_load() == CONFIG_MISSING);
 	assert(!FT_Init_FreeType(&ft));
 	assert(!FT_New_Face(ft, getenv("PSX3D_TITLE_FONT"), 0, &title_face));
 	assert(!FT_New_Face(ft, getenv("PSX3D_BODY_FONT"), 0, &body_face));
@@ -325,7 +326,6 @@ int main(void)
 	active = false;
 	options_clear();
 	clear_overrides();
-	FT_Done_Face(title_face);
     // Live previews must never commit accidentally; A keeps the cursor and B
     // restores the entry theme. Reopening starts on the committed selection.
     for (int model=0;model<2;model++) {
@@ -353,6 +353,7 @@ int main(void)
         theme_finish(&picker,false);
     }
     puts("PASS: whole room style list, both models, live preview, A commit, B restore, reopen, style-7 bar");
+	FT_Done_Face(title_face);
 	FT_Done_Face(body_face);
 	FT_Done_FreeType(ft);
 	screen_note_checks();

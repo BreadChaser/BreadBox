@@ -2,16 +2,14 @@
 // cards on the bottom screen (the room's shared card) while this room's camera visits what each one talks about:
 // the room, the bookcase, the room again for what came from PSX3D (only when something did). A next, B back, START skips, X on
 // the games card opens the games-folder picker (the tour comes back on that card after it). Shown once at the
-// first start, after the PSX3D import and the room's fade-up; again from Settings > Help (bb_welcome_open).
+// first start, after the PSX3D import and the room's fade-up; again from Settings > About > Welcome (bb_welcome_open).
 enum { WELCOME_DONE, WELCOME_FOLDERS, WELCOME_CLOSED };
 #define WELCOME_IMPORT_WAIT_S 12   // the first start waits this long for the PSX3D import, then tours without its card
 static int welcome_page, welcome_resume = -1;   // resume: the card to open on at the next room (after the picker)
 static unsigned welcome_kinds;                  // PSX_IMPORT_* kinds that came over: the third card
 static u64 welcome_since;
 static int welcome_focus;                        // the place picked out when the tour began
-
 static PSX3D_COLD int welcome_pages(void) { return bb_welcome_pages(welcome_kinds); }
-
 static PSX3D_COLD void welcome_glide(int page)
 {
 	// -1: the room's own view. The PSX3D card stays on it: the corkboard close up is a glowing blur until it holds
@@ -20,7 +18,6 @@ static PSX3D_COLD void welcome_glide(int page)
 	if (place[page] >= 0) room_view_go(&room, place[page]);
 	else { room_view_back(&room); room.focus = welcome_focus; }   // the same home view as card 1 (not leaning to the bookcase)
 }
-
 static const ui_button_t welcome_bar_first[] = { { KEY_START, "Skip", UI_ICON_FF, false }, { KEY_A, "Next", UI_ICON_OPEN, false } };
 static const ui_button_t welcome_bar_games[] = { { KEY_B, "Back", UI_ICON_BACK, false }, { KEY_X, "Games folder", UI_ICON_FOLDER, false },
 	{ KEY_A, "Next", UI_ICON_OPEN, false } };
@@ -80,7 +77,7 @@ static PSX3D_COLD bool welcome_ready(void)
 }
 
 // The tour from card `page` over this room; the camera goes back where it was (home, or Settings' scope) after.
-static PSX3D_COLD int welcome_run(int page)
+static PSX3D_COLD int welcome_run(int page, bool requested)
 {
 	int back_to = room.mode == ROOM_AT || room.mode == ROOM_GO ? room.place : -1, focus = room.focus;
 	welcome_focus = focus;
@@ -90,7 +87,10 @@ static PSX3D_COLD int welcome_run(int page)
 	welcome_kinds = kinds | bb_welcome_boot_kinds();
 	welcome_page = page < welcome_pages() ? page : welcome_pages() - 1;
 	welcome_resume = -1;
-	welcome_glide(welcome_page);
+	page_route entry = requested ? PAGE_WELCOME_OPEN : PAGE_WELCOME_AUTO;
+	if (ui_page_turn_pending(PAGE_FOLDERS_BACK) || ui_page_turn_pending(PAGE_FOLDERS_PICK))
+		entry = PAGE_FOLDERS_WELCOME;
+	welcome_glide(welcome_page); ui_page_navigate(entry);
 	log_printf("welcome: card %d of %d (from PSX3D 0x%x)\n", welcome_page + 1, welcome_pages(), welcome_kinds);
 	int result = -1;
 	while (result < 0) {
@@ -104,8 +104,8 @@ static PSX3D_COLD int welcome_run(int page)
 		unsigned keys = (k & KEY_A ? BB_WELCOME_KEY_A : 0) | (k & KEY_B ? BB_WELCOME_KEY_B : 0) |
 			(k & KEY_X ? BB_WELCOME_KEY_X : 0) | (k & KEY_START ? BB_WELCOME_KEY_START : 0);
 		switch (bb_welcome_step(welcome_page, welcome_pages(), keys)) {
-		case BB_WELCOME_NEXT: welcome_glide(++welcome_page); sfx_play(SFX_TAB); break;
-		case BB_WELCOME_BACK: welcome_glide(--welcome_page); sfx_play(SFX_TAB); break;
+		case BB_WELCOME_NEXT: if (!ui_page_navigate(PAGE_WELCOME_NEXT)) sfx_play(SFX_SELECT); welcome_glide(++welcome_page); break;
+		case BB_WELCOME_BACK: if (!ui_page_navigate(PAGE_WELCOME_PREV)) sfx_play(SFX_BACK); welcome_glide(--welcome_page); break;
 		case BB_WELCOME_DONE:
 		case BB_WELCOME_SKIP: sfx_play(SFX_SELECT); result = WELCOME_DONE; break;
 		case BB_WELCOME_FOLDERS: sfx_play(SFX_SELECT); welcome_resume = 1; result = WELCOME_FOLDERS; break;
@@ -121,7 +121,8 @@ static PSX3D_COLD int welcome_run(int page)
 			present_with(welcome_bottom);
 	}
 	room_plain(plain);   // Settings keeps the room plain behind it
-	if (result == WELCOME_DONE) bb_welcome_seen();
+	if (result == WELCOME_DONE) { bb_welcome_seen(); ui_page_navigate(PAGE_WELCOME_BACK); }
+	if (result == WELCOME_FOLDERS) ui_page_navigate(PAGE_WELCOME_FOLDERS);   // the page it came from turns back in
 	if (result != WELCOME_CLOSED) {
 		if (back_to >= 0) room_view_go(&room, back_to);
 		else room_view_back(&room);
@@ -134,5 +135,5 @@ static PSX3D_COLD int welcome_run(int page)
 PSX3D_COLD bool bb_welcome_open(void)
 {
 	if (!welcome_live) return false;   // only over the room
-	return welcome_run(0) == WELCOME_FOLDERS;
+	return welcome_run(0, true) == WELCOME_FOLDERS;
 }

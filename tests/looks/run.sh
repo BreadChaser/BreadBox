@@ -13,3 +13,8 @@ cc -std=gnu11 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,u
  -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
  -I"$root/core/deps/libretro-common/include" "$root/tests/looks/fonts.c" -o "$tmp/fonts"
 "$tmp/fonts"
+
+cc -std=gnu11 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=all \
+ -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
+ -I"$root/core/deps/libretro-common/include" "$root/tests/looks/anim.c" "$root/app/ui/page_turn_model.c" -lm -o "$tmp/anim"
+"$tmp/anim"

@@ -1,3 +1,4 @@
+#include "app_version.h"
 #include "app_policy.h"
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -18,6 +19,16 @@
 #include "platform_video.h"
 #include "core_hooks.h"
 #include "dev_switches.h"
+#include "page_turn.h"
+#if defined(BB_REMOTE_RUN_FAILED_REPLY) || defined(BB_REMOTE_LAUNCH_MEMORY)
+#include "cold_code.h"
+#endif
+#ifdef BB_REMOTE_LAUNCH_MEMORY
+/* Game Boy builds: in the layout's gaps, so the shipping string pool keeps its addresses. */
+BB_MENU_CONST static const char launch_room_status[] = ",\"launch_linear_largest\":%u,\"launch_heap_largest\":%u";
+#endif
+#ifdef BB_REMOTE_RUN_FAILED_REPLY
+#endif
 #include "pmu.h"
 #include "ps1_hooks.h"
 #include "app_input.h"
@@ -25,6 +36,9 @@
 #include "library.h"
 #include "covers.h"
 #include "app_main.h"
+#ifdef BB_OLDMODE
+#include "bb_oldmode.h"
+#endif
 #include "ui_font.h"
 #include "ui_fixture.h"
 #include "ui_trace.h"
@@ -169,6 +183,25 @@ static void clip_status_json(char *out, size_t size)
         clip_enabled?"true":"false",clip_seconds,clip_requested,clip_status.frame,
         clip_status.frames,clip_status.done?"true":"false",clip_status.checks,clip_status.first_divergent);
 }
+#ifdef BB_UI_FIXTURES
+#include "cold_code.h"
+static BB_LATE_BSS bool wall_camera_ready;
+static BB_MENU_CODE bool dev_wall_camera(const char *command, const char *args)
+{
+	if (strcmp(command, "ui-room-wall"))
+		return false;
+	if (!wall_camera_ready || dev_batch_active() || dev_ui_pending() || (strcmp(args, "poster") && strcmp(args, "board")))
+		error_reply("ui-room-wall poster|board requires idle Home");
+	else {
+		ui_request = !strcmp(args, "poster") ? DEV_UI_WALL_POSTER : DEV_UI_WALL_BOARD;
+		dev_reply("{\"ok\":true}");
+	}
+	return true;
+}
+#else
+#define dev_wall_camera(command, args) false
+#endif
+
 static bool clip_command(const char *command, const char *args, bool playing)
 {
     if (strcmp(command,"record")) return false;
@@ -207,10 +240,13 @@ static void publish_status(void)
 	p += strlen(p);
 	p += sprintf(p, ",\"build\":\"%s\",\"rtfs\":false,\"ff\":%s,\"frontend\":true,\"floataudio\":false", BB_BUILD, sw_ff ? "true" : "false");
 	p += sprintf(p, ",\"auto_floor\":%d,\"defaults\":%d", game_auto_floor(), defaults_version());
+#ifdef BB_OLDMODE
+	p += bb_oldmode_status(p, sizeof(settings) - (size_t)(p - settings));
+#endif
 	p += sprintf(p, ",\"fsmart\":\"new\"");
 	p += sprintf(p, ",\"remote_game\":%s", remote_game ? "true" : "false");
 	p += sprintf(p, ",\"wsbundle\":\"%s\",\"wsscreen\":%d,\"ws_identity\":\"%s\"", sw_wsbundle ? "on" : "off", running ? config_screen_mode() : sw_wsscreen, ws_identity());
-	p += sprintf(p, ",\"version\":\"%s\",\"rttcache\":\"%s\"", BB_VERSION, sw_gldbg & PICA_DEBUG_NO_REGION_CACHE ? "old" : "new");
+	p += sprintf(p, ",\"version\":\"%s\",\"rttcache\":\"%s\"", bb_app_version(), sw_gldbg & PICA_DEBUG_NO_REGION_CACHE ? "old" : "new");
 	p += sprintf(p, ",\"preset\":\"%s\",\"preset_version\":%d,\"preset_pack\":%d", game_preset_source(),
 	             game_preset_version(), game_presets_pack());
 	{
@@ -227,6 +263,9 @@ static void publish_status(void)
     const bb_system_t *active=bb_session_system();
     if(active && active->dev && active->dev->status) {active->dev->status(p,sizeof(settings)-(size_t)(p-settings));p+=strlen(p);}
     p+=sprintf(p,",\"largest_heap\":%u",(unsigned)bb_mem_heap_largest());
+#ifdef BB_REMOTE_LAUNCH_MEMORY
+    {size_t ll,hl;if(bb_mem_launch_room(&ll,&hl))p+=sprintf(p,launch_room_status,(unsigned)ll,(unsigned)hl);}   /* what a launch gets (after the menus let go) */
+#endif
 	sprintf(p, ",\"rtt\":\"%s\",\"free_heap\":%u,\"free_heap_available\":%u,\"free_linear\":%u",
 	        sw_gldbg & PICA_DEBUG_RTT_OLD ? "old" : sw_gldbg & PICA_DEBUG_RTT_NEW ? "new" : "auto", heap_free(), heap_capacity(), linear_free());
 	snprintf(json, sizeof(json),
@@ -234,7 +273,13 @@ static void publish_status(void)
 	         "\"game\":\"%s\",\"state\":%d,\"renderer\":\"%s\",\"settings\":{%s},\"error\":\"%s\","
 	         "\"command_id\":%u,\"command_result\":\"%s\",\"bench\":{\"active\":%s,\"id\":\"%s\",\"run\":%d,"
 	         "\"runs\":%d,\"samples\":%u}}",
-	         session_id, g_new3ds ? "new" : "old", (osGetTime() - boot_ms) / 1000.0,
+	         session_id,
+#ifdef BB_OLDMODE
+	         bb_oldmode_console(),
+#else
+	         g_new3ds ? "new" : "old",
+#endif
+	         (osGetTime() - boot_ms) / 1000.0,
 	         update_pending[0] ? "updating"
 	         : running         ? "playing"
 	         : load_pending    ? "loading"
@@ -348,9 +393,21 @@ static bool begin_batch(const char *text)
 	fputs("\treplay_frames\treplay_checks\treplay_divergent\trequest\n", tsv);
 	fflush(tsv);
 	fprintf(markdown,
-	        "# " APP_NAME " batch %s (%s 3DS)\n\n| Run | Status | FPS | Speed %% | Emu ms | M cycles/frame | Black "
+	        "# " APP_NAME " batch %s ("
+#ifdef BB_OLDMODE
+	        "%s"
+#else
+	        "%s 3DS"
+#endif
+	        ")\n\n| Run | Status | FPS | Speed %% | Emu ms | M cycles/frame | Black "
 	        "probes |\n|---|---|---:|---:|---:|---:|---:|\n",
-	        batch_id, g_new3ds ? "New" : "Old");
+	        batch_id,
+#ifdef BB_OLDMODE
+	        bb_oldmode_batch_console()
+#else
+	        g_new3ds ? "New" : "Old"
+#endif
+	        );
     system_pending_path[0]=0;bb_remote_slot=bb_remote_stereo=-1;
 	batch_active = true;
 	strcpy(load_line, runs[0]);
@@ -419,6 +476,14 @@ static bool runtime_set(const char *word)
 	// no queued GPU state or texture lifetimes, so they can change live.
 	if (!strncmp(word, "pica_prims_", 11))
 		return switches_set(word);
+	if (!strncmp(word, "pageslow=", 9)) {   // the page turn this many times slower (a frame-by-frame capture on a console); 1 = as designed
+		int n = atoi(word + 9);
+		return n >= 1 && n <= 100 && ui_page_turn_switch(word);
+	}
+	if (!strcmp(word, "framelog")) {   // the frame log from here on (it stays on after the game quits): console sessions cannot restart the app
+		sw_framelog = true;
+		return true;
+	}
 	// Conservative allowlist: renderer/thread/CD/SPU and arbitrary core option
 	// changes require a clean load. No pretending unsafe settings changed live.
 	if (!strncmp(word, "frameskip=", 10) || !strncmp(word, "clock=", 6) ||
@@ -514,11 +579,15 @@ bool dev_tick(bool playing)
 				}
 				dev_reply("{\"ok\":true}");
 			}
-		} else if (clip_command(command,args,playing)) {
+		} else if (clip_command(command, args, playing) || dev_wall_camera(command, args)) {
 		} else if (!strcmp(command, "covers")) {
 			if (!*args) {
 				char info[2048];
-				covers_debug(info, sizeof(info));
+				covers_debug(info, sizeof(info), false);
+				dev_reply(info);
+			} else if (!strcmp(args, "scan")) {
+				char info[2048];
+				covers_debug(info, sizeof(info), true);
 				dev_reply(info);
 			} else if (!strcmp(args, "stats-reset")) {
 				covers_stats_reset();
@@ -596,7 +665,6 @@ bool dev_tick(bool playing)
                 snprintf(system_pending_path,sizeof(system_pending_path),"%s",path);
                 bb_remote_slot=slot;bb_remote_stereo=stereo;
                 ui_request=DEV_UI_NONE;load_pending=change=command_loading=true;
-                if(!covers_stop_wait()){load_pending=batch_active=change=command_loading=false;covers_resume();error_reply("Background work still active");return dev_transition();}
             }
 		} else if (!strcmp(command, "load")) {
             system_pending_path[0]=0;bb_remote_slot=bb_remote_stereo=-1;
@@ -605,7 +673,6 @@ bool dev_tick(bool playing)
 				error_reply("batch active; quit to cancel first");
 			else if (!*args || !load_request(args))
 				error_reply("load requires a game or path (max 675 bytes)");
-			else if(!covers_stop_wait()){load_pending=batch_active=change=command_loading=false;covers_resume();error_reply("Background work still active");return dev_transition();}
 			// load reply is sent only once loading + initial state have completed.
 		} else if (!strcmp(command, "ff")) {
 			if (!playing || batch_active || (strcmp(args, "on") && strcmp(args, "off"))) error_reply("ff on|off requires game and idle batch");
@@ -711,10 +778,8 @@ bool dev_tick(bool playing)
 				bench_file();
 			else if (!begin_batch(args))
 				error_reply("invalid batch; max 32 runs/2047 bytes each");
-			if (batch_active) {
-				if(!covers_stop_wait()){load_pending=batch_active=change=command_loading=false;covers_resume();error_reply("Background work still active");return dev_transition();}
+			if (batch_active)
 				dev_reply("{\"ok\":true,\"bench\":\"started\"}");
-			}
 			else
 				error_reply("batch did not start");
 		} else if (!strcmp(command, "batch-id")) {
@@ -767,6 +832,16 @@ bool dev_tick(bool playing)
 		publish_status();
 	return dev_transition();
 }
+
+#ifdef BB_UI_FIXTURES
+BB_MENU_CODE bool dev_tick_home(bool ready)
+{
+	wall_camera_ready = ready;
+	bool transition = dev_tick(false);
+	wall_camera_ready = false;
+	return transition;
+}
+#endif
 
 bool dev_remote_game(void) { return remote_game; }
 void dev_local_game(void)
@@ -855,8 +930,17 @@ bool dev_next_game(char *path, char *save, char *title)
 	publish_status();
 	return true;
 }
+static bool refused;
+void dev_game_refused(const char *why)
+{
+	if (!dev_enabled())
+		return;
+	refused = true;
+	snprintf(last_error, sizeof(last_error), "%.150s", why);
+}
 void dev_game_started(const char *title, bool state_ok)
 {
+	ui_page_game_started();   /* every runner reports here, including when the remote is off */
 	if (!dev_enabled())
 		return;
 	running = true;
@@ -865,6 +949,17 @@ void dev_game_started(const char *title, bool state_ok)
 	devnet_sample(NULL, true);
 	run_start = osGetTime();
 	sample_start = clip_status.replay ? run_start : 0;
+	if (refused) {   /* dev_game_refused: no frame runs (dev_tick leaves), the load answers with why */
+		refused = false;
+		change = true;
+		snprintf(command_result, sizeof(command_result), "refused");
+		if (command_loading) {
+			error_reply(last_error);
+			command_loading = false;
+		}
+		publish_status();
+		return;
+	}
 	if (!state_ok) {
 		snprintf(last_error, sizeof(last_error), "requested state failed to load");
 		/* A player's refused Continue keeps the battery boot; only remote loads end. */
@@ -879,10 +974,12 @@ void dev_game_started(const char *title, bool state_ok)
 	}
 	publish_status();
 }
+
 void dev_game_ended(bool ok)
 {
 	if (!dev_enabled())
 		return;
+	refused = false;
 	running = false;
 	current_title[0] = 0;
 	// A direct load/set first tears down the previous game. Its completion
@@ -1060,3 +1157,17 @@ void dev_system_sample(const char *system, double elapsed, unsigned emulated, un
  snprintf(m.probe,sizeof(m.probe),"system=%s emulated=%u drawn=%u shown=%u elapsed=%.6f %s",system,emulated,drawn,shown,elapsed,fields?fields:"");
  devnet_sample(&m,false);
 }
+
+#ifdef BB_REMOTE_RUN_FAILED_REPLY
+/* A remote `load` whose run failed before the game started (a system refusing the launch, e.g. a Game Boy cartridge that
+ * cannot get its memory) has neither "started" nor "ended" answered it: the shell answers it with the reason, so the
+ * remote keeps taking commands (main.c). This only hands out the reply's text buffer while such a load waits (NULL
+ * otherwise); it calls nothing here, so this file's code and string pool keep the shipping order. */
+BB_MENU_CODE char *dev_load_failed_reply(size_t *cap)
+{
+	if (!dev_enabled() || !command_loading || running)
+		return NULL;
+	*cap = sizeof(last_error);
+	return last_error;
+}
+#endif

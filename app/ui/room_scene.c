@@ -1,4 +1,4 @@
-// BreadBox room main menu: the GPU side (room.h). The room file (BBR v3, the Lamplight
+// BreadBox room main menu: the GPU side (room.h). The room file (BBR v4, the Lamplight
 // room) is read once from romfs; the room style's atlas is tiled into a texture, its
 // vertices (with the style's baked colours) and indices are copied into linear memory and
 // drawn as they are (no per-frame vertex work). One eye is a handful of citro3d draws
@@ -17,6 +17,7 @@
 #include <string.h>
 #include <sys/types.h>
 #include "ui_style.h"
+#include "ui_pause.h"
 #include "app_log.h"
 #include "platform_video.h"
 #include "playlog.h"
@@ -28,15 +29,22 @@
 #include "room_walls.h"
 #include "theme.h"
 #include "room_shbin.h"
+#include "scene.h"
+#include "box_light.h"
+#include "cold_code.h"
+#include "room_light.h"
+#include "room_steam.h"
 
 #define ROOM_PATH "romfs:/room/room.bbr"
 #define CASE_MAX (ROOM_CUBBIES * 18 * 2)   // per cubby its back, boxes or decor, a plate; per section its lamp
 #define LAMP_VERTS 256                   // the open cubby's lit back and the lamp's face (room_lamp_mesh)
 #define BOX_MAX 40                       // real boxes of one section (UI mock: at most 31)
 #define BOX_VERTS (BOX_MAX * 4 * 6)      // spine, top, two sides
-#define ANIM_MAX 16                      // steam: moved on the CPU
+#define ANIM_MAX 16                      // steam and dust motes: moved on the CPU
 #define ROOM_STYLES 4                    // room styles a file may have (Day, Night, ...)
 #define BUF_ROOM (&S.buf_style[S.style])
+
+__attribute__((weak)) float ui_top_raised(void) { return 0; }   // the menu's raise (ui.c); none where only the room is built (host tests)
 
 static struct {
 	bool tried, ok;
@@ -52,7 +60,8 @@ static struct {
 	C3D_BufInfo buf_lamp[2];
 	int lamp_n, lamp_k;
 	float lamp_now[3];                   // the lamp's light at the box in the hands (hands_light)
-	unsigned box_frame, anim_frame;
+	unsigned box_frame;
+
 	// steam over the mug: the PICA has no sine, so its few sprites are moved here and
 	// drawn from a small buffer per frame
 	struct { room_vertex v[4]; u16 idx[4]; float ph; } anim[ANIM_MAX];
@@ -165,6 +174,81 @@ static void part_range(const char *name, u32 *first, u32 *count)
 	*count = p ? p->count : 0;
 }
 
+// The sun's beams through the window (world quads, added: tools/room/lamplight/beams.py) and where the dust
+// motes start among the moved sprites (the first `nsteam` are the steam's puffs). Late zeroed state: the fixed
+// window of the frontend's zeroed variables is full.
+// `edge`: the bookcase's soft edges (the part `fringe`, blended: build.py add_fringe), drawn on Home only.
+static struct { u32 first, count; int nsteam; u32 edge_first, edge_count; room_steam steam; } Beam BB_LATE_BSS;
+// Constants in the gap pool: the fixed window of the frontend's constants has no room for the lightmap's shader
+static const char name_beams[] BB_MENU_CONST = "beams", name_motes[] BB_MENU_CONST = "motes", name_fringe[] BB_MENU_CONST = "fringe";
+static const char loaded_fmt[] BB_MENU_TEXT_CONST =
+	"room: %s %.8s v%u loaded in %lu ms: %u vertices, %u triangles, %u styles (%.8s), %u probes, linear %uK free, heap largest %uK, VRAM %uK free\n";
+
+// The room's baked light as a texture (BBR v4): every style's lightmap (RGB8, linear filtered: the albedo stays
+// nearest), the vertices' lightmap uv as a third stream, and the room's own draw with both. What is owned and the
+// state the draw leaves are room_light.c's (tested on the host); this is its GPU side. Slot ROOM_LIGHT_IDLE is the
+// idle texel: texture unit 1 holds it whenever the room's own draw is not running, from the first load to the
+// app's exit, so the GPU state never names a freed texture (and never NULL: citro3d dereferences it).
+static struct {
+	C3D_Tex tex[ROOM_LIGHT_STYLES + 1];
+	C3D_BufInfo buf[ROOM_STYLES];
+	C3D_AttrInfo attr;
+	room_light own;
+} *Light BB_LATE_BSS;
+
+static BB_MENU_CODE void *light_alloc(size_t bytes) { return linearAlloc(bytes); }
+static BB_MENU_CODE void light_free(void *p) { linearFree(p); }
+static BB_MENU_CODE bool light_tex_make(int slot, const void *texels, unsigned w, unsigned h, size_t bytes)
+{
+	C3D_Tex *t = &Light->tex[slot];
+	if (!C3D_TexInit(t, w, h, GPU_RGB8)) { memset(t, 0, sizeof(*t)); return false; }
+	memcpy(t->data, texels, bytes);   // the file stores the PICA's own tile order: a copy into linear memory
+	C3D_TexFlush(t);
+	C3D_TexSetFilter(t, GPU_LINEAR, GPU_LINEAR);
+	C3D_TexSetWrap(t, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+	return true;
+}
+static BB_MENU_CODE void light_tex_delete(int slot)
+{
+	C3D_TexDelete(&Light->tex[slot]);
+	memset(&Light->tex[slot], 0, sizeof(Light->tex[slot]));   // C3D_TexDelete leaves the freed address in the descriptor
+}
+static BB_MENU_CODE void light_uv_ready(void *uv, size_t bytes, int nstyles)
+{
+	GSPGPU_FlushDataCache(uv, bytes);
+	for (int i = 0; i < nstyles; i++) {
+		BufInfo_Init(&Light->buf[i]);
+		const void *data[ROOM_LIGHT_STREAMS] = { S.vb, S.cols[i], uv };   // room_light_streams' order
+		for (int k = 0; k < ROOM_LIGHT_STREAMS; k++) {
+			const room_light_stream *st = &room_light_streams[k];
+			BufInfo_Add(&Light->buf[i], data[k], st->stride, st->attrs, st->order);
+		}
+	}
+}
+static BB_MENU_CODE void light_bind(int slot) { C3D_TexBind(1, &Light->tex[slot]); }
+// lit: albedo x vertex colour, then x the lightmap x 4 (a charted surface's light is in the map and its colour is its
+// tint; a vertex-lit prop's uv is on the map's white texel); else env_mesh's one stage again
+static BB_MENU_CODE void light_stage(bool lit)
+{
+	C3D_TexEnvScale(C3D_GetTexEnv(0), C3D_RGB, lit ? GPU_TEVSCALE_1 : GPU_TEVSCALE_4);
+	C3D_TexEnv *env = C3D_GetTexEnv(1);   // asked for each time: that marks the stage changed
+	C3D_TexEnvInit(env);
+	if (!lit) return;
+	C3D_TexEnvSrc(env, C3D_RGB, GPU_PREVIOUS, GPU_TEXTURE1, 0);
+	C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+	C3D_TexEnvScale(env, C3D_RGB, GPU_TEVSCALE_4);
+	C3D_TexEnvSrc(env, C3D_Alpha, GPU_PREVIOUS, 0, 0);
+	C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
+}
+static void light_draw(void);
+static BB_MENU_CODE void light_layout(int style)
+{
+	C3D_SetAttrInfo(style < 0 ? &S.attr : &Light->attr);
+	C3D_SetBufInfo(style < 0 ? BUF_ROOM : &Light->buf[style]);
+}
+static const room_light_ops light_ops BB_MENU_CONST = { light_alloc, light_free, light_tex_make, light_tex_delete, light_uv_ready,
+	light_bind, light_stage, light_layout, light_draw };
+
 // The room's vertices once (positions and uvs) and every room style's colours as a second vertex
 // buffer, and every style's atlas (tiled once; styles with the same atlas share it): a style change
 // only picks other ones
@@ -191,7 +275,7 @@ static bool styles_make(void)
 			S.atlas[i] = &S.atlas_tex[i];
 		}
 	}
-	return S.nstyles > 0;
+	return S.nstyles > 0 && room_light_load(&Light->own, &light_ops, &S.f, S.file, S.nstyles);
 }
 
 // The glows (one range after the file's indices, culled per frame once faded out) and the
@@ -209,9 +293,10 @@ static bool sprites_make(u32 gf, u32 gc)
 	}
 	S.ib_sprites = linearAlloc(64 * 6 * 2);
 	if (!S.ib_sprites) return false;
-	{
+	for (int kind = 0; kind < 2; kind++) {
 		u32 first, count;
-		part_range("steam", &first, &count);
+		part_range(kind ? name_motes : "steam", &first, &count);
+		if (kind) Beam.nsteam = S.nanim;
 		for (u32 i = 0; i + 6 <= count && S.nanim < ANIM_MAX; i += 6) {   // its four corners, in corner order
 			const u16 *q = S.f.idx + first + i;
 			int got = 0;
@@ -320,7 +405,7 @@ static bool load(void)
 		return false;
 	}
 	const room_bbr_header *h = S.f.head;
-	if (h->version != 3 || !room_part(&S.f, "static") || !room_part(&S.f, "a_card") || !room_anchor(&S.f, "pose.home")) {
+	if (h->version != 4 || !room_part(&S.f, "static") || !room_part(&S.f, "a_card") || !room_anchor(&S.f, "pose.home")) {
 		log_printf("room: not a room file (v%u, no room parts)\n", (unsigned)h->version);
 		return false;
 	}
@@ -329,6 +414,9 @@ static bool load(void)
 	S.room_first = first->first;
 	S.room_count = last->first + last->count - first->first;
 	part_range("tv_screen", &S.tv_first, &S.tv_count);
+	part_range(name_beams, &Beam.first, &Beam.count);
+	part_range(name_fringe, &Beam.edge_first, &Beam.edge_count);
+	room_steam_reset(&Beam.steam);
 	// the glows as one range after the file's indices (culled per frame once faded out)
 	u32 gf, gc;
 	part_range("glow", &gf, &gc);
@@ -370,6 +458,9 @@ static bool load(void)
 	if (!S.dvlb) return false;
 	shaderProgramInit(&S.prog);
 	shaderProgramSetVsh(&S.prog, &S.dvlb->DVLE[0]);
+#ifndef BB_SHELF_FLAT_LOOK
+	box_light_open();   /* false (no memory): the spines are drawn unlit; it says so in the log */
+#endif
 	shaderInstance_s *vs = S.prog.vertexShader;
 	S.u_proj = shaderInstanceGetUniformLocation(vs, "proj");
 	S.u_texscale = shaderInstanceGetUniformLocation(vs, "texscale");
@@ -386,6 +477,8 @@ static bool load(void)
 	AttrInfo_AddLoader(&S.attr, 0, GPU_SHORT, 4);
 	AttrInfo_AddLoader(&S.attr, 1, GPU_SHORT, 2);
 	AttrInfo_AddLoader(&S.attr, 2, GPU_UNSIGNED_BYTE, 4);
+	Light->attr = S.attr;
+	AttrInfo_AddLoader(&Light->attr, 3, GPU_SHORT, room_light_attrs[3].count);   // the lightmap's uv (room_light_attrs: the other three are S.attr's)
 	BufInfo_Init(&S.buf_case);
 	BufInfo_Add(&S.buf_case, S.case_vb, sizeof(room_vertex), 3, 0x210);
 	for (int i = 0; i < 2; i++) {
@@ -397,8 +490,9 @@ static bool load(void)
 	BufInfo_Init(&S.buf_post);
 	BufInfo_Add(&S.buf_post, S.post_vb, sizeof(room_vertex), 3, 0x210);
 	if (!keep_tables()) return false;
+	h = S.f.head;   // keep_tables freed the file's copy: the header that is kept
 	if (last_n) library_apply(last_sec, last_n);   // the bookcase it had before the game
-	log_printf("room: %s %.8s v%u loaded in %lu ms: %u vertices, %u triangles, %u styles (%.8s), %u probes, linear %uK free, heap largest %uK, VRAM %uK free\n",
+	log_printf(loaded_fmt,
 		ROOM_PATH, h->style, (unsigned)h->version, (unsigned long)((svcGetSystemTick() - t0) / (SYSCLOCK_ARM11 / 1000)), (unsigned)h->nvert,
 		(unsigned)h->nidx / 3, S.f.nstyle, S.f.style[S.style].id, S.f.nprobe,
 		(unsigned)(linearSpaceFree() / 1024), (unsigned)(bb_mem_heap_largest() / 1024), (unsigned)(vramSpaceFree() / 1024));
@@ -408,8 +502,11 @@ static bool load(void)
 bool room_scene_open(void)
 {
 	if (S.tried) return S.ok;
+	if (!scene_menu_may_build("room")) return false;   // not tried: opened after the game
 	S.tried = true;
-	S.ok = load();
+	// Citro3D keeps the idle descriptor bound across game launches.
+	if (!Light) Light = calloc(1, sizeof(*Light));
+	S.ok = Light && load();
 	if (!S.ok) room_scene_release();
 	else room_walls_open(&S.f);   // the poster and the corkboard (room_walls.c)
 	return S.ok;
@@ -435,6 +532,9 @@ void room_scene_release(void)
  tv_discard();
 	room_walls_release();
 	if (S.dvlb) { shaderProgramFree(&S.prog); DVLB_Free(S.dvlb); }
+#ifndef BB_SHELF_FLAT_LOOK
+	box_light_close();
+#endif
 	if (S.rt) { C3D_RenderTargetDelete(S.rt); C3D_TexDelete(&S.rt_tex); }
 	if (S.ib_sprites) linearFree(S.ib_sprites);
 	for (int i = 0; i < ROOM_STYLES; i++) {
@@ -455,8 +555,20 @@ void room_scene_release(void)
 	if (S.vb) linearFree(S.vb);
 	for (int i = 0; i < 2; i++) if (S.box_vb[i]) linearFree(S.box_vb[i]);
 	for (int i = 0; i < 2; i++) if (S.lamp_vb[i]) linearFree(S.lamp_vb[i]);
+	if (Light) room_light_release(&Light->own, &light_ops);   // before S goes: the uv stream and the styles' lightmaps (the idle texel stays)
 	free(S.file);
 	memset(&S, 0, sizeof(S));   // the next room_scene_open loads again
+}
+
+// The app exits (main.c, with the GPU): the room and the idle texel too.
+void room_scene_exit(void)
+{
+	room_scene_release();
+	if (Light) {
+		room_light_exit(&Light->own, &light_ops);
+		free(Light);
+		Light = NULL;
+	}
 }
 
 // Favorites first, then every system with games, newest release first (the
@@ -716,6 +828,11 @@ static void env_mesh(void)
 	C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
 }
 
+static BB_MENU_CODE void light_draw(void)
+{
+	C3D_DrawElements(GPU_TRIANGLES, S.room_count, C3D_UNSIGNED_SHORT, S.ib + S.room_first);
+}
+
 // the light on your hands from the room's probes: half their colour, a little warm fill,
 // never darker than 0.62 (the room's cool corners must not turn them grey)
 static void hands_light(const float pos[3], const float to_cam[3])
@@ -767,6 +884,10 @@ static int box_mesh(const room_library *lib, room_vertex *o, C3D_Tex *tex[3], in
 				} while (0)
 			if (pass < 2 && b->spine && k == pass) {   // its baked spine, upright: top of the box at v0
 				FACE(x0, y1, z0, x1, y1, z0, x1, y0, z0, x0, y0, z0, b->u0, b->v0, b->u1, b->v1, 0xffffffff, 1.0f);
+#ifndef BB_SHELF_FLAT_LOOK
+				/* the long edges' roll for the highlight (box_light.v.pica): alpha 0 at the left edge, 255 at the right */
+				for (int v = 0; v < 6; v++) o[n - 6 + v].a = v == 1 || v == 2 || v == 4 ? 255 : 0;
+#endif
 				count[pass] += 6;
 			} else if (pass == 2) {
 				int before = n;
@@ -796,22 +917,26 @@ static inline float fcos(float x) { return fsin(x + (float)M_PI / 2); }
 static inline float wrap(float x, float m) { return x - m * floorf(x / m); }   // 0..m
 static inline int16_t i16(float x) { return (int16_t)floorf(x + .5f); }
 
-static int anim_build(void)
+static void anim_build(int k)
 {
-	if (!S.anim_ib) return -1;
 	float t = (float)fmod((double)svcGetSystemTick() / SYSCLOCK_ARM11, 3600.0);   // one clock for the room and the Library
-	int k = ++S.anim_frame & 1;
 	room_vertex *o = S.anim_vb[k];
 	for (int i = 0; i < S.nanim; i++) {
 		const room_vertex *c = S.anim[i].v;
-		float ph = S.anim[i].ph, x = c->x, y = c->y, size = c->w;
-		float u = t * .32f + ph + y / 150;   // a puff rises 170 mm and fades, then starts again
-		u -= floorf(u);
-		y = y - wrap(y - 470, 50) + u * 170;
-		x += fsin(u * 5 + ph * 6) * 14;
-		float col = fsin(u * (float)M_PI);
-		size *= .6f + u;
-		col = col < 0 ? 0 : col;
+		float ph = S.anim[i].ph, x = c->x, y = c->y, size = c->w, col;
+		if (i >= Beam.nsteam) {   // a dust mote hangs in the beam: it wanders some centimetres, a few pixels a second, and dims and brightens slowly
+			x += fsin(t * .21f + ph * 6.3f) * 60;
+			y += fsin(t * .16f + ph * 11) * 45;
+			col = .55f + .45f * fsin(t * .37f + ph * 17);
+		} else {
+			float u = t * .32f + ph + y / 150;   // a puff rises 170 mm and fades, then starts again
+			u -= floorf(u);
+			y = y - wrap(y - 470, 50) + u * 170;
+			x += fsin(u * 5 + ph * 6) * 14;
+			col = fsin(u * (float)M_PI);
+			size *= .6f + u;
+			col = col < 0 ? 0 : col;
+		}
 		for (int q = 0; q < 4; q++) {
 			room_vertex v = c[q];
 			memcpy(&v.r, S.cols[S.style] + S.anim[i].idx[q] * 4, 3);   // the room style's colour
@@ -821,7 +946,6 @@ static int anim_build(void)
 		}
 	}
 	GSPGPU_FlushDataCache(o, S.nanim * 4 * sizeof(room_vertex));
-	return k;
 }
 
 // the lamp's state as a key: its level in 1/32 steps (a change makes the lit meshes again)
@@ -949,7 +1073,13 @@ static void draw_boxes(const room_library *lib, bool first_eye)
 			C3D_TexEnvFunc(e, C3D_RGB, GPU_REPLACE);
 			C3D_TexEnvScale(e, C3D_RGB, GPU_TEVSCALE_4);   // as env_mesh: 1.0 = room_light_unit
 		}
+#ifndef BB_SHELF_FLAT_LOOK
+		bool lit = i < 2 && tex[i] && box_light_begin(lib->plastic);   /* the baked spines: one key-light highlight */
+#endif
 		C3D_DrawArrays(GPU_TRIANGLES, first, count[i]);
+#ifndef BB_SHELF_FLAT_LOOK
+		if (lit) box_light_end(&S.prog);
+#endif
 	}
 	env_mesh();
 	C3D_AlphaTest(true, GPU_GREATER, 0x7f);
@@ -957,28 +1087,42 @@ static void draw_boxes(const room_library *lib, bool first_eye)
 	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
 }
 
-// 4 glows and steam: colour x texture colour, added
-static void draw_sprites(bool first_eye)
+// 4 the sun's beams, glows, steam and dust motes: colour x texture colour, added
+static BB_MENU_CODE void draw_sprites(bool first_eye, bool edges)
 {
-	if (S.sprites_drawn || S.nanim) {
+	edges = edges && Beam.edge_count;
+	if (S.sprites_drawn || S.nanim || Beam.count || edges) {
 		C3D_TexEnv *env = C3D_GetTexEnv(0);
 		C3D_TexEnvInit(env);
 		C3D_TexEnvSrc(env, C3D_RGB, GPU_PRIMARY_COLOR, GPU_TEXTURE0, 0);
 		C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
 		C3D_TexEnvSrc(env, C3D_Alpha, GPU_PRIMARY_COLOR, 0, 0);
 		C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
+		if (edges) {   // the bookcase's soft edges: the wood's colour as the file gives it (a byte = 1/255), fading out
+			set_vec(S.u_lscale, 1 / 255.0f, 0, 0, 0);
+			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
+			C3D_CullFace(GPU_CULL_NONE);
+			C3D_DrawElements(GPU_TRIANGLES, Beam.edge_count, C3D_UNSIGNED_SHORT, S.ib + Beam.edge_first);
+			C3D_CullFace(GPU_CULL_FRONT_CCW);
+			set_vec(S.u_lscale, S.f.lrange / 1020.0f, 0, 0, 0);
+		}
 		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, GPU_ZERO, GPU_ONE);
+		if (Beam.count) {   // the sun's beams: the room's own vertices (slot 0), both sides
+			C3D_CullFace(GPU_CULL_NONE);
+			C3D_DrawElements(GPU_TRIANGLES, Beam.count, C3D_UNSIGNED_SHORT, S.ib + Beam.first);
+			C3D_CullFace(GPU_CULL_FRONT_CCW);
+		}
 		C3D_BoolUnifSet(GPU_VERTEX_SHADER, S.u_sprite, true);
 		if (S.sprites_drawn) C3D_DrawElements(GPU_TRIANGLES, S.sprites_drawn, C3D_UNSIGNED_SHORT, S.ib_sprites);
-		static int ak = -1;
-		static unsigned steam_frame;
-		if (first_eye && (ak < 0 || ++steam_frame % 3 == 0)) {   // the steam: 20 times a second is plenty
+		bool rebuild;
+		int steam_buffer = room_steam_step(&Beam.steam, S.anim_ib != NULL, first_eye, &rebuild);
+		if (rebuild) {   // the steam: 20 times a second is plenty
 			u64 a0 = svcGetSystemTick();
-			ak = anim_build();
+			anim_build(steam_buffer);
 			S.anim_ticks += svcGetSystemTick() - a0;
 		}
-		if (ak >= 0) {
-			C3D_SetBufInfo(&S.buf_anim[ak]);
+		if (steam_buffer >= 0) {
+			C3D_SetBufInfo(&S.buf_anim[steam_buffer]);
 			C3D_DrawElements(GPU_TRIANGLES, S.nanim * 6, C3D_UNSIGNED_SHORT, S.anim_ib);
 			C3D_SetBufInfo(BUF_ROOM);
 		}
@@ -1029,6 +1173,14 @@ static void final_pass(bool rgb565)
 
 // One eye of the room at pose p. v (the main menu's motion) gives the places' focus
 // glow; without it (the Library) none. t: seconds (the TV flicker).
+// A box along the foot of the top screen (ui_desc_box) raises the scene: the room, drawn straight on the screen (not through
+// the 400x240 target, which C2D's raise moves), rises by the same pixels. Clip x is screen up (room_scene_anchor_screen).
+static void room_lift(float m[16])
+{
+	const float lift = ui_top_raised();
+	if (lift > 0 && !(S.rt && !video_top_plain()))
+		for (int k = 0; k < 4; k++) m[k] += lift / 120.0f * m[12 + k];
+}
 static void draw(const room_pose *pp, const room_view *v, float t, const hands_clip *hands, float hands_t, const room_library *lib)
 {
 	if (!S.ok) return;
@@ -1039,7 +1191,7 @@ static void draw(const room_pose *pp, const room_view *v, float t, const hands_c
 	S.drawn_ok = true;
 	float m[16], right[3], up[3], at[3];
 	float eye = ui_eye * (ui_parallax / 1.5f) * p.eye * .5f;   // ui_parallax = slider x 1.5
-	room_camera(&p, eye, m, right, up, at);
+	room_camera(&p, eye, m, right, up, at); room_lift(m);
 	bool first_eye = ui_eye <= 0;
 	// the top screen at 1x (video_room_plain): drawn straight on it; else into the 400x240 target
 	bool rt = S.rt && !video_top_plain();
@@ -1105,9 +1257,8 @@ static void draw(const room_pose *pp, const room_view *v, float t, const hands_c
 	// 1 the room
 	const room_bbr_tex *at_tex = &S.f.tex[S.f.style[S.style].atlas];
 	set_vec(S.u_texscale, 1.0f / (16 * at_tex->w), -1.0f / (16 * at_tex->h), 0, 1);
-	C3D_SetBufInfo(BUF_ROOM);
 	C3D_TexBind(0, S.atlas[S.style]);
-	C3D_DrawElements(GPU_TRIANGLES, S.room_count, C3D_UNSIGNED_SHORT, S.ib + S.room_first);
+	room_light_draw(&Light->own, &light_ops, S.style);   // 1 the room's own mesh with its style's lightmap
 	// 2 the TV picture: uv in a 128x128 picture whose 128x96 holds a 4:3 image
 	// (the thumbnail is 256x192 in 256x256: the same scale)
 	if (S.tv_count) {
@@ -1138,7 +1289,7 @@ static void draw(const room_pose *pp, const room_view *v, float t, const hands_c
 	C3D_TexBind(0, S.atlas[S.style]);
 	C3D_AlphaTest(false, GPU_ALWAYS, 0);
 	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
-	draw_sprites(first_eye);
+	draw_sprites(first_eye, !lib);
 	// your hands (the Settings picker): in the camera's space, in front of the scope
 	if (hands && room_hands_open()) {
 		float fw[3] = { p.look[0] - p.pos[0], p.look[1] - p.pos[1], p.look[2] - p.pos[2] };

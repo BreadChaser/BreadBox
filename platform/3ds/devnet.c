@@ -1,11 +1,12 @@
 #include "app_policy.h"
-// Debug-only, single-client TCP transport. SOC calls never run on the emulator
+// Developer TCP transport. SOC calls never run on the emulator
 // thread. All sockets are nonblocking: libctru SOC shares an IPC session, so even
 // a blocking select/poll in this thread could stall another subsystem.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE /* strcasestr, memmem */
 #endif
 #include "devnet.h"
+#include "cold_code.h"
 #include <3ds.h>
 #include <citro2d.h>
 #include <stdio.h>
@@ -42,6 +43,9 @@ const char *const dev_columns[DEV_METRICS] = {
     "lum",       "top_lum",       "xfer_ms", "heap_ms",    "queue_ms",  "gap_ms", "front_run_ms", "front_present_ms", "audio_ms", "loop_ms", "pace_ms", "top_count", "bottom_count", "held_count", "ff", "spu_ms", "spu_wait_ms", "skip_level", "drawn_count", "skipped_count", "audio_underruns", "audio_drops", "audio_gap_ms", "pica_cpu_ms", "phase_list_ms", "phase_prim_ms", "phase_tex_ms", "phase_decode_ms", "phase_state_ms", "phase_submit_ms", "phase_read_ms", "phase_vertex_ms", "draw_mcycles", "skip_mcycles", "idle_mcycles", "draw_vblanks", "skip_vblanks", "idle_vblanks", "renderer_mcycles", "renderer_ev0_k", "renderer_ev1_k", "renderer_samples", "draw_ev0_k", "draw_ev1_k", "draw_spu_ms", "draw_spuwait_ms", "draw_pica_ms", "draw_audio_ms", "draw_dma_ms", "skip_ev0_k", "skip_ev1_k", "skip_spu_ms", "skip_spuwait_ms", "skip_pica_ms", "skip_audio_ms", "skip_dma_ms", "idle_ev0_k", "idle_ev1_k", "idle_spu_ms", "idle_spuwait_ms", "idle_pica_ms", "idle_audio_ms", "idle_dma_ms", "draw_fraction", "picture_interval_ms", "picture_interval_ms2", "picture_intervals"};
 static LightLock lock;
 static Thread worker;
+static Thread file_worker BB_LATE_BSS;
+static int file_core BB_LATE_BSS;
+static s32 file_priority BB_LATE_BSS;
 static u32 *soc_buffer;
 static bool soc_owned, stopping;
 static int server = -1;
@@ -612,12 +616,16 @@ static void sd_mutate(int fd, const char *command, const char *args)
         if (!ok && !stat(path,&st) && S_ISDIR(st.st_mode)) ok=!rmdir(path);
 #endif
     }
+    else if (!strcmp(command, "rmdir")) {
+        /* Empty folders only: rmdir() itself refuses a folder that still holds anything. */
+        ok=!stat(path,&st) && S_ISDIR(st.st_mode) && !rmdir(path);
+    }
     else {
         /* Rename only, refuse replacement: never remove a destination tree. */
         if (strcmp(path,dest) && stat(dest,&st) && errno==ENOENT && make_parents(dest,false))
             ok=!rename(path,dest);
     }
-    send_json(fd,ok ? "{\"ok\":true}" : "{\"error\":\"SD operation failed (mv refuses existing destinations; rm accepts files only)\"}");
+    send_json(fd,ok ? "{\"ok\":true}" : "{\"error\":\"SD operation failed (mv refuses existing destinations; rm accepts files only, rmdir empty folders only)\"}");
 }
 static void put_file(int fd, const char *args, const u8 *extra, size_t extra_len, bool game_only)
 {
@@ -746,14 +754,9 @@ static bool file_command(int fd, const char *command, const u8 *extra, size_t ex
         return true;
     }
 #endif
+	if (!files_allowed(fd))
+		return true;
 	char path[PATH_LEN];
-	if (!strcmp(command, "crashes") || !strcmp(command, "logs") || !strncmp(command, "ls ", 3) ||
-	    !strncmp(command, "get sdmc:", 9) || !strncmp(command, "put ", 4) || !strncmp(command, "put-game ", 9) || !strncmp(command,"mkdir ",6) ||
-        !strncmp(command,"rm ",3) || !strncmp(command,"mv ",3)) {
-		if (!files_allowed(fd))
-			return true;
-	} else
-		return false;
 	if (!strcmp(command, "crashes")) {
 		/* Luma writes ARM11/ARM9 exception dumps here; fetch with get. */
 		char json[16384] = "{\"ok\":true,\"dumps\":[";
@@ -788,6 +791,7 @@ static bool file_command(int fd, const char *command, const u8 *extra, size_t ex
 		put_file(fd, command + 9, extra, extra_len, true);
     else if (!strncmp(command,"mkdir ",6)) sd_mutate(fd,"mkdir",command+6);
     else if (!strncmp(command,"rm ",3)) sd_mutate(fd,"rm",command+3);
+    else if (!strncmp(command,"rmdir ",6)) sd_mutate(fd,"rmdir",command+6);
     else if (!strncmp(command,"mv ",3)) sd_mutate(fd,"mv",command+3);
 	else if (!sd_path(command + (command[0] == 'l' ? 3 : 4), path, sizeof(path)))
 		send_json(fd, "{\"error\":\"path must be sdmc:/..., without . or .. components\"}");
@@ -965,7 +969,96 @@ static bool state_command(int fd, const char *command)
 	send_json(fd, json);
 	return true;
 }
-static void serve_client(int fd)
+static BB_MENU_CODE void finish_client(int fd)
+{
+	// SOC close can reset a connection with response bytes still queued.
+	shutdown(fd, SHUT_WR);
+	u64 deadline = osGetTime() + 1000;
+	char discard[64];
+	while (!devnet_stopping() && osGetTime() < deadline) {
+		int n = recv(fd, discard, sizeof(discard), 0);
+		if (!n || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) break;
+		svcSleepThread(2000000);
+	}
+	closesocket(fd);
+}
+
+typedef enum { FILE_NONE, FILE_SD, FILE_STATE } file_kind;
+typedef struct {
+	int fd;
+	file_kind kind;
+	size_t command_bytes, extra_bytes;
+	char data[];
+} file_job;
+
+static BB_MENU_CODE file_kind file_request_kind(const char *command)
+{
+	if (!strncmp(command, "states ", 7) || !strncmp(command, "get state ", 10))
+		return FILE_STATE;
+#ifdef BB_DISC_TIMING
+	if (!strcmp(command, "sd-space")) return FILE_SD;
+#endif
+	if (!strcmp(command, "crashes") || !strcmp(command, "logs") || !strncmp(command, "ls ", 3) ||
+	    !strncmp(command, "get sdmc:", 9) || !strncmp(command, "put ", 4) || !strncmp(command, "put-game ", 9) ||
+	    !strncmp(command, "mkdir ", 6) || !strncmp(command, "rm ", 3) ||
+	    !strncmp(command, "rmdir ", 6) || !strncmp(command, "mv ", 3))
+		return FILE_SD;
+	return FILE_NONE;
+}
+
+static BB_MENU_CODE bool file_join(uint64_t timeout)
+{
+	if (!file_worker) return true;
+	if (threadJoin(file_worker, timeout) != 0) return false;
+	threadFree(file_worker);
+	file_worker = NULL;
+	return true;
+}
+
+static BB_MENU_CODE void run_file_job(void *arg)
+{
+	file_job *job = arg;
+	if (job->kind == FILE_STATE)
+		state_command(job->fd, job->data);
+	else
+		file_command(job->fd, job->data, (const u8 *)job->data + job->command_bytes, job->extra_bytes);
+	int fd = job->fd;
+	free(job);
+	finish_client(fd);
+}
+
+static BB_MENU_CODE bool start_file_job(int fd, file_kind kind, const char *command,
+                                       const u8 *extra, size_t extra_bytes)
+{
+	size_t command_bytes = strlen(command) + 1;
+	file_job *job = malloc(sizeof(*job) + command_bytes + extra_bytes);
+	if (!job) return false;
+	*job = (file_job){fd, kind, command_bytes, extra_bytes};
+	memcpy(job->data, command, command_bytes);
+	memcpy(job->data + command_bytes, extra, extra_bytes);
+	file_worker = threadCreate(run_file_job, job, 48 * 1024, file_priority, file_core, false);
+	if (file_worker) return true;
+	free(job);
+	return false;
+}
+
+static BB_MENU_CODE bool route_file_job(int fd, const char *command, const u8 *extra,
+                                      size_t extra_bytes, bool *deferred)
+{
+	// Continue to serialize file and mutation requests. A just-replied client
+	// gets a short grace period to close before the next one claims the lane.
+	if (!file_join(20000000)) {
+		send_json(fd, "{\"error\":\"busy\"}");
+		return true;
+	}
+	file_kind kind = file_request_kind(command);
+	if (kind == FILE_NONE) return false;
+	*deferred = start_file_job(fd, kind, command, extra, extra_bytes);
+	if (!*deferred) send_json(fd, NULL);
+	return true;
+}
+
+static void serve_client(int fd, bool *deferred)
 {
 	char line[DEV_COMMAND_MAX];
 	size_t used = 0, extra_len = 0;
@@ -1025,7 +1118,7 @@ static void serve_client(int fd)
 		free(s);
 		return;
 	}
-	if (file_command(fd, command, (const u8 *)line + used, extra_len) || state_command(fd, command))
+	if (route_file_job(fd, command, (const u8 *)line + used, extra_len, deferred))
 		return;
 	/* Recording archive commands are read-only and rooted in recordings/. */
 	if (!strncmp(command,"recordings ",11)) {
@@ -1170,9 +1263,10 @@ static void network_main(void *unused)
 {
 	(void)unused;
 	while (!devnet_stopping()) {
+		bool file_idle = file_join(0);
 		LightLock_Lock(&lock);
-		bool background = background_update;
-		background_update = false;
+		bool background = file_idle && background_update;
+		if (background) background_update = false;
 		LightLock_Unlock(&lock);
 		if (background) {
 			char result[512];
@@ -1184,12 +1278,13 @@ static void network_main(void *unused)
 			mailbox = 1;
 			LightLock_Unlock(&lock);
 		}
-		encode_shot(-1); // queued benchmark PNGs even without a connected client
+		if (file_idle) encode_shot(-1); // queued benchmark PNGs even without a connected client
 		if (server >= 0) {
 			struct sockaddr_in peer;
 			socklen_t size = sizeof(peer);
 			int fd = accept(server, (struct sockaddr *)&peer, &size);
 			if (fd >= 0) {
+				bool deferred = false;
 				nonblock(fd);
 				// Restrict to this console's directly attached IPv4 subnet. Never accept
 				// routed internet/Tailscale clients, even if someone forwards the port.
@@ -1197,22 +1292,14 @@ static void network_main(void *unused)
 				socklen_t ip_size = sizeof(ip);
 				if (SOCU_GetNetworkOpt(SOL_CONFIG, NETOPT_IP_INFO, &ip, &ip_size) == 0 &&
 				    (peer.sin_addr.s_addr & ip.netmask.s_addr) == (ip.ip.s_addr & ip.netmask.s_addr))
-					serve_client(fd);
-				// SOC close can reset a connection with response bytes still queued.
-				// Half-close first, then let the reader consume its framed response.
-				shutdown(fd, SHUT_WR);
-				u64 close_deadline = osGetTime() + 1000;
-				char discard[64];
-				while (osGetTime() < close_deadline) {
-					int n = recv(fd, discard, sizeof(discard), 0);
-					if (!n || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) break;
-					svcSleepThread(2000000);
-				}
-				closesocket(fd);
+					serve_client(fd, &deferred);
+				if (!deferred) finish_client(fd);
 			}
 		}
 		svcSleepThread(50000000); // 20 cheap nonblocking accepts/s, low priority
 	}
+	// The main thread joins this worker before freeing SOC and shared state.
+	file_join(UINT64_MAX);
 	encode_shot(-1);
 }
 /* Where the worker runs. It sleeps below the main thread, so it must never share the
@@ -1259,10 +1346,14 @@ void devnet_init(void)
 	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
 	int core;
 	s32 worker_prio = devnet_place(g_syscore_pct, g_new3ds, prio, &core);
+	file_core = core;
+	file_priority = worker_prio + 1;
 	worker = threadCreate(network_main, NULL, 64 * 1024, worker_prio, core, false);
 	if (!worker && core) {
 		core = 0;
 		worker_prio = prio - 1;
+		file_core = core;
+		file_priority = worker_prio + 1;
 		worker = threadCreate(network_main, NULL, 64 * 1024, worker_prio, core, false);
 	}
 	if (!worker)

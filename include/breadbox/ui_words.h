@@ -2,6 +2,11 @@
 #define UI_WORDS_H
 /* The words every system says the same way. Defines only (no includes, no code): the PS1 frame file
  * (systems/ps1/emu.c) includes it without changing a byte of its pinned code. */
+#define UI_SETTINGS_UNAVAILABLE "Settings unavailable"
+#define UI_HOME_TITLE "Home"
+#define UI_ROOM_TITLE "Room"
+#define UI_SETTINGS_UNAVAILABLE "Settings unavailable"
+#define UI_CHECK_SD_RETRY "Check the SD card. Retry"
 /* A saved moment is a postcard everywhere; a slot is only its
  * number. In-game saves stay "memory card" (PS1) and "game save" (GBA). Every system says these the same. */
 #define UI_PC_SAVED "Postcard %d saved"
@@ -9,6 +14,11 @@
 #define UI_PC_LOADED "Postcard %d loaded"
 #define UI_PC_SAVE_FAILED "Could not save the postcard. Check the SD card."
 #define UI_PC_LOAD_FAILED "Could not load the postcard."
+#define UI_PC_DELETE_TITLE "Couldn't delete the postcard."
+#define UI_PC_RESTORE_TITLE "Couldn't restore the postcard."
+#define UI_PC_CHECK_SD "Check the SD card."
+#define UI_PC_DELETE_FAILED UI_PC_DELETE_TITLE " " UI_PC_CHECK_SD
+#define UI_PC_RESTORE_FAILED UI_PC_RESTORE_TITLE " " UI_PC_CHECK_SD
 #define UI_PC_ALL_USED "All 12 postcards are used. Pick one to replace."
 #define UI_PC_NOTHING_SAVED "Nothing saved yet. Press X to save a postcard."
 /* The Continue question (the shared pause component): its words when Start over could not move the old spot */

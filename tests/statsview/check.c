@@ -43,7 +43,10 @@ static bool config_widescreen(void) { return false; }
 static void config_save(void) { saves++; }
 static unsigned audio_occupancy(void) { return 45; }
 static size_t linearSpaceFree(void) { return 2048*1024; }
-static C2D_TextBuf C2D_TextBufNew(int n) { return (void*)1; }
+static int text_bufs;   /* live overlay text buffers */
+#define C2D_TextBufDelete fake_text_buf_delete
+static C2D_TextBuf C2D_TextBufNew(int n) { text_bufs++; return (void*)1; }
+static void fake_text_buf_delete(C2D_TextBuf b) { assert(b && text_bufs==1); text_bufs--; }
 static void C2D_TextBufClear(C2D_TextBuf b) {}
 static void C2D_TextParse(C2D_Text *t, C2D_TextBuf b, const char *s) { snprintf(t->value,sizeof(t->value),"%s",s); parses++; }
 static void C2D_TextOptimize(C2D_Text *t) {}
@@ -58,6 +61,7 @@ static void hidTouchRead(touchPosition *t) { *t=touch; }
 #include "../../include/breadbox/game_palette.h"
 game_palette_t g_game_palette;
 #include "../../app/ui/statsview.c"
+#include "../../app/ui/statsview_release.c"
 static void frames(unsigned n) { while(n--) statsview_frame(); }
 static unsigned staged;
 static void stage_mode(void){staged++;}
@@ -145,6 +149,10 @@ int main(void) {
   assert(statsview_redraw(0) && !statsview_redraw(0));
   assert(fps_mode==&g_cfg.show_fps && mirrored==!!left && save_mode==config_save);
  }
+ // A launch frees the overlay text (made mid-game it split the heap for the games after); begin makes it again.
+ g_cfg.show_fps=2;statsview_context(NULL,false,NULL);statsview_begin("PS1");assert(buf && text_bufs==1);
+ statsview_release();assert(!buf && !text_bufs);statsview_draw();assert(!buf);statsview_release();
+ statsview_begin("GBA");assert(buf && text_bufs==1);
  // Write real formatted rows for the offline mockup.
  g_cfg.show_fps=2; frames(60); adapter_update(&s); frames(60); adapter_update(&s);
  for(int i=0;i<ROWS;i++) puts(lines[i]);

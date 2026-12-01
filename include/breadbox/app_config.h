@@ -47,13 +47,21 @@ bool config_import_psx3d(void);   /* first start beside PSX3D: its config.ini, c
 /* config.ini "welcome", the first-launch welcome (welcome.c): -1 no key (a BreadBox from before it), 0 still to
  * show, 1 seen. Not a setting: no reset changes it. */
 extern int config_welcome;
-void config_load(void);
-void config_save(void);
-bool config_last_save_ok(void);
+typedef enum { CONFIG_MISSING, CONFIG_READ, CONFIG_UNREADABLE, CONFIG_PARTIAL } config_result;
+config_result config_load(void);
+bool config_recover_defaults(void);
+config_result config_recovery_prompt(config_result result);
+void config_migrate_touch_side(void);
+void config_save(void);   // the settings file: written by the later thread, not at all when nothing changed
+bool config_save_sync(void);   // the same, and done (false: not written)
+bool config_last_save_ok(void);   // the newest settings asked for are on the card (final after bb_save_settle)
+bool config_save_notice_take(void);   // a write failed every try since the last call: show the save-failed notice
 void config_reset_defaults(void);
 bool config_game_reset(void);
 bool config_game_clear(const char *key);
 bool config_game_overridden(const char *key);
+bool config_game_differs(const char *key);   /* overridden, and not equal to the value the game would have without it */
+void config_game_drop_inherited(const char *key);   /* a per-game choice equal to the inherited value is dropped */
 int config_controller(void);     // effective Controller for this game (1 = analog)
 bool config_rewind_on(void);     // Rewind is on for the running game
 void config_game_reset_advanced(const char *const *keys, int n);

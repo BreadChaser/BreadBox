@@ -35,7 +35,7 @@ static void draw_top(void *ud)
 	const theme_t *th = theme();
 	u32 white = th->heading, dim = th->text_muted;
 	scene_draw(false);
-	ui_companion_title("Share " APP_NAME, PSX3D_VERSION);
+	ui_companion_title("Share " APP_NAME, bb_app_version());
 	switch (share_item()) {
 	case SHARE_RELEASE:
 		ui_text(UI_SHARE_LEFT, 42, UI_FONT_BODY, white, "Official release (needs internet):");
@@ -83,14 +83,17 @@ static void draw_bottom(void *ud)
  static const ui_button_t bar[] = { { KEY_B, "Back", UI_ICON_BACK, false }, { KEY_A, "Select", UI_ICON_OPEN, false } };
  ui_bar_draw(bar, 2);
 }
-static void draw_qr(void)
+static void qr_art(void *ud)
 {
- ui_trace_qr(share_label(share_sel,NULL));
-	C2D_DrawRectSolid(0, 0, UI_Z_BACKDROP, UI_BOTTOM_SCREEN_WIDTH, UI_SCREEN_HEIGHT, UI_COLOR_QR_WHITE);   // fixed: the QR code scans black on white
+ const bool room=*(bool *)ud;
+	const float top=room?UI_ROOM_CARD_ROWS_Y:UI_LOOK_ZERO,height=room?BAR_TOP-top:UI_SCREEN_HEIGHT;
+	if(!room)C2D_DrawRectSolid(0,0,UI_Z_BACKDROP,UI_BOTTOM_SCREEN_WIDTH,UI_SCREEN_HEIGHT,UI_COLOR_QR_WHITE);
 	if (!qr_size)
 		return;
-	float px = (float)(int)(228.0f / (qr_size + 8));
-	float x0 = (UI_BOTTOM_SCREEN_WIDTH - px * qr_size) / 2, y0 = (UI_SCREEN_HEIGHT - px * qr_size) / 2;
+	float px = (float)(int)((height-UI_ROOM_QR_FOOT)/(qr_size+UI_QR_BORDER));
+	if(!room)px=(float)(int)(228.0f/(qr_size+UI_QR_BORDER));
+	float x0=(UI_BOTTOM_SCREEN_WIDTH-px*qr_size)/2,y0=top+(height-px*qr_size)/2;
+	if(room)C2D_DrawRectSolid(x0-UI_QR_QUIET*px,y0-UI_QR_QUIET*px,UI_PC_Z_PIC,(qr_size+UI_QR_BORDER)*px,(qr_size+UI_QR_BORDER)*px,UI_COLOR_QR_WHITE);
 	u32 black = UI_COLOR_QR_BLACK;   // fixed: QR modules
 	for (int y = 0; y < qr_size; y++)
 		for (int x = 0; x < qr_size;) {
@@ -104,4 +107,12 @@ static void draw_qr(void)
 			C2D_DrawRectSolid(x0 + x * px, y0 + y * px, .5f, run * px, px, black);
 			x += run;
 		}
+}
+
+static void draw_qr(void)
+{
+ ui_trace_qr(share_label(share_sel,NULL));
+ bool room=theme_is_room();
+ if(room)ui_room_card_art(share_label(share_sel,NULL),qr_art,&room);
+ else qr_art(&room);
 }

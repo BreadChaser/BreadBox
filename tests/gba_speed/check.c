@@ -20,10 +20,13 @@ static uint32_t heap = 40u << 20;
 uint32_t bb_heap_available(void) { return heap; }
 void log_printf(const char *fmt, ...) { (void)fmt; }
 size_t gba_session_state_size(void) { return 416 * 1024; }
-bool gba_session_state_save(void *b, size_t n, size_t *len) { (void)b; *len = n; return true; }
+// sys_gba.c's shared state path (stamped capture, checked restore that resets the picture as the real one does)
+bool gba_state_capture(void *b, size_t n, size_t *len) { (void)b; *len = n; return true; }
 static bb_state_result load_result = BB_STATE_OK;
 static unsigned rtc_sets;
-bb_state_result gba_session_state_load(const void *b, size_t n, bool keep) { (void)b; (void)n; assert(!keep); return load_result; }
+void gba_picture_reset(void);
+bb_state_result gba_state_restore(const void *b, size_t n, bool keep, const char **why)
+{ (void)b; (void)n; assert(!keep); *why = NULL; gba_picture_reset(); return load_result; }
 bool gba_session_rtc_get(void *p, size_t n) { (void)p; return n == 12; }
 bool gba_session_rtc_set(const void *p, size_t n) { (void)p; rtc_sets += n == 12; return true; }
 // rewind engine fake: records start budget, steps return a script

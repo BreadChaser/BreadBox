@@ -10,7 +10,8 @@
 #include "../../app/ui/theme_picker.c"
 #include "../../app/settings/settings_ui.c"
 bool cheats_widescreen(bool on){(void)on;return false;}
-void sfx_play(int n){ui_trace_sound(n);}void sfx_now(int n){ui_trace_sound(n);}void sfx_default(int n){ui_trace_sound(n);}void sfx_cancel(void){}void sfx_flush(void){}
+bool ps1_3d_available(void){return g_new3ds;}
+void sfx_play(int n){ui_trace_sound(n);}void sfx_now(int n){ui_trace_sound(n);}void sfx_default(int n){ui_trace_sound(n);}void sfx_cancel(void){}void sfx_flush(void){}void sfx_new_frame(void){}void sfx_page_turn(void){}
 void sfx_card_closes(void){}bool sfx_close_said(void){return false;}bool sw_framelog;
 static bool opened,paging_inputs;static int resets,cleared,changed;
 static char paging_label[128],paging_value[160];
@@ -20,7 +21,7 @@ static unsigned count_test(void){return 6;}
 static bool read_test(unsigned i,bb_settings_row *r){
  static const char *labels[]={"Inherited","Tested","Equal but overridden","Shared shortcut","Frameskip","CPU speed"};
  if(i>=6)return false;
- *r=(bb_settings_row){.id=(int)i,.section=i<2?"Picture":i<4?"Controls":"Speed",.label=labels[i],.value="Off",.help="Explanation",.source=(bb_setting_source)(i%4+1),.can_clear=true,.advanced=i>=4};
+ *r=(bb_settings_row){.id=(int)i,.section=i<2?"Picture":i<4?"Controls":"Speed",.label=labels[i],.value="Off",.desc_key="gba.rewind",.source=(bb_setting_source)(i%4+1),.can_clear=true,.advanced=i>=4};
  if(paging_inputs && !i){r->label=paging_label;r->value=paging_value;r->kind=BB_ROW_VALUE;}return true;
 }
 static void change_test(int id,int d){changed=id+d;if(paging_inputs)strcpy(paging_value,"Changed");}
@@ -85,7 +86,7 @@ static void share_over_settings(void *ud){
    selection is the highlighter's stroke (ui_mark.h) around the selected row's text, no band. */
 static int ruled_rows;
 static void ruled_row(int i,void *ud,ui_card_row_t *out){
- (void)ud;static const char *const l[]={"Screen","Smoothing","FPS counter","Controls","Button mappings","Help","Credits"};
+ (void)ud;static const char *const l[]={"Screen","Smoothing","FPS counter","Controls","Button mappings","Rewind","Credits"};
  *out=(ui_card_row_t){.label=l[i%7],.value=i%2?"On":NULL,.icon=UI_ICON_TOGGLE,.arrows=i%2,.source=BB_SOURCE_NONE,.heading=i==3};ruled_rows++;
 }
 static void paper_line_checks(void)
@@ -110,7 +111,7 @@ static void paper_line_checks(void)
  for(int r=0;r<host_rect_n;r++)assert(host_rects[r].z!=UI_CARD_Z_SELECT || host_rects[r].h!=UI_CARD_ROW-1);   /* no band */
  /* one stroke, on the selected row: from left of its label to its value's arrow tip, around the text's x-height */
  assert(host_mark_n==1);ui_mark_geo *g=&host_marks[0];
- float line=UI_CARD_ROWS_Y+2*UI_CARD_ROW-1,right=UI_CARD_X+UI_CARD_W-UI_CARD_RIGHT;
+ float line=UI_ROOM_CARD_ROWS_Y+2*UI_CARD_ROW-1,right=UI_CARD_X+UI_CARD_W-UI_CARD_RIGHT;
  assert(g->variant==1 && g->n==3);
  assert(fabsf(g->x0-(UI_CARD_TEXT_X+UI_CARD_NUDGE-UI_MARK_BEFORE))<.01f && fabsf(g->x1-(right+UI_MARK_AFTER))<.01f);
  assert(g->top>=line-UI_PAPER_LINE+1 && g->bottom<=line+UI_PAPER_LINE-UI_PAPER_CAP);
@@ -254,8 +255,8 @@ static void paging_input_top(void *unused)
   assert(ui_value_card_pages(state.rows[1].row.label,state.rows[1].row.value)>1);host_menu_key=KEY_SELECT;break;
  case 4:assert(state.value_page==1);host_menu_key=KEY_DOWN;break;
  case 5:assert(l->selected==2 && state.value_page==0);host_menu_key=KEY_UP;break;
- case 6:assert(l->selected==1 && state.value_page==0);host_menu_key=KEY_UP;break;        /* the heading above: stays */
- case 7:assert(l->selected==1);host_menu_key=KEY_SELECT;break;
+ case 6:assert(l->selected==1 && state.value_page==0);host_menu_key=KEY_UP;break;        /* the heading above: the press wraps to the last row */
+ case 7:assert(l->selected==state.count-1);l->selected=1;host_menu_key=KEY_SELECT;break;   /* Up past the first row wraps to the last (the heading is passed); back to row 1 */
  case 8:assert(state.value_page==1);host_menu_key=KEY_RIGHT;break;
  case 9:assert(changed==1 && state.value_page==0 && !strcmp(state.rows[1].row.value,"Changed"));host_menu_key=KEY_R;break;
  case 10:assert(!strcmp(state.rows[l->selected].row.label,"Shared shortcut") || !strcmp(state.rows[l->selected].row.label,"Equal but overridden"));
@@ -300,7 +301,120 @@ static void value_inspection_checks(void)
  rows[0].row=(bb_settings_row){.id=0,.label="Smoothing",.value="On",.kind=BB_ROW_VALUE};
  ui_card_row_t r;card_row(0,&v,&r);assert(!ui_card_row_cut(&r));
  host_text_begin();settings_tag(&v);host_text_on=false;assert(host_text_n==0);   /* no chatter for a whole row */
+/* A value that costs speed: its words, on the consoles it costs on only; its description above is unchanged. */
+ for(int newer=0;newer<2;newer++){
+  g_new3ds=newer;
+  rows[0].row=(bb_settings_row){.id=0,.label="Rewind",.value="On",.desc_key="ps1.rewind",.kind=BB_ROW_VALUE};
+  v.desc_note=1;host_text_begin();settings_tag(&v);host_text_on=false;
+  int note=0,body=0;for(int t=0;t<host_text_n;t++){note+=!strcmp(host_texts[t].s,"Much slower: games hitch often.");body+=!!strstr(host_texts[t].s,"Hold Rewind");}
+  assert(note==newer && body>0);
+  rows[0].row.value="Off";host_text_begin();settings_tag(&v);host_text_on=false;   /* no cost: no note */
+  for(int t=0;t<host_text_n;t++)assert(!strstr(host_texts[t].s,"slower"));
+ }
+ g_new3ds=1;v.desc_note=0;
  puts("PASS: focused cut rows (long folder, key combo, multibyte) shown whole on the top screen at the floor");
+}
+/* One paper for every page: the sheet's paper darkens toward its lower left over the card window, the same on a short page
+   and a long one, at the top of a scrolled list and at its end. The drawn paper's first corner is the theme's paper and its
+   last corner is that paper mixed toward the edge by the drawn height over the window (UI_CARD_H), never by the sheet's. */
+static void paper_same_everywhere_checks(void)
+{
+ paper_t p;paper_get(&p);
+ const int rows[]={1,3,5,7,9,12,20,40};int pages=0;
+ for(unsigned r=0;r<sizeof(rows)/sizeof(rows[0]);r++)
+  for(int where=0;where<3;where++){
+   const int n=rows[r];flist_t f;memset(&f,0,sizeof(f));f.hl=1;
+   int sel=where==0?0:where==1?n/2:n-1;f.scroll=where==0?0:where==1?(n>UI_CARD_ROWS?(n-UI_CARD_ROWS)/2.0f:0):(n>UI_CARD_ROWS?(float)(n-UI_CARD_ROWS):0);
+   ui_card_t card={.title="Advanced"};
+   pause_progress=1;host_text_begin();ui_card_draw(&f,n,sel,ruled_row,NULL,&card);host_text_on=false;
+   int found=0;
+   for(int g=0;g<host_grad_n;g++){
+    host_grad_t *q=&host_grads[g];if(q->z!=UI_CARD_Z_PAPER)continue;found++;
+    assert((q->top_left&0xffffff)==(p.paper&0xffffff));
+    if(q->h>BAR_TOP-UI_CARD_Y+.5f){fprintf(stderr,"the paper gradient is stretched over the sheet: %d rows draw it %.0f px tall (the card window is %d)\n",n,q->h,BAR_TOP-UI_CARD_Y);assert(0);}
+    const float t=fminf(q->h/(float)UI_CARD_H,1.0f);
+    for(int shift=0;shift<24;shift+=8){
+     const float from=(p.paper>>shift)&255,to=(p.edge>>shift)&255,got=(q->bottom_left>>shift)&255;
+     if(fabsf(got-(from+(to-from)*t))>1.5f){fprintf(stderr,"paper differs: %d rows, scroll %.1f, drawn height %.0f, channel %d: %.0f, want %.1f\n",n,f.scroll,q->h,shift/8,got,from+(to-from)*t);assert(0);}
+    }
+   }
+   assert(found==1);pages++;
+  }
+ printf("PASS: one paper on every page: %d pages (1-40 rows, top, middle and end of the list) draw the same paper over the card window\n",pages);
+}
+/* A description is wrapped once: a frame that draws the box again (or asks how many lines it takes) measures nothing, whatever
+   else evicted the width cache between frames; and the raise the box asks of the scene reads back and resets. */
+static void depth_overlay(void *unused)
+{
+ (void)unused;
+ ui_desc_t empty={.lines=2},text={.text="Shows the game at its own size."};
+ ui_desc_box(&empty);assert(!host_depth_on);   /* a card drawn after the box in the overlay is still above the scene */
+ ui_desc_box(&text);assert(!host_depth_on);
+}
+static void desc_frame_cost_checks(void)
+{
+ const char *text="Shows the game at its own size, with the original borders.";
+ ui_desc_t d={.text=text,.type="Tested"};
+ host_text_begin();ui_desc_box(&d);host_text_on=false;   /* the first frame lays the words out */
+ if(!(ui_desc_fits(text) && ui_desc_lines(text)>=1))fprintf(stderr,"fits %d lines %d\n",ui_desc_fits(text),ui_desc_lines(text));
+ assert(ui_desc_fits(text) && ui_desc_lines(text)>=1);
+ for(int frame=0;frame<6;frame++){
+  for(int e=0;e<40;e++){char junk[24];snprintf(junk,sizeof(junk),"evict %d %d",frame,e);ui_text_width(NULL,.5f,junk);}
+  const int before=host_measures;
+  host_text_begin();ui_desc_box(&d);host_text_on=false;
+  const bool fits=ui_desc_fits(text);const int lines=ui_desc_lines(text);(void)fits;(void)lines;
+  if(host_measures!=before)fprintf(stderr,"the description box measured %d times on a steady frame\n",host_measures-before);
+  assert(host_measures==before);
+ }
+ ui_top_raise(24);assert(ui_top_raised()==24);ui_top_raise(0);assert(ui_top_raised()==0);
+ /* the box leaves the depth test as it found it: on after a plain draw, off for what an overlay draws after it */
+ host_depth_on=true;ui_desc_t empty={.lines=2};ui_desc_box(&empty);assert(host_depth_on);
+ host_depth_on=true;ui_desc_box(&d);assert(host_depth_on);
+ ui_destination_draw_top(NULL,depth_overlay,NULL);assert(host_depth_on);
+ printf("PASS: a description is laid out once: steady frames measure nothing; the scene raise reads back\n");
+}
+/* The description table: every text fits the box (a value's own line in two lines), no key is empty or doubled, and each
+   value's line is under a key that has its own general line (so a missing value text falls back to something). */
+static void text_table_checks(void)
+{
+ static char key[512][96],text[512][320];int n=0;
+ FILE *f=fopen("romfs:/text/en.txt","rb");assert(f);
+ char line[512];
+ while(fgets(line,sizeof(line),f)){
+  line[strcspn(line,"\r\n")]=0;if(!*line || *line=='#')continue;
+  char *eq=strchr(line,'=');assert(eq && eq>line && eq[1]);*eq=0;
+  assert(n<512 && strlen(line)<sizeof(key[0]) && strlen(eq+1)<sizeof(text[0]));
+  for(int i=0;i<n;i++)assert(strcmp(key[i],line));   /* no key twice */
+  snprintf(key[n],sizeof(key[n]),"%s",line);snprintf(text[n],sizeof(text[n]),"%s",eq+1);n++;
+ }
+ fclose(f);
+ /* no key (or an empty one) names nothing: no crash, no match */
+ {int cursor=0;assert(bb_text_open());
+  assert(!bb_text_cost_any(NULL,false) && !bb_text_cost_any("",true));
+  assert(!bb_text_each(NULL,&cursor) && !bb_text_each("",&cursor) && !bb_text_each("gba.screen_size",NULL));
+  assert(!bb_text(NULL) && !bb_text_value(NULL,"on") && bb_text_cost(NULL,NULL,false,NULL)==0);
+  bb_text_close();}
+ for(int i=0;i<n;i++){
+  bool value=false;   /* a value's line: some other key is this key minus its last .name */
+  const char *dot=strrchr(key[i],'.');
+  if(dot && !strncmp(dot,".cost",5)) {   /* a cost entry: the class from the allowed set, words that fit the note line, a major with its reason */
+   char base[96];snprintf(base,sizeof(base),"%.*s",(int)(dot-key[i]),key[i]);
+   if(!strcmp(dot,".cost_text")){assert(ui_desc_lines(text[i])==1 && ui_desc_fits(text[i]));continue;}
+   assert(!strcmp(dot,".cost") || !strcmp(dot,".cost_old") || !strcmp(dot,".cost_new"));
+   assert(!strcmp(text[i],"none") || !strcmp(text[i],"minor") || !strcmp(text[i],"major"));
+   bool has_value=false;for(int j=0;j<n;j++)has_value|=!strcmp(key[j],base);assert(has_value);   /* costs belong to a value that has its line */
+   if(!strcmp(text[i],"major")){char want[112];snprintf(want,sizeof(want),"%s.cost_text",base);bool reason=false;for(int j=0;j<n;j++)reason|=!strcmp(key[j],want);assert(reason);}
+   continue;
+  }
+  if(!strcmp(key[i],"cost.minor") || !strcmp(key[i],"cost.major")){assert(ui_desc_lines(text[i])==1);continue;}
+  if(dot){char base[96];snprintf(base,sizeof(base),"%.*s",(int)(dot-key[i]),key[i]);for(int j=0;j<n;j++)value|=!strcmp(key[j],base);}
+  if(!ui_desc_fits(text[i]) || (value && ui_desc_lines(text[i])>2) || !strchr(text[i],'.') || strstr(text[i],"...")){fprintf(stderr,"text does not fit its box: %s\n",key[i]);assert(0);}
+  assert(!strcmp(bb_text(key[i]),text[i]));
+ }
+ for(int i=0;i<n;i++){const char *dot=strrchr(key[i],'.');if(!dot || !strncmp(dot,".cost",5) || !strncmp(key[i],"cost.",5))continue;   /* a value's text is not the general text */
+  char base[96];snprintf(base,sizeof(base),"%.*s",(int)(dot-key[i]),key[i]);const char *g=bb_text(base);if(g)assert(strcmp(g,text[i]));}
+ assert(!bb_text("no.such.key") && !bb_text_value("no.such.key","x"));   /* a missing key is NULL, not a crash */
+ printf("PASS: description table: %d texts, each fits its box, values' lines in two lines\n",n);
 }
 /* The room bar: only the chosen place's tab carries the A glyph. */
 static void room_cue_checks(void)
@@ -329,6 +443,9 @@ static void fit_checks(settings_state *s,bool scrolls)
 static void fit_dump(settings_state *s,int newer)
 {
  for(int i=0;i<s->count;i++){ui_card_row_t r;card_row(i,s,&r);if(r.heading)continue;
+  char sentence[128];const char *d=row_tag_text(&s->rows[i].row,sentence,sizeof(sentence));   /* the top screen's description */
+  if(!d && !s->rows[i].row.no_description)fprintf(stderr,"no description: page %d '%s'\n",level(s)->page,r.label);
+  assert(((d && *d) || s->rows[i].row.no_description) && (!d || strcmp(d,r.label)));
   printf("FITROW\t%d\t%d\t%s\t%s\t%d\n",newer,level(s)->page,r.label,r.value?r.value:"",r.arrows);}
 }
 /* The tree, page by page (Old and New): what each page holds, nothing doubled, Y only where a scope is, fits. */
@@ -352,14 +469,16 @@ static void tree_checks(void)
   /* Systems: each registered system with settings, from the registry (a new one appears by itself) */
   assert(push(&s,PAGE_SYSTEMS,NULL) && s.count==2 && count_id(&s,APP_SYSTEM)==1 && count_id(&s,APP_SYSTEM+1)==1 && count_id(&s,APP_SYSTEM+2)==0);
   fit_checks(&s,false);assert(!reset_scope(&s));
-  /* a system: headings, its main rows, More: Advanced + Help; the Advanced rows only on the Advanced page */
+  /* a system: headings, its main rows, More: Advanced (no Help row: a setting is explained by its description); the Advanced rows only on the Advanced page */
   assert(push(&s,PAGE_SYSTEM,&one) && s.ops==&test_ops);assert(reset_scope(&s));
-  static const char *const want[]={"Picture","Inherited","Tested","Controls","Equal but overridden","Shared shortcut","More","Advanced","Help"};
-  assert(s.count==9);for(int i=0;i<9;i++)assert(!strcmp(s.rows[i].row.label,want[i]));
+  static const char *const want[]={"Picture","Inherited","Tested","Controls","Equal but overridden","Shared shortcut","More","Advanced"};
+  assert(s.count==8);for(int i=0;i<8;i++)assert(!strcmp(s.rows[i].row.label,want[i]));
   assert(s.rows[0].row.kind==BB_ROW_HEADING && s.rows[6].row.kind==BB_ROW_HEADING && level(&s)->selected==1);
   assert(find_label(&s,"Frameskip")<0 && !strcmp(page_title(&s),"First system"));
+  {bool again=false;int depth=s.depth,at=level(&s)->selected;   /* START opens nothing: no help pager */
+   settings_act(&s,KEY_START,NULL,&again);assert(s.depth==depth && level(&s)->selected==at);}
   assert(push(&s,PAGE_ADVANCED,NULL) && level(&s)->system==&one && s.ops==&test_ops && reset_scope(&s));
-  assert(find_label(&s,"Frameskip")>=0 && find_label(&s,"CPU speed")>=0 && find_label(&s,"Inherited")<0 && find_label(&s,"Help")>=0 && count_id(&s,APP_ADVANCED)==0);
+  assert(find_label(&s,"Frameskip")>=0 && find_label(&s,"CPU speed")>=0 && find_label(&s,"Inherited")<0 && find_label(&s,"Help")<0 && count_id(&s,APP_ADVANCED)==0);
   assert(!strcmp(page_title(&s),"Advanced"));
   assert(pop(&s) && s.ops==&test_ops && pop(&s) && !s.ops);   /* the model closes when its pages are left */
   assert(pop(&s));
@@ -454,11 +573,12 @@ static void look_switch_checks(void)
 }
 #ifndef BB_SETTINGS_EQ
 int main(void){
- look_switch_checks();
- assert(!FT_Init_FreeType(&ft));
+ assert(bb_text_open());   /* the description table: rows carry its keys */
+ assert(!FT_Init_FreeType(&ft));   /* the fonts first: building a page measures its descriptions */
  assert(!FT_New_Face(ft,getenv("PSX3D_TITLE_FONT"),0,&title_face));
  assert(!FT_New_Face(ft,getenv("PSX3D_BODY_FONT"),0,&body_face));
  assert(!FT_Set_Pixel_Sizes(title_face,0,30));assert(!FT_Set_Pixel_Sizes(body_face,0,30));
+ look_switch_checks();
  assert(!strcmp(bb_settings_source_name(BB_SOURCE_RECOMMENDED),"Recommended"));
  assert(!strcmp(bb_settings_source_name(BB_SOURCE_ALL),"All systems"));
  /* Measure actual Unicode glyphs in the SDK substitute, including the middle
@@ -471,7 +591,7 @@ int main(void){
   float expected=.5f*C2D_FontGetCharWidthInfo(NULL,C2D_FontGlyphIndexFromCodePoint(NULL,points[i]))->charWidth;
   assert(fabsf(measured-expected)<.001f);
  }
- tree_checks();navigation_checks();
+ text_table_checks();desc_frame_cost_checks();tree_checks();navigation_checks();
  state.depth=1;state.levels[0].page=PAGE_TOP;state.rows=calloc(SETTINGS_ROWS,sizeof(*state.rows));active=true;
  assert(settings_ui_debug_key("debug-on")&&settings_ui_debug_capture());
  assert(!settings_ui_debug_key("down"));assert(settings_ui_debug_key("debug-off")&&!settings_ui_debug_capture());active=false;free(state.rows);state.rows=NULL;
@@ -507,7 +627,7 @@ int main(void){
  host_menu_frames=-1;host_menu_key=0;assert(parent_frames && !active);
 #endif
  puts("Settings backdrops PASS: indirect dispatcher cycle, nested refusal, room lifecycle, X Options concrete top, production Share top over Settings");
- maximum_value_checks();paging_reset_input_checks();value_inspection_checks();room_cue_checks();paper_line_checks();flicker_checks();press_counts();
+ maximum_value_checks();paging_reset_input_checks();value_inspection_checks();room_cue_checks();paper_line_checks();paper_same_everywhere_checks();flicker_checks();press_counts();
  host_render_top=false;
  FT_Done_Face(title_face);FT_Done_Face(body_face);FT_Done_FreeType(ft);
  puts("Settings production pages, navigation, game scope, sources, highlighter and flicker regression PASS");return 0;

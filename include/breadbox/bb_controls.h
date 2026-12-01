@@ -7,7 +7,17 @@
 #define BB_CONTROL_PAUSE 14
 #define BB_CONTROL_SAVE 15
 #define BB_CONTROL_LOAD 16
-typedef struct { bb_setting_desc schema[BB_CONTROL_ROWS]; bb_profile profile; uint32_t keys[BB_CONTROL_BUTTONS]; bool speed_reserved; } bb_controls;
+/* speed_ff_row / speed_rewind_row: the page also lists the app's FF keys / Rewind keys (bb_system_t.fast_forward /
+ * .rewind; BB_RETRO_SPEED builds). Both sit in what was padding after speed_reserved: the size is unchanged. */
+typedef struct { bb_setting_desc schema[BB_CONTROL_ROWS]; bb_profile profile; uint32_t keys[BB_CONTROL_BUTTONS]; bool speed_reserved, speed_ff_row, speed_rewind_row; } bb_controls;
+#ifdef BB_RETRO_SPEED
+/* Rows past the profile's: the app's shared hotkey pairs (what Settings > Customize edits), the same choices. */
+#define BB_CONTROL_FF_ROW BB_CONTROL_ROWS
+#define BB_CONTROL_REWIND_ROW (BB_CONTROL_ROWS+1)
+const char *bb_controls_label(const bb_controls *,unsigned row);
+bool bb_controls_clear(bb_controls *,unsigned row);   /* "Use default": the profile's row, or the shared pair's factory value */
+bool bb_controls_row_shared(unsigned row);             /* an FF / Rewind keys row: its value is shared by all systems */
+#endif
 void bb_controls_open(bb_controls *,const char *,const char *,unsigned,const uint32_t *,bool);
 const char *bb_controls_warning(const bb_controls *,unsigned row);
 bool bb_controls_change(bb_controls *,unsigned row,int direction);

@@ -13,7 +13,7 @@ r = Path(__file__).resolve().parents[2]
 bad = []
 
 # 1. what players read: string literals passed to the notice/toast/title helpers
-calls = r'\b(?:osd|emu_osd_alert|notice|message|menu_note|bb_pause_notice|pc_notice|ui_list_context|ui_dialog_draw|ui_confirm_action|snprintf)\s*\('
+calls = r'\b(?:osd|emu_osd_alert|notice|message|menu_note|bb_pause_notice|pc_notice|ui_list_context|ui_dialog_draw|ui_confirm_action|ui_confirm_destructive_action|snprintf)\s*\('
 word = re.compile(r'\b(?:save[ -]?states?|states?)\b', re.I)
 for p in sorted(list((r / 'app').rglob('*.c')) + list((r / 'app').rglob('*.inc')) + list((r / 'systems').rglob('*.c')) + list((r / 'systems').rglob('*.inc'))):
     if p.name in ('devcontrol.c', 'devswitch.c', 'devnet.c') or 'tests' in p.parts:
@@ -75,9 +75,10 @@ enum { BB_CONTINUE_ASK, BB_CONTINUE_YES, BB_CONTINUE_OVER, BB_CONTINUE_OLDER, BB
 static int asked, answer_yes;
 static __attribute__((unused)) void sfx_play(int s) { (void)s; }
 static void sfx_now(int s) { (void)s; }
-static void sfx_flush(void) {}
+static void sfx_flush(void) {}__attribute__((unused)) static void sfx_new_frame(void){}__attribute__((unused)) static void sfx_page_turn(void){}
 static void ui_swap_enter(void) {}
 static bool ui_confirm_action(const char *t, const char *m, const char *a, bool g) { (void)t; (void)m; (void)a; (void)g; asked++; return answer_yes; }
+static bool ui_confirm_destructive_action(const char *t, const char *m, const char *a, bool g) { return ui_confirm_action(t, m, a, g); }
 '''
     main = r'''
 int main(void) {
@@ -114,19 +115,19 @@ if 'case K_QUIT: if(bb_save_checkpoint' in run:
 if 'bb_save_pause_take()' not in opening or 'bb_save_pause_put()' in opening:
     bad.append('the pause card must take its Continue point at once and write it only after the first frame')
 loop = run[run.index('ui_pause_open()'):run.index('done:')]
-if not re.search(r'video_present_vsync\(false,draw_paused_top,draw_pause,NULL\);\s*if\(continue_waiting\)\{[^}]*bb_save_pause_put\(\);\}', loop):
+if not re.search(r'(?:video_present_vsync|ui_page_present)\(false,draw_paused_top,draw_pause,NULL\);\s*if\(continue_waiting\)\{[^}]*bb_save_pause_put\(\);\}', loop):
     bad.append('the pause Continue point is not handed on right after the first frame')
 
 # 5. F05/P3: the cheats card says nothing the bar contradicts; A toggles a cheat; the paused game stays on top
 feat = (r / 'app/ui/components/features.inc').read_text() + (r / 'app/ui/bb_feature_ui.c').read_text()
 if re.search(r'Select toggles|X Inherit|Left/Right Change', feat):
     bad.append('the cheats / mappings card keeps a standing helper line')
-if 'UI_ICON_TOGGLE' not in feat or 'bb_pause_scene_top(' not in feat or 'ui_shared_words(' not in feat:
-    bad.append('cheats: A must show the toggle, the top the paused game, repeated starts folded')
+if 'UI_ICON_TOGGLE' not in feat or 'bb_pause_scene_top(' not in feat or 'ui_shared_words(' in feat:
+    bad.append('cheats: A must show the toggle, the top the paused game, and a name is never folded or cut (long ones scroll)')
 
 # 6. leaving the postcard board after a load or a save: the request is repeated until the board closes
 board = re.search(r'static int slots_run\(bool saving\) \{.*?\n\}', pause, re.S)[0]
-if 'if(result>=0 && !pc_animating(v))k|=KEY_START;' not in board or '!leaving' in board:
+if not re.search(r'if\(result>=0\)\s*\{.*?if\(!pc_animating\(v\)\)\s*\{.*?k=KEY_START;', board, re.S):
     bad.append('the postcard board asks to close only once after a load (it can stay open over the game)')
 
 if bad:

@@ -5,12 +5,14 @@
  * comparing and compressing run on a worker on a spare core, so the game only
  * pays for the capture itself. Mirrors systems/ps1/rewind.c (kept unchanged
  * for PSX3D's layout); the host test checks the same history invariants. */
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <3ds.h>
 #include <stddef.h>
 #include "app_log.h"
 #include "retro_rewind.h"
+#include "cold_code.h"
 
 #define MAX_STEPS 1024
 
@@ -31,6 +33,12 @@ static Thread worker;
 static LightEvent job;
 static int frame_ctr;
 static unsigned failed_steps;   // history dropped for lack of memory
+#ifdef BB_RETRO_SPEED
+// One-block form (bb_rewind_start_block): the ring of deltas is rbase..rbase+rcap in the caller's block
+static bool block_mode BB_LATE_BSS;
+static char *rbase BB_LATE_BSS;
+static size_t rcap BB_LATE_BSS;
+#endif
 
 // delta = a XOR b as runs: [zero words][literal words][literals...]
 static size_t encode(const u32 *a, const u32 *b, u32 *out)
@@ -65,10 +73,80 @@ static void apply(u32 *state, const u32 *d, size_t bytes)
 
 static void drop_oldest(void)
 {
+#ifdef BB_RETRO_SPEED
+	if (!block_mode)
+#endif
 	free(steps[first]);
 	total -= step_bytes[first];
 	first = (first + 1) % MAX_STEPS;
 	count--;
+}
+
+#ifdef BB_RETRO_SPEED
+// Room for n bytes in the ring (the oldest steps are dropped until there is), NULL if n can never fit. The steps
+// lie in address order from the oldest to the newest, wrapping once at the end of the ring: either one run
+// oldest..newest, or the newest's end below the oldest's start with the free gap between them.
+static void *ring_alloc(size_t n)
+{
+	if (n > rcap)
+		return NULL;
+	for (;;) {
+		if (count == MAX_STEPS) {
+			drop_oldest();
+			continue;
+		}
+		if (!count)
+			return rbase;
+		char *oldest = steps[first];
+		int last = (first + count - 1) % MAX_STEPS;
+		char *end = (char *)steps[last] + step_bytes[last];
+		if (oldest < end) {
+			if (end + n <= rbase + rcap)
+				return end;
+			if (oldest >= rbase + n)   // wrap: the start of the ring is free
+				return rbase;
+		} else if (end + n <= oldest) {
+			return end;
+		}
+		drop_oldest();
+	}
+}
+#endif
+
+#ifndef BB_RETRO_SPEED
+__attribute__((always_inline)) static inline
+#else
+static
+#endif
+void record_step(void)
+{
+	size_t bytes = encode(cur, next, scratch);
+#ifdef BB_RETRO_SPEED
+	void *d = block_mode ? ring_alloc(bytes) : malloc(bytes);
+#else
+	void *d = malloc(bytes);
+#endif
+	if (d) {
+		memcpy(d, scratch, bytes);
+#ifdef BB_RETRO_SPEED
+		while (!block_mode && count && (count == MAX_STEPS || total + bytes > budget))
+#else
+		while (count && (count == MAX_STEPS || total + bytes > budget))
+#endif
+			drop_oldest();
+		int at = (first + count) % MAX_STEPS;
+		steps[at] = d;
+		step_bytes[at] = bytes;
+		count++;
+		total += bytes;
+	} else {
+		// The step to the capture can't be kept, and the older steps
+		// lead to cur, not to it: drop them, the history starts here
+		while (count)
+			drop_oldest();
+		failed_steps++;
+	}
+	u32 *t = cur; cur = next; next = t;   // the capture is the newest state now
 }
 
 static void worker_main(void *arg)
@@ -78,25 +156,7 @@ static void worker_main(void *arg)
 		LightEvent_WaitTimeout(&job, 100000000LL);
 		if (!__atomic_load_n(&busy, __ATOMIC_ACQUIRE))
 			continue;
-		size_t bytes = encode(cur, next, scratch);
-		void *d = malloc(bytes);
-		if (d) {
-			memcpy(d, scratch, bytes);
-			while (count && (count == MAX_STEPS || total + bytes > budget))
-				drop_oldest();
-			int at = (first + count) % MAX_STEPS;
-			steps[at] = d;
-			step_bytes[at] = bytes;
-			count++;
-			total += bytes;
-		} else {
-			// The step to the capture can't be kept, and the older steps
-			// lead to cur, not to it: drop them, the history starts here
-			while (count)
-				drop_oldest();
-			failed_steps++;
-		}
-		u32 *t = cur; cur = next; next = t;   // the capture is the newest state now
+		record_step();
 		__atomic_store_n(&busy, false, __ATOMIC_RELEASE);
 	}
 }
@@ -105,6 +165,13 @@ static void free_all(void)
 {
 	while (count)
 		drop_oldest();
+#ifdef BB_RETRO_SPEED
+	if (block_mode) {   // the caller's block: nothing here to free
+		block_mode = false;
+		cur = next = scratch = NULL;
+		return;
+	}
+#endif
 	free(cur); free(next); free(scratch);
 	cur = next = scratch = NULL;
 }
@@ -145,15 +212,65 @@ bool bb_rewind_start(const bb_rewind_ops *o, size_t bytes, int core)
 	return true;
 }
 
+#ifdef BB_RETRO_SPEED
+#define SCRATCH_BYTES(w) ((w) * 8 + 64)   // the worst case of encode(): alternating runs (as bb_rewind_start)
+size_t bb_rewind_block_need(size_t size)
+{
+	size_t w = (size + 3) / 4;
+	return w * 4 * 2 + SCRATCH_BYTES(w) + 3;   // cur, next, scratch, alignment
+}
+
+bool bb_rewind_start_block(const bb_rewind_ops *o, void *block, size_t bytes, int core)
+{
+	bb_rewind_stop();
+	size_t size = o && o->size ? o->size() : 0;
+	if (!size || !block || bytes < bb_rewind_block_need(size) + BB_REWIND_BLOCK_RING)
+		return false;
+	ops = o;
+	words = (size + 3) / 4;
+	char *p = (char *)(((uintptr_t)block + 3) & ~(uintptr_t)3);
+	cur = (u32 *)p; p += words * 4;
+	next = (u32 *)p; p += words * 4;
+	scratch = (u32 *)p; p += SCRATCH_BYTES(words);
+	memset(cur, 0, words * 8);
+	rbase = p;
+	rcap = (size_t)((char *)block + bytes - p);
+	budget = rcap;
+	block_mode = true;
+	LightEvent_Init(&job, RESET_ONESHOT);
+	quit = busy = have_cur = false;
+	failed_steps = 0;
+	first = count = 0;
+	total = 0;
+	s32 prio = 0x30;
+	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+	worker = core == BB_REWIND_INLINE ? NULL : threadCreate(worker_main, NULL, 16 * 1024, prio + 1, core, false);
+	if (!worker && core != BB_REWIND_INLINE) {
+		free_all();
+		log_printf("rewind: no spare core\n");
+		return false;
+	}
+	active = true;
+	frame_ctr = 0;
+	log_printf("rewind: on, state %u KB, history %u KB\n", (unsigned)(size / 1024), (unsigned)(rcap / 1024));
+	return true;
+}
+#endif
+
 void bb_rewind_stop(void)
 {
 	if (!active)
 		return;
 	// let a capture being compressed finish: the worker uses the buffers
-	quit = true;
-	LightEvent_Signal(&job);
-	threadJoin(worker, U64_MAX);
-	threadFree(worker);
+#ifdef BB_RETRO_SPEED
+	if (worker)
+#endif
+	{
+		quit = true;
+		LightEvent_Signal(&job);
+		threadJoin(worker, U64_MAX);
+		threadFree(worker);
+	}
 	free_all();
 	log_printf("rewind: off\n");
 	active = false;
@@ -164,7 +281,12 @@ size_t bb_rewind_bytes(void) { return active ? total : 0; }
 
 void bb_rewind_capture(void)
 {
-	if (!active || ++frame_ctr < BB_REWIND_INTERVAL || __atomic_load_n(&busy, __ATOMIC_ACQUIRE))
+#ifdef BB_RETRO_SPEED
+	int interval = worker ? BB_REWIND_INTERVAL : BB_REWIND_OLD_INTERVAL;
+#else
+	int interval = BB_REWIND_INTERVAL;
+#endif
+	if (!active || ++frame_ctr < interval || __atomic_load_n(&busy, __ATOMIC_ACQUIRE))
 		return;
 	if (failed_steps) {
 		log_printf("rewind: not enough memory, history dropped (%u)\n", failed_steps);
@@ -176,6 +298,12 @@ void bb_rewind_capture(void)
 		return;
 	}
 	if (ops->save(next, words * 4)) {
+#ifdef BB_RETRO_SPEED
+		if (!worker) {
+			record_step();
+			return;
+		}
+#endif
 		__atomic_store_n(&busy, true, __ATOMIC_RELEASE);
 		LightEvent_Signal(&job);
 	}
@@ -193,6 +321,9 @@ int bb_rewind_step(bb_state_result *result)
 		return 0;
 	int last = (first + count - 1) % MAX_STEPS;
 	apply(cur, steps[last], step_bytes[last]);
+#ifdef BB_RETRO_SPEED
+	if (!block_mode)
+#endif
 	free(steps[last]);
 	total -= step_bytes[last];
 	count--;

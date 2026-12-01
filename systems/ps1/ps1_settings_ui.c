@@ -1,6 +1,8 @@
 /* PlayStation Settings B model and its binding-card child. No app navigator. */
+#include "cold_code.h"
 #include <stdio.h>
 #include "ui_format.h"
+#include "bb_text.h"
 #include <string.h>
 #include "app_paths.h"
 #include "app_config.h"
@@ -9,6 +11,7 @@
 #include "platform_video.h"
 #include "rewind.h"
 #include "gamecfg.h"
+#include "ui_words.h"
 #include "audio.h"
 #include "app_input.h"
 #include "presets.h"
@@ -21,6 +24,7 @@
 #include "control_model.h"
 #include "bb_settings.h"
 #include "bb_feature_ui.h"
+#include "page_turn.h"
 #include "ps1_settings.h"
 #include "statsview.h"
 #include "widescreen.h"
@@ -28,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 static bool resume_requested,prelaunch_settings;
+static void rewind_follow(void);
 enum {CAT_HOME,CAT_DISPLAY,CAT_CONTROLS,CAT_SAVES,CAT_ADVANCED,CAT_RESET,CAT_CHEATS,CAT_BINDINGS,CAT_DEBUG,CAT_COUNT};
 enum {F_SCREEN,F_SMOOTH,F_FPS,F_CONTROLLER,F_SIDE /* in Settings > Customize */,F_REWIND,F_RECOMMENDED=7,F_RECORD,F_TONE,F_STEREO=12,F_COUNT};
 static const char *const categories[]={"","Picture","Controls","Saves","Speed","","Cheats","Button mappings","Troubleshooting"};
@@ -35,22 +40,8 @@ static const char *const labels[]={
  [F_SCREEN]="Screen",[F_SMOOTH]="Smoothing",[F_FPS]="FPS counter",[F_CONTROLLER]="Controller",
  [F_REWIND]="Rewind",[F_RECOMMENDED]="Reset to recommended",
  [F_RECORD]="Record audio",[F_TONE]="Test tone",[F_STEREO]="3D"};
-static const char *const category_tips[]={[CAT_BINDINGS]="Change physical buttons, touch buttons and hotkeys.",
- [CAT_CHEATS]="Turn this game's cheat codes on or off."};
-static const char *const helps[]={
- [F_SCREEN]="Original keeps TV proportions. Stretch fills the screen. Widescreen shows a wider view in games that have a widescreen fix; other games use Original.",
- [F_SMOOTH]="Soften enlarged pixels. Turn off for a sharper picture.",
- [F_FPS]="Show game speed and frame rate. Detailed adds more numbers. Tap the counter to switch views.",
- [F_CONTROLLER]="If the controls don't respond after loading an older save state, switch Controller to Analog and back to Digital once.\n\nDigital lets games switch to analog. Choose Analog for games that don't switch. The shortcut still works.",
- [F_REWIND]="Hold Rewind to go back. Needs free memory.",
- [F_RECOMMENDED]="Remove this game's changes to the Advanced options, so its tested settings apply again. Display, Controls and Saves are kept.",
- [F_RECORD]="Record 30 seconds of game audio for troubleshooting.",
- [F_TONE]="Play a steady tone to check audio output.",
- [F_STEREO]="Use the 3D slider to turn 3D on and set its strength. Screen depth puts the whole picture behind the screen. Real 3D gives every object its own depth; it is experimental and can be slower in busy games.",
-};
-static const char *const advanced_tested = "This game has tested settings. Changing them can slow it down or break it.";
-static const char *const advanced_untested = "This game hasn't been tested yet; these are the standard settings.";
-static const char *const advanced_library = "Games with tested settings keep their tested values for these options.";
+static const char note_tested[] BB_MENU_CONST="Tested game: changes may break it.";
+static const char note_library[] BB_MENU_CONST="Tested games keep their own values.";
 // The technical core options of the Advanced page, in menu order.
 static const char *const advanced_keys[] = {
 	"pcsx_rearmed_frameskip_type", "pcsx_rearmed_psxclock", NULL, // NULL: the Compatibility heading
@@ -135,7 +126,7 @@ static bool overridden(settings_ui_t *s, int item)
 	if (!s->game)
 		return false;
 	const char *key = override_key(item);
-	return key && config_game_overridden(key);
+	return key && config_game_differs(key);
 }
 static const char *preset_key(int item)
 {
@@ -183,15 +174,12 @@ static bool preset_row(settings_ui_t *s, int item)
 	}
 	return true;
 }
+/* One short line for the tag: what this game's widescreen is like (NULL: nothing to add) */
 static const char *screen_note(void)
 {
 	int policy = ws_console_policy();
 	if (config_ws_fix())
-		return policy == WS_TOO_SLOW ? g_new3ds ? "Widescreen lowers the speed a lot on New 3DS."
-				: "Widescreen lowers the speed a lot on Old 3DS."
-			: policy != WS_COSTLY ? NULL
-			: g_new3ds ? "Widescreen can lower the speed on New 3DS."
-			: "Widescreen can lower the speed on Old 3DS.";
+		return policy == WS_TOO_SLOW ? "Widescreen slows this game a lot." : policy != WS_COSTLY ? NULL : "Widescreen can slow this game.";
 	return "This game has no widescreen fix.";
 }
 static void sync_picture(void){config_ws_sync();}
@@ -218,7 +206,7 @@ static void change(settings_ui_t *s,int item,int dir)
   if(s->game)gamecfg_set_int("controller",!config_controller());else g_cfg.controller^=1;
   if(!prelaunch_settings)input_controller_apply(true);break;
  case F_RECOMMENDED:
-  if(ui_confirm_action("Reset to recommended?","Remove this game's changes to the Advanced options. Its tested settings apply again; Display, Controls and Saves are kept.","A  Reset to recommended",s->game && !prelaunch_settings)) {
+  if(ui_confirm_destructive_action("Reset to recommended?","Remove this game's changes to the Advanced options. Its tested settings apply again; Display, Controls and Saves are kept.","A  Reset to recommended",s->game && !prelaunch_settings)) {
    const char *keys[ADVANCED_KEYS];int n=0;
    for(int i=0;i<ADVANCED_KEYS;i++)if(advanced_keys[i])keys[n++]=options_game_key(advanced_keys[i])?strdup(options_game_key(advanced_keys[i])):NULL;
    config_game_reset_advanced(keys,n);for(int i=0;i<n;i++)free((void *)keys[i]);
@@ -233,17 +221,22 @@ static void change(settings_ui_t *s,int item,int dir)
   if(s->game)gamecfg_set_int("show_fps",g_cfg.show_fps);break;
  case F_STEREO:g_cfg.stereo_screen^=1;if(s->game)gamecfg_set_int("stereo_style",g_cfg.stereo_screen);config_sync_stereo();break;
  case F_REWIND:
-  gamecfg_set_int("rewind",!config_rewind_on());options_mark_updated();
-  if(!prelaunch_settings){if(config_rewind_on())rewind_start();else rewind_stop();}break;
+  gamecfg_set_int("rewind",!config_rewind_on());options_mark_updated();rewind_follow();break;
  case F_RECORD:if(!prelaunch_settings){audio_capture_start();resume_requested=true;}break;
  case F_TONE:if(!prelaunch_settings){audio_test_tone_toggle();resume_requested=true;}break;
  }
+}
+/* a touch slot's description for the top screen (NULL: the label says it all) */
+BB_MENU_CODE static const char *binding_desc(settings_ui_t *s)
+{
+ const char *label=input_control_label(s->items[s->selected[CAT_BINDINGS]]-CONTROL_ROW,NULL);
+ return !strncmp(label,"Touch ",6) && strcmp(label,"Touch right stick")?bb_text("ps1.touch_zone"):NULL;
 }
 static void binding_top(void *);static void binding_bottom(void *);
 static int binding_bar(settings_ui_t *,ui_button_t *);
 static void run_bindings(bool game)
 {
- settings_ui_t s={.game=game,.page=CAT_BINDINGS};build_page(&s,CAT_BINDINGS);ui_swap_enter();
+ settings_ui_t s={.game=game,.page=CAT_BINDINGS};build_page(&s,CAT_BINDINGS);ui_page_navigate(PAGE_CONTROLS_OPEN);ui_swap_enter();
  while(aptMainLoop()) {
   if(dev_tick(game && !prelaunch_settings) || dev_ui_pending())break;
   input_poll();ui_button_t bar[UI_BAR_MAX];int nbar=binding_bar(&s,bar);
@@ -261,8 +254,9 @@ static void run_bindings(bool game)
   if(!aptMainLoop())break;
   ui_card_update(&s.list,s.selected[CAT_BINDINGS],s.count);
   if(game && !prelaunch_settings)ui_pause_frame();else music_update();
-  ui_begin();video_present_vsync(game && !prelaunch_settings,binding_top,binding_bottom,&s);
+  ui_begin();ui_page_present(game && !prelaunch_settings,binding_top,binding_bottom,&s);
  }
+ if(aptMainLoop())ui_page_navigate(PAGE_CONTROLS_BACK);
  ui_swap_enter();
 }
 #include "components/settings_bindings.inc"
@@ -286,6 +280,14 @@ static void ps1_setting_default(const char *key)
 }
 static settings_ui_t model;
 static bb_settings_context model_context;
+/* A running game's rewind follows its setting, as at launch (after a change, Inherit or Reset). Reset used to
+   stop it until the next launch: the game ran without rewind's captures, so it looked faster (issue 13). */
+static void rewind_follow(void)
+{
+ if(!model.game || !model_context.running)return;
+ if(!config_rewind_on())rewind_stop();
+ else if(!rewind_active())rewind_start();
+}
 static int model_items[MAX_ROWS],model_pages[MAX_ROWS];
 static unsigned model_count;
 static const char *model_sections[]={"","Picture","Controls","Saves","Speed","", "Cheats","Controls","Troubleshooting"};
@@ -304,9 +306,10 @@ static void model_build(void)
  /* a running game's Cheats are on its pause card; the shelf's game Settings keep them */
  if(model.game && !model_context.running && model_count<MAX_ROWS){model_items[model_count]=CATEGORY_ROW+CAT_CHEATS;model_pages[model_count++]=CAT_CHEATS;}
 }
+static bool model_touched;   /* the player changed, cleared or reset something since this page opened */
 static bool model_open(const bb_settings_context *context)
 {
- resume_requested=false;model_context=*context;model=(settings_ui_t){.game=context->game};prelaunch_settings=context->game && !context->running;
+ model_touched=false;resume_requested=false;model_context=*context;model=(settings_ui_t){.game=context->game};prelaunch_settings=context->game && !context->running;
  if(context->game && !context->running) {
   char name[PATH_LEN];snprintf(name,sizeof(name),"%s",context->key && *context->key?context->key:context->title);
   char serial[10];extern bool ps1_settings_identity(const char *,const char *,char *,size_t,char [10]);
@@ -322,44 +325,17 @@ static bool model_open(const bb_settings_context *context)
  model_build();return true;
 }
 static unsigned model_rows(void){model_build();return model_count;}
-/* Complete tag copy; full explanations remain in the Help card. */
-static const char *model_short_help(int item)
+/* A row's text is found in the description table by key (bb_text.h): a core option by its own name, the rest by ps1.<name>. */
+static const char *model_description(int item)
 {
- if(item==CATEGORY_ROW+CAT_BINDINGS)return "Map buttons and touch controls.";
- if(item==CATEGORY_ROW+CAT_CHEATS)return "Choose this game's cheats.";
- if(item>=CORE_ROW && item<CONTROL_ROW) {
-  static const struct {const char *key,*text;} copy[]={
-  {"pcsx_rearmed_frameskip_type","Trade pictures for game speed."},
-  {"pcsx_rearmed_psxclock","Set the emulated CPU speed."},
-  {"pcsx_rearmed_alt_flip","Change frame timing."},
-  {"pcsx_rearmed_gpu_slow_llists","Pace long display lists."},
-  {"pcsx_rearmed_cd_turbo","Read game discs faster."},
-  {"pcsx_rearmed_nostalls","Skip CPU load stalls."},
-  {"pcsx_rearmed_nolddelay","Skip CPU load delays."},
-  {"pcsx_rearmed_gteregsunneeded","Skip unused geometry writes."},
-  {"pcsx_rearmed_nogteflags","Skip geometry status flags."},
-  {"pcsx_rearmed_nosmccheck","Skip code-write checks."},
-  {"pcsx_rearmed_icache_emulation","Emulate the CPU cache."},
-  {"pcsx_rearmed_exception_emulation","Emulate CPU exceptions."},
-  {"pcsx_rearmed_nocompathacks","Disable compatibility fixes."},
-  {"pcsx_rearmed_analog_combo","Choose the analog shortcut."},
-  {"pcsx_rearmed_analog_axis_modifier","Set analog-stick sensitivity."},
-  {"pcsx_rearmed_memcard1","Choose memory card one."},
-  {"pcsx_rearmed_memcard2","Choose memory card two."},
-  {"pcsx_rearmed_display_info","Show diagnostic information."},
-  };
-  const char *key=options_key(item-CORE_ROW);
-  for(unsigned i=0;i<sizeof(copy)/sizeof(copy[0]);i++)if(!strcmp(key,copy[i].key))return copy[i].text;
-  return NULL;
- }
- static const char *const copy[]={
- [F_SCREEN]="Choose the picture's shape.",[F_SMOOTH]="Soften enlarged pixels.",
- [F_FPS]="Show game speed and frame rate.",[F_CONTROLLER]="Choose the controller mode.",
- [F_REWIND]="Hold Rewind to go back.",
- [F_RECOMMENDED]="Restore tested game settings.",[F_RECORD]="Record a short audio sample.",
- [F_TONE]="Play a steady test tone.",[F_STEREO]="Choose picture depth and 3D."
+ if(item==CATEGORY_ROW+CAT_BINDINGS)return "ps1.bindings";
+ if(item==CATEGORY_ROW+CAT_CHEATS)return "ps1.cheats";
+ if(item>=CORE_ROW && item<CONTROL_ROW)return options_key(item-CORE_ROW);
+ static const char *const keys[]={
+ [F_SCREEN]="ps1.screen",[F_SMOOTH]="ps1.smoothing",[F_FPS]="ps1.fps",[F_CONTROLLER]="ps1.controller",
+ [F_REWIND]="ps1.rewind",[F_RECOMMENDED]="ps1.recommended",[F_RECORD]="ps1.record",[F_TONE]="ps1.tone",[F_STEREO]="ps1.stereo"
  };
- return item>=0 && item<F_COUNT?copy[item]:NULL;
+ return item>=0 && item<F_COUNT?keys[item]:NULL;
 }
 static bool model_read(unsigned index,bb_settings_row *out)
 {
@@ -376,34 +352,50 @@ static bool model_read(unsigned index,bb_settings_row *out)
  const char *key=override_key(item);char corekey[96];
  if(item>=CORE_ROW && item<CONTROL_ROW){snprintf(corekey,sizeof(corekey),"core.%s",options_key(item-CORE_ROW));key=corekey;}
  bool changed=overridden(&model,item);
- const char *help=item==CATEGORY_ROW+CAT_BINDINGS?input_controls_help():item>=CATEGORY_ROW?category_tips[item-CATEGORY_ROW]:item>=CORE_ROW?options_info(item-CORE_ROW):helps[item];
- const char *impact=item>=CORE_ROW && item<CONTROL_ROW?options_impact(item-CORE_ROW):item==F_SCREEN && model.game?screen_note():NULL;
- static char complete_help[1600];
- const char *warning=page==CAT_ADVANCED?(!model.game?advanced_library:game_preset_tested()?advanced_tested:advanced_untested):"";
- snprintf(complete_help,sizeof(complete_help),"%s%s%s%s%s%s%s",warning,*warning?"\n\n":"",impact?impact:"",impact?"\n\n":"",help?help:"",
-  preset_row(&model,item)?"\n\nPreset evidence: ":"",preset_row(&model,item)?game_preset_evidence(preset_key(item)):"");
- help=complete_help;
+ /* what applies to a row alone goes on the tag's line: the Advanced page's tested-game notice, a game's widescreen fact */
+ const char *note=page==CAT_ADVANCED && item!=F_RECOMMENDED?(!model.game?note_library:game_preset_tested()?note_tested:NULL):item==F_SCREEN && model.game?screen_note():NULL;
  *out=(bb_settings_row){.id=item,.section=section,.label=item>=CATEGORY_ROW?categories[item-CATEGORY_ROW]:item>=CORE_ROW?options_desc(item-CORE_ROW):labels[item],
-  .value=item==F_REWIND && !model_context.running?(config_rewind_on()?"On":"Off"):row_value(item),.help=help,.short_help=model_short_help(item),.kind=action?BB_ROW_ACTION:BB_ROW_VALUE,
+  .value=item==F_REWIND && !model_context.running?(config_rewind_on()?"On":"Off"):row_value(item),.desc_key=model_description(item),.tag_note=note,.kind=action?BB_ROW_ACTION:BB_ROW_VALUE,
   .source=action?BB_SOURCE_NONE:changed?BB_SOURCE_CHANGED:preset_row(&model,item)?BB_SOURCE_RECOMMENDED:BB_SOURCE_SYSTEM,
-  .system_changed=ps1_setting_changed(key),.can_clear=!action,.advanced=page==CAT_ADVANCED || page==CAT_DEBUG};
+  .system_changed=ps1_setting_changed(key),.can_clear=!action && !gamecfg_read_failed(),.advanced=page==CAT_ADVANCED || page==CAT_DEBUG,
+  .notice=model.game && gamecfg_read_failed()?UI_SETTINGS_UNAVAILABLE:NULL};
  return true;
+}
+/* A game's choice equal to the value it would have without it is dropped (no Changed mark; a later system change reaches it). */
+BB_MENU_CODE static void drop_inherited(int id)
+{
+ if(id>=CORE_ROW && id<CONTROL_ROW) {
+  const char *key=options_key(id-CORE_ROW),*game=options_game_key(key),*stored=game?gamecfg_get(game):NULL;
+  if(!stored)return;
+  char kept[64];snprintf(kept,sizeof(kept),"%s",stored);
+  gamecfg_unset(game);
+  const char *without=options_get(key);
+  if(!without || strcmp(without,kept))gamecfg_set(game,kept);
+  else options_mark_updated();
+ } else config_game_drop_inherited(override_key(id));
 }
 static void model_change(int id,int dir)
 {
+ model_touched=true;
+ if(model.game && gamecfg_read_failed() && id!=CATEGORY_ROW+CAT_CHEATS && id!=F_RECORD && id!=F_TONE)return;
  if(id==CATEGORY_ROW+CAT_BINDINGS)run_bindings(model.game);
  else if(id==CATEGORY_ROW+CAT_CHEATS) {extern const bb_cheat_ops bb_legacy_cheats;bb_cheats_ui(&bb_legacy_cheats,model_context.running);}
  else {
+  gamecfg_batch_begin();
   if(id==F_CONTROLLER && model.game && !model_context.running){gamecfg_set_int("controller",!config_controller());options_mark_updated();}
   else if(id==F_REWIND && !model_context.running){gamecfg_set_int("rewind",!config_rewind_on());options_mark_updated();}
   else change(&model,id,dir);
   config_game_store();
+  if(model.game)drop_inherited(id);
+  gamecfg_batch_end();   /* the press's changes (the value, the fields, an inherited choice dropped) are one write of games/<game>.ini */
  }
  model_build();
 }
 static void model_clear(int id)
 {
- if(model.game) {if(override_key(id))config_game_clear(override_key(id));}
+ model_touched=true;
+ if(model.game && gamecfg_read_failed())return;
+ if(model.game) {if(override_key(id))config_game_clear(override_key(id));rewind_follow();}
  else {
   char key[96];const char *k=override_key(id);
   if(id>=CORE_ROW && id<CONTROL_ROW){snprintf(key,sizeof(key),"core.%s",options_key(id-CORE_ROW));k=key;}
@@ -436,16 +428,24 @@ void ps1_settings_controls_reset(void)
 }
 static void model_reset(bb_settings_reset scope)
 {
+ model_touched=true;
+ if(model.game && gamecfg_read_failed() && scope!=BB_RESET_SCOPE)return;
  if(scope==BB_RESET_CONTROLS)ps1_settings_controls_reset();
  else if(scope==BB_RESET_RECOMMENDED)change(&model,F_RECOMMENDED,1);
- else if(model.game){config_game_reset();if(model_context.running)rewind_stop();}
+ else if(model.game){if(config_game_reset())rewind_follow();}
  else config_reset_defaults();
  model_build();
+}
+static bb_settings_reset_mode model_reset_mode(void)
+{
+ if(!model.game || !gamecfg_read_failed())return BB_RESET_NORMAL;
+ return gamecfg_can_start_over()?BB_RESET_RECOVER:BB_RESET_BLOCKED;
 }
 static bool model_resume_requested(void){return resume_requested;}
 static void model_close(void)
 {
- config_game_store();if(model_context.game && !model_context.running){extern void ps1_settings_cheats_end(void);ps1_settings_cheats_end();config_game_end();game_presets_reset();}
+ if(model_touched)config_game_store();   /* opening a page and leaving it writes nothing */
+ if(model_context.game && !model_context.running){extern void ps1_settings_cheats_end(void);ps1_settings_cheats_end();config_game_end();game_presets_reset();}
  config_save();prelaunch_settings=false;
 }
-const bb_settings_ops bb_ps1_settings={model_open,model_rows,model_read,model_change,model_clear,model_reset,model_close,model_resume_requested};
+const bb_settings_ops bb_ps1_settings={model_open,model_rows,model_read,model_change,model_clear,model_reset,model_close,model_resume_requested,model_reset_mode};

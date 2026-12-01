@@ -1,0 +1,320 @@
+{
+  "profile": "BreadBox (GBA + PlayStation)",
+  "load": {
+    "RE": [
+      "0x100000",
+      "0x371000",
+      "0x371000"
+    ],
+    "R": [
+      "0x471000",
+      "0x80000",
+      "0x80000"
+    ],
+    "RW": [
+      "0x4f1000",
+      "0x27000",
+      "0xd55000"
+    ]
+  },
+  "windows": {
+    "frontend": "0x446ea8",
+    "render": "0x44af4c",
+    "cold": "0x46df90",
+    "text": "0x471000",
+    "sysconst": "0x4af9b0",
+    "rodata": "0x4f1000",
+    "data": "0x518000",
+    "bss": "0x1244b2c"
+  },
+  "symbols": {
+    "__psx3d_core_rodata_start": "0x471df8",
+    "__psx3d_core_rodata_plain_end": "0x472404",
+    "__psx3d_core_tables_start": "0x47345c",
+    "__psx3d_core_tables_end": "0x4880a8",
+    "__psx3d_core_strings_start": "0x49a400",
+    "__psx3d_core_rodata_end": "0x4a1c00",
+    "__psx3d_frontend_rodata_start": "0x4a2000",
+    "gpsp_def_seq_cycles": "0x4b1134",
+    "gpsp_dma_region_map": "0x4afe78",
+    "gpsp_cpu_modes": "0x4c2390",
+    "gpsp_gba_cc_lut": "0x4b1438",
+    "__psx3d_core_data_start": "0x4f11c0",
+    "__psx3d_core_data_end": "0x5064ec",
+    "__psx3d_frontend_data_start": "0x509000",
+    "gpsp_open_gba_bios_rom": "0x50ef30",
+    "gpsp_st_handler_functions": "0x512f30",
+    "gpsp_ld_handler_functions": "0x513040",
+    "gpsp_ws_cyc_nseq": "0x513304",
+    "gpsp_ws_cyc_seq": "0x513324",
+    "__psx3d_core_bss_start": "0x5184a0",
+    "__psx3d_core_bss_plain_end": "0x518a00",
+    "__psx3d_core_bss2_start": "0x519058",
+    "__psx3d_core_bss_end": "0x10f5ac8",
+    "dynarec_local": "0x5184a0",
+    "psxRegs": "0x5184f0",
+    "ndrc_bss": "0x880b1c",
+    "__bb_ps1_bss_start": "0x880b1c",
+    "__bb_ps1_bss_end": "0x881000",
+    "__bb_gba_bss_start": "0x880b1c",
+    "__bb_gba_bss_end": "0xbdb000",
+    "gpsp_iwram": "0x880b20",
+    "gpsp_vram": "0x890b20",
+    "gpsp_ewram": "0x8a8b20",
+    "gpsp_reg": "0x928b20",
+    "gpsp_st_lookup_tables": "0x928c38",
+    "gpsp_ld_lookup_tables": "0x928d48",
+    "gpsp_memory_map_read": "0x929820",
+    "gpsp_io_registers": "0x931820",
+    "gpsp_arm_iwram_dispatch": "0x99fea4",
+    "gpsp_ram_translation_cache": "0x9e7ec0",
+    "gpsp_rom_translation_cache": "0x9e7ec4",
+    "native_tex": "0x1244b34",
+    "decode_tex": "0x1244b4c",
+    "gpsp_gba_ram_cache_capacity": "0x12450e0",
+    "reuse_divert": "0x1245124",
+    "reuse_pool": "0x1245128",
+    "hash_table": "0x674318",
+    "invalid_code": "0x774318",
+    "gpsp_oam_ram": "0x929020",
+    "gpsp_palette_ram": "0x929420",
+    "gpsp_palette_ram_converted": "0x931c20",
+    "gpsp_reg_mode": "0x928f20",
+    "gpsp_spsr": "0x928c20",
+    "gpsp_timer": "0x9322e8",
+    "gpsp_rom_translation_ptr": "0x9e7ebc"
+  },
+  "hot": {
+    "gba_color": {
+      "start": "0x2b54bc",
+      "end": "0x2b566c",
+      "definitions": {
+        "gba_color_name": [
+          "0x2b54bc",
+          "0x1c"
+        ],
+        "gba_color_table": [
+          "0x2b54d8",
+          "0x194"
+        ]
+      }
+    },
+    "gba_flush": {
+      "start": "0x2a0744",
+      "end": "0x2a0aa8",
+      "definitions": {
+        "reuse_invalidate_dispatch": [
+          "0x2a0744",
+          "0x64"
+        ],
+        "unpublish_block": [
+          "0x2a07a8",
+          "0x300"
+        ]
+      }
+    },
+    "gba_picture": {
+      "start": "0x2b4360",
+      "end": "0x2b5308",
+      "definitions": {
+        "account": [
+          "0x2b4360",
+          "0xe4"
+        ],
+        "release_mix": [
+          "0x2b4448",
+          "0x138"
+        ],
+        "configure": [
+          "0x2b4580",
+          "0x22c"
+        ],
+        "gba_picture_begin": [
+          "0x2b47ac",
+          "0x68"
+        ],
+        "gba_picture_end": [
+          "0x2b4814",
+          "0x140"
+        ],
+        "gba_picture_video": [
+          "0x2b4954",
+          "0x990"
+        ],
+        "gba_picture_reset": [
+          "0x2b52e4",
+          "0x14"
+        ],
+        "gba_picture_error": [
+          "0x2b52f8",
+          "0x10"
+        ]
+      }
+    },
+    "gba_reuse": {
+      "start": "0x2a27c0",
+      "end": "0x2a3774",
+      "definitions": {
+        "reuse_clear": [
+          "0x2a27c0",
+          "0x98"
+        ],
+        "reuse_release": [
+          "0x2a2858",
+          "0x18"
+        ],
+        "reuse_publish": [
+          "0x2a2870",
+          "0x224"
+        ],
+        "reuse_init_dispatch": [
+          "0x2a2a94",
+          "0x2c"
+        ],
+        "reuse_flush_all": [
+          "0x2a2ac0",
+          "0xe0"
+        ],
+        "reuse_lookup": [
+          "0x2a2ba0",
+          "0x168"
+        ],
+        "reuse_remember": [
+          "0x2a2d08",
+          "0x304"
+        ],
+        "gpsp_gba_reuse_run": [
+          "0x2a300c",
+          "0x1a0"
+        ],
+        "reuse_flush_capacity": [
+          "0x2a31ac",
+          "0x18"
+        ],
+        "reuse_build_arm": [
+          "0x2a31c4",
+          "0x2c8"
+        ],
+        "reuse_build_thumb": [
+          "0x2a348c",
+          "0x2e8"
+        ]
+      }
+    },
+    "gte": {
+      "start": "0x32a8dc",
+      "end": "0x32aad0",
+      "definitions": {
+        "gteMVMVA_part_sf1_keepcc_arm": [
+          "0x32a8dc",
+          "0xc"
+        ],
+        "gteMVMVA_part_sf0_keepcc_arm": [
+          "0x32a8e8",
+          "0xc"
+        ],
+        "gteMVMVA_part_sf1cv3_keepcc_arm": [
+          "0x32a8f4",
+          "0xc"
+        ],
+        "gteMVMVA_part_sf0cv3_keepcc_arm": [
+          "0x32a900",
+          "0xc"
+        ],
+        "gteDPCT_sf1lm0_nf_arm": [
+          "0x32a90c",
+          "0xcc"
+        ],
+        "gteAVSZ4_nf_arm": [
+          "0x32a9d8",
+          "0x44"
+        ],
+        "ds_unneeded": [
+          "0x32aa20",
+          "0xb0"
+        ]
+      }
+    },
+    "ps1_pica_draw_copy": {
+      "start": "0x2be5a0",
+      "end": "0x2be5c8",
+      "definitions": {
+        "picadirect_copy_tail": [
+          "0x2be5a0",
+          "0x28"
+        ]
+      }
+    },
+    "ps1_atlas_scan": {
+      "start": "0x46f6e4",
+      "end": "0x46f778",
+      "definitions": {
+        "ps1_atlas_search_2x2": [
+          "0x46f6e4",
+          "0x94"
+        ]
+      }
+    },
+    "ps1_pica_decode": {
+      "start": "0x2be600",
+      "end": "0x2be774",
+      "definitions": {
+        "ps1_decode_4bit_tile": [
+          "0x2be600",
+          "0xbc"
+        ],
+        "ps1_decode_8bit_tile": [
+          "0x2be6c0",
+          "0xb4"
+        ]
+      }
+    },
+    "ps1_atlas_scan_u32": {
+      "start": "0x2be780",
+      "end": "0x2be938",
+      "definitions": {
+        "ps1_atlas_zero_free_u32": [
+          "0x2be780",
+          "0x4c"
+        ],
+        "ps1_atlas_fill_u32_rect": [
+          "0x2be7cc",
+          "0xf0"
+        ],
+        "ps1_atlas_search_2x2_u32": [
+          "0x2be8c0",
+          "0x78"
+        ]
+      }
+    },
+    "ps1_pica_pack": {
+      "start": "0x2be940",
+      "end": "0x2bec6c",
+      "definitions": {
+        "ps1_pica_vert_bounds": [
+          "0x2be940",
+          "0x78"
+        ],
+        "ps1_pica_pack_emit": [
+          "0x2be9b8",
+          "0x170"
+        ],
+        "ps1_pica_pack_verts": [
+          "0x2beb40",
+          "0x12c"
+        ]
+      }
+    },
+    "gte_table": {
+      "start": "0x4727c8",
+      "end": "0x4727d0",
+      "definitions": {
+        "gte_colour_c_nf": [
+          "0x4727c8",
+          "0x8"
+        ]
+      }
+    }
+  },
+  "comment_hot": "Hot (per-frame emulation) code and its constants outside the pinned cores: every definition of each block at its measured address and size (check-data-pins.py). A change needs an Old 3DS A/B/A and a reviewed edit here."
+}

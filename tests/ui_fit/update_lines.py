@@ -21,7 +21,7 @@ lines = re.findall(r'"((?:[^"\\]|\\.)*)"', table) + re.findall(r'return "((?:[^"
 # Largest supported CIA requires at most 206 MB; also exercise the fallback.
 lines = [line.replace('%u', '207') for line in lines]
 assert 'Ready. Reopen to install' in lines
-assert 'Battery low. Plug in' in lines
+assert 'Plug in' in lines
 assert 'Free 207 MB on SD card' in lines
 wide=set('mwMWDOQGCNHUABKRV');narrow=set("iltfjr.,' I:;-!|")
 # Exact twentieth units keep the calibrated boundary identical across Python

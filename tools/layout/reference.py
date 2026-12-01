@@ -49,7 +49,7 @@ def unpack(archive, target):
 
 def build_environment(meta, target):
     env = dict(os.environ)
-    for key in ('MAKEFLAGS', 'MFLAGS', 'MAKELEVEL', 'BB_EXPERIMENTAL_NES', 'EXTRA_DEFS', 'VERSION', 'PICA_LAYOUT'):
+    for key in ('MAKEFLAGS', 'MFLAGS', 'MAKELEVEL', 'BB_EXPERIMENTAL_NES', 'BB_EXPERIMENTAL_GB', 'EXTRA_DEFS', 'VERSION', 'PICA_LAYOUT'):
         env.pop(key, None)
     # A ceiling excludes parent discovery only when Git starts below it. The
     # public recipe also runs git -C at the archive root, so explicitly select

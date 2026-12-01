@@ -13,6 +13,7 @@ check right away.
 |---|---|
 | PlayStation | `.cue/.bin`, `.chd`, `.pbp`, `.img`, `.mdf`, and `.m3u` playlists |
 | Game Boy Advance | `.gba`, and `.zip` with exactly one game inside (extract `.7z` first; rename `.agb` files to `.gba`) |
+| Game Boy / Game Boy Color | `.gb`, `.gbc` |
 
 `.iso` images are untested. The `.img` and `.mdf` checks cover raw, single-track
 images; other layouts are untested. Switching discs in `.pbp` and `.m3u` files is
@@ -20,7 +21,8 @@ untested.
 
 Keep `.cue` files next to the tracks they name. A zipped Game Boy Advance game is
 unpacked when you play it, so leave about 32 MB free on the SD card. Games over
-32 MB don't start.
+32 MB start: BreadBox maps their first 32 MB, as mGBA does. The 64 MB Game Boy
+Advance Video cartridges don't start.
 
 PlayStation CHDs save SD space and can be used as-is. On New 3DS, background
 disc decoding yields to rendering to reduce long video and audio pauses.
@@ -42,7 +44,7 @@ games, name it after disc 1), for Game Boy Advance next to the game or in
 
 | Folder or file | What it holds |
 |---|---|
-| `saves/` | Memory cards and Game Boy Advance battery saves |
+| `saves/` | Memory cards, Game Boy / Color and Game Boy Advance battery saves |
 | `states/` | Postcards (save states) and Continue |
 | `backups/` | Save backups |
 | `config.ini`, `games/` | Your settings |

@@ -10,7 +10,7 @@ PSX3D_COLD void ui_trace_home(const bb_home_picture *h,const ui_button_t *action
 {
  int n=bb_home_count(h->have_continue),focused=0;
  for(int i=0;i<n;i++)if(bb_home_at(i,h->have_continue)->action==h->action)focused=i;
- ui_trace_begin(h->at_place?h->title:"Home",n,focused,0);
+ ui_trace_begin(h->at_place?h->title:UI_HOME_TITLE,n,focused,0);
  for(int i=0;i<n;i++) {
   const bb_home_place *p=bb_home_at(i,h->have_continue);ui_trace_row(i,p->name,"",0);
   if(h->at_place)continue;

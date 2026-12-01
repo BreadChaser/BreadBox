@@ -1,0 +1,45 @@
+# Every page-to-page change on the shared bottom paper that a host scenario walks, and the turns it must ask for.
+# program   scenario            opened closed
+# opened: forward turns (a page opens), closed: back turns (it closes). Each also needs a page frame to start on.
+# One page-turn sound for each turn that starts (the asks, less nofwd / noback), or sounds=N where the script's last turn gets no frame.
+pause       pause-settings         1  1
+pause       page-save-board        1  1
+pause       page-load-board        1  1
+ps1_pause   settings               1  1
+ps1_pause   page-save-board        1  1
+ps1_pause   page-load-board        1  1
+ps1_slots   backup-ends            2  2
+features    cheats                 1  1
+features    bindings               1  1
+share       share-local            1  1
+cards       page-notes-close       1  1
+cards       page-updates-notes     2  2
+cards       page-notes-after-room  1  1
+pause       reset-cancel           1  1
+pause       reset-confirm          1  1  noback
+ps1_pause   reset-cancel           1  1
+ps1_pause   reset-confirm          1  1  noback
+dialogs     page-question-in-settings  1  1
+dialogs     page-question-over-game    1  1
+ps1_pause   cheats                 1  1
+
+# --- part 2: pages outside Settings and the pause (a script that ends on its last press leaves the back turn undrawn)
+browser     folder-navigation        1  2  sounds=2
+browser     folder-page-with-a       1  2
+share       share-qr                 1  1
+share       share-help-credits       3  3
+share       share-touch              1  0
+dialogs     Quit_BreadBox?           1  0
+dialogs     Reset_game?              1  0
+dialogs     Update_available         1  0
+dialogs     Could_not_start_game     1  0
+dialogs     Quit_left_confirm        1  0
+dialogs     Long_text_paging              3  1
+dialogs     Notice_A                 0  0
+welcome     welcome-next             3  2  sounds=4
+welcome     welcome-import           4  2  sounds=5
+welcome     welcome-folder           3  0  sounds=2
+welcome     welcome-resume           2  2  sounds=3
+welcome     welcome-close            1  0
+browser     folder-launch           2  0
+dialogs     Quit_B                  1  0

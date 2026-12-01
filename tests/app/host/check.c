@@ -10,6 +10,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <sys/types.h>
+#include <sys/stat.h>
 #include "theme.h"
 #include "icons.h"
 #include "ui_style.h"
@@ -60,13 +61,16 @@ static bool touch_button_contains(int i,int x,int y) {ps1_panel_prepare();return
 static bool touch_button_lit(int i) {ps1_panel_prepare();return panel.active==i || (panel.layout.slots[i].action==PLAY_ACTION_FF_TOGGLE && input_fast_forward());}
 #include "../../../app/ui/config.c"
 #include "../../../app/ui/welcome.c"
+#include "../../../app/ui/config_scope.c"
 #include "../../../systems/ps1/gamecfg.c"
+#include "../../../systems/ps1/gamecfg_hold.c"
 #include "../../../systems/ps1/options.c"
 // Frontend motion uses elapsed time on hardware and in the host SDK substitute.
 #define SYSCLOCK_ARM11 1000000000ULL
 #ifdef BB_MENU_SCRIPT
 static u64 host_script_tick=1000000000ULL;
 #endif
+static u64 host_clock_skip;   /* tests step the real clock forward (room_prose_checks) */
 static inline u64 svcGetSystemTick(void)
 {
 #ifdef BB_MENU_SCRIPT
@@ -74,9 +78,18 @@ static inline u64 svcGetSystemTick(void)
 #endif
  struct timespec now;
  clock_gettime(CLOCK_MONOTONIC, &now);
- return (u64)now.tv_sec * SYSCLOCK_ARM11 + now.tv_nsec;
+ return (u64)now.tv_sec * SYSCLOCK_ARM11 + now.tv_nsec + host_clock_skip;
 }
-static inline bool gspHasGpuRight(void) { return true; }
+int host_gpu_lost_after = -1;   /* >= 0: the GPU is taken away (HOME, sleep) after this many more checks */
+static bool host_gpu_lost;
+bool gspHasGpuRight(void)
+{
+ if(host_gpu_lost_after==0)host_gpu_lost=true;
+ if(host_gpu_lost_after>0)host_gpu_lost_after--;
+ return !host_gpu_lost;
+}
+void gspWaitForVBlank(void) {}
+void video_gpu_idle(void) {}
 #include "bb_system.h"
 #ifndef HOST_CUSTOM_SESSION
 const bb_system_t *bb_session_system(void) {return NULL;}
@@ -87,10 +100,23 @@ bool bb_update_installing(void) {return false;}
 bool bb_update_committed(void) {return false;}
 void breadbox_import_poll(void) {} /* migration has its own threaded production-controller test */
 #include "../../../app/ui/ui.c"
+#include "../../../app/ui/ui_card_slide.c"
+/* Count the prose sheet's measuring (room_prose_checks): an idle sheet measures nothing. */
+static int prose_measures;
+static float counted_text_width(C2D_Font f,float size,const char *t){prose_measures++;return ui_text_width(f,size,t);}
+#define ui_text_width counted_text_width
+#include "../../../app/ui/ui_prose.c"
+#include "../../../app/ui/ui_card.c"
+#include "../../../app/ui/ui_marquee.c"
+#undef ui_text_width
+#include "../../../app/ui/ui_dialog.c"
+#include "../../../app/ui/ui_questions.c"
 #include "../../../app/ui/look_style.c"
-#include "../../../app/ui/ui_help.c"
 #include "../../../app/ui/card_notice.c"
 #include "../../../app/ui/notice_bar.c"
+#ifndef BB_PAUSE_EQ
+const char *bb_save_last_base(void){return "";}
+#endif
 #include "../../../app/ui/ui_font.c"
 #include "../../../app/ui/ui_mark.c"
 #include "../../../app/ui/statsview.c"
@@ -107,7 +133,8 @@ const emu_frontend_sample *emu_frontend_stats(void)
  return &sample;
 }
 #ifndef SETTINGS_NAV_TEST
-bool settings_ui_active(void) { return false; }
+bool host_settings_active;   /* a Settings page is open (a scenario sets it) */
+bool settings_ui_active(void) { return host_settings_active; }
 bool settings_ui_debug_capture(void) { return false; }
 u32 dev_ui_keys_take(void) { return 0; }
 #endif
@@ -137,12 +164,14 @@ static bool capture_bounds;
 /* What C2D_DrawText was given, for renderer-level checks of visible text (the real components draw; nothing stubbed). */
 typedef struct { char s[256]; float x, y, sy; bool font; } host_text_t;
 static host_text_t host_texts[512];
-typedef struct { float x, y, w, h, z; } host_rect_t;
+typedef struct { float x, y, w, h, z; u32 color; } host_rect_t;
 static host_rect_t host_rects[512];
+typedef struct { float x, y, w, h, z; u32 top_left, bottom_left; } host_grad_t;   /* C2D_DrawRectangle: the corner colours down the left edge */
+static host_grad_t host_grads[16];static int host_grad_n;
 static int host_rect_n;
 static int host_text_n;
 static bool host_text_on;
-static void host_text_begin(void) { host_text_n=0; host_rect_n=0; host_text_on=true; }
+static void host_text_begin(void) { host_text_n=0; host_rect_n=0; host_grad_n=0; host_text_on=true; }
 static int host_text_find(const char *s) { for(int i=0;i<host_text_n;i++) if(!strcmp(host_texts[i].s,s)) return i; return -1; }
 static float ink_left, ink_top, ink_right, ink_bottom;
 static void ink_bounds(float x, float y, float x2, float y2)
@@ -162,6 +191,14 @@ static unsigned host_scene_count;
 static unsigned host_present_count;
 
 void log_printf(const char *fmt, ...) { (void)fmt; }
+/* the later thread (the settings file is written there): here, and now, unless a test queues it itself */
+void (*host_later_hook)(void (*)(void *), void *);
+void (*host_settle_hook)(void);
+/* weak: a test that links the real save service (look_equivalence/pause.c) uses its thread */
+__attribute__((weak)) void bb_later(void (*fn)(void *), void *arg) { if (host_later_hook) host_later_hook(fn, arg); else fn(arg); }
+__attribute__((weak)) void bb_save_settle(void) { if (host_settle_hook) host_settle_hook(); }
+void room_pace_frame(const char *label) { (void)label; }
+void room_pace_span(const char *what, uint64_t began) { (void)what; (void)began; }
 C2D_Font libui_font(void) { return (C2D_Font)1; }
 void libui_draw_backdrop(void) {}
 void scene_draw(bool bottom) { (void)bottom;host_scene_count++; }
@@ -201,6 +238,7 @@ bool aptMainLoop(void)
 }
 void video_present_vsync(bool game, void (*top)(void *), void (*bottom)(void *), void *ud)
 {
+ assert(!host_gpu_lost);   /* no frame without the GPU */
  host_presented_game=game;host_present_count++;
  if(host_render_top && top)top(ud);
  assert(confirm_step < 3); // held A must never confirm on the first iteration
@@ -209,7 +247,8 @@ void video_present_vsync(bool game, void (*top)(void *), void (*bottom)(void *),
  host_script_present();
 #endif
 }
-C2D_TextBuf C2D_TextBufNew(unsigned n) { (void)n; return NULL; }
+static bool host_measure_fonts;
+C2D_TextBuf C2D_TextBufNew(unsigned n) { (void)n; return host_measure_fonts ? &host_measure_fonts : NULL; }
 void C2D_TextBufDelete(C2D_TextBuf b) { (void)b; }
 void C2D_TextBufClear(C2D_TextBuf b) { (void)b; }
 bool C2D_TextParse(C2D_Text *t, C2D_TextBuf b, const char *s)
@@ -251,8 +290,9 @@ charWidthInfo_s *C2D_FontGetCharWidthInfo(C2D_Font f,int index)
  cw=(charWidthInfo_s){face->glyph->metrics.horiBearingX/64.0f,face->glyph->metrics.width/64.0f,face->glyph->advance.x/64.0f};
  return &cw;
 }
+static int host_measures;   /* text measured (room_idle_checks) */
 void C2D_TextGetDimensions(C2D_Text *t,float sx,float sy,float *w,float *h)
-{
+{host_measures++;
  float width=0;
  /* Citro2D consumes Unicode codepoints, not the bytes of a UTF-8 string. */
  for(const unsigned char *p=(const unsigned char *)t->text;*p;) {
@@ -269,7 +309,7 @@ void C2D_TextGetDimensions(C2D_Text *t,float sx,float sy,float *w,float *h)
 }
 static unsigned host_rgb(u32 c) { return (c&255)<<16 | (c&0xff00) | (c>>16&255); }
 void C2D_DrawRectSolid(float x,float y,float z,float w,float h,u32 c)
-{ list_depth(z);if(host_text_on && host_rect_n<(int)(sizeof(host_rects)/sizeof(host_rects[0]))) host_rects[host_rect_n++]=(host_rect_t){x,y,w,h,z};
+{ list_depth(z);if(host_text_on && host_rect_n<(int)(sizeof(host_rects)/sizeof(host_rects[0]))) host_rects[host_rect_n++]=(host_rect_t){x,y,w,h,z,c};
   if(z==0.1f) assert(x==0 && y==0 && w==320 && h==240); ink_bounds(x,y,x+w,y+h); if(svg) fprintf(svg,"<rect x='%g' y='%g' width='%g' height='%g' fill='#%06x'/>\n",x,y,w,h,host_rgb(c)); }
 static unsigned gradient_id;
 static void svg_gradient(float x,float y,float x2,float y2,u32 a,u32 b)
@@ -278,7 +318,9 @@ static void svg_gradient(float x,float y,float x2,float y2,u32 a,u32 b)
 }
 void C2D_DrawRectangle(float x,float y,float z,float w,float h,u32 a,u32 b,u32 c,u32 d)
 {
- list_depth(z);(void)b;(void)d; if(!svg)return;
+ list_depth(z);(void)b;(void)d;
+ if(host_text_on && host_grad_n<(int)(sizeof(host_grads)/sizeof(host_grads[0]))) host_grads[host_grad_n++]=(host_grad_t){x,y,w,h,z,a,c};
+ if(!svg)return;
  svg_gradient(x,y,x,y+h,a,c);
  fprintf(svg,"<rect x='%g' y='%g' width='%g' height='%g' fill='url(#g%u)'/>\n",x,y,w,h,gradient_id);
 }
@@ -784,6 +826,37 @@ static void serial_config_checks(void)
  config_reset_defaults();
  puts("PASS: per-console presets/serials, raw inheritance, global/game bindings+stick+hotkeys, resets and legacy migration");
 }
+static void damaged_config_checks(void)
+{
+	struct stat st;
+	char bad[PATH_LEN+16];snprintf(bad,sizeof(bad),"%s.bad",PSX3D_CONFIG);
+	remove(PSX3D_CONFIG);remove(PSX3D_CONFIG ".bak");remove(PSX3D_CONFIG ".tmp");
+	for(unsigned n=1;n<100;n++){
+		if(n==1)snprintf(bad,sizeof(bad),"%s.bad",PSX3D_CONFIG);
+		else snprintf(bad,sizeof(bad),"%s.bad%u",PSX3D_CONFIG,n);
+		if(!lstat(bad,&st)){if(S_ISDIR(st.st_mode))assert(!rmdir(bad));else assert(!remove(bad));}
+	}
+	snprintf(bad,sizeof(bad),"%s.bad",PSX3D_CONFIG);
+	assert(!mkdir(PSX3D_CONFIG,0700));
+	config_result result=config_load();
+	if(result!=CONFIG_MISSING)fprintf(stderr,"damaged config directory status=%d\n",result);
+	assert(result==CONFIG_MISSING);
+	assert(!stat(bad,&st));
+	if(!S_ISDIR(st.st_mode))fprintf(stderr,"damaged config .bad mode=%o\n",(unsigned)st.st_mode);
+	assert(S_ISDIR(st.st_mode));
+	assert(g_cfg.smooth==config_factory_value("smooth"));
+	assert(!rmdir(bad));
+	FILE *f=fopen(PSX3D_CONFIG,"wb");assert(f);
+	char block[4096];memset(block,'x',sizeof(block));
+	for(size_t n=0;n<(1024*1024/sizeof(block))+1;n++)assert(fwrite(block,1,sizeof(block),f)==sizeof(block));
+	assert(!fclose(f));
+	assert(config_load()==CONFIG_MISSING);
+	assert(!stat(bad,&st) && S_ISREG(st.st_mode) && st.st_size>1024*1024);
+	assert(g_cfg.smooth==config_factory_value("smooth"));
+	f=fopen(bad,"rb");assert(f);char edge[2];assert(fread(edge,1,1,f)==1 && edge[0]=='x');
+	assert(!fseek(f,-1,SEEK_END) && fread(edge,1,1,f)==1 && edge[0]=='x');assert(!fclose(f));
+	puts("PASS: config directory and oversized text kept as .bad; defaults load");
+}
 /* Every supported button has a visible cue beside its icon, and no word is drawn on a button. */
 static void bar_cue_checks(void)
 {
@@ -823,6 +896,9 @@ static void dialog_icon_checks(void)
  }
  assert(ui_action_icon("Quit",-1)==UI_ICON_EXIT && ui_action_icon("Cancel",-1)==UI_ICON_CROSS);   /* the room's Quit pick */
  assert(ui_action_icon("Reset game",-1)==UI_ICON_RESET && ui_action_icon("Reset this game",-1)==UI_ICON_RESET);   /* pause */
+ assert(ui_action_icon("Erase",-1)==UI_ICON_TRASH);
+ assert(ui_action_icon("Erase all",-1)==UI_ICON_TRASH);
+ assert(ui_action_icon("Keep",-1)==UI_ICON_CROSS);
  assert(ui_action_icon("Something new",-7)==-7);
  puts("PASS: dialog answers keep their own icons per caller (memory card, credits/help paging, reset, quit)");
 }
@@ -1031,6 +1107,184 @@ static void list_depth_checks(void)
  puts("PASS: list selection draws above the desk and below text");
 }
 
+static void room_rule_colors(void)
+{
+ const theme_room_t *paper = theme_room(theme());
+ int red = 0, blue = 0;
+ for(int i = 0; i < host_rect_n; ++i) {
+  const host_rect_t *rect = host_rects + i;
+  if(rect->z != UI_CARD_Z_RULE) continue;
+  if(rect->h != UI_PAPER_RULE_PX || rect->y == UI_ROOM_CARD_RULE_Y) {
+   assert(rect->color == paper->rule);
+   ++red;
+  } else {
+   assert(rect->color == paper->rule_soft);
+   ++blue;
+  }
+ }
+ assert(red == 2 && blue >= UI_ROOM_CARD_ROWS);
+ host_rect_n = 0;
+}
+
+static void room_no_art(void *data) { (void)data; }
+
+static void room_palette_checks(void)
+{
+ const int saved = g_cfg.theme;
+ g_cfg.theme = theme_from_saved_id("day");
+ const flist_t list = {0};
+ const ui_card_t card = {.title = "Collection"};
+ ui_pause_motion(1);
+ host_text_on = true;
+ host_rect_n = 0;
+ ui_card_draw(&list, 0, -1, NULL, NULL, &card);
+ room_rule_colors();
+ ui_room_card_text(card.title, NULL, "No games yet", 0);
+ room_rule_colors();
+ ui_room_card_art(card.title, room_no_art, NULL);
+ room_rule_colors();
+ host_text_on = false;
+ g_cfg.theme = saved;
+ puts("PASS: Room list, prose and media use the same ruled paper colors");
+}
+
+static void card_notice_checks(void)
+{
+ const int saved = g_cfg.theme;
+ const flist_t list = {0};
+ host_measure_fonts = true;
+ assert(!FT_Set_Pixel_Sizes(body_face, 0, 27));  /* Approximate the measured system-font advances. */
+
+ const char *const notices[] = {
+  "Sharing unavailable. See the help tag.",
+  "Checking BreadBox.cia on the SD card",
+  "Left/Right Change · Y Reset controls",
+  "Left/Right Change · X Inherit · Y Reset controls",
+  "Reserved for fast-forward / rewind. Choose another hotkey.",
+  "Hotkey already assigned. Choose another hotkey.",
+ };
+ for (int look = 0; look < theme_count(); look++) {
+  g_cfg.theme = look;
+  const float width = theme_is_room() ? UI_ROOM_TITLE_W1 : UI_BOTTOM_SCREEN_WIDTH - 2 * UI_LOOK_TILE_INSET;
+  bool wrapped = false;
+  for (unsigned i = 0; i < sizeof(notices) / sizeof(*notices); i++) {
+   const ui_card_t card = {.title = "Notice", .notice = notices[i]};
+   ui_fit_line lines[UI_CARD_NOTICE_LINES];
+   float size;
+   int count = ui_fit_lines(NULL, card.notice, UI_CARD_NOTICE_SIZE, UI_TEXT_FLOOR, width, UI_CARD_NOTICE_LINES, lines, &size);
+   wrapped |= count > 1;
+   host_text_begin();
+   ui_card_draw(&list, 0, -1, NULL, NULL, &card);
+   host_text_on = false;
+   for (int line = 0; line < count; line++) {
+    if (strstr(lines[line], "...")) fprintf(stderr, "Clipped notice %s at %.0f px: %s\n", card.notice, width, lines[line]);
+    assert(!strstr(lines[line], "..."));
+    int at = host_text_find(lines[line]);
+    assert(at >= 0 && host_texts[at].y < BAR_TOP);
+   }
+  }
+  assert(wrapped);
+ }
+ g_cfg.theme = saved;
+}
+
+/* The Room's prose sheet: the same line breaks as the shared wrapper, wrapped once per text (an idle card measures
+   no text), and a sheet drawn again after it was closed opens at its page instead of sliding from the old one. */
+static void room_prose_checks(void)
+{
+ const int saved=g_cfg.theme;
+ g_cfg.theme=theme_from_saved_id("day");
+ static const char *const texts[]={"","No games yet","Copy games to any folder on the SD card\nPress Rescan to look for them\nOr press Folders to pick their folder",
+  "sdmc:/a/very/long/folder_name-with-breaks/and/more/folders/inside/of/it/to/wrap/somewhere/else/entirely.cue",
+  "Supercalifragilisticexpialidocious-and-a-word-without-any-space-at-all-that-must-break-between-characters",
+  "Room (Day), Room (Night), PSX3D, or Simple. The same places and controls in each theme. Left and right change it at once. A opens the themes with each one showing. And one more line to go past seven lines on this sheet so that it has a second page of text."};
+ const float width=UI_CARD_X+UI_CARD_W-UI_CARD_RIGHT-UI_CARD_TEXT_X;
+ for(unsigned i=0;i<sizeof(texts)/sizeof(*texts);i++)
+  assert(ui_room_card_text_lines(texts[i])==ui_wrap_lines(texts[i],width,0,0,0,0,0,0));
+ const char *long_text=texts[5];
+ assert(ui_room_card_text_lines(long_text)>UI_ROOM_CARD_ROWS);
+ ui_pause_motion(1);
+ ui_room_card_text("Theme",NULL,long_text,0);
+ prose_measures=0;
+ for(int frame=0;frame<3;frame++){host_clock_skip+=SYSCLOCK_ARM11/60;ui_room_card_text("Theme",NULL,long_text,0);}
+ assert(prose_measures==0);
+ for(int frame=0;frame<30;frame++){host_clock_skip+=SYSCLOCK_ARM11/60;ui_room_card_text("Theme",NULL,long_text,1);}
+ /* the sheet now shows its second page: its first line is off the paper */
+ host_text_begin();ui_room_card_text("Theme",NULL,long_text,1);host_text_on=false;
+ int first_line=-1;for(int i=0;i<host_text_n;i++)if(!strncmp(host_texts[i].s,"Room (Day)",10))first_line=i;
+ assert(first_line<0);
+ /* the sheet travels to a page: not settled until it is there (a dialog's A waits for it) */
+ ui_room_card_text("Theme",NULL,long_text,0);
+ for(int frame=0;frame<30;frame++){host_clock_skip+=SYSCLOCK_ARM11/60;ui_room_card_text("Theme",NULL,long_text,0);}
+ assert(ui_room_card_text_settled());
+ host_clock_skip+=SYSCLOCK_ARM11/60;ui_room_card_text("Theme",NULL,long_text,1);assert(!ui_room_card_text_settled());
+ for(int frame=0;frame<30;frame++){host_clock_skip+=SYSCLOCK_ARM11/60;ui_room_card_text("Theme",NULL,long_text,1);}
+ assert(ui_room_card_text_settled());
+ /* closed and opened again at once (no time between): on its first page at once */
+ ui_room_card_text_open();
+ host_text_begin();ui_room_card_text("Theme",NULL,long_text,0);host_text_on=false;
+ for(int i=0;i<host_text_n;i++)if(!strncmp(host_texts[i].s,"Room (Day)",10))first_line=i;
+ assert(first_line>=0 && host_texts[first_line].y<UI_ROOM_CARD_ROWS_Y+UI_CARD_ROW);   /* at once, on the first ruled line */
+ g_cfg.theme=saved;
+ puts("PASS: Room prose wraps as the shared wrapper, once per text, and reopens at its page");
+}
+
+/* An idle Room card measures no text: its title, eyebrow and rows on a second identical frame, and the progress
+   card's message on the frames after its first. */
+static void room_idle_row(int i,void *ud,ui_card_row_t *row){(void)ud;static const char *const l[]={"Screen size","Smooth picture","Crop overscan"};*row=(ui_card_row_t){.label=l[i],.value=i?"On":"Fit"};}
+static void room_idle_checks(void)
+{
+ const int saved=g_cfg.theme;
+ g_cfg.theme=theme_from_saved_id("day");
+ ui_pause_motion(1);
+ flist_t list={0};
+ const ui_card_t card={.title="Mario & Luigi - Superstar Saga: a pause title of sixty bytes",.eyebrow_right="This game"};
+ for(int frame=0;frame<3;frame++){host_clock_skip+=SYSCLOCK_ARM11/60;ui_card_update(&list,1,3);ui_card_draw(&list,3,1,room_idle_row,NULL,&card);}
+ host_measures=0;
+ host_clock_skip+=SYSCLOCK_ARM11/60;ui_card_update(&list,1,3);ui_card_draw(&list,3,1,room_idle_row,NULL,&card);
+ assert(host_measures==0);
+ ui_progress_draw("Updating BreadBox...","Keep power on. HOME interrupts the update.",39);   /* wraps its message once */
+ ui_progress_draw("Updating BreadBox...","Keep power on. HOME interrupts the update.",40);
+ host_measures=0;
+ ui_progress_draw("Updating BreadBox...","Keep power on. HOME interrupts the update.",41);
+ assert(host_measures==0);
+ g_cfg.theme=saved;
+ puts("PASS: an idle Room card and the progress card measure no text");
+}
+
+
+/* Small text files the app reads at launch have a size cap: a huge one is never read (reading 8 MiB of it is what hung the start). */
+static size_t text_cap_rchar(void)
+{
+ FILE *f=fopen("/proc/self/io","r");char l[128];size_t v=0;
+ while(f && fgets(l,sizeof(l),f))if(sscanf(l,"rchar: %zu",&v)==1)break;
+ if(f)fclose(f);
+ return v;
+}
+static void text_cap_file(const char *path)
+{
+ FILE *f=fopen(path,"w");assert(f);fputs("seed=1\n",f);fclose(f);assert(!truncate(path,8<<20));
+}
+static bool text_cap_parse(FILE *f,void *data)
+{
+ char line[96];(void)data;
+ while(fgets(line,sizeof(line),f)){}
+ return true;
+}
+static void text_cap_checks(void)
+{
+ struct stat st;size_t before;
+ text_cap_file(PSX3D_DIR "/games.ini");
+ before=text_cap_rchar();assert(game_screen_get("x")==-1);assert(text_cap_rchar()-before<64*1024);
+ before=text_cap_rchar();assert(!forget_legacy_screen());assert(text_cap_rchar()-before<64*1024);
+ assert(!stat(PSX3D_DIR "/games.ini",&st) && st.st_size==8<<20);   /* kept as it was */
+ text_cap_file(PSX3D_DIR "/scope.ini");
+ before=text_cap_rchar();assert(bb_scope_load(PSX3D_DIR "/scope.ini",text_cap_parse,NULL)==BB_SCOPE_UNREADABLE);assert(text_cap_rchar()-before<64*1024);
+ assert(!stat(PSX3D_DIR "/scope.ini",&st) && st.st_size==8<<20);
+ assert(!unlink(PSX3D_DIR "/games.ini") && !unlink(PSX3D_DIR "/scope.ini"));
+ puts("PASS: oversize games.ini and settings files are never read or rewritten");
+}
+
 int main(void)
 {
  assert(!mkdir("sdmc:",0700)); assert(!mkdir("sdmc:/3ds",0700)); assert(!mkdir(PSX3D_DIR,0700));
@@ -1043,7 +1297,7 @@ int main(void)
  assert(!strcmp(options_get("pcsx_rearmed_spu_interpolation"),"simple"));
  g_new3ds=true;
  assert(!strcmp(options_get("pcsx_rearmed_spu_interpolation"),"gaussian"));
- config_load(); list_depth_checks(); game_palette_checks(); theme_game_begin(); layout_checks(); cache_idle_checks(); curved_fill_checks(); side_and_new_checks(); action_checks(); serial_config_checks(); symbol_checks(); descriptor_checks();stats_input_checks();
+ config_load(); text_cap_checks(); list_depth_checks(); game_palette_checks(); room_palette_checks(); room_prose_checks(); room_idle_checks(); theme_game_begin(); layout_checks(); curved_fill_checks(); cache_idle_checks(); side_and_new_checks(); action_checks(); serial_config_checks(); damaged_config_checks(); symbol_checks(); descriptor_checks();stats_input_checks();
  frameskip_checks(); presets_v2_checks(); bar_cue_checks(); dialog_icon_checks(); play_label_checks();
  fps_mockups();
  shot("reset-global"); confirm_t c={"RESET ALL SETTINGS?","Restore this console's defaults and all slot bindings? Game overrides are kept.","A  Reset to defaults",{{KEY_B,"Cancel",0,false},{KEY_A,"Reset to defaults",0,false}}}; confirm_draw(&c); shot_end();
@@ -1061,6 +1315,7 @@ int main(void)
   shot(launch_cards[i][0]);draw_message((void *)launch_cards[i][1]);shot_end();
  }
  clean_input(false); controls_shot("controls-old-unlisted",14); clean_input(true); controls_shot("controls",14);
+ card_notice_checks();
  FT_Done_Face(title_face); FT_Done_Face(body_face); FT_Done_FreeType(ft); options_clear(); clear_overrides();
  puts("PASS: production drawing mockups"); return 0;
 }

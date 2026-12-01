@@ -297,26 +297,53 @@ def scope_screen(pal):
     return c
 
 
-def poster(pal):
-    """24x32 framed print: a mountain lake at sunrise; flat shapes, dithered sky, blank mat."""
-    W, H = 24, 32
-    c = Canvas(W, H, pal, 0)
-    m = 2
-    for y in range(m, H - m):
-        f = (y - m) / (H * 0.45)
-        for x in range(m, W - m):
-            c.a[y, x] = 1 if f + 0.25 * BAYER4[y % 4, x % 4] < 0.55 else 2
-    c.disc(12, 13, 2.6, 7)
-    for x in range(m, W - m):
-        h1 = 15 - abs(x + .5 - 9) * 0.9
-        h2 = 16.5 - abs(x + .5 - 16) * 0.7
-        for y in range(int(h1), 20): c.a[y, x] = 3
-        for y in range(int(h2), 20): c.a[y, x] = 4
-    c.rect(m, 20, W - m, H - m, 5)
-    for y in range(21, H - m - 3, 2):
-        xs = m + (y * 5) % 7
-        c.rect(xs, y, xs + 5, y + 1, 6)
-    c.rect(m, H - m - 3, W - m, H - m, 0)
+# The framed painting on the back wall: two farmers before a white gabled farmhouse with a pointed window, he holds
+# a baguette upright. Our own picture (tools/room/source/poster/paint.py paints it at 576 x 768 as lit forms with
+# brushwork and brings it down to these 24 x 32 texels and 16 colours). The room build reads the palette and rows.
+PAINTING_PAL = ('#212121', '#423129', '#5a4a3a', '#42526b', '#7b5a3a', '#6b6352', '#8c6b4a', '#9c735a',
+                '#738c4a', '#8c8473', '#b58442', '#bd8c63', '#b5a584', '#d6a57b', '#b5b5b5', '#e6d6c5')
+PAINTING = (
+    'eeeee9cfff357a6c59eeeeee',
+    'eeee9cffff317b6cf59eeeee',
+    'eee9cfffff316a4cfe7eeeee',
+    '2597ffffff99aa4cfddbb952',
+    '2229e9ceeeeecd49dddb7552',
+    '22152112eeeeca45dddb7922',
+    '122111102eeeba4550720952',
+    '122476621eeecb6556b52921',
+    '121b1d161eeedb427b764512',
+    '111b7b762eeeca4577644202',
+    '2117bb765eeeca69c6642002',
+    '88127766eeeecd69ec720185',
+    '888c976ceeeeca45ec628888',
+    '888ce74eeeeeca49eefe9888',
+    '888cffefeeeecd713fff9128',
+    '885112105999ba413fff9100',
+    '8111110000284a4139993300',
+    '1122222110012bb133333300',
+    '1166444420002db233333300',
+    '1166444420005b7433333100',
+    '126644442000264100133100',
+    '1266444221001c7100033300',
+    '126644422100025000333300',
+    '126644442100011133333100',
+    '124444442100001133333300',
+    '124444422100000033333100',
+    '124444422100000033333100',
+    '124444422100000033333100',
+    '144444222100000033333100',
+    '124444222100000033333100',
+    '024442222100000033333100',
+    '024422222200000033333100',
+)
+
+
+def poster(_pal=None):
+    """24x32 framed painting (PAINTING): no mat, the picture fills the frame."""
+    c = Canvas(24, 32, PAINTING_PAL, 0)
+    for y, row in enumerate(PAINTING):
+        for x, ch in enumerate(row):
+            c.a[y, x] = int(ch, 16)
     return c
 
 
@@ -435,7 +462,7 @@ def textures(p):
         scope_front=scope_front(en), scope_side=scope_side(en),
         scope_screen=scope_screen(['#06140a', '#0f2a14', '#2f6a30', '#6ef060', '#164a1c']),
         tv_front=tv_front(['#1a1614', '#2a2420', '#3e362e', '#544a3e']),
-        poster=poster(['#e8dcc0', '#f2b46a', '#e07a4a', '#6a4a7a', '#3a3a6a', '#2a5a6a', '#9ad0d0', '#f8ecd0']),
+        poster=poster(),
         card=card(['#f2e8d0', '#1c1a18', '#c8783a', '#e0d4b4']), gba=gba_face(['#3a2a6a', '#5a44a0', '#7a64c0']),
         cover=case_cover(), paper=paper(), flat=Canvas(8, 8, ['#ffffff'], 0), glow=glow(),
         sky_hills=sky_hills(p['sky'], **{k: tuple(v) if isinstance(v, list) else v for k, v in p.get('sky_view', {}).items()}))

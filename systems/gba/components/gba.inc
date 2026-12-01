@@ -37,7 +37,7 @@ static void draw_prepare(void *unused)
 {
     (void)unused;
     ui_begin();char message[64];
-    snprintf(message,sizeof(message),"Extracting ZIP: %u%%",prepare_percent);
+    snprintf(message,sizeof(message),"%u%%",prepare_percent);
     ui_progress_draw("Preparing GBA game",message,prepare_percent);
 }
 

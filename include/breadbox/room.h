@@ -2,7 +2,7 @@
 // (UI mock R10, js/breadbox-r10-room3d.js). Every place of the main menu is an
 // object in the room (Continue = the TV, Library = the bookcase, Settings = the
 // scope, Play together = the cushions, Share = the coffee table); the camera
-// glides between them. The models come from one BBR v3 file (the Lamplight room,
+// glides between them. The models come from one BBR v4 file (the Lamplight room,
 // tools/room/source/SPEC.md) with one baked colour stream per room style, drawn
 // with citro3d in a handful of draws.
 //
@@ -47,14 +47,15 @@ typedef struct {
 	char id[8];
 	uint32_t colours, probes;  // file offsets: nvert x rgba, nprobe x room_probe
 	uint16_t nprobe, atlas;    // atlas: its texture's index
-	uint16_t range, pad;       // light range: 0 or 2 (128 = 1.0, the PS1 x2), 4 (255 / 4 = 1.0)
+	uint16_t range, light;     // light range: 0 or 2 (128 = 1.0, the PS1 x2), 4 (255 / 4 = 1.0); light: its lightmap's texture index
 } room_bbr_style;
 typedef struct {
 	float pos[3];
 	uint8_t cube[6][3];        // irradiance seen along +x -x +y -y +z -z, light / 2
 	uint8_t pad[2];
 } room_probe;
-enum { ROOM_TEX_RUNTIME, ROOM_TEX_RGBA5551, ROOM_TEX_RGB565, ROOM_TEX_RGBA4444 };
+enum { ROOM_TEX_RUNTIME, ROOM_TEX_RGBA5551, ROOM_TEX_RGB565, ROOM_TEX_RGBA4444, ROOM_TEX_RGB8 };   // RGB8: a lightmap, in the PICA's tile order
+enum { ROOM_LIGHT_W = 512, ROOM_LIGHT_H = 256 };   // every style's lightmap (room.v.pica scales its uv by these)
 enum { ROOM_MODE_OPAQUE, ROOM_MODE_BLEND, ROOM_MODE_ADD };
 
 typedef struct {
@@ -63,7 +64,7 @@ typedef struct {
 	const room_bbr_part *part;
 	const room_bbr_anchor *anchor;
 	const room_bbr_style *style;
-	unsigned nstyle, cur;      // v3: room styles, the one in use (room_style_use)
+	unsigned nstyle, cur;      // v4: room styles, the one in use (room_style_use)
 	const uint8_t *vdata;      // the file's vertices (stride 16, or 20 in v2 props): room_vertex_at()
 	unsigned stride, nprobe;
 	float lrange;              // the style in use's light range (2 or 4)
@@ -74,9 +75,11 @@ typedef struct {
 	                           // the file (the real boxes) is stale when it differs (room_mesh_key)
 } room_file;
 
+// v4: every vertex's lightmap uv (texels x 16): a stream after the indices (NULL in other versions)
+const int16_t *room_luv(const room_file *f);
 bool room_parse(room_file *f, const void *data, size_t size, char *err, size_t cap);
 room_vertex room_vertex_at(const room_file *f, unsigned i);
-// Room styles (v3): the index of a style id (-1: none), and choosing one: its probes from now
+// Room styles (v4): the index of a style id (-1: none), and choosing one: its probes from now
 // on; its colours (nvert x rgba) are room_style_colours (NULL once the vertices are dropped after load). The parsed
 // file starts on style 0.
 int room_style_find(const room_file *f, const char *id);
@@ -96,11 +99,8 @@ const room_bbr_tex *room_tex(const room_file *f, const char *name);
 // ---- places and navigation --------------------------------------------------
 enum { ROOM_CONTINUE, ROOM_LIBRARY, ROOM_SETTINGS, ROOM_TOGETHER, ROOM_SHARE, ROOM_PLACES };
 enum { ROOM_POSTER = ROOM_PLACES, ROOM_BOARD };   // the walls (room_walls.h): no tile, the camera only looks
-enum { ROOM_UP, ROOM_DOWN, ROOM_LEFT, ROOM_RIGHT };
 extern const char *const room_place_id[ROOM_PLACES];   // "continue", ... (anchor names)
 extern const char *const room_place_group[ROOM_PLACES]; // "p_tv", ... (palette slots 1-5)
-int room_nav(int place, int dir);      // the place in that direction, -1 none
-int room_cycle(int place, int step);   // L/R: previous/next place
 
 // ---- camera -----------------------------------------------------------------
 typedef struct {
@@ -254,8 +254,15 @@ void room_pace_frame(const char *label);   // once per frame before presenting i
 void room_pace_add(int part, uint64_t ticks);   // time this frame spent on a part
 void room_pace_hook(void);                 // time the frame-start work (after covers_pump / shelf_scene_frame)
 void room_pace_restart(void);              // a screen starts: the time before it is not a frame
+void room_pace_span(const char *what, uint64_t began);   // a named stretch of menu-thread work (a page's entry or exit, its file write): one log line
 bool room_pace_priority(bool on);          // Old 3DS: the menu thread above the covers' workers while the room runs; was it?
 bool room_hands_preload_step(void);   // the hands' file and their rests, a part per call; true when ready
+bool room_hands_loaded(void);         // the hands are loaded (room_hands_open never reads or loads them on the menu thread)
+bool room_hands_failed(void);         // the load failed: no hands until a game has started
+bool room_hands_late(void);           // a take-out stopped waiting for them (the load goes on): the next one does not wait
+void room_hands_set_late(void);
+void room_hands_late_clear(void);     // the Collection is entered again
+void room_hands_pull(bool with);      // the pull that starts now uses the hands, or none of them
 void room_hands_prepare_ms(float ms);  // how long a call may work on the rests (1.5 ms; more while nothing moves)
 
 // ---- room_scene.c (3DS): the GPU side ---------------------------------------
@@ -295,6 +302,7 @@ typedef struct {
 	int cur;                   // the cubby with real boxes (-1)
 	float fade;                // its boxes over its tile 0..1
 	float lamp;                // the lamp over that cubby 0..1 (room_lamp_at)
+	bool plastic;              // the section's spines are PS1 plastic (a tighter, stronger highlight), else card
 	const room_box *box;
 	int nbox;
 	// after the room and the boxes, in the room's camera and depth (the hands)
@@ -307,6 +315,7 @@ void room_scene_hands_light(const float pos[3], const float to_cam[3]);
 void room_scene_overlay_begin(void);     // 2D on top of the room: no depth test
 void room_scene_overlay_end(void);
 void room_scene_release(void);           // before a game: frees everything
+void room_scene_exit(void);      // at the app's exit, with the GPU: the room and the idle texel of texture unit 1
 // The room style to draw (an id of the file's style table: "day", "night"; unknown or NULL:
 // the file's first). Cheap to call every frame: a change only picks the style's colour buffer, atlas and probes
 // (all made at load) and relights the case and the walls.
@@ -326,6 +335,7 @@ typedef struct {
 	u32 side;                          // the case's outer sides (top, bottom, open edge): the shelf's side colour
 	int yaw_mode;                      // hands.h HANDS_YAW_*: the case's turn over the clip's (L / R round and round)
 	float yaw;
+	int wait;                          // 0, or 1 + the pencil dots filled: its cover is on its way (cover_wait.h); no cover only
 } room_hands_case;
 bool room_hands_open(void);
 void room_hands_release(void);
@@ -335,7 +345,7 @@ const hands_file *room_hands_file(void);
 float room_hands_draw(const hands_clip *c, float t, const float place[12], const float proj[16], const room_hands_case *box);
 // the case of the box about to be taken out, a few bands per call (budget in ticks): true when made
 bool room_hands_case_warm(const room_hands_case *box, u64 budget);
-bool room_hands_camera(const hands_clip *c, float t, float cam[7]);
+bool room_hands_camera(const hands_clip *c, float t, float cam[7], float foot[3]);
 // The track (hands.h hands_track: clip changes blended) the draws and the camera sample
 // when they show its clip; set once per frame by whoever plays the hands.
 void room_hands_use_track(const hands_track *k, float now);
@@ -359,7 +369,11 @@ void room_pace_presented(void);
 void room_pace_diagnostic(void);
 void room_pace_return_start(void);
 bool room_pace_return_pending(void);
+#ifdef BB_UI_FIXTURES
+unsigned room_pace_return_ms(void);   // test-hook builds: ms since the menu came back after a game (0: none pending)
+#endif
 
 // After index shutdown; false means a cancelled callback still owns map readers.
 bool home_release_cache(void);
+void home_continue_init(void);   /* boot: the permanent Continue picture buffer */
 void room_scene_tv_maps_release(void);

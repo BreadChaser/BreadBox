@@ -7,14 +7,20 @@
 // Approved design: UI mock js/breadbox-r8.js, variant A (the hand).
 #pragma once
 #include "app_policy.h"
+#include "ui_destination.h"
 #include <stdbool.h>
 #include <stddef.h>
+#include <time.h>
 #include <3ds.h>
 #include "bb_system.h"
 #include "theme.h"
 #include "room.h"
 
 #include "library_model.h"
+#include <citro2d.h>
+#include "ui_style.h"
+#include "ui_fit.h"
+#include "ui_marquee.h"
 #define SHELF_TITLE BB_LIBRARY_TITLE
 typedef bb_library_game shelf_box;
 typedef bb_library_row shelf_row;
@@ -66,11 +72,15 @@ typedef struct {
 
 
 int shelf_run(char *path, size_t cap);
+int shelf_run_destination(char *path, size_t cap, const ui_destination *entry);
 const void *shelf_picked(void);
 void shelf_release(void);
 // A game of `s` was just played (path as launched): the next shelf_run opens that game's shelf
 // with the game selected, never the shelf the camera was left at.
 void shelf_played(const bb_system_t *s, const char *path);
+void shelf_show(const bb_system_t *s, const char *path);   // the same, and the Collection opens on that game (dev remote)
+void shelf_new_visit(void);   // the player chose Collection in the Room: the next shelf_run opens on the systems
+void shelf_continue_visit(void);  // Home Continue returns to the resumed game
 void shelf_build_now(void);   // the shelves from the library now (the first visit then opens without that wait)
 // The Library inside a room's bookcase (room file with a case): one scene with the room.
 // shelf_preload_step() builds what the Library needs, one part per call (the shelves,
@@ -85,7 +95,7 @@ const shelf_box *shelf_pulled_box(const shelf_view *v);
 void shelf_scene_top(const shelf_view *v);
 void shelf_scene_bottom(const shelf_view *v);
 void shelf_scene_backdrop(bool bottom);      // other menus in a room theme
-void shelf_scene_desk(bool load);            // the room cards' desk alone, bottom screen (the Continue postcard); load: its textures if needed
+void shelf_scene_desk(void);                 // the list looks' Continue postcard: the desk's colour, bottom screen
 // The room's bottom screen: the desk and one paper index card (UI mock R9/R10).
 // Data only; every place of the room fills one (home.inc) and this draws it.
 #define SHELF_CARD_ROWS 6
@@ -95,8 +105,6 @@ typedef struct {
 	shelf_card_row row[SHELF_CARD_ROWS];
 	int nrows;
 	bool list;                     // rows to pick from (big names, counts) instead of label / value fields
-	C3D_Tex *picture;              // a save picture (256x192 in 256x256), clipped to the card's top right
-	const char *picture_label;     // over the picture ("PAUSE")
 	u8 page, pages;                // page dots on the foot line, right (pages > 1): page 1..pages is filled
 } shelf_card;
 void shelf_scene_card(const shelf_card *c);
@@ -107,16 +115,31 @@ void shelf_scene_dawn(bool top);   // the picture before the room exists (home_d
 float bb_library_strip_length(const shelf_row *row);
 float shelf_scene_strip_position(const shelf_row *row,float x);
 int shelf_scene_strip_hit(const shelf_view *v, float x, float y);   // box under a strip touch, -1
+float shelf_scene_category_scroll(void);
 int shelf_scene_card_hit(const shelf_view *v, float x, float y);    // catalogue row, -1
 #include "letter_strip.h"
-bool shelf_room_letters(const shelf_view *v, letter_strip_place *at, float offset_x, float offset_y);   // the game card's letters: shown?
+// the letters written on the Room game card: those with games, a window of `shown` from `from` round `cur`
+typedef struct { int n, cur, from, shown; int letter[BB_LETTERS], game[BB_LETTERS]; } shelf_card_letters_t;
+bool shelf_card_letters_on(const shelf_view *v);   // the Room game card shows its letters (shelf_card.c)
+bool shelf_card_letters(const shelf_view *v, ui_text_fn text);   // draws them (card coordinates): shown?
+int shelf_card_facts(const shelf_box *b, time_t now, char lines[2][UI_ROOM_FACTS_MAX]);   // "Played 12 h 30 min", "Last played Nov 18": how many
+int shelf_card_facts_shown(const shelf_box *b, time_t now, const char **one, const char **two);   // the same, formatted once per change
+const ui_marquee_t *shelf_card_title(const shelf_view *v);   // the selected game's title line (ui_marquee.h), measured on a change
+void shelf_card_title_draw(const shelf_view *v, ui_text_fn text);
+bool shelf_card_details(const shelf_view *v, ui_text_fn text, const char *note, u32 note_ink);   // true if the notice takes the stamp's line
+int shelf_card_letter_hit(const shelf_view *v, float x, float y);   // a letter under a touch (card coordinates): its first game, -1
+void shelf_card_sketch(const shelf_view *v);   // the row's games as one-line bars on the game card
 int shelf_room_letter_hit(const shelf_view *v, float x, float y);   // the game card's letter strip: that letter's first game, -1
 void shelf_scene_frame(const shelf_view *v);  // after covers_pump(): spine baking at the next frame start
 void shelf_scene_release(void);
+void shelf_scene_grain_release(void);   /* game launch only, after the library index drained */
 bool shelf_scene_prepare(void);              // the spine atlases and the desk's textures
 bool shelf_scene_wall_pose(const shelf_view *v, room_pose *out);
 bool shelf_scene_in_room(void);               // the room is loaded with its bookcase (else no Library: shelf_run leaves)
-void shelf_scene_begin(const shelf_view *v);  // the Library comes on (shelf_run)
+void shelf_scene_begin(const shelf_view *v, bool returning);  // the Library comes on (shelf_run)
+extern bool shelf_scene_launch;   // the Library was left for a game (not for Home): its shelf is kept for the return
+bool shelf_scene_settled(const shelf_view *v);   // the Room shelf's visible spines all final (no frame submitted; may upload a texture: GPU right needed)
+bool shelf_scene_prime(const shelf_view *v);   // prepare visible spines behind the held LCD frame
 bool shelf_scene_hands(void);                // the 3D hands hold the box (room theme with hands.bbh)
 bool shelf_scene_case_ready(const shelf_view *v);   // the chosen box's cover, back and case texture are made (A waits for it)
 float shelf_scene_launch_seconds(const shelf_view *v);   // Play to the game: the case opening, then black
@@ -127,4 +150,7 @@ void shelf_restore_request(void);
 
 #if defined(BB_UI_FIXTURES) || defined(BB_UI_TRACE_HOST)
 void shelf_scene_library_targets(const shelf_view *v);
+#endif
+#ifdef BB_UI_FIXTURES
+void shelf_scene_ready_report(const shelf_view *v, char *out, size_t cap);   // the visible spines at a return's uncover
 #endif

@@ -6,9 +6,15 @@
 #include <unistd.h>
 #include <string.h>
 #include "gba_settings.h"
+#include "gba_saveid.h"
 #include "gba_touch.h"
 #include "../common/test_tmpdir.h"
 extern bool gba_touch_overridden(unsigned);
+bool gba_saveid_open(const char *path,char id[GBA_ID_LEN]) {
+ const char *name=strrchr(path,'/');
+ snprintf(id,GBA_ID_LEN,"%.20s",name?name+1:path);
+ return true;
+}
 static int side;
 int control_side(void){return side;}
 void control_side_set(int v){side=!!v;}

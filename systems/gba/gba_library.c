@@ -1,3 +1,4 @@
+#include "cold_code.h"
 #include "gba_saveid.h"
 #include "app_policy.h"
 #include <ctype.h>
@@ -48,6 +49,12 @@ const char *gba_error(void) __attribute__((weak));
 typedef struct { char *path, *title, *cover_key; char id[GBA_ID_LEN+8], code[5]; } gba_entry_t;
 static gba_entry_t *entries;
 static int count, capacity;
+enum { PEER_CODE, PEER_NAME, PEER_SETTINGS, PEER_KEYS };
+typedef struct { uint32_t key; unsigned row; } peer_ref;
+static peer_ref (*peer_refs)[GBA_MAX] BB_LATE_BSS;
+static bool peers_ready BB_LATE_BSS;
+static void build_peer_index(void);
+
 // Workers borrow entries only while claimed busy; every mutation drains first.
 bool gba_cover_item(int index, bb_cover_item *out)
 {
@@ -81,6 +88,15 @@ static void entry_free(gba_entry_t *g)
 void gba_library_release(void)
 {
 }
+// Boot (the shell's init, before the library index starts): the list at its full size (1024 games, ~76 KiB) at
+// the bottom of the heap. Grown by realloc it moved when games were added and stayed wherever that was, through
+// every game after. Failure keeps the growing list.
+BB_MENU_CODE bool gba_library_boot(void)
+{
+ if(!entries){entries=malloc(GBA_MAX*sizeof(*entries));if(entries)capacity=GBA_MAX;}
+ if(!peer_refs)peer_refs=malloc(PEER_KEYS*sizeof(*peer_refs));
+ return true;
+}
 static bool room_for_one(void)
 {
  if(count<capacity)return true;
@@ -100,12 +116,15 @@ static bool sync_index(void)
  bool settles = was_busy && bb_index_complete() && !more;
  bool changed = metadata;
  if(generation==index_generation && !more && !settles) {
+  if(!peers_ready && peer_refs && count==available && bb_index_status()==BB_INDEX_COMPLETE)
+   build_peer_index();
   return metadata;   // nothing to copy: no covers' drain (it waited for their worker, seconds on the Old 3DS)
  }
  if (!covers_library_try_begin()) return false;
  if (generation != index_generation) {
   for(int i=0;i<count;i++)entry_free(&entries[i]);
   index_generation = generation; copied = count = 0;
+  peers_ready = false;
   was_busy = true; changed = true;
  }
  for (int budget = 0; copied < available && count < GBA_MAX && budget < 32; budget++) {
@@ -122,15 +141,16 @@ static bool sync_index(void)
   if (!title[0]) snprintf(title, sizeof(title), "Game Boy Advance");
   g->path=strdup(path);g->title=strdup(title);g->cover_key=strdup(key);
   if(!g->path || !g->title || !g->cover_key){entry_free(g);continue;}
-  snprintf(g->id,sizeof(g->id),"gba:%s",entry.key);
+  snprintf(g->id,sizeof(g->id),"gba:%.*s",(int)(sizeof(g->id)-sizeof("gba:")),entry.key);
   playlog_adopt_key_later(entry.key,g->id);
   playlog_adopt_key_later(code[0]?code:g->title,g->id);
-  count++; changed = true;
+  count++; changed = true; peers_ready = false;
  }
  bool busy = !bb_index_complete() || (copied < available && count < GBA_MAX);
  if (was_busy && !busy) {
   if (!covers_library_begin()) {covers_library_end();return changed;}
   qsort(entries, count, sizeof(entries[0]), title_cmp);
+  build_peer_index();
   covers_library_end();
   log_printf("gba-library: phase=list-ready count=%d of %d%s ms=%llu\n", count, available,
    bb_index_status()==BB_INDEX_LIMITED || bb_index_status()==BB_INDEX_ERROR ? " (scan incomplete)" : "", (unsigned long long)(osGetTime()-opened_at));
@@ -139,6 +159,13 @@ static bool sync_index(void)
  was_busy = busy;
  covers_library_end();
  return changed;
+}
+
+/* The list is final when the scan is complete and the published subset is sorted. */
+BB_LATE_COLD bool gba_library_final(void)
+{
+ return bb_index_complete() && !was_busy && index_generation==bb_index_generation() &&
+        (count==GBA_MAX || copied>=bb_index_gba_count());
 }
 
 /* Developer lookup uses the same cleaned library names, never a second scan. */
@@ -174,3 +201,88 @@ bool gba_catalog(int row,bb_catalog_item *out)
  out->cover_id=bb_system_cover_id(bb_system_by_id("gba"),row);return true;
 }
 
+
+static BB_MENU_CODE uint32_t folded_key(const char *text, size_t len)
+{
+ uint32_t key=2166136261u;
+ for(size_t i=0;i<len;i++) {
+  unsigned char c=text[i];
+  key=(key^(c>='A' && c<='Z'?c+'a'-'A':c))*16777619u;
+ }
+ return key;
+}
+
+static BB_MENU_CODE int peer_order(const void *a,const void *b)
+{
+ const peer_ref *x=a,*y=b;
+ if(x->key!=y->key)return x->key<y->key?-1:1;
+ return (int)x->row-(int)y->row;
+}
+
+static BB_MENU_CODE void build_peer_index(void)
+{
+ peers_ready=peer_refs && count==bb_index_gba_count() && bb_index_status()==BB_INDEX_COMPLETE;
+ if(!peers_ready)return;
+ for(unsigned row=0;row<(unsigned)count;row++){
+  const char *path=entries[row].path;
+  const char *stem=strrchr(path,'/');
+  stem=stem?stem+1:path;
+  const char *dot=strrchr(stem,'.');
+  size_t len=dot?(size_t)(dot-stem):strlen(stem);
+  peer_refs[PEER_CODE][row]=(peer_ref){folded_key(entries[row].id+8,4),row};
+  peer_refs[PEER_NAME][row]=(peer_ref){folded_key(stem,len),row};
+  peer_refs[PEER_SETTINGS][row]=(peer_ref){gba_peer_path_key(path),row};
+ }
+ for(unsigned key=0;key<PEER_KEYS;key++)
+  qsort(peer_refs[key],count,sizeof(peer_refs[key][0]),peer_order);
+}
+
+BB_MENU_CODE bool gba_library_peers_ready(void)
+{
+ return peers_ready && gba_library_final() && count==bb_index_gba_count() &&
+        bb_index_status()==BB_INDEX_COMPLETE;
+}
+
+static BB_MENU_CODE unsigned peer_bound(unsigned kind,uint32_t key,bool end)
+{
+ unsigned low=0,high=count;
+ while(low<high){
+  unsigned row=low+(high-low)/2;
+  uint32_t at=peer_refs[kind][row].key;
+  if(at<key || (end && at==key))low=row+1;
+  else high=row;
+ }
+ return low;
+}
+
+static BB_MENU_CODE void peer_range(gba_peer_cursor *cursor,unsigned kind,uint32_t key)
+{
+ cursor->first[kind]=peer_bound(kind,key,false);
+ cursor->end[kind]=peer_bound(kind,key,true);
+}
+
+BB_MENU_CODE int gba_library_peer(const char *path,const gba_peer_filter *filter,gba_peer_cursor *cursor,
+                                 gba_legacy_game *out)
+{
+ if(!cursor->started){
+  cursor->started=true;
+  if(filter->code)peer_range(cursor,PEER_CODE,folded_key(filter->code,4));
+  if(filter->basename)peer_range(cursor,PEER_NAME,folded_key(filter->basename,strlen(filter->basename)));
+  if(filter->settings)peer_range(cursor,PEER_SETTINGS,gba_peer_path_key(path));
+ }
+ unsigned row=count;
+ for(unsigned kind=0;kind<PEER_KEYS;kind++){
+  if(cursor->first[kind]==cursor->end[kind])continue;
+  unsigned candidate=peer_refs[kind][cursor->first[kind]].row;
+  if(candidate<row)row=candidate;
+ }
+ if(row==(unsigned)count)return 0;
+ for(unsigned kind=0;kind<PEER_KEYS;kind++)
+  if(cursor->first[kind]<cursor->end[kind] && peer_refs[kind][cursor->first[kind]].row==row)
+   cursor->first[kind]++;
+ const gba_entry_t *game=&entries[row];
+ if(snprintf(out->path,sizeof(out->path),"%s",game->path)>=(int)sizeof(out->path))return -1;
+ snprintf(out->title,sizeof(out->title),"%s",game->title);
+ snprintf(out->code,sizeof(out->code),"%.4s",game->id+8);
+ return 1;
+}

@@ -1,14 +1,17 @@
 #ifndef UI_ACTIONS_H
 #define UI_ACTIONS_H
 /* What a dialog's answer does, as an icon.
- * The shared dialog API (ui_confirm_choice, ui_confirm_action, ui_confirm_pick, ui_help_pages) maps each caller's
+ * The shared dialog API (ui_confirm_choice, ui_confirm_action, ui_confirm_pick) maps each caller's
  * answer ("A  Try again", "B  Other choices", "Next", ...) through this one table; an unknown answer keeps the
  * fallback (check for A, cross for B) and the host test fails, so a new answer must be given its icon here.
  * Needs the UI_ICON_* names (psx3d.h) before it is included. */
 #include <string.h>
 
 typedef struct { const char *answer; int icon; } ui_action_icon_t;
-static const ui_action_icon_t ui_action_icons[] = {
+#ifndef UI_ACTION_ICONS_SECTION
+#define UI_ACTION_ICONS_SECTION
+#endif
+static const ui_action_icon_t ui_action_icons[] UI_ACTION_ICONS_SECTION = {
 	{ "Next", UI_ICON_RIGHT },            /* paging: the next page */
 	{ "Back", UI_ICON_BACK },             /* paging: the page before; a notice: leave it */
 	{ "Done", UI_ICON_CHECK },
@@ -20,6 +23,10 @@ static const ui_action_icon_t ui_action_icons[] = {
 	{ "Try again", UI_ICON_RESCAN },
 	{ "Other choices", UI_ICON_TOGGLE },  /* the options icon the shelf uses */
 	{ "Play without saving", UI_ICON_PLAY },
+	{ "Play without it", UI_ICON_PLAY },
+	{ "Go back", UI_ICON_BACK },
+	{ "Keep current", UI_ICON_PLAY },
+	{ "Use earlier", UI_ICON_RESET },
 	{ "Use an empty card", UI_ICON_PLUS },
 	{ "Start empty", UI_ICON_PLUS },      /* a damaged game save: start with an empty one */
 	{ "Use it", UI_ICON_CHECK },          /* a save that may be from another emulator: use it */
@@ -31,7 +38,11 @@ static const ui_action_icon_t ui_action_icons[] = {
 	{ "Put it back", UI_ICON_BACK },
 	{ "Restart", UI_ICON_RESET },
 	{ "Continue", UI_ICON_PLAY },
+	{ "Erase", UI_ICON_TRASH },
+	{ "Erase all", UI_ICON_TRASH },
+	{ "Keep", UI_ICON_CROSS },            /* leave it as it is (after "Keep current", which keeps its own icon) */
 };
+#undef UI_ACTION_ICONS_SECTION
 
 /* The answer's words: "A  Try again" -> "Try again" (a key letter and spaces before them are dropped). */
 static inline const char *ui_action_words(const char *prompt)

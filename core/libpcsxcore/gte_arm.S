@@ -63,7 +63,7 @@
 
 .macro usatx rd rs wr bit
 #ifdef HAVE_ARMV6
-    usat     \rd, #\bit, \rs
+    usat     \rd, #(\bit-1), \rs     @ 0..2^(bit-1)-1, as the ARMv5 form below
 #else
     movs     \rd, \rs
     movmi    \rd, #0

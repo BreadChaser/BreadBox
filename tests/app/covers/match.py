@@ -64,6 +64,12 @@ int main(void)
 		covers_cache_path(other, ".cv2", untouched, sizeof(untouched));   // an unknown system: nothing written
 		printf("%s\t%s\t%s\t%s\t%s\t%016llx\n", name, esc, path, gba_path, untouched, (unsigned long long)covers_name_hash(key));
 	}
+	char db[32], mid[32] = "";
+	int r0 = covers_database("a|bb|c", 0, db, sizeof(db)), r2 = covers_database("a|bb|c", 2, db, sizeof(db));
+	int r3 = covers_database("a|bb|c", 3, db, sizeof(db)), rs = covers_database("long-name", 0, db, 4);
+	covers_database("a|bb|c", 1, mid, sizeof(mid));
+	printf("db\t%u\t%u\t%u\t%d%d%d%d\t%s\n", covers_database_count(NULL), covers_database_count("one"), covers_database_count("a|bb|c"),
+		r0, r2, r3, rs, mid);
 	char small[24] = "x";
 	covers_cache_path("Final Fantasy VII (USA) (Disc 1)", ".cv2", small, sizeof(small));   // no room: empty, never cut
 	printf("small\t%s\n", small);
@@ -82,7 +88,7 @@ with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as td:
     for h in ('3ds.h', 'citro2d.h', 'citro3d.h'):
         (td / 'no3ds' / h).write_text('#error "covers_match.c must build without 3DS headers"\n')
     (td / 'driver.c').write_text(driver)
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+    subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-DBB_COVER_MULTIDB', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
                     '-I', str(td / 'no3ds'), '-I', str(root / 'app/ui'), '-I', str(root / 'include/breadbox'),
                     str(td / 'driver.c'), str(root / 'app/ui/covers_match.c'), '-o', str(td / 'check')], check=True)
     keys = titles + hard
@@ -104,8 +110,9 @@ for key, row in zip(keys, out[1:]):
         assert (name, esc) == expected[key], (key, name, esc)
     hashes.add(h)
 assert len(hashes) == len(keys), 'two cover keys share a hash'
-assert out[len(keys) + 1] == b'small\t', out[len(keys) + 1]
-assert out[len(keys) + 2] == b'tiny\ta_b', out[len(keys) + 2]
-assert out[len(keys) + 3] == b'cut\ta%26', out[len(keys) + 3]   # an escape that does not fit stops between whole %XX
+assert out[len(keys) + 1] == b'db\t0\t1\t3\t1100\tbb', out[len(keys) + 1]   # empty, one, three; a name that does not fit is refused
+assert out[len(keys) + 2] == b'small\t', out[len(keys) + 2]
+assert out[len(keys) + 3] == b'tiny\ta_b', out[len(keys) + 3]
+assert out[len(keys) + 4] == b'cut\ta%26', out[len(keys) + 4]   # an escape that does not fit stops between whole %XX
 print(f'cover names PASS: {len(titles)} titles give their listed file names and escapes, {len(hard)} hard names; cache paths, '
       'hash, truncation and a too-small path buffer match the oracles; no collisions; built without 3DS headers')

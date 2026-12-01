@@ -1,3 +1,4 @@
+#define BB_RETRO_SPEED 1   // the one-block form (Game Boy builds) is compiled in; GBA uses the malloc form below it
 // The shared rewind engine (systems/common/retro_rewind.c, used by GBA) with
 // its real worker thread on a host pthread: the PS1 rewind worker checks,
 // run through the system-supplied state calls and a byte budget. Every step
@@ -16,17 +17,12 @@
 #include <sys/types.h>
 #include "app_log.h"
 #include "retro_rewind.h"
-typedef int s32;
-typedef struct { pthread_mutex_t m; pthread_cond_t c; bool set; } LightEvent;
-typedef pthread_t *Thread;
-#define RESET_ONESHOT 0
-#define CUR_THREAD_HANDLE 0
-#define U64_MAX UINT64_MAX
-
+#include "threads_shim.h"
 #define WORDS 64
 static u32 game[WORDS];            // the "emulated game": its whole state
 static int fail_deltas;            // next N delta allocations fail
 static bool counting;              // after rewind_start: allocations are deltas
+static int counted_mallocs;        // allocations made by the engine while counting
 static size_t state_size(void) { return sizeof(game); }
 static bool state_save(void *p, size_t n) { assert(n >= sizeof(game)); memcpy(p, game, sizeof(game)); return true; }
 static int fail_loads;             // next N loads fail (half-restored)
@@ -45,56 +41,10 @@ static const bb_rewind_ops test_ops = { .size = state_size, .save = state_save, 
 static size_t budget = 1u << 30;
 void log_printf(const char *fmt, ...) { (void)fmt; }
 
-static void LightEvent_Init(LightEvent *e, int mode)
-{
-	(void)mode;
-	pthread_mutex_init(&e->m, NULL);
-	pthread_cond_init(&e->c, NULL);
-	e->set = false;
-}
-static void LightEvent_Signal(LightEvent *e)
-{
-	pthread_mutex_lock(&e->m);
-	e->set = true;
-	pthread_cond_signal(&e->c);
-	pthread_mutex_unlock(&e->m);
-}
-static void LightEvent_WaitTimeout(LightEvent *e, long long ns)
-{
-	struct timespec t;
-	clock_gettime(CLOCK_REALTIME, &t);
-	t.tv_nsec += ns % 1000000000LL;
-	t.tv_sec += ns / 1000000000LL + t.tv_nsec / 1000000000LL;
-	t.tv_nsec %= 1000000000LL;
-	pthread_mutex_lock(&e->m);
-	while (!e->set && pthread_cond_timedwait(&e->c, &e->m, &t) == 0)
-		;
-	e->set = false;   // one-shot
-	pthread_mutex_unlock(&e->m);
-}
-static void svcGetThreadPriority(s32 *p, int handle) { (void)handle; *p = 0x30; }
-static void svcSleepThread(long long ns) { usleep(ns / 1000); }
-struct start { void (*fn)(void *); void *arg; };
-static void *trampoline(void *p)
-{
-	struct start s = *(struct start *)p;
-	free(p);
-	s.fn(s.arg);
-	return NULL;
-}
-static Thread threadCreate(void (*fn)(void *), void *arg, size_t stack, int prio, int cpu, bool detached)
-{
-	(void)stack; (void)prio; (void)cpu; (void)detached;
-	Thread t = malloc(sizeof(*t));
-	struct start *s = malloc(sizeof(*s));
-	*s = (struct start){ fn, arg };
-	if (pthread_create(t, NULL, trampoline, s)) { free(t); free(s); return NULL; }
-	return t;
-}
-static void threadJoin(Thread t, u64 timeout) { (void)timeout; pthread_join(*t, NULL); }
-static void threadFree(Thread t) { free(t); }
 static void *test_malloc(size_t n)
 {
+	if (counting)
+		counted_mallocs++;
 	if (counting && fail_deltas > 0) {
 		fail_deltas--;
 		return NULL;
@@ -112,6 +62,39 @@ static void set_game(u32 v)
 {
 	for (int i = 0; i < WORDS; i++)
 		game[i] = i % 3 ? v * 2654435761u + i : v;   // some words same, some different
+}
+
+// states whose neighbours differ in a varying number of words: deltas of every size
+static void set_state(u32 v)
+{
+	u32 changed = (v * 2654435761u) % (WORDS + 1);
+	for (int i = 0; i < WORDS; i++)
+		game[i] = (u32)i * 40503u + ((u32)i < changed ? v * 2246822519u + (u32)i : 0);
+}
+static bool is_state_n(u32 v)
+{
+	u32 want[WORDS];
+	memcpy(want, game, sizeof(want));
+	set_state(v);
+	bool same = !memcmp(want, game, sizeof(want));
+	memcpy(game, want, sizeof(want));
+	return same;
+}
+
+// a state that differs from its neighbours in one word: the smallest deltas
+static void set_small(u32 k)
+{
+	set_game(0);
+	game[0] = k;
+}
+static bool is_small(u32 k)
+{
+	u32 want[WORDS];
+	memcpy(want, game, sizeof(want));
+	set_small(k);
+	bool same = !memcmp(want, game, sizeof(want));
+	memcpy(game, want, sizeof(want));
+	return same;
 }
 
 // one capture: INTERVAL frames, then wait for the worker to finish
@@ -240,6 +223,102 @@ int main(void)
 	CHECK(back >= 3 && back < 40);
 	bb_rewind_stop();
 	CHECK(!bb_rewind_active() && !bb_rewind_bytes());
+
+	// ---- One-block form (Game Boy): the same history in one block, nothing allocated while playing ----
+	{
+		static char block[64 * 1024];
+		size_t need = bb_rewind_block_need(sizeof(game));
+		CHECK(need >= sizeof(game) * 2 + 3);
+		// refusal: a block too small for two states, the scratch and the minimum ring starts nothing
+		CHECK(!bb_rewind_start_block(&test_ops, block, need + BB_REWIND_BLOCK_RING - 1, 2) && !bb_rewind_active());
+		CHECK(!bb_rewind_start_block(&test_ops, NULL, sizeof(block), 2) && !bb_rewind_active());
+		CHECK(!bb_rewind_start_block(&test_ops, block, 0, 2) && !bb_rewind_active());
+		CHECK(bb_rewind_start_block(&test_ops, block + 1, need + BB_REWIND_BLOCK_RING, 2) && bb_rewind_active());   // any alignment
+		bb_rewind_stop();
+		CHECK(!bb_rewind_active() && !bb_rewind_bytes());
+
+		// fill, wrap and walk back to empty; deltas of every size; every step lands exactly on an earlier capture
+		for (int variant = 0; variant < 2; variant++) {
+			counted_mallocs = 0;
+			counting = true;
+			CHECK(bb_rewind_start_block(&test_ops, block, variant ? need + BB_REWIND_BLOCK_RING : sizeof(block), 2));
+			u32 model[4000];
+			int n = 0, lo = 0;
+			u32 v = 1;
+			set_state(v); capture(); model[n++] = v;
+			srand(99 + variant);
+			for (int op = 0; op < 3000; op++) {
+				if (rand() % 7 == 0 && n > 1) {   // step back
+					int r = bb_rewind_step(NULL);
+					if (r == 1) {
+						n--;
+						CHECK(n - 1 >= lo && is_state_n(model[n - 1]));
+					} else {
+						CHECK(r == 0);
+						lo = n - 1;   // nothing older is reachable any more
+					}
+					continue;
+				}
+				set_state(++v); capture(); model[n++] = v;
+				// the ring never leaves the block, the steps never overlap, the bytes held fit
+				CHECK(bb_rewind_bytes() <= rcap);
+				for (int a = 0; a < count; a++) {
+					int ia = (first + a) % MAX_STEPS;
+					CHECK((char *)steps[ia] >= rbase && (char *)steps[ia] + step_bytes[ia] <= rbase + rcap);
+					for (int b = a + 1; b < count; b++) {
+						int ib = (first + b) % MAX_STEPS;
+						CHECK((char *)steps[ia] + step_bytes[ia] <= (char *)steps[ib] || (char *)steps[ib] + step_bytes[ib] <= (char *)steps[ia]);
+					}
+				}
+			}
+			int back = 0;
+			while (bb_rewind_step(NULL) == 1) {
+				n--;
+				back++;
+				CHECK(n - 1 >= lo && is_state_n(model[n - 1]));
+			}
+			CHECK(back > 0 && !bb_rewind_step(NULL));
+			CHECK(counted_mallocs == 0);   // nothing was allocated by the engine, on either thread, after the start
+			bb_rewind_stop();
+			counting = false;
+		}
+		// a big ring keeps the whole history; a reset empties it; a failed load drops it
+		CHECK(bb_rewind_start_block(&test_ops, block, sizeof(block), 2));
+		set_state(1); capture();
+		for (u32 k = 2; k <= 60; k++) { set_state(k); capture(); }
+		int back = 0;
+		while (bb_rewind_step(NULL) == 1) {
+			back++;
+			CHECK(is_state_n(60 - back));
+		}
+		CHECK(back == 59);   // all the way to the first capture, none lost
+		set_state(70); capture(); set_state(71); capture();
+		bb_rewind_reset();
+		CHECK(bb_rewind_step(NULL) == 0);
+		set_state(80); capture(); set_state(81); capture(); set_state(82); capture();
+		fail_loads = 1;
+		bb_state_result r;
+		CHECK(bb_rewind_step(&r) == -1 && r == BB_STATE_PARTLY && bb_rewind_step(NULL) == 0);
+		bb_rewind_stop();
+		// the step count caps the history even when the ring has room: of 1125 small steps, the newest 1024 stay
+		CHECK(bb_rewind_start_block(&test_ops, block, sizeof(block), 2));
+		for (u32 k = 0; k <= MAX_STEPS + 100; k++) {
+			set_small(k);
+			capture();
+		}
+		back = 0;
+		while (bb_rewind_step(NULL) == 1) {
+			back++;
+			CHECK(is_small(MAX_STEPS + 100 - back));
+		}
+		CHECK(back == MAX_STEPS);
+		bb_rewind_stop();
+		// stop and start again over the same block (a new game)
+		CHECK(bb_rewind_start_block(&test_ops, block, sizeof(block), 2));
+		set_state(5); capture(); set_state(6); capture();
+		CHECK(bb_rewind_step(NULL) == 1 && is_state_n(5));
+		bb_rewind_stop();
+	}
 	if (failures) {
 		fprintf(stderr, "FAIL: %d rewind worker checks\n", failures);
 		return 1;

@@ -12,7 +12,7 @@
 PSX3D_COLD void ui_card_notice_strip(float x, float y, float z, float w, float h, u32 color, u32 lines)
 {
 	C2D_DrawRectSolid(x, y, z, w, h, color);
-	C2D_DrawRectSolid(x, y + UI_CARD_NOTICE_H - UI_CARD_FOOT_MARGIN, UI_CARD_Z_NOTICE_LINE, w, 1, lines);
+	C2D_DrawRectSolid(x, y + h + 1 - UI_CARD_FOOT_MARGIN, UI_CARD_Z_NOTICE_LINE, w, 1, lines);
 }
 
 // The Room's cards lie turned by UI_CARD_TILT about their middle: a touch is turned back onto the card, so a row
@@ -30,12 +30,4 @@ PSX3D_COLD void ui_card_turn(float cx, float cy)
 	C2D_ViewTranslate(cx, cy);
 	C2D_ViewRotate(ui_card_tilt());
 	C2D_ViewTranslate(-cx, -cy);
-}
-
-// The header row (the title on the red rule) under the touch: tapping the title goes back (docs/settings.md).
-PSX3D_COLD bool ui_card_title_hit(void)
-{
-	touchPosition t;
-	ui_card_touch(&t);
-	return t.px >= UI_CARD_X && t.px < UI_CARD_X + UI_CARD_W && t.py >= UI_CARD_Y && t.py < UI_CARD_ROWS_Y;
 }

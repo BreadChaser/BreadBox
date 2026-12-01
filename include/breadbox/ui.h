@@ -26,9 +26,16 @@ int ui_fit_lines(C2D_Font font, const char *s, float size, float min, float widt
 float ui_text_width(C2D_Font font, float size, const char *s);
 bool ui_confirm_action(const char *title, const char *message, const char *action, bool show_game);
 bool ui_confirm_pick_update(const char *, const char *, const char *, const char *, void (*update)(void *), void *);
+bool ui_confirm_pick_exit(const char *title, const char *message, const char *yes, const char *no);
 bool ui_confirm_pick(const char *title, const char *message, const char *yes, const char *no);   // two tabs, left / right picks, the second one (no) is chosen first; A answers it, B is no
 int ui_confirm_pick_n(const char *title, const char *message, const char *const *answers, int n, int lit);   // n tabs, `lit` (the safe one) chosen first; A answers its index, B / Close -1
+enum { UI_CONFIRM_SINGLE = 1, UI_CONFIRM_PAIR };
+bool ui_confirm_page(const char *title, const char *message, const char *action, const char *back, bool show_game);
+bool ui_confirm_notice(const char *title, const char *message, const char *action, const char *back, bool show_game);
 bool ui_confirm_choice(const char *title, const char *message, const char *action, const char *back, bool show_game);
+/* Like ui_confirm_choice / ui_confirm_action for a yes that loses progress: A counts after UI_GUARD_DESTRUCTIVE_TICKS visible (ui_guard.h). */
+bool ui_confirm_destructive(const char *title, const char *message, const char *action, const char *back, bool show_game);
+bool ui_confirm_destructive_action(const char *title, const char *message, const char *action, bool show_game);
 void ui_confirm_ok(const char *title, const char *message, bool show_game);   /* one answer: OK */
 void ui_text_ex(C2D_Font font, float x, float y, float size, u32 color, u32 flags, const char *s);
 /* The header row of every ruled card (this card; the room's place, Collection and game cards): the title in the
@@ -42,6 +49,7 @@ void ui_text_pixels(C2D_Font font, float x, float baseline, float pixels, float 
 bool ui_input_symbol(int id, float x, float y, float size, u32 color);
 u32 ui_input_color(int id);
 void ui_menu_header(const char *title, const char *right);
+void ui_menu_backdrop(void);
 u32 ui_header_back(u32 keys);   // header tap -> KEY_B
 // touch button bar replacing the prompt lines (ui.c): B leftmost, A rightmost
 // each tab shows its icon and the button's glyph, no words; no icon: B back, A check
@@ -67,22 +75,30 @@ u32 ui_bar_color(int which);
 void ui_star(float cx, float cy, float r, u32 c, u32 hollow, float z);
 void ui_notice(const char *s, int frames);
 void ui_notice_bar(const char *s, int frames);
+void ui_notice_offline(int frames);   // the same footer, a struck-out signal and no words
+void ui_postcard_failure(unsigned slot, bool keep, bool postcard_wording);
+void ui_postcard_saved(unsigned slot);
+void ui_postcard_failure_restore(void);
+void ui_postcard_failure_sync(bool closing);
+bool ui_postcard_failure_draw(void);
 void ui_first_letter(char *out, const char *title);   // out[8]: one whole UTF-8 letter   // top screen, fades over its last 20 frames
 void ui_text_wrap(float x, float y, float size, u32 color, float width, const char *s);
 void ui_button_text(float x, float y, float pixels, float spacing, u32 color, int id);
 // The first/last cell rows holding ink of the letters of s at min_alpha (1..255); false: no A4/A8 sheet or no ink.
 bool ui_font_ink_rows(C2D_Font font, const char *s, int min_alpha, int *top, int *bottom);
 
-void ui_help_pages(const char *title,const char *text,bool show_game);
 void ui_source_mark(bb_setting_source source,float x,float y,u32 ink,u32 paper);
 
 int ui_value_card_pages(const char *label, const char *value);
 void ui_value_card(const char *label, const char *value, int page); /* top screen: full text, SELECT pages */
 void ui_dialog_draw(const char *title,const char *scope,const char *text,const ui_button_t *bar,int n);
 void ui_dialog_draw_page(const char *title,const char *scope,const char *text,int page,const ui_button_t *bar,int n);
+void ui_dialog_body(const char *title, const char *scope, const char *text, int page);
+int ui_wrap_lines(const char *text, float width, float x, float y, float step, int first, int count, u32 color);
 int ui_dialog_pages(const char *text);   /* pages of dialog text at the floor, above the bar */
 // Top screen behind bottom-screen dialogs: the theme's backdrop, never black.
 void ui_menu_top(void *ud);
+void ui_room_card_progress(const char *title,const char *message,int percent);
 void ui_progress_draw(const char *title,const char *message,int percent);
 void ui_progress_card_draw(const char *title,const char *message,int percent);
 void ui_game_notice(const char *text,bool alert);

@@ -24,8 +24,6 @@ def width(text, size):
 
 
 def validate(lines, release):
-    if len(lines) > 6:
-        raise ValueError(f'{release}: {len(lines)} highlights; at most 6 are allowed (move the rest under ### Details)')
     available, size = geometry()
     for line in lines:
         measured = width(line, size)

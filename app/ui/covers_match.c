@@ -48,3 +48,27 @@ void covers_cache_path(const char *key, const char *ext, char *out, size_t len)
 	char file[280];
  if(snprintf(file,sizeof(file),"%s%s",name,ext)>=(int)sizeof(file) || !fs_path_join(out,len,COVER_DIR,file))out[0]=0;
 }
+
+#ifdef BB_COVER_MULTIDB
+#include "cold_code.h"
+/* Game Boy builds only; in the layout's gaps so such a build keeps the shipping layout. */
+BB_MENU_CONST static const char separator[] = "|";   /* not a new string in the shipping pool */
+BB_MENU_CODE unsigned covers_database_count(const char *list)
+{
+	if (!list || !*list) return 0;
+	unsigned n = 1;
+	for (; *list; list++) n += *list == '|';
+	return n;
+}
+
+BB_MENU_CODE bool covers_database(const char *list, unsigned index, char *out, size_t len)
+{
+	if (!list || !len || index >= covers_database_count(list)) return false;
+	while (index--) list = strchr(list, '|') + 1;
+	size_t n = strcspn(list, separator);
+	if (n >= len) return false;
+	memcpy(out, list, n);
+	out[n] = 0;
+	return true;
+}
+#endif

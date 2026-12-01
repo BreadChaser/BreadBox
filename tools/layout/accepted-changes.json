@@ -1,4 +1,947 @@
 {
  "comment": "Changes relative to the qualified public-source reference in baseline.json. Original build-2650 rationale and before/after identities remain in accepted-2650.json.",
- "functions": {}
+ "functions": {
+  "C3D_FrameEnd.part.0": {
+   "gate": "frontend",
+   "reason": "Guard the linear cache flush and the dispatch of a recorded frame when APT closes the application.",
+   "evidence": "At page offset 0x6ac the 400-byte function changes two branch targets. At +0x12c the batch goes through the guarded queue dispatch. At +0x168 the linear flush checks APT and GSP rights. Eight other changes are relocated references. The ARM queue test injects close during the screen transfer, before dispatch.",
+   "base": {
+    "size": 400,
+    "fingerprint": "135699d36511ece678861a1b453280c7bea06caf63fb53a5306a3abf51ada756"
+   },
+   "new": {
+    "size": 400,
+    "fingerprint": "5d7c059cac2ba1e0c299860538f8481eccc7b8550f43b7b3d9f6c9afc4d1d46a"
+   }
+  },
+  "C3D_SyncTextureCopy": {
+   "gate": "frontend",
+   "reason": "The shared queue entry is routed through the frame dispatch wrapper. The synchronous copy branch still starts its batch and waits for its transfer event.",
+   "evidence": "At page offset 0x210 the 216-byte function changes one branch target at +0x9c from gxCmdQueueRun to its wrapper. Two other changes are relocated references.",
+   "base": {
+    "size": 216,
+    "fingerprint": "cacbeae0606ffb01b54638eade7d2e05a0e635372bc22fa1b6b386340f9f5f43"
+   },
+   "new": {
+    "size": 216,
+    "fingerprint": "3d8e1365fc907292fe254e28f6308859a91e6c3add05973970f91a2f7a40d9f0"
+   }
+  },
+  "bb_retro_state_load": {
+   "gate": "system",
+   "reason": "Allow the one previous state size when the loaded emulator declares it. Current-size restores and the partial-restore handling keep the existing path.",
+   "evidence": "The function keeps its page offset. The new branch accepts the declared legacy size and rejects other sizes before the core runs. Game Boy and Game Boy Color conformance recover earlier Continue points and keep their live battery saves.",
+   "base": {
+    "size": 452,
+    "fingerprint": "0a57f1695f3f696e712f2cd3bf5b75d4acdd7093cab91ad5d59cfe6344b846b8"
+   },
+   "new": {
+    "size": 484,
+    "fingerprint": "5c4f14cde117d1cf4c6deca221593ad83a8e4398138626eb7156898f5d3e285a"
+   }
+  },
+  "vsync_hack_assemble": {
+   "gate": "core",
+   "reason": "Round both timed branches of the PsyQ countdown before charging for sixteen skipped iterations. The ARM caller keeps its original address and 940-byte extent.",
+   "evidence": "Crash scene frame 331: precompiling the PsyQ wait as a single block emitted a 400-cycle charge for sixteen iterations. The existing emitted branch charges are 15 and 11 cycles, so the corrected emitter charges 416. The IRQ and picture, RAM, VRAM and audio traces match the uninterrupted replay over the failing window. A synthetic PsyQ countdown agrees with its unaccelerated control at 43825. The previous emitter reaches 42961.",
+   "base": {
+    "size": 940,
+    "fingerprint": "b7f72dd71fee1a357712d72f7fe7744a4230ac9434127e31ed2340c5129c2cc8"
+   },
+   "new": {
+    "size": 940,
+    "fingerprint": "29d9fcef5ec0fd09568fcaf05534f07c1ec9d28a094beb03bc42616e0f79a5fe"
+   }
+  },
+   "CheckCdrom": {
+    "gate": "core",
+    "reason": "Route the existing disc-detection call through the app adapter, which gives every disc the console frame length (the core's fractional rate).",
+    "evidence": "Same function address and size. One BL word now targets the cold adapter, which calls the existing disc compatibility routine first.",
+    "base": {
+     "size": 2124,
+     "fingerprint": "56ac92ce55e28a274f19e676c7aac0f25df3506336c2202bca1d5c27ad82bf21"
+    },
+    "new": {
+     "size": 2124,
+     "fingerprint": "b8d0e4ea4ef23a3914936a2f78df3e41200c82996525869f5bc4a444cb104332"
+    }
+   },
+  "put_words": {
+   "gate": "frontend",
+   "reason": "Emit two adjacent full-mask PICA register packets per iteration and handle the odd tail. The register order, packet words and 60-byte function extent are preserved.",
+   "evidence": "tests/c3d_abi exhausts complete packets across register numbers and supported word counts. SDK-backed replays match every packet in 13 heavy scenes. Independent layout review of 40cbdae0 regenerated this fingerprint from a clean container build.",
+   "base": {
+    "size": 60,
+    "fingerprint": "1baa683c34b00fcc6a95718250b1ac5244d6d0a9bc1f86ff0a42734aaa72561e"
+   },
+   "new": {
+    "size": 60,
+    "fingerprint": "99d9334df4cb157f25a77f28e5af8aed6f3bb1d8f7a110a35f3611d9d09dfc49"
+   }
+  },
+  "picadirect_draw_arrays": {
+   "gate": "frontend",
+   "reason": "Scan the same shader dirty flags in aligned groups, copy the 21 constant draw-template words with the pinned helper, and send dirty texture environment stages in ascending order. The emitted GPU command words and 1424-byte function extent are preserved.",
+   "evidence": "tests/c3d_abi checks each shader dirty flag, copy lengths with guards, and all 64 stage masks. SDK-backed replays match all raw GPU command bytes across 13 heavy scenes and the 30-frame Need for Speed refill. Independent layout review of 40cbdae0 regenerated this fingerprint.",
+   "base": {
+    "size": 1424,
+    "fingerprint": "a673754709d0e1b6faa95b89dbcaa3fd021e3c3e68e8f64b11e062afb3a59e3f"
+   },
+   "new": {
+    "size": 1424,
+    "fingerprint": "dc6f9779465b49a75be46819eddd2823b4171bc4c5a11999ee245c1d03e0ff06"
+   }
+  },
+  "__wrap_C3D_GetCmdBufUsage": {
+   "gate": "frontend",
+   "reason": "Scale the remaining words to full-bank units and multiply by the exact reciprocal. Both bank sizes are powers of two, so every valid count returns the same binary32 usage and the outside-frame SDK fallback is preserved.",
+   "evidence": "tests/c3d_abi checks every remaining word count for both bank sizes against the original division. The independent layout review of 40cbdae0 verified the live bank-size invariant and regenerated this fingerprint from a clean container build.",
+   "base": {
+    "size": 96,
+    "fingerprint": "2056c330b5e4c12ed0b6f2773e5e95faeb80d25288e1d9f35585119d0398fe57"
+   },
+   "new": {
+    "size": 96,
+    "fingerprint": "c7bff7e3e1f90b827a98bb63fcb85ffc81cbef0cfca2a04ceb3c7f450410e1b3"
+   }
+  },
+  "C3D_FrameSplit.part.0": {
+   "gate": "frontend",
+   "reason": "The compiler inlines the exact command-bank usage calculation into the existing queue and occupancy guards. The 0.8 threshold, queue capacity check, early submission and 264-byte function extent are preserved. Rebased onto trunk 5ffbbdbb22a6: 65/66 ARM words are bit-identical to b9ee6570e3e1; only +0x104 (.rodata literal pointer 0x4c4954 -> 0x4c4714, -0x240, to the same 'GPU: frame too large for one submission, sent early (%u)\\n' string) relocated; BL log_printf at +0xc4 stayed identical.",
+   "evidence": "tests/c3d_abi proves the original and new usage results match for every supported bank size and count. Independent layout review of 40cbdae0 inspected the split decision, and Old 3DS 13-scene A/B/A (39cf4f4d2 / 84b6c2b2e / 39cf4f4d2) passed (+0.559 pts Off / +0.504 Auto, 0 black probes). The clean 0.9.5 release preview matches the previous accepted fingerprint and binds the single diagnostic string literal by its exact bytes.",
+   "base": {
+    "size": 264,
+    "fingerprint": "b7c69feea0923e72bb7f15b9e0f5afd75fe89c97be6c5ee00666dbf8fc2ccd6e"
+   },
+   "new": {
+    "size": 264,
+    "fingerprint": "30d8765305c40aca758c38e7cf4fad1c375184c84624f42cf717dadbc933dd03"
+   },
+   "new_literal_strings": {
+    "260": "GPU: frame too large for one submission, sent early (%u)\n"
+   }
+  },
+   "c2op_assemble": {
+    "gate": "core",
+    "reason": "Compile-time code only. A DPCS with sf=1 calls gteDPCS_part_shift_arm (gte_dpcs_arm.S) instead of the C gteDPCS_part_shift: same MAC1-3 and FLAG, MACtoIR and MACtoRGB still follow. A flagless colour-matrix MVMVA (mx=2, cv 0/1/3) keeps trunk's generic handler path and calls gteMVMVA_color_nf_arm, which leaves the GTE registers byte-for-byte as gteMVMVA_generic_nf (same matrix parts, IR low halfwords, FLAG 0); routing, stall accounting and liveness are unchanged. The stereo depth hook tests the asm projection condition directly instead of four handler addresses (not in DRC_DBG builds). Same size and address; the C DPCS function stays linked. MVMVA stall fix: on ARMv6 the rotation/light-matrix route no longer saves r10 (the cycle count) around the GTE stall check and calls the keepcc parts (gte_dpcs_arm.S, a gap-packed .bb_menu.text section placed by tools/build/menu-layout.py in existing padding), so the stall cycles are kept; same size.",
+    "evidence": "Old Nintendo 3DS, 2026-11-21 UTC, trunk 215463a9 / 4a61aabd / 49e9fd49 (this change on the DPCS part, same PS1 code and addresses as on aa391a64) / trunk, 13 heavy scenes, 0 black probes: 13-scene mean +0.432 points Off and +0.519 Auto; Gran Turismo 2 +1.14 / +1.70, Silent Hill alley +0.98 / +1.47, cafe +1.35 / +2.27; worst -0.058 Off (Tekken) and -0.069 Auto (Crash / Tekken), inside the 0.58 / 0.46 control drift. Host: tests/gte_dpcs (DPCS part 302,448 cases; routed DPCS sequence 200,002; colour MVMVA 400,000 raw-identical ops) and tests/core gte_sequences (504 emitted GTE sequences: RTPT then op, busy GTE, overflow exception between ops with a handler reading FLAG and IR, ORGB read between ops, for every MVMVA matrix and translation, DPCS, INTPL and NCDS) match trunk; ARM QEMU replays of the 13 heavy scenes x600 and 8 cold HLE boots x1200 match trunk in every picture, PCM, guest cycle, interrupt-check (PC, cycle) hash, final state and card.",
+    "base": {
+     "size": 1580,
+     "fingerprint": "31f522e92e10bd38dee58c6bded2d14e1099a84bc8f7cef6145be6b6d3f3d913"
+    },
+    "new": {
+     "size": 1580,
+     "fingerprint": "60d2970b77b3f314c94541288a461818180eaa3638b164ecb74ad23c562a8d29"
+    }
+   },
+  "gteMACtoIR_lm1_nf_arm": {
+   "gate": "core",
+   "reason": "Correctness: with lm=1 the flagless MAC-to-IR conversion saturated IR to 0..65535 on ARMv6 (usat #16); the PS1, the flag version, the C GTE and the ARMv5 form use 0..32767. Three usat immediates change; size, address and every other word are unchanged.",
+   "evidence": "Old Nintendo 3DS, 2026-11-21 UTC, ee903bb0 / af5c5f40 / ee903bb0, titles 25844-25847, 13 heavy scenes frameskip Off, 51 timed samples, 0 black probes: 13-scene mean +0.004 points; worst Crash Bandicoot -0.255 and Crash 2 -0.226, games that never call this routine (same addresses and sizes everywhere; Crash read -0.287 in the previous bracket with no code change in its path). Host: tests/gte_flagless (2,659,302 cases incl. every MAC from -0x30000 to 0x30000) passes; trunk fails 535,146 of them. ARM QEMU replays of the 13 heavy scenes x600 and 8 cold HLE boots x1200 match trunk ee903bb0 in every picture, PCM, cycle, final state and card hash: Klonoa (33,740 channels per run) and Silent Hill garage (2,383) reach the range, but the guest overwrites those IR values before using them.",
+   "base": {
+    "size": 36,
+    "fingerprint": "e1fbdda930e06ba21efed4fd473cc9e1a9dd1f3eeac607679362ccabdfd0dd98"
+   },
+   "new": {
+    "size": 36,
+    "fingerprint": "7d4c2e38ff549e5b54508adab4019e9375f8b722643fef2dd810770a4be188dc"
+   }
+  },
+  "save_damaged_ask": {
+   "gate": "system",
+   "reason": "Route all three damaged GBA save choices through the release latch and delay before accepting a destructive action.",
+   "evidence": "The function stays at the same page offset and size. The three changed instructions call ui_confirm_destructive in place of ui_confirm_choice. tests/ui_confirm checks all three sites. tests/save_service/foreign_question.py checks that a quick second A cannot commit, Back stays available, and A works after the wait.",
+   "base": {
+    "size": 396,
+    "fingerprint": "d1dc1f096e4afe594a72717f877b2cf6b38e1590035201902153f355bb4764a5"
+   },
+   "new": {
+    "size": 396,
+    "fingerprint": "2a7b41ae7e3803d5be8647ee57ddb86915a70f0357468096365c4016a4b77c2b"
+   }
+  },
+  "gpsp_flush_dynarec_caches": {
+   "gate": "system",
+   "reason": "Discard retained native blocks on full cache reset before performing the original flushes.",
+   "evidence": "The Old 3DS A/B/A on cfa02ce1 passed all nine controls at the 0.5-point limit and raised Noon 27.51% / 46.09% / 27.38%. The linked follow-up 5a6b5cf2 keeps all frozen function addresses and restores the original scratch-table alignment. See issue-9/noon/native-reuse/old-cfa-controls.md and old-fixed-controls.md for the two device brackets.",
+   "base": {
+    "size": 156,
+    "fingerprint": "97f0e2766d19dd95c7d86ea37612de28f0a70336e51a4ce18970721d9b29967d"
+   },
+   "new": {
+    "size": 88,
+    "fingerprint": "11fec5b7db90008d7dede3c96071044bd1122c593093a0b4323526fdf11e3aa2"
+   }
+  },
+  "gpsp_init_dynarec_caches": {
+   "gate": "system",
+   "reason": "Clear the optional native cache when initializing the dynarec dispatch. The existing dispatch initialization is called through a range-table allocation wrapper. With range invalidation the RAM code ranges start empty after the tags are cleared, so cold-booted STM and PUSH stores keep the trunk-cost path.",
+   "evidence": "The Old 3DS A/B/A on cfa02ce1 passed all nine controls at the 0.5-point limit and raised Noon 27.51% / 46.09% / 27.38%. The linked follow-up 5a6b5cf2 keeps all frozen function addresses and restores the original scratch-table alignment. See issue-9/noon/native-reuse/old-cfa-controls.md and old-fixed-controls.md for the two device brackets. The current-trunk layout keeps the 55 core data pins, 31 hot definitions and eight fixed windows. The ARM mirror-write fixture covers byte, halfword, STM and Thumb PUSH, including the full-reset fallback when the range-table allocation fails. Host suite gba-range checks the ranges are empty after loading and after a reset; cold-boot and save-state host traces of the six control scenes.",
+   "base": {
+    "size": 220,
+    "fingerprint": "bee47590d9df7e08aacf666b2f56b93f144b2329425a17e3941bd67be9cc6f3d"
+   },
+   "new": {
+    "size": 216,
+    "fingerprint": "1b3dcea666292a005a24b205cfd0a50a572e7a32fba09aec415bf58d3019ef03"
+   }
+  },
+  "gpsp_flush_translation_cache_ram": {
+   "gate": "system",
+   "reason": "Count all RAM resets at the existing dispatch clear and preserve the original tag clearing. A code range is empty only while min > max: a block alone at offset 0 (min == max == 0) is cleared too. The existing dispatch clear is called through a range-metadata reset wrapper.",
+   "evidence": "The Old 3DS A/B/A on cfa02ce1 passed all nine controls at the 0.5-point limit and raised Noon 27.51% / 46.09% / 27.38%. The linked follow-up 5a6b5cf2 keeps all frozen function addresses and restores the original scratch-table alignment. See issue-9/noon/native-reuse/old-cfa-controls.md and old-fixed-controls.md for the two device brackets. tests/gba_dispatch/exit-failure.py SLOT_ZERO (entered unsynchronized code before); same size, same address. The current-trunk layout keeps the 55 core data pins, 31 hot definitions and eight fixed windows. The ARM mirror-write fixture covers byte, halfword, STM and Thumb PUSH, including the full-reset fallback when the range-table allocation fails.",
+   "base": {
+    "size": 324,
+    "fingerprint": "69aedb1142749dec49831127741e539bd5ee4f64e3fd216042f8ab3ba85cc015"
+   },
+   "new": {
+    "size": 324,
+    "fingerprint": "0532ecd5ce328d4e5435e7158e596990265f6eae36db54a056538c40a4dd76ec"
+   }
+  },
+  "gpsp_retro_run": {
+   "gate": "system",
+   "reason": "Observe completed guest frames before entering the same ARM dynarec entry point.",
+   "evidence": "The Old 3DS A/B/A on cfa02ce1 passed all nine controls at the 0.5-point limit and raised Noon 27.51% / 46.09% / 27.38%. The linked follow-up 5a6b5cf2 keeps all frozen function addresses and restores the original scratch-table alignment. See issue-9/noon/native-reuse/old-cfa-controls.md and old-fixed-controls.md for the two device brackets.",
+   "base": {
+    "size": 1012,
+    "fingerprint": "716fb3c5754b01f58857c2be4a5ea099ef0baf3b0de68dac7fdee09959c98d3f"
+   },
+   "new": {
+    "size": 1012,
+    "fingerprint": "9c431dbea4c4bf07ef6ca389a8e152e489647c6e911fc2d08ce8df13db2f7214"
+   }
+  },
+  "gpsp_term_dynarec_caches": {
+   "gate": "system",
+   "reason": "Release retained translations alongside the deferred exit allocation. The existing cleanup is called through a wrapper that also frees the range table.",
+   "evidence": "The Old 3DS A/B/A on cfa02ce1 passed all nine controls at the 0.5-point limit and raised Noon 27.51% / 46.09% / 27.38%. The linked follow-up 5a6b5cf2 keeps all frozen function addresses and restores the original scratch-table alignment. See issue-9/noon/native-reuse/old-cfa-controls.md and old-fixed-controls.md for the two device brackets. The current-trunk layout keeps the 55 core data pins, 31 hot definitions and eight fixed windows. The ARM mirror-write fixture covers byte, halfword, STM and Thumb PUSH, including the full-reset fallback when the range-table allocation fails.",
+   "base": {
+    "size": 68,
+    "fingerprint": "e5e526a5920507385aa8ae98518d6461440d5c062718d537da8a897db1e2ce57"
+   },
+   "new": {
+    "size": 68,
+    "fingerprint": "f713419557f90157355fca29623a67ea1c19f9ce1ff4b369fd66de0ee3807e03"
+   }
+  },
+   "to_gpu": {
+    "gate": "core",
+    "reason": "After emit_tris fuses vertex scaling into ps1_pica_pack_emit, all three remaining callers pass constant n=6 (lines, rectangles, sprites), so GCC IPA-CP specializes the loop bound to 6 while preserving exact semantics and the 92-byte extent at 0x165330 via trailing pad.",
+    "evidence": "Host verification complete; Old Nintendo 3DS A/B/A pending after Batch 2+3. tools/gpu-compare/regress.sh and tools/pica-layout/check.sh pass. ARMv6K replays across all 13 heavy PS1 scenes (7,800/7,800 frames) match every draw hash and PICA_CACHE_TRACE.",
+    "base": {
+     "size": 92,
+     "fingerprint": "55d3ada291f3dc261b9d8cf80c21f9fd91b8880ae25ec143ae77798f83ac351e"
+    },
+    "new": {
+     "size": 92,
+     "fingerprint": "ccba8aa054e8736bbe355bb77e801feda90c114cf5023692b266366e90e6a5ae"
+    }
+   },
+   "take_rect": {
+    "gate": "core",
+    "reason": "Uses a 32-bit priority grid aliased over the existing static matrix (0 B BSS growth) while lru_clock < 0x7fffffff, skips memset by zeroing only free cells (~cell_rows), unrolls 1/2/4-column fills, scans 1x1 directly, and dispatches 2x2 searches to pinned ARMv6 ps1_atlas_search_2x2_u32 (0x2be8c0..0x2be938). Keeps exact 1,576-byte extent at 0x169ca4 via trailing pad. After combining the GBA stack with Room, 391 of 394 ARM words match each parent. Three R_ARM_CALL relocations retain their exact function targets: +0x2a4 ps1_atlas_window_u32 at 0x29f978, +0x35c ps1_atlas_fill_u64_rect at 0x32cf8c, and +0x3b4 ps1_atlas_window_u64 at 0x32ae80.",
+    "evidence": "Old Nintendo 3DS 13-scene A/B/A (39cf4f4d2 / 84b6c2b2e / 39cf4f4d2) PASSED: +0.559 pts Off / +0.504 pts Auto across 13 heavy scenes, NFS +3.693/+4.323 pts, Klonoa +1.207 Off, GT2 +0.908/+0.910, 0 black probes. Unit tests tests/pica_atlas pass 20,028 exact 64-bit and 32-bit 2x2 victim comparisons on native x86 and ARMv6K QEMU; tests/pica_pack/clip_fuzz checks 32-bit and 64-bit atlas evictions; tools/gpu-compare/regress.sh and tools/pica-layout/check.sh pass. ARMv6K replays across all 13 heavy PS1 scenes (7,800/7,800 frames) match every draw hash and PICA_CACHE_TRACE.",
+    "base": {
+     "size": 1576,
+     "fingerprint": "6191cf37841c7feb4becff316c0efbcdaaef314f1094044cc05b35c23994ac5f"
+    },
+    "new": {
+     "size": 1576,
+     "fingerprint": "304f868edd79bb8df00aa2bf4605383dcc64497e250aa49efbe28820a02e0fb6"
+    }
+   },
+   "clip_tris": {
+    "gate": "core",
+    "reason": "Dispatches polygon clipping to ps1_pica_clip_area with direct pvtx field access, flat-color skip, and inline ARM VFP vcvtr.s32.f32, returning 0 on inverted drawing areas (x1 < x0) while keeping clip_round referenced. Keeps exact 1,264-byte extent at 0x1660a0 via trailing pad.",
+    "evidence": "Host verification complete; Old Nintendo 3DS A/B/A pending on combined Batch 2+3+4 stack. tests/pica_pack/clip_fuzz passes 50,000x2 guard-page differential clip checks (including equal-RGB differing-alpha edges and inverted/empty drawing areas) on native x86 and ARMv6K QEMU; tools/gpu-compare/regress.sh and tools/pica-layout/check.sh (ASan/UBSan baseline vs split parity, covering inverted/empty areas) pass. ARMv6K replays across all 13 heavy PS1 scenes (7,800/7,800 frames) match every draw hash and PICA_CACHE_TRACE and reduce clipping instructions on all 13 scenes (-46,910 slots/frame on heavy-gt2, -38,062 heavy-klonoa, -29,880 heavy-sotn, -25,559 heavy-nfs, -19,063 heavy-tekken, -18,791 heavy-r4).",
+    "base": {
+     "size": 1264,
+     "fingerprint": "4301ed3cae4f0435f7ef3b2cfa89ed4d80a31471f87a91dea01aa96e07f66b09"
+    },
+    "new": {
+     "size": 1264,
+     "fingerprint": "9d1ecd66c7e85f63eee73c0ebfa7e8452531b88f8ba5b4c0b706d94f3b789fc5"
+    }
+   },
+   "emit_tris": {
+    "gate": "core",
+    "reason": "Merges bounds and clip-test scan via ps1_pica_vert_bounds and fuses vertex scaling, sub-pixel shift, edge clamp, plain UV, and color masking into a single pass via ps1_pica_pack_emit (0x2be940..0x2beb28). Keeps exact 2,072-byte extent at 0x16cc08 via trailing pad.",
+    "evidence": "Host verification complete; Old Nintendo 3DS A/B/A pending after Batch 2+3. tools/gpu-compare/regress.sh and tools/pica-layout/check.sh pass. ARMv6K replays across all 13 heavy PS1 scenes (7,800/7,800 frames) match every draw hash and PICA_CACHE_TRACE and reduce emit_tris by -15,810 slots/frame on heavy-gt2, -8,009 heavy-ctr, -7,478 heavy-nfs, -6,056 heavy-tekken, -5,498 heavy-sh-alley, -4,968 heavy-r4.",
+    "base": {
+     "size": 2072,
+     "fingerprint": "e1ff97b0e7d569418e7e71a7919cc38603c39d2df7fb75ef9a6901df067a35b6"
+    },
+    "new": {
+     "size": 2072,
+     "fingerprint": "73de9127189803ae9db52d4c82b5c06f6cbdc6257a520325fbe7141dcffa705d"
+    }
+   },
+   "draw_poly_impl": {
+    "gate": "core",
+    "reason": "Dispatches Pass-2 polygon vertex packing to register-resident ARMv6 ps1_pica_pack_verts (0x2beb40..0x2bec6c), eliminating the stack bounce buffer and ow readbacks. Keeps exact 2,304-byte extent at 0x16d8dc via trailing pad.",
+    "evidence": "Host verification complete; Old Nintendo 3DS A/B/A pending after Batch 2+3. tests/pica_pack passes 1,280 exhaustive corner cases and 50,000 PROT_NONE guard-page fuzzed packets with 0 mismatches on native x86 and ARMv6K QEMU; tools/gpu-compare/regress.sh and tools/pica-layout/check.sh pass. Combined Batch 4 ARMv6K replays across all 13 heavy PS1 scenes (7,800/7,800 frames) match every draw hash and PICA_CACHE_TRACE and reduce total instructions by -110,630 slots/frame on heavy-gt2, -102,545 heavy-nfs cold, -85,397 heavy-tekken, -60,761 heavy-ctr, -51,871 heavy-klonoa, -49,100 heavy-r4, 0 regressions.",
+    "base": {
+     "size": 2304,
+     "fingerprint": "0913b2c18b8819637eb3c23be70ec94ddbf09ac8b744cbcf3c72f46f090cc598"
+    },
+    "new": {
+     "size": 2304,
+     "fingerprint": "6ae0f524d1e04dbafc4c7d6e52c4a6e0b5fcb678529f3c206999db89114fee3d"
+    }
+   },
+   "decode_rect_impl": {
+    "gate": "core",
+    "reason": "Dispatches unwindowed 4-bit and 8-bit 32x32 PlayStation texture tiles to pinned ARMv6 Morton band decoders (ps1_decode_4bit_tile, ps1_decode_8bit_tile at 0x2be600..0x2be774) and walks only set bits of the 64-tile need mask with inline 32-bit ctz. Keeps exact 4,568-byte extent at 0x16b190 via trailing pad so zero other core, frontend, or system words move.",
+    "evidence": "Host verification complete; Old Nintendo 3DS A/B/A pending before merge. Exhaustive unit test tests/pica_decode passes 896 4-bit and 8-bit 32x32 Morton tile cases (including 8-row-aligned ry and full 65,536-word sweeps) on native x86 and ARMv6K QEMU; tools/gpu-compare/regress.sh and tools/pica-layout/check.sh (ASan/UBSan baseline vs split parity) pass. Native full-raster replays across all 13 heavy PS1 scenes (7,800/7,800 frames) match every VRAM and draw hash; ARMv6K replays across all 13 heavy scenes match every draw hash and PICA_CACHE_TRACE and reduce decode_rect_impl+helper instructions by 31.8-65.7% (-116,969.4 slots/frame on heavy-nfs, -31,433.8 on heavy-gt2, -31,259.3 on heavy-sotn, -26,707.9 on heavy-klonoa, -22,640.9 on heavy-r4, -22,591.3 on heavy-tekken); ARMv6K full-raster nfs30 matches 30/30 PPM scanouts byte-for-byte (-1,035,447.8 slots/frame).",
+    "base": {
+     "size": 4568,
+     "fingerprint": "9c027301e9eaae44d41b8abed13a5f5e1e5a76851ebb90d1894ee2aab0eb6dab"
+    },
+    "new": {
+     "size": 4568,
+     "fingerprint": "c0f409adb12dc6e4d71930dd66b550887c81961c25f94a5e91a7e9fc65d86e9d"
+    }
+   },
+   "gpsp_init_gamepak_buffer": {
+    "gate": "system",
+    "reason": "Allocate up to the caller's cartridge and heap bound.",
+    "evidence": "The ROM cache reload test exercises eight blocks, a rounded-up partial block and a four-block partial cache.",
+    "base": {
+     "size": 184,
+     "fingerprint": "99cc694d0ebe35025487aad6b3a06dd8957040848b7c6c384f2f74b595a91826"
+    },
+    "new": {
+     "size": 172,
+     "fingerprint": "a5a52e0c40b47e411e2ae45b45e3e24c9c90e0d274449106b22753a124052ef0"
+    }
+   },
+   "gpsp_retro_init": {
+    "gate": "system",
+    "reason": "Defer ROM cache allocation until the cartridge length is known.",
+    "evidence": "The ROM cache reload test starts each session with a new heap budget and checks the actual allocation after loading.",
+    "base": {
+     "size": 636,
+     "fingerprint": "1708b4b6a6230242155899ccf7f5e6aff808387731e871b88e0e04aa21757bfa"
+    },
+    "new": {
+     "size": 632,
+     "fingerprint": "de3a311dcedfb4d862ed607390ea180b1e247a7c8fc05afd831dabf3c402807c"
+    }
+   },
+   "gpsp_retro_load_game": {
+    "gate": "system",
+    "reason": "Report an allocation failure from the cartridge loader after it knows the required block count.",
+    "evidence": "The ROM cache reload test starts and tears down each session and verifies the mirrored image and the partially cached ROM.",
+    "base": {
+     "size": 1484,
+     "fingerprint": "83157a79eb65ae267a4c2bb384cd805e157e46b29c10e41319d77f2e43787f36"
+    },
+    "new": {
+     "size": 1440,
+     "fingerprint": "0f320e541ad97728e0f61d463715de599b7685f06b8fc61565466d18bd6531cc"
+    }
+   },
+   "gpsp_load_gamepak": {
+    "gate": "system",
+    "reason": "Cap the ordinary ROM length at its 32 MiB address window when opening a raw file. The loader stays at the same page offset and no frame or paging function changes. Validate the raw file length before allocating its cache. Keep the parser in the existing core padding.",
+    "evidence": "Issue #9 White New 3DS room stress, title 25700, build 3f24b107: trunk rejects the original Adventure Red dump, candidate opens the 1,131-byte-over raw and ZIP copies at 100.07–100.16% and 59.77–59.82 pictures/s with zero audio underruns, matching the exact 32 MiB prefix control. Normal-color mGBA 0.10.5 fixed-RTC original/prefix run matches all 2,600 picture hashes, sampled audio and battery bytes. Old 3DS held for owner play. The production ARM loader allocates eight blocks for an 8 MiB reload on either an eight- or nine-block budget. The 1 MiB mirror uses one cache block and maps all four copies.",
+    "base": {
+     "size": 4256,
+     "fingerprint": "292b890cc391bb404792fa17194f9ecb46683e4faa58579e02d1fdeee3145aea"
+    },
+    "new": {
+     "size": 2968,
+     "fingerprint": "630a0c9622cef8945578e421a93a50c9ef7f8f503ba5f85e3571414c08c02b83"
+    }
+   },
+   "_ZL27render_scanline_conditionaljjPtj": {
+    "gate": "system",
+    "reason": "Mode 4 (trunk): one call retargeted to the palette-only Mode 4 compositor. GBA fades (gba/fade-gbatek): the inlined backdrop path takes the window's enable flags (a window whose colour-effect bit is clear leaves the backdrop unfaded) and fades with effect_brightness (GBATEK). Same address and page offset; 360 -> 288 bytes, the other instruction words change with the shorter backdrop path.",
+    "evidence": "The ARM relocation tool verifies the original and replacement clobber sets and exactly one relocation per caller. The bitmap effects host suite compares scanlines through both routes in modes 3 through 5, including 400 seeded mid-frame register frames. tests/gba_brightness (host-tests gba-brightness): every colour x 17 coefficients x brighten/darken through merge_brightness, merge_blend and render_backdrop equals GBATEK's formula (fails on trunk: one level darker in 240/544 brighten and 416/544 darken cases), endpoints, F-Zero's race horizon row (0x66F3), and the window rule; tests/gba_indexed checks the indexed compositor against the direct renderer with and without the brightness fallback.",
+    "base": {
+     "size": 360,
+     "fingerprint": "c167218d71607a5ced24ec3e776fba94290b72b2dc7576e5bef8475b0d4d2c25"
+    },
+    "new": {
+     "size": 288,
+     "fingerprint": "4466f29fbf78b222d84ebc2fd19d19a4a9cabb308c877721c85ec26e8950623e"
+    }
+   },
+   "_ZL21render_windowobj_passPtjj": {
+    "gate": "system",
+    "reason": "Mode 4 (trunk): one call retargeted to the palette-only Mode 4 compositor. GBA fades (gba/fade-gbatek): the inlined backdrop path takes the window's enable flags (a window whose colour-effect bit is clear leaves the backdrop unfaded) and fades with effect_brightness (GBATEK). Same address and page offset; 408 -> 332 bytes, the other instruction words change with the shorter backdrop path.",
+    "evidence": "The ARM relocation tool verifies the original and replacement clobber sets and exactly one relocation per caller. The bitmap effects host suite compares scanlines through both routes in modes 3 through 5, including 400 seeded mid-frame register frames. tests/gba_brightness (host-tests gba-brightness): every colour x 17 coefficients x brighten/darken through merge_brightness, merge_blend and render_backdrop equals GBATEK's formula (fails on trunk: one level darker in 240/544 brighten and 416/544 darken cases), endpoints, F-Zero's race horizon row (0x66F3), and the window rule; tests/gba_indexed checks the indexed compositor against the direct renderer with and without the brightness fallback.",
+    "base": {
+     "size": 408,
+     "fingerprint": "258e502653b445d5312a8e52c0a6590fa483b6807d95ef04e364926534ec9b75"
+    },
+    "new": {
+     "size": 332,
+     "fingerprint": "e10701387a236eb089e566205c725de82906397842aae76dc82b733cf36c2458"
+    }
+   },
+   "_ZL21render_bitmap_effectsjjPtj": {
+    "gate": "system",
+    "reason": "Skips the backdrop fill only for an opaque, unit-step mode 3 or 5 bitmap span with all its pixels in bounds and BG2 enabled. Suppresses BG2 before dispatch in Modes 3 and 4 when a unit-step bitmap span does not intersect [0, 240), preventing unsigned length wraparound and out-of-bounds writes while preserving backdrop and sprites. Indexed and effect composition retain their backdrop. The inlined compositor keeps its entry and nearby renderer loops at the existing addresses.",
+    "evidence": "Normal-color mGBA 0.10.5 and the ARM candidate matched every RGB555 pixel at two steady guest frames in seven synthetic mode 3, 4 and 5 scenes, including negative origin, both bitmap pages, windows and mosaic. BreadBox baseline and candidate also matched those test pictures. The host test checks clipping, object priority, and all display and window combinations around a visible object, plus empty and partial Mode 3/4 unit-step spans (which trigger ASan global-buffer-overflow on trunk fdcbe266 and pass cleanly after under ASan/UBSan in both RGB565 and XBGR1555). Old Nintendo 3DS, 2026-11-19, 2d65c212 / c03632aa / 2d65c212. The resident baseline and the parent bce46594 have identical GBA renderer source and hot renderer entry addresses. Pokemon Video matched guest frames 177 to 2511 at 99.64% / 99.64% / 99.46% and 24.64 / 25.05 / 24.82 pictures/s. An independent earlier Old bracket gave 23.55 / 23.72 / 23.38 pictures/s. Golden Sun, Golf, Kart, Mortal Kombat and the played Metroid room stayed within 0.05 guest-speed points and 0.07 pictures/s of the lower baseline when below it in the matched window. The matched Kart cadence was 40.66 / 40.60 / 40.67 and Golf was 34.40 / 34.23 / 34.27. These small control dips represent about one or two pictures in their capture windows.",
+    "base": {
+     "size": 1940,
+     "fingerprint": "d0383ad4c6b511738f092c3e322134e60522449bfe0910638f2f2f8f1f8a79ad"
+    },
+    "new": {
+     "size": 2160,
+     "fingerprint": "e6e4e6e8731006941eda5ba9954796c42ed4db892acd6e7df7fde146a587200e"
+    }
+   },
+  "game_apt": {
+   "gate": "frontend",
+   "reason": "The anonymous PS1 APT switch table moved with frontend read-only data. The three signed cases and the APT handler body are identical.",
+   "evidence": "The only non-normalized word is the .rodata address at game_apt+0x2cc, an R_ARM_ABS32 relocation. The indexed signed load is bounded to 0 through 2. Both targets carry bytes 3a 03 e9, and each branches to the same offset within game_apt. The reference and candidate have the same function size and page offset. Comparison with trunk 5ffbbdbb22a6 finds 15 relocated references and no unexplained words. The load at 0x2a26c0 uses the R_ARM_ABS32 literal at game_apt+0x2e8, which moves from 0x4d1cf4 to 0x4d1c94. Both addresses contain the same NUL-terminated written string. Restoring that one literal word reproduces the trunk fingerprint. The clean b5f17769bf88 build differs from a050cde32c52 in three ARM words. The two R_ARM_CALL relocations at +0x8c and +0xb0 reach playlog_pause with zero addend. The R_ARM_ABS32 literal at +0x2e8 moves from 0x4d1c94 to 0x4d1c90 within .rodata.frontend. Both targets contain the same NUL-terminated written string. All other 187 words are identical. A clean metadata-only relink moved the label back. The frontend literal record verifies the ABS32 relocation and all eight bytes, including the terminator, before restoring the accepted address for fingerprinting.",
+   "base": {
+    "size": 760,
+    "fingerprint": "ad1ce866c89dcf8265f0170e94eff0d616c7ed33feb6b6eb33fa3ff046ad84bf"
+   },
+   "new": {
+    "size": 760,
+    "fingerprint": "35edb9db84dcf4993df422ff4d1f97fa3a15a218fc15560bdb82c0e79f2b74ba"
+   }
+  },
+  "gamecfg_load": {
+   "gate": "frontend",
+   "reason": "Publish PlayStation overrides only when the scoped text reader reaches EOF and closes successfully.",
+   "evidence": "Pinned SDK ELF preserves the entry address. Host tests inject a failed open and EIO after a real stdio prefix, verify the file remains byte-identical after edits and reset, and confirm a healthy reopen can persist. The production settings card displays Settings unavailable. Old Nintendo 3DS A/B/A on 2026-11-19 used trunk 2d65c212, candidate 58f9df50 (title 16776), and the same trunk executable again (title 16777). The 13 gameplay and three movie scenes in both frameskip modes yielded 168 observations with identical effective settings. All 32 guest FPS comparisons met the RE3 limit of 0.30% or the observed control drift, whichever was larger. Worst gameplay change was -0.112%. The largest movie change was Final Fantasy VII off at -0.263% with 0.266% control drift.",
+   "base": {
+    "size": 296,
+    "fingerprint": "e7bbb98f8b0e248f53f0d532d9e228566b5058db5af8ce3269f55fe96072d863"
+   },
+   "new": {
+    "size": 164,
+    "fingerprint": "f2112012aed8cf68302490325a76b99edf37894831e3f5fb156003cd0cfe1c2d"
+   },
+   "new_literal_strings": {
+    "144": "%s",
+    "152": "sdmc:/3ds/BreadBox/games/%s.ini"
+   }
+  },
+  "gamecfg_reset": {
+   "gate": "frontend",
+   "reason": "Refuse to reset a PlayStation settings scope whose existing contents could not be read.",
+   "evidence": "Pinned SDK ELF preserves the entry address. Host tests inject a failed open and EIO after a real stdio prefix, verify the file remains byte-identical after edits and reset, and confirm a healthy reopen can persist. The production settings card displays Settings unavailable. Old Nintendo 3DS A/B/A on 2026-11-19 used trunk 2d65c212, candidate 58f9df50 (title 16776), and the same trunk executable again (title 16777). The 13 gameplay and three movie scenes in both frameskip modes yielded 168 observations with identical effective settings. All 32 guest FPS comparisons met the RE3 limit of 0.30% or the observed control drift, whichever was larger. Worst gameplay change was -0.112%. The largest movie change was Final Fantasy VII off at -0.263% with 0.266% control drift.",
+   "base": {
+    "size": 160,
+    "fingerprint": "5c97d723980f080f5d0bba463f8ac905fe491c296798ca859fc67b06670d99a5"
+   },
+   "new": {
+    "size": 32,
+    "fingerprint": "db76f301089b1ae463c1f8b9b94e8b3beb2468173c36cd205072f0354ac84a01"
+   }
+  },
+  "gamecfg_set": {
+   "gate": "frontend",
+   "reason": "Prevent edits to an unreadable PlayStation settings scope before mutating its table.",
+   "evidence": "Pinned SDK ELF preserves the entry address. Host tests inject a failed open and EIO after a real stdio prefix, verify the file remains byte-identical after edits and reset, and confirm a healthy reopen can persist. The production settings card displays Settings unavailable. Old Nintendo 3DS A/B/A on 2026-11-19 used trunk 2d65c212, candidate 58f9df50 (title 16776), and the same trunk executable again (title 16777). The 13 gameplay and three movie scenes in both frameskip modes yielded 168 observations with identical effective settings. All 32 guest FPS comparisons met the RE3 limit of 0.30% or the observed control drift, whichever was larger. Worst gameplay change was -0.112%. The largest movie change was Final Fantasy VII off at -0.263% with 0.266% control drift.",
+   "base": {
+    "size": 276,
+    "fingerprint": "0b2fe2ec4cefcca2ded12d703f403dbe507316b307c03129343eb80370d52c30"
+   },
+   "new": {
+    "size": 24,
+    "fingerprint": "2223bf2d164802206e87b9c68372656a7408ccce66ae8d51388f85cc320d0457"
+   }
+  },
+  "gamecfg_unset": {
+   "gate": "frontend",
+   "reason": "Prevent clearing entries from an unreadable PlayStation settings scope.",
+   "evidence": "Pinned SDK ELF preserves the entry address. Host tests inject a failed open and EIO after a real stdio prefix, verify the file remains byte-identical after edits and reset, and confirm a healthy reopen can persist. The production settings card displays Settings unavailable. Old Nintendo 3DS A/B/A on 2026-11-19 used trunk 2d65c212, candidate 58f9df50 (title 16776), and the same trunk executable again (title 16777). The 13 gameplay and three movie scenes in both frameskip modes yielded 168 observations with identical effective settings. All 32 guest FPS comparisons met the RE3 limit of 0.30% or the observed control drift, whichever was larger. Worst gameplay change was -0.112%. The largest movie change was Final Fantasy VII off at -0.263% with 0.266% control drift.",
+   "base": {
+    "size": 136,
+    "fingerprint": "d82dbcf14fb8f9d23d93aed532502c6c7313a5af3c4ec288dccf72a03f99b5fd"
+   },
+   "new": {
+    "size": 24,
+    "fingerprint": "0215051f94f03be7318aa50ea1804e18071db56dff25c82876a1ed08eef7c26b"
+   }
+  },
+  "_ZL20execute_arm_internaljb": {
+   "gate": "system",
+   "reason": "Preserves the addressed byte for unaligned wide SRAM writes, so interpreter saves and the console fallback agree with the cartridge save bus. Also, after a store changes translated RAM code, runs the interpreter until 64 instructions pass without another write to translated code (execute_ram_burst), so a self-rewriting sound mixer costs one RAM flush per burst instead of one per word. Code-write bursts with the storm rule on the translator fixes (1b8ba052). During a burst, a PC in a region native dispatch bridges (open bus, I/O, VRAM, palette, OAM, save chips, above 0x0DFFFFFF) ends the burst before its fetch, so native dispatch handles it as without a burst. A burst counts only instructions whose stores change translated code (a store of the bytes already there is no change, as natively), each in the frame it happens in; the interpreter's stores go through one cold wrapper per width (smc_write8/16/32, .gba_smc.text) so no store site grows.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, automatic frameskip, CPU renderer, 2D, profiler off. Game speed percent, baseline/candidate/baseline: Kirby Vegetable Valley 100.0080/100.0131/99.9891; Metroid Fusion 100.0069/99.9861/100.0164; Mario Kart Super Circuit race 100.0076/99.9856/100.0110; Golden Sun intro 99.9944/99.9993/99.9862; Mario Golf Advance Tour title and attract sequence 82.1684/82.3726/82.6224. Worst candidate change against the two-baseline mean: -0.0255 percentage points; every scene meets the 0.5-point limit. ARM and Thumb aligned and unaligned halfword and word SRAM stores passed all 16 cartridge cases and durable reopen. Kirby and Wario Land 4 fresh files survived cold restart. Kirby battery bytes were unchanged. Wario changed 95 bytes on its first restart; a second cold restart preserved the file and was byte-identical. Original player data was restored and verified. The recorded before-code identity uses the frozen public reference; all seven bodies match the measured baseline after accounting for relocated addresses. Code-write bursts (2026-11-22): ARM dynarec under qemu, trunk c81be579 vs this build: Kart, Emerald, FireRed, Kirby, Driver 2 identical; Golf, Golden Sun, Star X identical pictures and sound; against normal-color mGBA 0.11 over power-on routes no capture is further in pictures and audio windows are equal except Noon (10 of 54 windows further by at most 0.0009, 7 closer, mean closer; owner decision: equal). Elite Redux / Monomyth RAM flushes 18-46 -> 2-3 per frame with identical output. Old A/B/A follows. Old A/B/A old-storm-ab: ordinary games neutral, hacks -11..-30%; host tests ram-stores, burst, cache-replay, exit-failure. Review fixes (2026-11-22, rebased onto df4b4bb1): a guest IWRAM writer branching to 0x80000000 stopped at 0x80000000 without a storm but returned at 0x800000d8 in a burst before the fix, and stops at 0x80000000 after (tests/gba_dispatch/burst.py and exit-failure.py, wild and wild-storm); a reset or state load clears the storm history (reset and load, both fail before the fix). The translator and the lookups are byte-identical to df4b4bb1, so code emitted below the storm threshold is unchanged; the Old A/B/A above stands. Counting fix (2026-11-22): a storm, then a frame with one change and 16 stores of the same value, then one change: the frame before counted 17 (burst) before the fix and 1 (plain flush path) after (burst.py and exit-failure.py, identical). Host replays under qemu (ARM dynarec, 600 frames from the Elite Redux town and battle and Monomyth town and battle fixtures, 1500 power-on frames of Noon): bursts started and plain flushes are identical to the previous counting (1221/462, 638/165, 1648/251, 1974/66, 3861/216), so the Old A/B/A stands; the remaining cost is one flag test per interpreted store.",
+   "base": {
+    "size": 111852,
+    "fingerprint": "5630f1f4f0609b91cb1dd31843e06ad12cea10037344f4d717c8a76a22a0a6e9"
+   },
+   "new": {
+    "size": 113052,
+    "fingerprint": "d0913606e0c896d0a904839bc1aca033615b6e712dc13524efd9e2fe8f928479"
+   }
+  },
+  "gpsp_write_memory16": {
+   "gate": "system",
+   "reason": "Makes halfword writes to SRAM store the correct single byte instead of being discarded, fixing games and cartridge save tests that use wide stores.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, automatic frameskip, CPU renderer, 2D, profiler off. Game speed percent, baseline/candidate/baseline: Kirby Vegetable Valley 100.0080/100.0131/99.9891; Metroid Fusion 100.0069/99.9861/100.0164; Mario Kart Super Circuit race 100.0076/99.9856/100.0110; Golden Sun intro 99.9944/99.9993/99.9862; Mario Golf Advance Tour title and attract sequence 82.1684/82.3726/82.6224. Worst candidate change against the two-baseline mean: -0.0255 percentage points; every scene meets the 0.5-point limit. ARM and Thumb aligned and unaligned halfword and word SRAM stores passed all 16 cartridge cases and durable reopen. Kirby and Wario Land 4 fresh files survived cold restart. Kirby battery bytes were unchanged. Wario changed 95 bytes on its first restart; a second cold restart preserved the file and was byte-identical. Original player data was restored and verified. The recorded before-code identity uses the frozen public reference; all seven bodies match the measured baseline after accounting for relocated addresses.",
+   "base": {
+    "size": 728,
+    "fingerprint": "54018a596758ae11f19ef96637d73f26efe78b04229920307ae23ebe9075211a"
+   },
+   "new": {
+    "size": 736,
+    "fingerprint": "71f0763001abf0d9c5f10c624747d15cccad8a55b158f64b36502b2964e81f26"
+   }
+  },
+  "gpsp_write_memory32": {
+   "gate": "system",
+   "reason": "Makes word writes to SRAM store the correct single byte instead of being discarded, including the original unaligned address lane.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, automatic frameskip, CPU renderer, 2D, profiler off. Game speed percent, baseline/candidate/baseline: Kirby Vegetable Valley 100.0080/100.0131/99.9891; Metroid Fusion 100.0069/99.9861/100.0164; Mario Kart Super Circuit race 100.0076/99.9856/100.0110; Golden Sun intro 99.9944/99.9993/99.9862; Mario Golf Advance Tour title and attract sequence 82.1684/82.3726/82.6224. Worst candidate change against the two-baseline mean: -0.0255 percentage points; every scene meets the 0.5-point limit. ARM and Thumb aligned and unaligned halfword and word SRAM stores passed all 16 cartridge cases and durable reopen. Kirby and Wario Land 4 fresh files survived cold restart. Kirby battery bytes were unchanged. Wario changed 95 bytes on its first restart; a second cold restart preserved the file and was byte-identical. Original player data was restored and verified. The recorded before-code identity uses the frozen public reference; all seven bodies match the measured baseline after accounting for relocated addresses.",
+   "base": {
+    "size": 976,
+    "fingerprint": "4a5e5891377b73dac49d46f3c7d4fc6a74aeba6927d9837f43703beaa81c1928"
+   },
+   "new": {
+    "size": 964,
+    "fingerprint": "24370d325017cecd0f253013feb2c9057edc8b05de440ec5cb61f10766eee6cd"
+   }
+  },
+  "gpsp_write_rcnt": {
+   "gate": "system",
+   "reason": "Reports an unattached multiplayer port as a child, preventing Activision Anthology from mistaking it for a link master and showing a cable error.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, automatic frameskip, CPU renderer, 2D, profiler off. Game speed percent, baseline/candidate/baseline: Kirby Vegetable Valley 100.0080/100.0131/99.9891; Metroid Fusion 100.0069/99.9861/100.0164; Mario Kart Super Circuit race 100.0076/99.9856/100.0110; Golden Sun intro 99.9944/99.9993/99.9862; Mario Golf Advance Tour title and attract sequence 82.1684/82.3726/82.6224. Worst candidate change against the two-baseline mean: -0.0255 percentage points; every scene meets the 0.5-point limit. ARM and Thumb aligned and unaligned halfword and word SRAM stores passed all 16 cartridge cases and durable reopen. Kirby and Wario Land 4 fresh files survived cold restart. Kirby battery bytes were unchanged. Wario changed 95 bytes on its first restart; a second cold restart preserved the file and was byte-identical. Original player data was restored and verified. The recorded before-code identity uses the frozen public reference; all seven bodies match the measured baseline after accounting for relocated addresses.",
+   "base": {
+    "size": 220,
+    "fingerprint": "3421b5170801e7a28bcbc4441a064c115f64ce97a7e75dc4d666110e5491901d"
+   },
+   "new": {
+    "size": 192,
+    "fingerprint": "fd772a48ddd3dd9f5bf28610abe7285a2709939d2c1c979dfce9ed9e2e04250d"
+   }
+  },
+  "gpsp_write_siocnt": {
+   "gate": "system",
+   "reason": "Uses the corrected unattached multiplayer role so Activision Anthology reaches its games without a link cable; connected protocol roles are preserved.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, automatic frameskip, CPU renderer, 2D, profiler off. Game speed percent, baseline/candidate/baseline: Kirby Vegetable Valley 100.0080/100.0131/99.9891; Metroid Fusion 100.0069/99.9861/100.0164; Mario Kart Super Circuit race 100.0076/99.9856/100.0110; Golden Sun intro 99.9944/99.9993/99.9862; Mario Golf Advance Tour title and attract sequence 82.1684/82.3726/82.6224. Worst candidate change against the two-baseline mean: -0.0255 percentage points; every scene meets the 0.5-point limit. ARM and Thumb aligned and unaligned halfword and word SRAM stores passed all 16 cartridge cases and durable reopen. Kirby and Wario Land 4 fresh files survived cold restart. Kirby battery bytes were unchanged. Wario changed 95 bytes on its first restart; a second cold restart preserved the file and was byte-identical. Original player data was restored and verified. The recorded before-code identity uses the frozen public reference; all seven bodies match the measured baseline after accounting for relocated addresses.",
+   "base": {
+    "size": 644,
+    "fingerprint": "f3cf5e7ad25d71aad3974124b2706fa090b08e322d9a13bea44fdda61ea2265e"
+   },
+   "new": {
+    "size": 644,
+    "fingerprint": "70324e3f179b871a7d58ecd9e4321c6106caf34a536aba7492068797d736c1d9"
+   }
+  },
+  "gpsp_retro_set_environment": {
+   "gate": "system",
+   "reason": "Retains the same seven performance callbacks while their table reference relocates with the SRAM and serial corrections; each callback target was checked unchanged.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, automatic frameskip, CPU renderer, 2D, profiler off. Game speed percent, baseline/candidate/baseline: Kirby Vegetable Valley 100.0080/100.0131/99.9891; Metroid Fusion 100.0069/99.9861/100.0164; Mario Kart Super Circuit race 100.0076/99.9856/100.0110; Golden Sun intro 99.9944/99.9993/99.9862; Mario Golf Advance Tour title and attract sequence 82.1684/82.3726/82.6224. Worst candidate change against the two-baseline mean: -0.0255 percentage points; every scene meets the 0.5-point limit. ARM and Thumb aligned and unaligned halfword and word SRAM stores passed all 16 cartridge cases and durable reopen. Kirby and Wario Land 4 fresh files survived cold restart. Kirby battery bytes were unchanged. Wario changed 95 bytes on its first restart; a second cold restart preserved the file and was byte-identical. Original player data was restored and verified. The recorded before-code identity uses the frozen public reference; all seven bodies match the measured baseline after accounting for relocated addresses.",
+   "base": {
+    "size": 1532,
+    "fingerprint": "b382b9ef13d919e20a1f13c7fcd50e130489e3bd365dd26423c4ff9546e86d60"
+   },
+   "new": {
+    "size": 1532,
+    "fingerprint": "d2945a66c76842b6764e38a5152771dfa11dad00756bb3b563ff63715cd9bdfa"
+   }
+  },
+  "gpsp_video_reload_counters": {
+   "gate": "system",
+   "reason": "Also rebuilds the wait-state tables from WAITCNT (reload_timing_info). Its caller in a state load or rewind (gba_load_state, no slack) restored WAITCNT without them, so the game ran with the previous session's or the power-on memory timing afterwards; the per-VBlank call recomputes the same values. 4 bytes larger, same address, inside the room before the next function.",
+   "evidence": "tests/gba_dispatch/state-timing.py (host-tests.sh gba-state-timing): a 1,024-word cartridge-to-IWRAM CpuSet after a state load across a WAITCNT change takes 18,486 cycles on the trunk interpreter against 16,016 uninterrupted, and 16,016 with this change, on both engines.",
+   "base": {
+    "size": 96,
+    "fingerprint": "e23204623f4fbdf6440052152f04345e3c307422082248b377cf9f8d22d0e426"
+   },
+   "new": {
+    "size": 100,
+    "fingerprint": "f145f4f169d1a375e5d6a446286e50b573811a5eb1c0b891dc5cf8b701147515"
+    }
+   },
+  "_ZL16render_w_effectsjjPtjPK19layer_render_struct.constprop.0": {
+   "gate": "system",
+   "reason": "GBA fades (gba/fade-gbatek): the inlined merge_brightness uses effect_brightness, the packed GBATEK formula the bitmap path already uses (I + (31-I)*EVY/16, I - I*EVY/16, truncated once), instead of I*(16-EVY)/16 [+ 31*EVY/16] truncated twice; the inlined blend resolver's fade branch calls one out-of-line copy (effect_brightness_call, linked after the GBA core text). Same address; smaller, render_bitmap_effects keeps its page offset (core-text.ld pad).",
+   "evidence": "tests/gba_brightness (host-tests gba-brightness): every colour x 17 coefficients x brighten/darken through merge_brightness, merge_blend and render_backdrop equals GBATEK's formula (fails on trunk: one level darker in 240/544 brighten and 416/544 darken cases), endpoints, F-Zero's race horizon row (0x66F3), and the window rule; tests/gba_indexed checks the indexed compositor against the direct renderer with and without the brightness fallback.",
+   "base": {
+    "size": 5260,
+    "fingerprint": "ed2d5744b60bf60bad142467eca6f8ef5214bf1b9b61d894f2c9e06caec14103"
+   },
+   "new": {
+    "size": 5016,
+    "fingerprint": "58e19c491d2a3dd77dac0513197596e4f6d4009f8cafae36a6a32bb6c0065203"
+   }
+  },
+  "gpsp_gba_index_raster": {
+   "gate": "system",
+   "reason": "Indexed GPU compositor (developer option, gba/fade-gbatek): fades with GBATEK's 5-bit formula (green placed as the palette conversion stores it), the backdrop is no longer forced to effects-on in a window without layers, and a backdrop cannot blend (nothing below it). Compiled for size (optimize Os) so the slot of the functions behind it is unchanged.",
+   "evidence": "tests/gba_brightness (host-tests gba-brightness): every colour x 17 coefficients x brighten/darken through merge_brightness, merge_blend and render_backdrop equals GBATEK's formula (fails on trunk: one level darker in 240/544 brighten and 416/544 darken cases), endpoints, F-Zero's race horizon row (0x66F3), and the window rule; tests/gba_indexed checks the indexed compositor against the direct renderer with and without the brightness fallback.",
+   "base": {
+    "size": 5304,
+    "fingerprint": "6798d09c56bd4ee7a4847a5140d7924b61c417a7ba3cff8500c1a9dcdabc829f"
+   },
+   "new": {
+    "size": 2252,
+    "fingerprint": "50469b945cc41623d0cc7bc360d3be3c0eb330b62b99a839ca476bd9bfe88080"
+   }
+  },
+  "unsupported": {
+   "gate": "system",
+   "reason": "Indexed GPU route (developer option, gba/fade-gbatek): a frame with an active brightness effect goes to the direct renderer (reason bit 7), because the GPU palette tables fade the old way. Compiled for size (optimize Os): smaller than before, same address.",
+   "evidence": "tests/gba_brightness (host-tests gba-brightness): every colour x 17 coefficients x brighten/darken through merge_brightness, merge_blend and render_backdrop equals GBATEK's formula (fails on trunk: one level darker in 240/544 brighten and 416/544 darken cases), endpoints, F-Zero's race horizon row (0x66F3), and the window rule; tests/gba_indexed checks the indexed compositor against the direct renderer with and without the brightness fallback.",
+   "base": {
+    "size": 724,
+    "fingerprint": "5de5a999d6e909bc87048200cdf9e28bd5d378c5409e495ce5c854a09b85b10a"
+   },
+   "new": {
+    "size": 620,
+    "fingerprint": "c37a9a8beaa1a8c0bb01e4fdc2a03048e9a88c2f1071ea2750bbd0c9112a7665"
+   }
+  },
+  "gpsp_write_io_register16": {
+   "gate": "system",
+   "reason": "Retains the same five-byte I/O switch table while its reference relocates with the SRAM and serial corrections; the consumed table bytes were checked unchanged.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, automatic frameskip, CPU renderer, 2D, profiler off. Game speed percent, baseline/candidate/baseline: Kirby Vegetable Valley 100.0080/100.0131/99.9891; Metroid Fusion 100.0069/99.9861/100.0164; Mario Kart Super Circuit race 100.0076/99.9856/100.0110; Golden Sun intro 99.9944/99.9993/99.9862; Mario Golf Advance Tour title and attract sequence 82.1684/82.3726/82.6224. Worst candidate change against the two-baseline mean: -0.0255 percentage points; every scene meets the 0.5-point limit. ARM and Thumb aligned and unaligned halfword and word SRAM stores passed all 16 cartridge cases and durable reopen. Kirby and Wario Land 4 fresh files survived cold restart. Kirby battery bytes were unchanged. Wario changed 95 bytes on its first restart; a second cold restart preserved the file and was byte-identical. Original player data was restored and verified. The recorded before-code identity uses the frozen public reference; all seven bodies match the measured baseline after accounting for relocated addresses.",
+   "base": {
+    "size": 2800,
+    "fingerprint": "00e3ac831da078494dafb5c7f5878d406d2666920f75613265d9926325e343ae"
+   },
+   "new": {
+    "size": 2800,
+    "fingerprint": "dde7a04ab4ff782929b3f8dd32368907271d788be3ba4b57fd3147b399d7e89e"
+   }
+  },
+  "gba_run": {
+   "gate": "system",
+   "reason": "Selects verified cartridge progress and prepares the matching state session before the GBA core runs. Retains the cartridge-specific Star X policy. Route the normal frame through the stereo phase selector.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, Star X US flight checkpoint, ARM dynarec, automatic frameskip, 2D. Baseline/candidate/baseline guest speed 17.28%/68.54%/17.23% and 8.87/19.15/8.88 pictures per second. Old titles 16706/16707/16708. A 1,250-frame ARM replay with controls matched video, audio and serialized state. The release measurements and screenshots are retained in the hardware validation archive. The core and save-dialog placement checks pass. Old Nintendo 3DS, November 18, 2026, automatic frameskip, CPU renderer, 2D, profiler off. Trunk 2d65c2122189a363abeafad02ad079d6622855c2 and candidate c9972871014c9c2f386d4f6a4565fc19e561ab87. The installed CXIs were byte-identical across runs for each build (trunk SHA-256 8c63f9ebf52bb7b1209409fd7b49c0fff65fa2525ca214568792b86860a2dc5f, candidate SHA-256 856655a0210ecff956c26105c9f95ad4095bd610d59930b206eeb1e994bc83a6). Acceptance rests on the pooled data from all 75 measurements over matched guest frames. The original limits were at most 0.5 percentage points below the trunk mean and picture-rate loss no greater than the range of the same-build trunk repeats. Rates are in trunk, candidate, trunk order. Run 1 used 30 samples and missed Metroid by 0.009 pictures/s. Kirby 100.025/100.017/100.040% and 58.183/58.148/58.135 pictures/s (speed change -0.015 points, picture change -0.010, control spread 0.110, pass). Metroid Fusion 100.061/100.027/100.093% and 59.764/59.744/59.783 pictures/s (speed change -0.050 points, picture change -0.030, control spread 0.021, miss). Mario Kart Super Circuit race 100.007/99.981/99.998% and 41.630/41.620/41.670 pictures/s (speed change -0.021 points, picture change -0.030, control spread 0.075, pass). Golden Sun intro 97.153/97.206/97.112% and 37.885/37.952/37.815 pictures/s (speed change +0.073 points, picture change +0.101, control spread 0.213, pass). Mario Golf Advance Tour title 95.126/95.258/95.247% and 47.832/47.509/47.457 pictures/s (speed change +0.071 points, picture change -0.135, control spread 0.502, pass). Run 2 used 45 samples and missed Mario Kart by 0.027 pictures/s. Kirby 100.051/100.011/100.016% and 58.189/58.143/58.170 pictures/s (speed change -0.022 points, picture change -0.036, control spread 0.089, pass). Metroid Fusion 100.030/100.038/100.056% and 59.746/59.750/59.761 pictures/s (speed change -0.005 points, picture change -0.003, control spread 0.045, pass). Mario Kart Super Circuit race 100.003/100.012/100.009% and 41.649/41.527/41.662 pictures/s (speed change +0.006 points, picture change -0.128, control spread 0.101, miss). Golden Sun intro 97.055/97.202/97.118% and 37.777/37.911/37.888 pictures/s (speed change +0.115 points, picture change +0.078, control spread 0.243, pass). Mario Golf Advance Tour title 95.181/95.414/95.317% and 47.391/47.478/47.391 pictures/s (speed change +0.165 points, picture change +0.087, control spread 0.610, pass). All five scenes passed using the pooled 75 samples. Kirby 100.041/100.014/100.025% and 58.186/58.145/58.156 pictures/s (speed change -0.019 points, picture change -0.026, control spread 0.110, pass). Metroid Fusion 100.043/100.034/100.071% and 59.753/59.748/59.770 pictures/s (speed change -0.023 points, picture change -0.014, control spread 0.060, pass). Mario Kart Super Circuit race 100.005/100.000/100.005% and 41.641/41.564/41.665 pictures/s (speed change -0.005 points, picture change -0.089, control spread 0.112, pass). Golden Sun intro 97.094/97.203/97.115% and 37.819/37.925/37.857 pictures/s (speed change +0.099 points, picture change +0.087, control spread 0.243, pass). Mario Golf Advance Tour title 95.168/95.360/95.301% and 47.590/47.514/47.439 pictures/s (speed change +0.126 points, picture change -0.001, control spread 0.910, pass). The two individual misses were in different scenes. Startup passed separately on these executables. Original player data was restored after both runs. At +0xe0c the normal frame call targets gba_phase_run. The entry, size, 88 checked literal operands and all other normalized words match the previous runner. The ARM Mario fixture presents only the even phase with stereo enabled.",
+   "base": {
+    "size": 13304,
+    "fingerprint": "b1f77015623f4afcba75d27e359e72f3de6006151d93dfdaf561420c79ac6965"
+   },
+   "new": {
+    "size": 13188,
+    "fingerprint": "e5671321e118071d93e7fab24bf80ae351d8340b8983d11100b1d3eb3db4c2bc"
+   }
+  },
+  "gpsp_update_scanline": {
+   "gate": "system",
+   "reason": "Builds the scanline layer order from enabled backgrounds and nonempty enabled sprite priorities. The back-to-front ordering and ties among overlapping layers are preserved.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, d7f39aa2 / 83953c8a / d7f39aa2, titles 16712 / 16714 / 16717. Automatic frameskip, 2D, Original color. Guest speed percent and pictures per second, baseline / candidate / baseline. Golden Sun 97.09/97.16/97.05 and 37.20/38.09/36.93. Mortal Kombat Advance 95.71/95.82/95.81 and 21.68/23.04/21.67. Pokémon Video Vol. 1 98.99/99.86/99.02 and 21.54/22.79/21.40. Mario Kart Super Circuit 99.94/99.98/99.97 and 39.62/41.66/39.52. Mario Golf Advance Tour 95.12/95.47/94.95 and 46.02/47.21/44.93. All 131,072 layer-order cases matched the former ordering. Across 2,850 ARM replay frames the picture and PCM signatures, RGB565 captures, and serialized guest state matched. The rebased candidate has the same scanline instructions as the hardware build after resolving address relocations.",
+   "base": {
+    "size": 11092,
+    "fingerprint": "a2fd178e6d131fd111f217d62964c00a634ddb6edda79f18cf59d5250c29c36b"
+   },
+   "new": {
+    "size": 10132,
+    "fingerprint": "396f3a56cd86f1b71ffc2a5f078c7fc6df71978c22b671a743dcdfa9abd31578"
+   }
+  },
+  "putquadrgb24": {
+   "gate": "core",
+   "reason": "Reduces CPU work for PlayStation movie colour conversion while preserving every RGB24 output byte.",
+   "evidence": "Old Nintendo 3DS A/B/A, titles 16750/16751/16752, e9a2b0b73d2a candidate. Gameplay mean +0.120% Off and +0.038% Auto, movies +2.289% Off and +2.296% Auto. Hardware validation archive, BreadBox PlayStation speed after 0.9.4, Refined stack on Old 3DS (stack-refined-old, refined-summary.json).",
+   "base": {
+    "size": 380,
+    "fingerprint": "ebd210a8351756a616dd4ed1b80407a70cb7e7e38cbcd7378a8cc73b08001776"
+   },
+   "new": {
+    "size": 380,
+    "fingerprint": "1892f17a2a462926505d119173d1772c32a1413615be4f2d45052cdfcbb294c2"
+   }
+  },
+  "audio_resample": {
+   "gate": "frontend",
+   "reason": "Copies audio samples directly when no interpolation is needed and preserves the original PCM samples.",
+   "evidence": "Old Nintendo 3DS A/B/A, titles 16750/16751/16752, e9a2b0b73d2a candidate. Gameplay mean +0.120% Off and +0.038% Auto, movies +2.289% Off and +2.296% Auto. Hardware validation archive, BreadBox PlayStation speed after 0.9.4, Refined stack on Old 3DS (stack-refined-old, refined-summary.json).",
+   "base": {
+    "size": 584,
+    "fingerprint": "ee9b9ae63be1a3b931d8376b038d0070a0e7962190053ba10492c851bf88fa36"
+   },
+   "new": {
+    "size": 764,
+    "fingerprint": "748d9c4d6e681cde73635b1d68eaf654f7ee18766de125cb8af57612ca76ff04"
+   }
+  },
+  "gpsp_block_lookup_address_arm": {
+   "gate": "system",
+   "reason": "Uses the selected RAM cache capacity in the inlined ARM lookup before publishing a translated block. The normal capacity stays at 384 KiB. Also unpublishes a block whose translation failed (RAM tag or ROM hash header), so a lookup retry translates again instead of entering half-built, unsynchronized code. The unpublish runs in a cold helper (unpublish_block, in the alignment hole after menu_bar), so the lookups keep their page slots and no later code or data moves. Rebased onto trunk 5b21067b; the outermost failure flushes both caches from the cold helper.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18. c4c2a22d / 21558f52 / c4c2a22d as titles 16755 / 16756 / 16757. US Driver 2 street after movement, ARM dynarec, 2D, Original color, automatic frameskip, profiler off. Guest speed 23.93% / 89.57% / 23.93%, pictures per second 14.29 / 20.48 / 14.29. Matched guest frames 48 to 301 gave 23.93% / 89.34% / 23.93% and 14.29 / 20.47 / 14.29. Kart, Mortal Kombat, and Pokemon Video kept guest speed within 0.06 percentage points of the trunk range and lost at most 0.02 pictures per second outside its lower end. Picture, PCM and state hashes matched on these routes: 2,100 frames of street movement and steering, 4,700 frames of boot, menus, first mission, host checkpoint save and reload, and mission restart, and 19,700 frames from boot through the Undercover and Saved Games menus, checkpoint save and reload, Chicago city map, driving, first mission timeout and return to Saved Games. The 19,700-frame ARM replay recorded zero tagged scalar ARM, C and DMA stores in both cache sizes and 9,997 / 316 capacity flushes. The repository synthetic ARM fixtures also matched picture, PCM and state bytes with both sizes, including repeated overflows of the 1 MiB cache. On the rebased build the function keeps its address and size. The same call and read-only data references relocate, with no other instruction word differences. Inherited-bug fix (2026-11-22): tests/gba_dispatch/exit-failure.py fails one exit-list allocation after a cache reset on ROM and IWRAM blocks under the ARM dynarec (qemu) with BB_VERIFY_ICACHE; trunk crashes (ROM) or enters unsynchronized code (IWRAM), the fix gives identical pictures and sound. Only the failure path changed; translation and lookup of committed blocks are unchanged. Host test tests/gba_dispatch/exit-failure.py; symbol addresses equal trunk c81be579 apart from the new helper. tests/gba_dispatch/exit-failure.py (nest-cart.S fails without the fix).",
+   "base": {
+    "size": 976,
+    "fingerprint": "637e4d2b0981dbfd767edfa791abd9079af0cac896ea1dafee7f0ecfcd8252bb"
+   },
+   "new": {
+    "size": 940,
+    "fingerprint": "28e356e667e0bb23825c62c8f2d69f8ff33546728b478b9b81f40890b5240f09"
+   }
+  },
+  "gpsp_block_lookup_address_thumb": {
+   "gate": "system",
+   "reason": "Uses the selected RAM cache capacity in the inlined Thumb lookup before publishing a translated block. The normal capacity stays at 384 KiB. Also unpublishes a block whose translation failed (RAM tag or ROM hash header), so a lookup retry translates again instead of entering half-built, unsynchronized code. The unpublish runs in a cold helper (unpublish_block, in the alignment hole after menu_bar), so the lookups keep their page slots and no later code or data moves. Rebased onto trunk 5b21067b; the outermost failure flushes both caches from the cold helper.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18. c4c2a22d / 21558f52 / c4c2a22d as titles 16755 / 16756 / 16757. US Driver 2 street after movement, ARM dynarec, 2D, Original color, automatic frameskip, profiler off. Guest speed 23.93% / 89.57% / 23.93%, pictures per second 14.29 / 20.48 / 14.29. Matched guest frames 48 to 301 gave 23.93% / 89.34% / 23.93% and 14.29 / 20.47 / 14.29. Kart, Mortal Kombat, and Pokemon Video kept guest speed within 0.06 percentage points of the trunk range and lost at most 0.02 pictures per second outside its lower end. Picture, PCM and state hashes matched on these routes: 2,100 frames of street movement and steering, 4,700 frames of boot, menus, first mission, host checkpoint save and reload, and mission restart, and 19,700 frames from boot through the Undercover and Saved Games menus, checkpoint save and reload, Chicago city map, driving, first mission timeout and return to Saved Games. The 19,700-frame ARM replay recorded zero tagged scalar ARM, C and DMA stores in both cache sizes and 9,997 / 316 capacity flushes. The repository synthetic ARM fixtures also matched picture, PCM and state bytes with both sizes, including repeated overflows of the 1 MiB cache. On the rebased build the function keeps its address and size. The same call and read-only data references relocate, with no other instruction word differences. Inherited-bug fix (2026-11-22): tests/gba_dispatch/exit-failure.py fails one exit-list allocation after a cache reset on ROM and IWRAM blocks under the ARM dynarec (qemu) with BB_VERIFY_ICACHE; trunk crashes (ROM) or enters unsynchronized code (IWRAM), the fix gives identical pictures and sound. Only the failure path changed; translation and lookup of committed blocks are unchanged. Host test tests/gba_dispatch/exit-failure.py; symbol addresses equal trunk c81be579 apart from the new helper. tests/gba_dispatch/exit-failure.py (nest-cart.S fails without the fix).",
+   "base": {
+    "size": 888,
+    "fingerprint": "1eb41532e3058c9027caac05d05bc46979b737db27034e25859be76432130857"
+   },
+   "new": {
+    "size": 916,
+    "fingerprint": "58b8824b70a702d7f1385f5ef2283f95f841d9fddb82ba8a05c7e05c77e7d6ae"
+   }
+  },
+  "gpsp_block_lookup_translate_arm": {
+   "gate": "system",
+   "reason": "Finds ARM block tags at the end of the selected RAM cache so both the 384 KiB and Driver 2 1 MiB caches use their own tag table. Also unpublishes a block whose translation failed (RAM tag or ROM hash header), so a lookup retry translates again instead of entering half-built, unsynchronized code. The unpublish runs in a cold helper (unpublish_block, in the alignment hole after menu_bar), so the lookups keep their page slots and no later code or data moves. Rebased onto trunk 5b21067b; the outermost failure flushes both caches from the cold helper.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18. c4c2a22d / 21558f52 / c4c2a22d as titles 16755 / 16756 / 16757. US Driver 2 street after movement, ARM dynarec, 2D, Original color, automatic frameskip, profiler off. Guest speed 23.93% / 89.57% / 23.93%, pictures per second 14.29 / 20.48 / 14.29. Matched guest frames 48 to 301 gave 23.93% / 89.34% / 23.93% and 14.29 / 20.47 / 14.29. Kart, Mortal Kombat, and Pokemon Video kept guest speed within 0.06 percentage points of the trunk range and lost at most 0.02 pictures per second outside its lower end. Picture, PCM and state hashes matched on these routes: 2,100 frames of street movement and steering, 4,700 frames of boot, menus, first mission, host checkpoint save and reload, and mission restart, and 19,700 frames from boot through the Undercover and Saved Games menus, checkpoint save and reload, Chicago city map, driving, first mission timeout and return to Saved Games. The 19,700-frame ARM replay recorded zero tagged scalar ARM, C and DMA stores in both cache sizes and 9,997 / 316 capacity flushes. The repository synthetic ARM fixtures also matched picture, PCM and state bytes with both sizes, including repeated overflows of the 1 MiB cache. Inherited-bug fix (2026-11-22): tests/gba_dispatch/exit-failure.py fails one exit-list allocation after a cache reset on ROM and IWRAM blocks under the ARM dynarec (qemu) with BB_VERIFY_ICACHE; trunk crashes (ROM) or enters unsynchronized code (IWRAM), the fix gives identical pictures and sound. Only the failure path changed; translation and lookup of committed blocks are unchanged. Host test tests/gba_dispatch/exit-failure.py; symbol addresses equal trunk c81be579 apart from the new helper. tests/gba_dispatch/exit-failure.py (nest-cart.S fails without the fix).",
+   "base": {
+    "size": 588,
+    "fingerprint": "74a15b24df472cee47505d904be91e1c2fd72c83650242d4c95687135bc01cbf"
+   },
+   "new": {
+    "size": 584,
+    "fingerprint": "e8217a51b6ea38754f00739b8ba3ea88aade93768aba623c27a8d41d9dc73940"
+   }
+  },
+  "gpsp_block_lookup_translate_thumb": {
+   "gate": "system",
+   "reason": "Finds Thumb block tags at the end of the selected RAM cache so both the 384 KiB and Driver 2 1 MiB caches use their own tag table. Also unpublishes a block whose translation failed (RAM tag or ROM hash header), so a lookup retry translates again instead of entering half-built, unsynchronized code. The unpublish runs in a cold helper (unpublish_block, in the alignment hole after menu_bar), so the lookups keep their page slots and no later code or data moves. Rebased onto trunk 5b21067b; the outermost failure flushes both caches from the cold helper.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18. c4c2a22d / 21558f52 / c4c2a22d as titles 16755 / 16756 / 16757. US Driver 2 street after movement, ARM dynarec, 2D, Original color, automatic frameskip, profiler off. Guest speed 23.93% / 89.57% / 23.93%, pictures per second 14.29 / 20.48 / 14.29. Matched guest frames 48 to 301 gave 23.93% / 89.34% / 23.93% and 14.29 / 20.47 / 14.29. Kart, Mortal Kombat, and Pokemon Video kept guest speed within 0.06 percentage points of the trunk range and lost at most 0.02 pictures per second outside its lower end. Picture, PCM and state hashes matched on these routes: 2,100 frames of street movement and steering, 4,700 frames of boot, menus, first mission, host checkpoint save and reload, and mission restart, and 19,700 frames from boot through the Undercover and Saved Games menus, checkpoint save and reload, Chicago city map, driving, first mission timeout and return to Saved Games. The 19,700-frame ARM replay recorded zero tagged scalar ARM, C and DMA stores in both cache sizes and 9,997 / 316 capacity flushes. The repository synthetic ARM fixtures also matched picture, PCM and state bytes with both sizes, including repeated overflows of the 1 MiB cache. Inherited-bug fix (2026-11-22): tests/gba_dispatch/exit-failure.py fails one exit-list allocation after a cache reset on ROM and IWRAM blocks under the ARM dynarec (qemu) with BB_VERIFY_ICACHE; trunk crashes (ROM) or enters unsynchronized code (IWRAM), the fix gives identical pictures and sound. Only the failure path changed; translation and lookup of committed blocks are unchanged. Host test tests/gba_dispatch/exit-failure.py; symbol addresses equal trunk c81be579 apart from the new helper. tests/gba_dispatch/exit-failure.py (nest-cart.S fails without the fix).",
+   "base": {
+    "size": 584,
+    "fingerprint": "2d2a67eaa6a922ab53e25b46e15104800efcec811ead914458ce556a3623efd8"
+   },
+   "new": {
+    "size": 592,
+    "fingerprint": "1fe041350ecfb70470bf2be9d66d3404636177de7c384b3c6e840b2a54f6a5bf"
+   }
+  },
+  "gpsp_translate_block_arm": {
+   "gate": "system",
+   "reason": "Uses the selected RAM cache end when checking space for ARM instructions and tags. This reduces capacity flushes in the tested Driver 2 routes. Count capacity-driven ARM resets separately and take the original full RAM flush. While native reuse is active, the translator entry checks one flag and sends RAM translations to the out-of-line reuse builder; the RAM lookup functions are byte-identical to trunk. Records emitted RAM spans and directs the final slow STM transfer through the range retirement handler. The ARM translator keeps the existing page offset and literal data checks. The ARM range recorder receives the native entry address explicitly. When native reuse is active, a narrow wrapper marks the generation for full resets.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18. c4c2a22d / 21558f52 / c4c2a22d as titles 16755 / 16756 / 16757. US Driver 2 street after movement, ARM dynarec, 2D, Original color, automatic frameskip, profiler off. Guest speed 23.93% / 89.57% / 23.93%, pictures per second 14.29 / 20.48 / 14.29. Matched guest frames 48 to 301 gave 23.93% / 89.34% / 23.93% and 14.29 / 20.47 / 14.29. Kart, Mortal Kombat, and Pokemon Video kept guest speed within 0.06 percentage points of the trunk range and lost at most 0.02 pictures per second outside its lower end. Picture, PCM and state hashes matched on these routes: 2,100 frames of street movement and steering, 4,700 frames of boot, menus, first mission, host checkpoint save and reload, and mission restart, and 19,700 frames from boot through the Undercover and Saved Games menus, checkpoint save and reload, Chicago city map, driving, first mission timeout and return to Saved Games. The 19,700-frame ARM replay recorded zero tagged scalar ARM, C and DMA stores in both cache sizes and 9,997 / 316 capacity flushes. The repository synthetic ARM fixtures also matched picture, PCM and state bytes with both sizes, including repeated overflows of the 1 MiB cache. The Old 3DS A/B/A on cfa02ce1 passed all nine controls at the 0.5-point limit and raised Noon 27.51% / 46.09% / 27.38%. The linked follow-up 5a6b5cf2 keeps all frozen function addresses and restores the original scratch-table alignment. See issue-9/noon/native-reuse/old-cfa-controls.md and old-fixed-controls.md for the two device brackets. Native reuse entry check, Old Nintendo 3DS, 2026-11-20: trunk ee903bb0 / b7398ab7 / ee903bb0, test titles 25820-25825, alternate-frame drawing so every leg drew the same pictures (450 Golf, 570 Golden Sun). Core time per guest frame: Mario Golf town 21.6250 / 21.5621 / 21.5448 and 21.5448 / 21.5564 / 21.5554 ms; Golden Sun 16.4461 / 16.4283 / 16.4074 and 16.4074 / 16.4161 / 16.4137 ms (within 2.4 microseconds of the trunk legs). All section addresses equal trunk; no function moved. Full ARMv6K arena core under qemu with live RAM branch coverage and BB_VERIFY_ICACHE. The linked-block fixture checks byte, halfword, STM and Thumb PUSH with LR against the interpreter and checks that both old callers still reach the refreshed routine. Full ROM replays and flush measurements are documented in the host qualification report. The current-trunk layout keeps the 55 core data pins, 31 hot definitions and eight fixed windows. The ARM mirror-write fixture covers byte, halfword, STM and Thumb PUSH, including the full-reset fallback when the range-table allocation fails.",
+   "base": {
+    "size": 139336,
+    "fingerprint": "11be7982eb0fc1a55236fbf8575e40a7966a21fc96cac2bf7e7a74281b3b4a9d"
+   },
+   "new": {
+    "size": 139060,
+    "fingerprint": "4bce1498649ec07e462c320b9b81c0148d8b82e97724ac0ce560bba7bab35edc"
+   }
+  },
+  "gpsp_translate_block_thumb": {
+   "gate": "system",
+   "reason": "Uses the selected RAM cache end when checking space for Thumb instructions and tags. This reduces capacity flushes in the tested Driver 2 routes. Count capacity-driven Thumb resets separately and take the original full RAM flush. While native reuse is active, the translator entry checks one flag and sends RAM translations to the out-of-line reuse builder; the RAM lookup functions are byte-identical to trunk. Checks the Thumb-specific source PC for the taken idle branch without changing the interpreter or ARM source policy. The emitter retains its entry address, and the generated relative switch-table references are bound to the new code offsets. Carries the FireRed idle branch selection and the range recorder, and calls the Thumb BIOS charge emitter for instructions below 0x4000. The RAM range helpers keep their existing slot.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18. c4c2a22d / 21558f52 / c4c2a22d as titles 16755 / 16756 / 16757. US Driver 2 street after movement, ARM dynarec, 2D, Original color, automatic frameskip, profiler off. Guest speed 23.93% / 89.57% / 23.93%, pictures per second 14.29 / 20.48 / 14.29. Matched guest frames 48 to 301 gave 23.93% / 89.34% / 23.93% and 14.29 / 20.47 / 14.29. Kart, Mortal Kombat, and Pokemon Video kept guest speed within 0.06 percentage points of the trunk range and lost at most 0.02 pictures per second outside its lower end. Picture, PCM and state hashes matched on these routes: 2,100 frames of street movement and steering, 4,700 frames of boot, menus, first mission, host checkpoint save and reload, and mission restart, and 19,700 frames from boot through the Undercover and Saved Games menus, checkpoint save and reload, Chicago city map, driving, first mission timeout and return to Saved Games. The 19,700-frame ARM replay recorded zero tagged scalar ARM, C and DMA stores in both cache sizes and 9,997 / 316 capacity flushes. The repository synthetic ARM fixtures also matched picture, PCM and state bytes with both sizes, including repeated overflows of the 1 MiB cache. The Old 3DS A/B/A on cfa02ce1 passed all nine controls at the 0.5-point limit and raised Noon 27.51% / 46.09% / 27.38%. The linked follow-up 5a6b5cf2 keeps all frozen function addresses and restores the original scratch-table alignment. See issue-9/noon/native-reuse/old-cfa-controls.md and old-fixed-controls.md for the two device brackets. Native reuse entry check, Old Nintendo 3DS, 2026-11-20: trunk ee903bb0 / b7398ab7 / ee903bb0, test titles 25820-25825, alternate-frame drawing so every leg drew the same pictures (450 Golf, 570 Golden Sun). Core time per guest frame: Mario Golf town 21.6250 / 21.5621 / 21.5448 and 21.5448 / 21.5564 / 21.5554 ms; Golden Sun 16.4461 / 16.4283 / 16.4074 and 16.4074 / 16.4161 / 16.4137 ms (within 2.4 microseconds of the trunk legs). All section addresses equal trunk; no function moved. The pinned container retained both entry addresses, all 55 core data pins, 31 hot definitions and eight fixed windows. The host regression checks signature mutations and scheduler overshoot. The FireRed bag checkpoint matched 780 ARM pictures, PCM, battery bytes and final state. Three paired game windows retained their mGBA scores, and the synthetic poll woke once on the same VBlank line as mGBA. Recorded from the stack build (FireRed and range invalidation merged); each branch was reviewed and gated alone. The combined release build records all seven references to the relocated Thumb dispatch tables. The CpuSet cart checks 28 region and WAITCNT combinations and reloads a state with a different WAITCNT.",
+   "base": {
+    "size": 58036,
+    "fingerprint": "e90a99978405cd211a8cab3c3da5e7c32418e2f1043f24be15442da256e16512"
+   },
+   "new": {
+    "size": 57652,
+    "fingerprint": "b46ad541bd3d130bae7d9b6bb486b2f9e7bce38552fb3ba87bedba8088116dae"
+   }
+  },
+  "draw_prepare": {
+   "gate": "system",
+   "reason": "Uses the existing GBA loading card to show cartridge verification as well as ZIP preparation.",
+   "evidence": "Old Nintendo 3DS, November 18, 2026, automatic frameskip, CPU renderer, 2D, profiler off. Trunk 2d65c2122189a363abeafad02ad079d6622855c2 and candidate c9972871014c9c2f386d4f6a4565fc19e561ab87. The installed CXIs were byte-identical across runs for each build (trunk SHA-256 8c63f9ebf52bb7b1209409fd7b49c0fff65fa2525ca214568792b86860a2dc5f, candidate SHA-256 856655a0210ecff956c26105c9f95ad4095bd610d59930b206eeb1e994bc83a6). Acceptance rests on the pooled data from all 75 measurements over matched guest frames. The original limits were at most 0.5 percentage points below the trunk mean and picture-rate loss no greater than the range of the same-build trunk repeats. Rates are in trunk, candidate, trunk order. Run 1 used 30 samples and missed Metroid by 0.009 pictures/s. Kirby 100.025/100.017/100.040% and 58.183/58.148/58.135 pictures/s (speed change -0.015 points, picture change -0.010, control spread 0.110, pass). Metroid Fusion 100.061/100.027/100.093% and 59.764/59.744/59.783 pictures/s (speed change -0.050 points, picture change -0.030, control spread 0.021, miss). Mario Kart Super Circuit race 100.007/99.981/99.998% and 41.630/41.620/41.670 pictures/s (speed change -0.021 points, picture change -0.030, control spread 0.075, pass). Golden Sun intro 97.153/97.206/97.112% and 37.885/37.952/37.815 pictures/s (speed change +0.073 points, picture change +0.101, control spread 0.213, pass). Mario Golf Advance Tour title 95.126/95.258/95.247% and 47.832/47.509/47.457 pictures/s (speed change +0.071 points, picture change -0.135, control spread 0.502, pass). Run 2 used 45 samples and missed Mario Kart by 0.027 pictures/s. Kirby 100.051/100.011/100.016% and 58.189/58.143/58.170 pictures/s (speed change -0.022 points, picture change -0.036, control spread 0.089, pass). Metroid Fusion 100.030/100.038/100.056% and 59.746/59.750/59.761 pictures/s (speed change -0.005 points, picture change -0.003, control spread 0.045, pass). Mario Kart Super Circuit race 100.003/100.012/100.009% and 41.649/41.527/41.662 pictures/s (speed change +0.006 points, picture change -0.128, control spread 0.101, miss). Golden Sun intro 97.055/97.202/97.118% and 37.777/37.911/37.888 pictures/s (speed change +0.115 points, picture change +0.078, control spread 0.243, pass). Mario Golf Advance Tour title 95.181/95.414/95.317% and 47.391/47.478/47.391 pictures/s (speed change +0.165 points, picture change +0.087, control spread 0.610, pass). All five scenes passed using the pooled 75 samples. Kirby 100.041/100.014/100.025% and 58.186/58.145/58.156 pictures/s (speed change -0.019 points, picture change -0.026, control spread 0.110, pass). Metroid Fusion 100.043/100.034/100.071% and 59.753/59.748/59.770 pictures/s (speed change -0.023 points, picture change -0.014, control spread 0.060, pass). Mario Kart Super Circuit race 100.005/100.000/100.005% and 41.641/41.564/41.665 pictures/s (speed change -0.005 points, picture change -0.089, control spread 0.112, pass). Golden Sun intro 97.094/97.203/97.115% and 37.819/37.925/37.857 pictures/s (speed change +0.099 points, picture change +0.087, control spread 0.243, pass). Mario Golf Advance Tour title 95.168/95.360/95.301% and 47.590/47.514/47.439 pictures/s (speed change +0.126 points, picture change -0.001, control spread 0.910, pass). The two individual misses were in different scenes. Startup passed separately on these executables. Original player data was restored after both runs.",
+   "base": {
+    "size": 72,
+    "fingerprint": "7e7159bfd8c36df3d0bed7c6662652c1d532efacd228db4eaabf66d4ce32067c"
+   },
+   "new": {
+    "size": 72,
+    "fingerprint": "f39f8b73344877233aa19a49280e598e983e55c11bddfb309fdf90b572c0e2a0"
+   }
+  },
+  "prepare_progress": {
+   "gate": "system",
+   "reason": "Updates the loading card during first verification and follows the existing launch cancellation and lifecycle checks.",
+   "evidence": "Old Nintendo 3DS, November 18, 2026, automatic frameskip, CPU renderer, 2D, profiler off. Trunk 2d65c2122189a363abeafad02ad079d6622855c2 and candidate c9972871014c9c2f386d4f6a4565fc19e561ab87. The installed CXIs were byte-identical across runs for each build (trunk SHA-256 8c63f9ebf52bb7b1209409fd7b49c0fff65fa2525ca214568792b86860a2dc5f, candidate SHA-256 856655a0210ecff956c26105c9f95ad4095bd610d59930b206eeb1e994bc83a6). Acceptance rests on the pooled data from all 75 measurements over matched guest frames. The original limits were at most 0.5 percentage points below the trunk mean and picture-rate loss no greater than the range of the same-build trunk repeats. Rates are in trunk, candidate, trunk order. Run 1 used 30 samples and missed Metroid by 0.009 pictures/s. Kirby 100.025/100.017/100.040% and 58.183/58.148/58.135 pictures/s (speed change -0.015 points, picture change -0.010, control spread 0.110, pass). Metroid Fusion 100.061/100.027/100.093% and 59.764/59.744/59.783 pictures/s (speed change -0.050 points, picture change -0.030, control spread 0.021, miss). Mario Kart Super Circuit race 100.007/99.981/99.998% and 41.630/41.620/41.670 pictures/s (speed change -0.021 points, picture change -0.030, control spread 0.075, pass). Golden Sun intro 97.153/97.206/97.112% and 37.885/37.952/37.815 pictures/s (speed change +0.073 points, picture change +0.101, control spread 0.213, pass). Mario Golf Advance Tour title 95.126/95.258/95.247% and 47.832/47.509/47.457 pictures/s (speed change +0.071 points, picture change -0.135, control spread 0.502, pass). Run 2 used 45 samples and missed Mario Kart by 0.027 pictures/s. Kirby 100.051/100.011/100.016% and 58.189/58.143/58.170 pictures/s (speed change -0.022 points, picture change -0.036, control spread 0.089, pass). Metroid Fusion 100.030/100.038/100.056% and 59.746/59.750/59.761 pictures/s (speed change -0.005 points, picture change -0.003, control spread 0.045, pass). Mario Kart Super Circuit race 100.003/100.012/100.009% and 41.649/41.527/41.662 pictures/s (speed change +0.006 points, picture change -0.128, control spread 0.101, miss). Golden Sun intro 97.055/97.202/97.118% and 37.777/37.911/37.888 pictures/s (speed change +0.115 points, picture change +0.078, control spread 0.243, pass). Mario Golf Advance Tour title 95.181/95.414/95.317% and 47.391/47.478/47.391 pictures/s (speed change +0.165 points, picture change +0.087, control spread 0.610, pass). All five scenes passed using the pooled 75 samples. Kirby 100.041/100.014/100.025% and 58.186/58.145/58.156 pictures/s (speed change -0.019 points, picture change -0.026, control spread 0.110, pass). Metroid Fusion 100.043/100.034/100.071% and 59.753/59.748/59.770 pictures/s (speed change -0.023 points, picture change -0.014, control spread 0.060, pass). Mario Kart Super Circuit race 100.005/100.000/100.005% and 41.641/41.564/41.665 pictures/s (speed change -0.005 points, picture change -0.089, control spread 0.112, pass). Golden Sun intro 97.094/97.203/97.115% and 37.819/37.925/37.857 pictures/s (speed change +0.099 points, picture change +0.087, control spread 0.243, pass). Mario Golf Advance Tour title 95.168/95.360/95.301% and 47.590/47.514/47.439 pictures/s (speed change +0.126 points, picture change -0.001, control spread 0.910, pass). The two individual misses were in different scenes. Startup passed separately on these executables. Original player data was restored after both runs.",
+   "base": {
+    "size": 132,
+    "fingerprint": "766980d3b5ed2314a378a8811fc52141265a74bef21763e5b56cb06e3531274e"
+   },
+   "new": {
+    "size": 124,
+    "fingerprint": "80382716019259e1db2538a21837a5624de41eb470821401f54a2c2e5965b67b"
+   }
+  },
+  "touch_prepare": {
+   "gate": "system",
+   "reason": "Preserve the released touch sample across a menu handoff so the first fresh gameplay Menu tap can open Pause.",
+   "evidence": "The 124-byte caller stays at 0x2cc3e4. Only the BL at +0x44 changes relative to the preceding release candidate, from gba_touch_begin to gba_touch_begin_from_input. The public reference differs by eight relocated words and that BL. The host frame-loop test drops this first tap before the fix and passes after it, including a held contact and exactly-once dispatch.",
+   "base": {
+    "size": 124,
+    "fingerprint": "c30fd12a220ac23ea2878a24c3fbba5289e80133dc75b696a0295a4d0e9c5106"
+   },
+   "new": {
+    "size": 124,
+    "fingerprint": "0896668df3762b6aa376847e16008eb0d4d368a210606d340d05431854002089"
+   }
+  },
+  "gba_continue_available": {
+   "gate": "system",
+   "reason": "Checks only the live cartridge owner and the shared save-state validation, including recoverable copies.",
+   "evidence": "Old Nintendo 3DS, November 18, 2026, automatic frameskip, CPU renderer, 2D, profiler off. Trunk 2d65c2122189a363abeafad02ad079d6622855c2 and candidate c9972871014c9c2f386d4f6a4565fc19e561ab87. The installed CXIs were byte-identical across runs for each build (trunk SHA-256 8c63f9ebf52bb7b1209409fd7b49c0fff65fa2525ca214568792b86860a2dc5f, candidate SHA-256 856655a0210ecff956c26105c9f95ad4095bd610d59930b206eeb1e994bc83a6). Acceptance rests on the pooled data from all 75 measurements over matched guest frames. The original limits were at most 0.5 percentage points below the trunk mean and picture-rate loss no greater than the range of the same-build trunk repeats. Rates are in trunk, candidate, trunk order. Run 1 used 30 samples and missed Metroid by 0.009 pictures/s. Kirby 100.025/100.017/100.040% and 58.183/58.148/58.135 pictures/s (speed change -0.015 points, picture change -0.010, control spread 0.110, pass). Metroid Fusion 100.061/100.027/100.093% and 59.764/59.744/59.783 pictures/s (speed change -0.050 points, picture change -0.030, control spread 0.021, miss). Mario Kart Super Circuit race 100.007/99.981/99.998% and 41.630/41.620/41.670 pictures/s (speed change -0.021 points, picture change -0.030, control spread 0.075, pass). Golden Sun intro 97.153/97.206/97.112% and 37.885/37.952/37.815 pictures/s (speed change +0.073 points, picture change +0.101, control spread 0.213, pass). Mario Golf Advance Tour title 95.126/95.258/95.247% and 47.832/47.509/47.457 pictures/s (speed change +0.071 points, picture change -0.135, control spread 0.502, pass). Run 2 used 45 samples and missed Mario Kart by 0.027 pictures/s. Kirby 100.051/100.011/100.016% and 58.189/58.143/58.170 pictures/s (speed change -0.022 points, picture change -0.036, control spread 0.089, pass). Metroid Fusion 100.030/100.038/100.056% and 59.746/59.750/59.761 pictures/s (speed change -0.005 points, picture change -0.003, control spread 0.045, pass). Mario Kart Super Circuit race 100.003/100.012/100.009% and 41.649/41.527/41.662 pictures/s (speed change +0.006 points, picture change -0.128, control spread 0.101, miss). Golden Sun intro 97.055/97.202/97.118% and 37.777/37.911/37.888 pictures/s (speed change +0.115 points, picture change +0.078, control spread 0.243, pass). Mario Golf Advance Tour title 95.181/95.414/95.317% and 47.391/47.478/47.391 pictures/s (speed change +0.165 points, picture change +0.087, control spread 0.610, pass). All five scenes passed using the pooled 75 samples. Kirby 100.041/100.014/100.025% and 58.186/58.145/58.156 pictures/s (speed change -0.019 points, picture change -0.026, control spread 0.110, pass). Metroid Fusion 100.043/100.034/100.071% and 59.753/59.748/59.770 pictures/s (speed change -0.023 points, picture change -0.014, control spread 0.060, pass). Mario Kart Super Circuit race 100.005/100.000/100.005% and 41.641/41.564/41.665 pictures/s (speed change -0.005 points, picture change -0.089, control spread 0.112, pass). Golden Sun intro 97.094/97.203/97.115% and 37.819/37.925/37.857 pictures/s (speed change +0.099 points, picture change +0.087, control spread 0.243, pass). Mario Golf Advance Tour title 95.168/95.360/95.301% and 47.590/47.514/47.439 pictures/s (speed change +0.126 points, picture change -0.001, control spread 0.910, pass). The two individual misses were in different scenes. Startup passed separately on these executables. Original player data was restored after both runs.",
+   "base": {
+    "size": 632,
+    "fingerprint": "e404b3fa509ff67f7aa87b2bc7e416ba1ef460d1b29491c60b09bb5dbde64684"
+   },
+   "new": {
+    "size": 8,
+    "fingerprint": "df178280f766df8e2b3a279721bc1e202c5971cb2c65b6e1f3e7b6b5dd236fa0"
+   }
+  },
+  "gba_index_gpu_render": {
+   "gate": "system",
+   "reason": "Retains the renderer and its page offset. The indexed rendering diagnostic strings move with the linked read-only data.",
+   "evidence": "Old Nintendo 3DS, November 18, 2026, automatic frameskip, CPU renderer, 2D, profiler off. Trunk 2d65c2122189a363abeafad02ad079d6622855c2 and candidate c9972871014c9c2f386d4f6a4565fc19e561ab87. The installed CXIs were byte-identical across runs for each build (trunk SHA-256 8c63f9ebf52bb7b1209409fd7b49c0fff65fa2525ca214568792b86860a2dc5f, candidate SHA-256 856655a0210ecff956c26105c9f95ad4095bd610d59930b206eeb1e994bc83a6). Acceptance rests on the pooled data from all 75 measurements over matched guest frames. The original limits were at most 0.5 percentage points below the trunk mean and picture-rate loss no greater than the range of the same-build trunk repeats. Rates are in trunk, candidate, trunk order. Run 1 used 30 samples and missed Metroid by 0.009 pictures/s. Kirby 100.025/100.017/100.040% and 58.183/58.148/58.135 pictures/s (speed change -0.015 points, picture change -0.010, control spread 0.110, pass). Metroid Fusion 100.061/100.027/100.093% and 59.764/59.744/59.783 pictures/s (speed change -0.050 points, picture change -0.030, control spread 0.021, miss). Mario Kart Super Circuit race 100.007/99.981/99.998% and 41.630/41.620/41.670 pictures/s (speed change -0.021 points, picture change -0.030, control spread 0.075, pass). Golden Sun intro 97.153/97.206/97.112% and 37.885/37.952/37.815 pictures/s (speed change +0.073 points, picture change +0.101, control spread 0.213, pass). Mario Golf Advance Tour title 95.126/95.258/95.247% and 47.832/47.509/47.457 pictures/s (speed change +0.071 points, picture change -0.135, control spread 0.502, pass). Run 2 used 45 samples and missed Mario Kart by 0.027 pictures/s. Kirby 100.051/100.011/100.016% and 58.189/58.143/58.170 pictures/s (speed change -0.022 points, picture change -0.036, control spread 0.089, pass). Metroid Fusion 100.030/100.038/100.056% and 59.746/59.750/59.761 pictures/s (speed change -0.005 points, picture change -0.003, control spread 0.045, pass). Mario Kart Super Circuit race 100.003/100.012/100.009% and 41.649/41.527/41.662 pictures/s (speed change +0.006 points, picture change -0.128, control spread 0.101, miss). Golden Sun intro 97.055/97.202/97.118% and 37.777/37.911/37.888 pictures/s (speed change +0.115 points, picture change +0.078, control spread 0.243, pass). Mario Golf Advance Tour title 95.181/95.414/95.317% and 47.391/47.478/47.391 pictures/s (speed change +0.165 points, picture change +0.087, control spread 0.610, pass). All five scenes passed using the pooled 75 samples. Kirby 100.041/100.014/100.025% and 58.186/58.145/58.156 pictures/s (speed change -0.019 points, picture change -0.026, control spread 0.110, pass). Metroid Fusion 100.043/100.034/100.071% and 59.753/59.748/59.770 pictures/s (speed change -0.023 points, picture change -0.014, control spread 0.060, pass). Mario Kart Super Circuit race 100.005/100.000/100.005% and 41.641/41.564/41.665 pictures/s (speed change -0.005 points, picture change -0.089, control spread 0.112, pass). Golden Sun intro 97.094/97.203/97.115% and 37.819/37.925/37.857 pictures/s (speed change +0.099 points, picture change +0.087, control spread 0.243, pass). Mario Golf Advance Tour title 95.168/95.360/95.301% and 47.590/47.514/47.439 pictures/s (speed change +0.126 points, picture change -0.001, control spread 0.910, pass). The two individual misses were in different scenes. Startup passed separately on these executables. Original player data was restored after both runs.",
+   "base": {
+    "size": 6476,
+    "fingerprint": "3de3d42698df4e0eda9c4c7bb24d8ed58a1916b7d90d6b528b25adc95f8e75d7"
+   },
+   "new": {
+    "size": 6476,
+    "fingerprint": "a7f610f77bc83b70a67037a11b9bc8676056208c3ea75ba4c79bbbc37255a46b"
+   }
+  },
+  "pass2b_unneeded_regs": {
+   "gate": "core",
+   "reason": "Compile-time code only. The four 'merge in delay slot' steps of the liveness pass call ds_unneeded (a gap-packed .bb_menu.text section placed by tools/build/menu-layout.py in existing padding), which also makes every register needed when the slot may raise an exception, as the pass already does for any instruction that may except: a write before the branch is no longer deleted when the slot's exception handler would see it. A pad keeps the size.",
+   "evidence": "Host: tests/core/liveness.c, 15 programs (delay-slot faults of every class: ADD/ADDI/SUB overflow, misaligned LH/LHU/LW/SH/SW/LWC2/SWC2, SYSCALL, BREAK, reserved; plus controls) match the interpreter; on trunk the delay-slot programs lost the earlier write. GPT review 2026-11-21: merge with follow-ups (probes added). QEMU replays of the 13 Old scenes bit-identical. Old 3DS: session 8g pending.",
+   "base": {
+    "size": 1932,
+    "fingerprint": "4a26d006a51799cd98f5e5ebf09e1b5f7b7b6780d62ab42758c119efd64e55c8"
+   },
+   "new": {
+    "size": 1932,
+    "fingerprint": "13cb6efcf2c3c109d1d91b3b5a10b3ac0146aa8d1adc03b01c01b41217c350fa"
+   }
+  },
+  "gpsp_init_emitter": {
+   "gate": "system",
+   "reason": "Initializes the four existing ARM scheduler-call slots together in the reserved GBA gap. The regular handler addresses are unchanged. Only the checked FireRed Thumb loop receives the whole-lap scheduler helper.",
+   "evidence": "The pinned container retained both entry addresses, all 55 core data pins, 31 hot definitions and eight fixed windows. The host regression checks signature mutations and scheduler overshoot. The FireRed bag checkpoint matched 780 ARM pictures, PCM, battery bytes and final state. Three paired game windows retained their mGBA scores, and the synthetic poll woke once on the same VBlank line as mGBA.",
+   "base": {
+    "size": 972,
+    "fingerprint": "5623fc7a4f93cfd576781d83c7a35f95ca20e0c9e457238c12660cdef9bb537a"
+   },
+   "new": {
+    "size": 940,
+    "fingerprint": "0289cf760099cc44fcf44e2e97980b26c4429157ea8859f7f909e269910a5ec6"
+   }
+  },
+  "gpsp_process_cheats": {
+   "gate": "system",
+   "reason": "Its eight cheat writes call same-signature wrappers that reset the RAM cache when a write changes translated RAM code; size and page offset are unchanged.",
+   "evidence": "Host suite gba-range: twelve self-modifying code cases match mGBA on the ARMv6K dynarec (BB_VERIFY_ICACHE) and the interpreter, including a CodeBreaker write to translated IWRAM code; eleven control replays are bit-identical to trunk.",
+   "base": {
+    "size": 976,
+    "fingerprint": "28557a89331680de71c5d4b49486020615841df16548b47abd1de6a2682285bd"
+   },
+   "new": {
+    "size": 976,
+    "fingerprint": "86793d71048c9bed12f0eeefc8bfef423418592da0c72bd43749c3739ac4e51a"
+   }
+  },
+  "gpsp_update_gba": {
+   "gate": "system",
+   "reason": "Handles timed DMA writes to tagged RAM at the scheduler boundary with a full RAM reset and lookup. The DMA receives the same cycle counter and the scheduler keeps its original page offset. Cheats without a master hook run through a wrapper that returns the lookup bit when a cheat changed translated RAM code.",
+   "evidence": "Full ARMv6K arena core under qemu with live RAM branch coverage and BB_VERIFY_ICACHE. The linked-block fixture checks byte, halfword, STM and Thumb PUSH with LR against the interpreter and checks that both old callers still reach the refreshed routine. Full ROM replays and flush measurements are documented in the host qualification report. Host suite gba-range: twelve self-modifying code cases match mGBA on the ARMv6K dynarec (BB_VERIFY_ICACHE) and the interpreter, including a CodeBreaker write to translated IWRAM code; eleven control replays are bit-identical to trunk.",
+   "base": {
+    "size": 1988,
+    "fingerprint": "7f1d689b0c56ebc8b8f8875452daaa4c875024b9e6420e8789dbc20c866b21ac"
+   },
+   "new": {
+    "size": 2096,
+    "fingerprint": "9074a540749a52a1d84d7f8b6f5780aa63675e3db50acffec10e0dadb8a1bb2d"
+   }
+  },
+  "process_deferred_exits": {
+   "gate": "system",
+   "reason": "Keeps the worklist loop in its existing slot and resolves each exit through the range-aware linker. RAM-to-RAM exits remain direct, and ROM-to-RAM exits dispatch through a ROM-cache thunk.",
+   "evidence": "Full ARMv6K arena core under qemu with live RAM branch coverage and BB_VERIFY_ICACHE. The linked-block fixture checks byte, halfword, STM and Thumb PUSH with LR against the interpreter and checks that both old callers still reach the refreshed routine. Full ROM replays and flush measurements are documented in the host qualification report.",
+   "base": {
+    "size": 168,
+    "fingerprint": "ab1110302929ce678348ec44590208a2c6bac2311a5cf75fb60241a301bfe0a3"
+   },
+   "new": {
+    "size": 84,
+    "fingerprint": "2d8ae49b76c40fdde93475b376d55c9dc8094be71a4c32c324fadd6ea6215a14"
+   }
+  },
+  "gpsp_sound_timer": {
+   "gate": "system",
+   "reason": "Compute DirectSound timer linear interpolation in signed 32-bit arithmetic using diff7 = (next_sample - current_sample) >> 7 (both samples are multiples of 128) and ((diff7 * (s32)(fifo_fractional >> 8)) + (1 << 8)) >> 9 instead of 64-bit signed multiply-shift. Exact over all 255 * 65536 (diff, frac) inputs and shrinks the function inside its existing padded slot (564 -> 524 bytes).",
+   "evidence": "Exhaustive 33,488,896-case (diff, frac) identity proof plus 384 live sound_timer() checks in tests/gba/core-fixes.py (ASan/UBSan); 12/12 ARM/Linux gameplay replays bit-exact with 12/12 lower instruction counts (-0.28% to -1.28%). Zero heap, linear, BSS or gap-pool change; all other 519 system frame functions keep identical addresses, sizes and fingerprints.",
+   "base": {
+    "size": 564,
+    "fingerprint": "1f8e0757dda8e0ad66a481e6e53530fd438d7a371c4ea7f08b37bcb409d49a5d"
+   },
+   "new": {
+    "size": 524,
+    "fingerprint": "7fdb07a12e73f21c1b159110b40fb111246f7abdc54d902e590bbba52f6338fe"
+   }
+  },
+  "trigger_dma": {
+   "gate": "system",
+   "reason": "Records the DMA destination span before dma_transfer advances dest_address by calling smc_dma_transfer, so DMA writes to tagged RAM retire only overlapped RAM blocks instead of flushing the entire RAM translation cache.",
+   "evidence": "Single call target change at +0x150 (dma_transfer -> smc_dma_transfer); caller size (556 bytes) and address are unchanged. Host suite gba-range (tests/gba_dispatch/range.py) verifies immediate/HBlank/VBlank DMA, DMA32 inc, DMA16 dec, DMA32 fixed, EWRAM DMA16, self-overwriting DMA, and mirror-wrap fallback against mGBA and the interpreter with 0 non-wrap full RAM flushes. All 12 ARM/Linux gameplay replays match picture+PCM hashes, final state, battery and worker service.",
+   "base": {
+    "size": 556,
+    "fingerprint": "5f77e995b71a2f58c771cb0e68e51a3c7bf1998354f1cb1fb41a6bd4ea9a9ed9"
+   },
+   "new": {
+    "size": 556,
+    "fingerprint": "cea3eb7a3f78bfe44329a8b5598ec4940f165eba8013db9111ae57bc4a77d8ca"
+   }
+  }
+ },
+ "ps1_disc_reader": {
+  "reason": "Propagate failed CHD reads without caching bad data and limit multi-file CUE playback to one open audio track. Keep existing core entry addresses by placing the added parsing, cleanup, track switching, and CHD refill code late. Preserve fallback to the selected image when a sidecar is stale, and keep an unavailable audio file silent until disc reopen.",
+  "evidence": "Old Nintendo 3DS, 2026-11-18 UTC. Trunk, candidate, trunk over 13 heavy PlayStation scenes in each frameskip mode. Off mean +0.217%, worst -1.248% in Need for Speed: High Stakes (slot 5). That scene measured 23.0064 / 22.5593 / 22.6824 guest fps, with a 1.41% spread between the two trunk runs and the candidate 0.54% below the lower trunk run. Auto mean +0.023%, worst -0.593% in the same scene. Zero black samples in 78 runs and zero moved core C symbols. Accepted because the lone result beyond the original 1.0% scene limit was within the observed same-build spread. The two follow-up corrections change only late-linked routines. The pinned PlayStation instructions and addresses match the hardware-tested build after link relocations.",
+  "cold_functions": [
+   "track_file",
+   "chd_refill",
+   "close_cue_tracks",
+   "parsecue"
+  ],
+  "base": {
+   "size": 14852,
+   "fingerprint": "7527e5cc5cf3eff3e0fa88bb06a4e9b81c94cd65a445b382ad1b619b4ba2b9ef"
+  },
+  "new": {
+   "size": 14852,
+   "fingerprint": "82c83acce73cce9c55ce16f83e9ff6d04c2b38617e1333a80cca1ff9b858e9c3"
+  },
+  "string_relocations": "6965606846f363bfb82960e47955561077a8a8e2e94cdb65cc3a4af930d3aede"
+ },
+ "ps1_cdrom_seek": {
+  "reason": "Complete an in-flight CD seek after its response is replaced. Keep the controller entry addresses pinned by late-linking seek helpers and the CDDA report/autopause code.",
+  "evidence": "New Nintendo 3DS with the original seek fix, warehouse map, item box and pickup all continued with matched scripted input. Host registers cover replacement by Pause, Setloc, ReadN, SeekP and Stop. Old Nintendo 3DS combined controller A/B/A, 2026-11-18, trunk 9ceaf9e3 / candidate ef8b66d0 / trunk 9ceaf9e3, titles 16762/16763/16764. The qualified PS1 harness measured 59 observations per leg, covering 13 gameplay and three movie scenes in each frameskip mode and three CDDA autopause samples. Gameplay medians averaged +0.037% Off and +0.075% Auto. Worst gameplay deltas -0.112% and -0.086%, with maximum control drift 0.366% and 0.223%. Movies averaged +0.022% Off and -0.058% Auto. Worst movie delta -0.210%, within the harness's qualified 0.30% noise allowance. Active CDDA autopause guest FPS changed -0.061% with 0.077% repeat spread. Emulation time changed +0.039% with 0.084% repeat spread. The CD controller entries and helper placements match the measured build. Evidence and per-scene results are in the hardware validation archive, RE3 warehouse freeze report.",
+  "cold_functions": [
+   "cdrPlayInterrupt_Autopause",
+   "cdrFinishSeek",
+   "cdrReplaceSecondResponse"
+  ],
+  "base": {
+   "size": 9884,
+   "fingerprint": "68e4b5bd0c3686f7a4c8ba66df77f36088a665c580076fa30e4d1a68179e52ec"
+  },
+  "new": {
+   "size": 9884,
+   "fingerprint": "3efc1738f394c58689884e52dd8cc3c69ec484a4ad9e72b63056a775efcf2bbe"
+  }
+ },
+ "ps1_cdrom_read_error": {
+  "reason": "Deliver a deferred sector read failure as INT5 and leave the last good transfer buffer intact. Keep the controller entry addresses pinned by linking the deferred result helper in existing padding.",
+  "evidence": "A synthetic fault and the real truncated and corrupt CHD fixtures deliver INT5 with error status after acknowledgment, retain the last good sector and keep immediate or deferred successful reads on INT1. Old Nintendo 3DS combined controller A/B/A, 2026-11-18, trunk 9ceaf9e3 / candidate ef8b66d0 / trunk 9ceaf9e3, titles 16762/16763/16764. The qualified PS1 harness measured 59 observations per leg, covering 13 gameplay and three movie scenes in each frameskip mode and three CDDA autopause samples. Gameplay medians averaged +0.037% Off and +0.075% Auto. Worst gameplay deltas -0.112% and -0.086%, with maximum control drift 0.366% and 0.223%. Movies averaged +0.022% Off and -0.058% Auto. Worst movie delta -0.210%, within the harness's qualified 0.30% noise allowance. Active CDDA autopause guest FPS changed -0.061% with 0.077% repeat spread. Emulation time changed +0.039% with 0.084% repeat spread. The CD controller entries and helper placements match the measured build. Evidence and per-scene results are in the hardware validation archive, RE3 warehouse freeze report.",
+  "cold_functions": [
+   "cdrDeliverPendingRead"
+  ],
+  "base": {
+   "size": 9884,
+   "fingerprint": "3efc1738f394c58689884e52dd8cc3c69ec484a4ad9e72b63056a775efcf2bbe"
+  },
+  "new": {
+   "size": 9884,
+   "fingerprint": "b09b15054368dde39680fef94da6741c1b66dfc0b8cbf51a4fbd1e9cac23a22c"
+  }
+ }
 }

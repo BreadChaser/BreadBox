@@ -18,6 +18,7 @@ static struct {C3D_Tex grain;} shelf_scene_state;
 #define GRAIN_FILE "cache/grain"
 #define PSX3D_DIR "."
 #define G_COUNT 9
+#define BB_MENU_CODE
 #define SYSCLOCK_ARM11 1000000
 #define CUR_PROCESS_HANDLE 0
 static bool cancelled,unavailable;static int regions;
@@ -42,15 +43,30 @@ int main(void){
  assert(!grain_job.buf && regions==18);
  for(int i=0;i<9;i++)assert(((u8 *)shelf_scene_state.grain.data)[i*4]==i+1);
  assert(((u8 *)shelf_scene_state.grain.data)[100]==128);
- shelf_scene_grain_start(&shelf_scene_state.grain);assert(job);run();shelf_scene_grain_step();assert(regions==18 && !grain_job.buf);
+ shelf_scene_grain_start(&shelf_scene_state.grain);assert(job);run();
+ for(int i=0;i<7;i++){shelf_scene_grain_step();assert(grain_job.buf);}   /* 256 KiB in 32 KiB slices, one per frame */
+ shelf_scene_grain_step();assert(regions==18 && !grain_job.buf);
  shelf_scene_grain_start(&shelf_scene_state.grain);cancelled=true;run();assert(grain_job.state==0 && grain_job.buf);
  free(grain_job.buf);grain_job.buf=NULL;cancelled=false;unavailable=true;
  shelf_scene_grain_start(&shelf_scene_state.grain);assert(!job);
  for(int i=0;i<100 && grain_job.buf;i++)shelf_scene_grain_step();
  assert(!grain_job.buf && regions==54);
  for(int i=0;i<9;i++)for(int row=0;row<4;row++)assert(((u8 *)shelf_scene_state.grain.data)[i*4+row]==i+1);
+ /* A game launch while the grain is half made: the index drained (the job ran cancelled), and the launch
+    release must not carry the buffer through the game (it split the Old's heap). The next visit redoes it. */
+ unavailable=false;regions=0;remove("cache/grain");
+ shelf_scene_grain_start(&shelf_scene_state.grain);run();assert(grain_job.buf && regions==1);
+ shelf_scene_grain_step();cancelled=true;run();assert(grain_job.state==0 && grain_job.buf);
+ cancelled=false;shelf_scene_grain_release();
+ assert(!grain_job.buf && grain_job.state==0 && !grain_job.part && !grain_job.row && !grain_job.ready);
+ memset(shelf_scene_state.grain.data,0,shelf_scene_state.grain.size);
+ shelf_scene_grain_start(&shelf_scene_state.grain);
+ for(int i=0;i<100 && grain_job.buf;i++){shelf_scene_grain_step();if(job)run();}
+ assert(!grain_job.buf);
+ for(int i=0;i<9;i++)assert(((u8 *)shelf_scene_state.grain.data)[i*4]==i+1);
+ shelf_scene_grain_release();assert(!grain_job.buf);   /* nothing left to free is fine too */
  free(shelf_scene_state.grain.data);
- puts("shelf grain: deferred cold generation/cache, released texture, warm cache, cancellation PASS");
+ puts("shelf grain: deferred cold generation/cache, released texture, warm cache, cancellation, launch release PASS");
 }
 '''
 with tempfile.TemporaryDirectory() as td:

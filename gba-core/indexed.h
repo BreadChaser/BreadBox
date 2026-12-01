@@ -13,7 +13,7 @@ extern "C" {
 struct GixQuad {int16_t x,y;uint16_t slot;uint8_t bank,bits,flip,layer,rank,semi,obj;};
 struct GixBand {uint16_t regs[48],pal[512];uint32_t pver[34];int8_t half[8];uint16_t first,last;uint32_t firstq,nq;};
 struct GixFrame {struct GixBand bands[GIX_BANDS];struct GixQuad quads[GIX_QUADS];unsigned nb,nq,fallback,prefix,stereo;};
-enum GixReason {GIX_BITMAP=1,GIX_AFFINE_BG=2,GIX_AFFINE_OBJ=4,GIX_MOSAIC=8,GIX_OBJ_BUDGET=16,GIX_RESOURCE=32,GIX_OBJ_WINDOW=64};
+enum GixReason {GIX_BITMAP=1,GIX_AFFINE_BG=2,GIX_AFFINE_OBJ=4,GIX_MOSAIC=8,GIX_OBJ_BUDGET=16,GIX_RESOURCE=32,GIX_OBJ_WINDOW=64,GIX_BRIGHTNESS=128};
 struct GixStats {uint64_t frames,gpu,fallback,reasons[7],dirty,uploads,bytes,quads,bands,palette_entries,journal_words,ticks[3];};
 /* Zero when the optional compositor is inactive; skip scanline setup then. */
 extern unsigned gba_index_enabled;

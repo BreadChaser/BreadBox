@@ -31,7 +31,7 @@
         . = . + ((0x264 - .) & 0xfff);
         gba.o(.text.gba_debug_state)
         . = . + ((0x344 - .) & 0xfff);
-        gba.o(.text.gba_continue_available)
+        sys_gba.o(.text.gba_continue_available)
         . = . + ((0x5c0 - .) & 0xfff);
         gba.o(.text.gba_run)
         . = . + ((0xaf4 - .) & 0xfff);
@@ -65,6 +65,7 @@
         /* Mono VBlank latch wait: uses padding before draw_bottom. */
         gba.o(.text.wait_top_latch)
         gba.o(.text.gba_track_alternation)
+        gba_phase.o(.text .text.*)
         . = . + ((0xa24 - .) & 0xfff);
         gba.o(.text.draw_bottom)
         . = . + ((0x234 - .) & 0xfff);

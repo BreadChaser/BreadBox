@@ -9,7 +9,8 @@
 //      -> <name>.bad, .bad2 ... (the backup stays; safe_park)
 //   4. rename <name>.tmp -> <name>          (new file in place)
 //   5. text files only: remove <name>.bak
-// FAT on the 3DS SD card cannot rename over an existing file, hence 2 and 3.
+// rename() never meets an existing <name>: on the 3DS it would delete it first (libctru's archive_rename deletes the
+// target when the SD card answers "already exists"), hence 2 and 3; rename_new() is the rename that refuses instead.
 #include "safefile.h"
 #include <stdlib.h>
 #include <string.h>
@@ -19,8 +20,17 @@
 #include "cold_code.h"
 #else
 #include <time.h>
+#include <unistd.h>
+#define BB_MENU_CODE __attribute__((noinline))
 #ifndef PSX3D_COLD
 #define PSX3D_COLD
+#endif
+#ifndef BB_LATE_COLD
+#define BB_LATE_COLD __attribute__((noinline))
+#endif
+#ifndef BB_LATE_BSS
+#define BB_LATE_BSS
+#define BB_LATE_CONST
 #endif
 #endif
 /* A writer on another OS thread must never enter the importer's private
@@ -48,8 +58,20 @@ bool safe_checkpoint(void){return !writer_checkpoint || writer_checkpoint(writer
 #endif
 
 void safe_set_io_observer(void (*fn)(const char *,const char *,bool)){io_observer=fn;}
+#ifdef BB_SD_LAG   /* dev build (switch sdlag=MS): every SD operation takes that long more, to see on Azahar what a busy card does on the console */
+extern unsigned sw_sdlag_ms;
+#endif
+#ifdef BB_SD_LAG
+void safe_sd_lag(void)
+{
+ if(sw_sdlag_ms)svcSleepThread((s64)sw_sdlag_ms*1000000LL);
+}
+#endif
 void safe_observe_io(const char *op,const char *path,bool metadata)
 {
+#ifdef BB_SD_LAG
+ if(sw_sdlag_ms)svcSleepThread((s64)sw_sdlag_ms*1000000LL);
+#endif
 #ifdef __3DS__
  if(__atomic_load_n(&checkpoint_thread,__ATOMIC_ACQUIRE)!=getThreadLocalStorage())return;
 #endif
@@ -68,7 +90,7 @@ static bool crash(void)
 	return safe_test_crash_after == -2;
 }
 #define STEP() do { if (crash()) return false; } while (0)
-// host tests: FAT renames (never over an existing file) and injected faults
+// host tests: renames that refuse an existing target (each step above checks first) and injected faults
 int safe_test_rename(const char *from, const char *to);
 size_t safe_test_fwrite(const void *p, size_t size, size_t n, FILE *f);
 size_t safe_test_fread(void *p, size_t size, size_t n, FILE *f);
@@ -161,6 +183,26 @@ static void name_with(char *out, size_t len, const char *path, const char *ext)
 	snprintf(out, len, "%s%s", path, ext);
 }
 
+bool safe_candidate_path(char out[SAFE_PATH_CAP], const char *path, safe_source_t source)
+{
+	static const char *const ext[] = { [SAFE_CURRENT] = "", [SAFE_BACKUP] = ".bak", [SAFE_TEMP] = ".tmp" };
+	return source >= SAFE_CURRENT && source <= SAFE_TEMP &&
+		snprintf(out, SAFE_PATH_CAP, "%s%s", path, ext[source]) < SAFE_PATH_CAP;
+}
+
+safe_name_t safe_candidates(const char *path, unsigned *present)
+{
+	bool unsure = false;
+	*present = 0;
+	for (safe_source_t s = SAFE_CURRENT; s <= SAFE_TEMP; s++) {
+		char name[SAFE_PATH_CAP];
+		safe_name_t at = safe_candidate_path(name, path, s) ? safe_name(name, NULL) : SAFE_NAME_UNREADABLE;
+		if (at == SAFE_NAME_PRESENT) *present |= 1u << s;
+		unsure |= at == SAFE_NAME_UNREADABLE;
+	}
+	return unsure ? SAFE_NAME_UNREADABLE : *present ? SAFE_NAME_PRESENT : SAFE_NAME_ABSENT;
+}
+
 safe_name_t safe_name(const char *path, long *size)
 {
 	struct stat st;
@@ -174,12 +216,46 @@ safe_name_t safe_name(const char *path, long *size)
 }
 
 // One copy: GOOD (read into data if given), WEAK (passes the header check but
-// not fmt->deep), ABSENT (the SD card said "no such file"), DAMAGED (read, and
-// not a copy: wrong size or content) or UNREADABLE (an SD error on the way).
-typedef enum { ABSENT, GOOD, WEAK, DAMAGED, UNREADABLE } copy_t;
-static bool usable(copy_t c) { return c == GOOD || c == WEAK; }
+// not fmt->deep), UNCHECKED (passes the header check; no memory to run
+// fmt->deep, so it may be good), ABSENT (the SD card said "no such file"),
+// DAMAGED (read, and not a copy: wrong size or content) or UNREADABLE (an SD
+// error on the way).
+typedef enum { ABSENT, GOOD, WEAK, DAMAGED, UNREADABLE, UNCHECKED } copy_t;
+static void *(*buffers_alloc)(size_t) BB_LATE_BSS;
+static void (*buffers_release)(void *) BB_LATE_BSS;
+BB_LATE_COLD void safe_set_buffers(void *(*alloc)(size_t size), void (*release)(void *data))
+{
+	__atomic_store_n(&buffers_alloc, alloc, __ATOMIC_RELEASE);
+	__atomic_store_n(&buffers_release, release, __ATOMIC_RELEASE);
+}
+static BB_LATE_COLD void *buffer_alloc(size_t size)
+{
+	void *(*alloc)(size_t) = __atomic_load_n(&buffers_alloc, __ATOMIC_ACQUIRE);
+	return alloc ? alloc(size) : malloc(size);
+}
 
-static PSX3D_COLD copy_t read_copy(const char *path, const safe_format_t *fmt, void *data, refusal_t *why, bool seen)
+static bool usable(copy_t c) { return c == GOOD || c == WEAK || c == UNCHECKED; }
+
+/* Deep checks that can stream the file instead of holding a whole copy (the
+ * save service's state checks): used when no buffer of fmt->size can be had,
+ * so a copy is still judged on any thread. check: 1 the bytes pass deep, 0 they
+ * do not, -1 it could not read them (UNREADABLE: never a verdict). */
+static const safe_stream_check *stream_checks BB_LATE_BSS;
+BB_LATE_COLD void safe_set_stream_checks(const safe_stream_check *checks)
+{
+	__atomic_store_n(&stream_checks, checks, __ATOMIC_RELEASE);
+}
+static BB_LATE_COLD copy_t stream_verdict(FILE *f, const safe_format_t *fmt, size_t size)
+{
+	for (const safe_stream_check *c = __atomic_load_n(&stream_checks, __ATOMIC_ACQUIRE); c && c->deep; c++)
+		if (c->deep == fmt->deep) {
+			int verdict = c->check(f, size);
+			return verdict > 0 ? GOOD : verdict == 0 ? WEAK : UNREADABLE;
+		}
+	return UNCHECKED;
+}
+
+static PSX3D_COLD copy_t read_copy(const char *path, const safe_format_t *fmt, void *data, refusal_t *why, bool seen, size_t *bytes)
 {
 	unsigned retries=0;
 	bool contradicted=false;
@@ -189,7 +265,7 @@ retry:
 	if(!f) {
 		int error=errno;
 		safe_name_t at=safe_name(path,NULL);
-		if(at==SAFE_NAME_ABSENT && !seen)return ABSENT;
+		if(error==ENOENT && at==SAFE_NAME_ABSENT && !seen)return ABSENT;
 		if(error==ENOENT && (seen || at==SAFE_NAME_PRESENT)) {
 			seen=true;
 			contradicted=true;
@@ -202,13 +278,15 @@ retry:
 	}
 	seen=true;
 	unsigned char head[HEAD_MAX];
-	void *whole=data;
-	if(!whole && fmt->deep)whole=malloc(fmt->size);
-	size_t want=whole ? fmt->size : (fmt->head<fmt->size ? fmt->head : fmt->size);
 	long size=-1;
+	size_t legacy=fmt->retire ? 0 : fmt->legacy_size;
 	copy_t r=safe_name(path,&size)!=SAFE_NAME_PRESENT ? UNREADABLE :
-		fmt->head>HEAD_MAX || size!=(long)fmt->size ? DAMAGED : GOOD;
+		fmt->head>HEAD_MAX || (size!=(long)fmt->size &&
+			(!legacy || legacy<fmt->head || legacy>=fmt->size || size!=(long)legacy)) ? DAMAGED : GOOD;
 	int error=r==UNREADABLE ? errno : 0;
+	void *whole=data;
+	if(r==GOOD && !whole && fmt->deep)whole=buffer_alloc(size);
+	size_t want=r!=GOOD ? 0 : whole || fmt->head>(size_t)size ? (size_t)size : fmt->head;
 	if(r==UNREADABLE)note_failure(why,"stat",path,error,0,0);
 	if(r==GOOD) {
 		errno=0;
@@ -217,11 +295,12 @@ retry:
 			error=errno;r=UNREADABLE;note_failure(why,got==want && whole ? "read-tail" : "read",path,error,want,got);
 		}
 	}
+	copy_t streamed=r==GOOD && !whole && fmt->deep ? stream_verdict(f,fmt,size) : GOOD;
 	bool closed=fclose_at(f,path)==0;
-	if(!closed){note_failure(why,"close",path,errno,0,0);if(r==GOOD)r=UNREADABLE;}
+	if(!closed){note_failure(why,"close",path,errno,0,0);r=UNREADABLE;}
 	if(r==GOOD && fmt->valid && fmt->head && !fmt->valid(whole ? whole : head))r=DAMAGED;
-	if(r==GOOD && fmt->deep && !(whole && fmt->deep(whole,fmt->size)))r=WEAK;
-	if(whole!=data)free(whole);
+	if(r==GOOD && fmt->deep)r=!whole ? streamed : fmt->deep(whole,size) ? GOOD : WEAK;
+	if(whole!=data)safe_release(whole);
 	/* Reopen and revalidate from the start; never reuse partial bytes. A close
 	 * failure is not retried, even if the earlier probe said not-found. */
 	if(r==UNREADABLE && error==ENOENT && closed && retries++<2) {
@@ -233,7 +312,20 @@ retry:
 		note_failure(why,"retry-damaged",path,ENOENT,fmt->size,size<0 ? 0 : (size_t)size);
 		r=UNREADABLE;
 	}
+	if(bytes && (r==GOOD || r==WEAK))*bytes=size;
 	return r;
+}
+
+BB_MENU_CODE safe_outcome_t safe_check_state_copy(const char *path, const safe_format_t *fmt)
+{
+	unsigned pauses = 2;
+	refusal_t why = {.pauses = &pauses};
+	switch (read_copy(path, fmt, NULL, &why, false, NULL)) {
+	case GOOD: return SAFE_LOADED;
+	case WEAK: case DAMAGED: return SAFE_DAMAGED;
+	case UNCHECKED: return SAFE_NO_MEMORY;
+	default: return SAFE_UNREADABLE;
+	}
 }
 
 // The whole file reads back without an SD error (its content is not judged):
@@ -248,7 +340,7 @@ retry:
 	if(!f) {
 		int error=errno;
 		safe_name_t at=safe_name(path,NULL);
-		if(at==SAFE_NAME_ABSENT && !seen)return ABSENT;
+		if(error==ENOENT && at==SAFE_NAME_ABSENT && !seen)return ABSENT;
 		note_failure(why,"open",path,error,0,0);
 		if(error==ENOENT && (seen || at==SAFE_NAME_PRESENT)) {
 			seen=true;
@@ -277,6 +369,14 @@ retry:
 		if(errno==ECANCELED)note_failure(why,"retry-cancel",path,ECANCELED,0,0);
 	}
 	return ok ? GOOD : UNREADABLE;
+}
+
+safe_name_t safe_read_candidate(const char *path)
+{
+	unsigned pauses = 2;
+	refusal_t why = {.pauses = &pauses};
+	copy_t copy = read_through(path, &why, true);
+	return copy == GOOD ? SAFE_NAME_PRESENT : copy == ABSENT ? SAFE_NAME_ABSENT : SAFE_NAME_UNREADABLE;
 }
 
 static PSX3D_COLD bool write_tmp(const char *tmp, const void *data, size_t size, refusal_t *why)
@@ -325,6 +425,43 @@ bool safe_park(const char *path)
 	return false;
 }
 
+BB_MENU_CODE safe_text_result_t safe_text_prepare(const char *path, size_t max_size)
+{
+	struct stat st;
+	if (lstat(path, &st)) return errno == ENOENT ? SAFE_TEXT_MISSING : SAFE_TEXT_UNREADABLE;
+	if (S_ISREG(st.st_mode) && st.st_size >= 0 && (unsigned long)st.st_size <= max_size)
+		return SAFE_TEXT_READY;
+	return safe_park(path) ? SAFE_TEXT_PARKED : SAFE_TEXT_UNREADABLE;
+}
+
+BB_MENU_CODE int safe_reserve_streams(void)
+{
+	char byte = 0;   // fmemopen only reads it, and every stream is closed below
+	FILE *f[SAFE_STREAMS_RESERVED];
+	int n = 0;
+	while (n < SAFE_STREAMS_RESERVED && (f[n] = fmemopen(&byte, 1, "r"))) n++;
+	for (int i = 0; i < n; i++) fclose(f[i]);
+	return n;
+}
+
+BB_MENU_CODE FILE *safe_text_open(const char *path, size_t max_size)
+{
+	FILE *f = fopen(path, "r");
+	struct stat st;
+	if (f && !fstat(fileno(f), &st) && S_ISREG(st.st_mode) && (unsigned long long)st.st_size > max_size) { fclose(f); errno = EFBIG; return NULL; }
+	return f;   /* absent, a folder or an SD error: exactly fopen's */
+}
+
+BB_MENU_CODE safe_text_result_t safe_text_recover_prepare(const char *path, size_t max_size)
+{
+	safe_text_result_t result = safe_text_prepare(path, max_size);
+	if (result == SAFE_TEXT_PARKED) {
+		safe_recover(path);
+		result = safe_text_prepare(path, max_size);
+	}
+	return result;
+}
+
 // <name> is set aside for a good copy only when it reads back whole: a copy the
 // SD card cannot read may be the newest one and stays at its name.
 static PSX3D_COLD bool park_readable(const char *path, refusal_t *why)
@@ -363,12 +500,15 @@ static PSX3D_COLD bool put_in_place(const char *path, const char *tmp, const cha
 	safe_name_t at = safe_name(path, NULL);
 	if (at == SAFE_NAME_UNREADABLE){note_failure(why,"stat",path,errno,0,0);return false;}
 	if (at == SAFE_NAME_PRESENT) {
-		copy_t cur = fmt ? read_copy(path, fmt, NULL, why, true) : GOOD;
-		copy_t old = cur == WEAK ? read_copy(bak, fmt, NULL, why, false) : ABSENT;
-		if (cur == UNREADABLE || old == UNREADABLE)
+		copy_t cur = fmt ? read_copy(path, fmt, NULL, why, true, NULL) : GOOD;
+		copy_t old = cur == WEAK || cur == UNCHECKED ? read_copy(bak, fmt, NULL, why, false, NULL) : ABSENT;
+		// an unchecked <name> (no memory, no streaming check) is never set aside
+		// and never pushes out a good backup: that write waits for memory
+		if (cur == UNREADABLE || old == UNREADABLE || (cur == UNCHECKED && old == GOOD))
 			return false;
-		// a weak <name> never pushes a good backup out
-		if (cur == GOOD || (cur == WEAK && old != GOOD)) {
+		// a weak <name> (read, and damaged) never pushes out a backup that is
+		// good or could not be checked: it is set aside (.bad) instead, bytes kept
+		if (cur == GOOD || cur == UNCHECKED || (cur == WEAK && old != GOOD && old != UNCHECKED)) {
 			if (!retire(bak, fmt, why))
 				return false;
 			STEP();
@@ -400,11 +540,11 @@ static PSX3D_COLD bool put_in_place(const char *path, const char *tmp, const cha
 static PSX3D_COLD bool rescue_tmp(const char *path, const char *tmp, const char *bak, const safe_format_t *fmt, refusal_t *why)
 {
 	refusal_t current={.pauses=why ? why->pauses : NULL};
-	copy_t cur = read_copy(path, fmt, NULL, &current, false);
+	copy_t cur = read_copy(path, fmt, NULL, &current, false, NULL);
 	if(why && current.op)*why=current;
-	if (usable(cur) || usable(read_copy(bak, fmt, NULL, why, false)))
+	if (usable(cur) || usable(read_copy(bak, fmt, NULL, why, false, NULL)))
 		return true;
-	copy_t t = read_copy(tmp, fmt, NULL, why, false);
+	copy_t t = read_copy(tmp, fmt, NULL, why, false, NULL);
 	if (t == ABSENT || t == UNREADABLE)
 		return t == ABSENT;
 	if (t == DAMAGED){if(safe_park(tmp))return true;note_failure(why,"park",tmp,errno,0,0);return false;}
@@ -448,15 +588,16 @@ PSX3D_COLD bool safe_write(const char *path, const safe_format_t *fmt, const voi
 	return retried(&why);
 }
 
-// the .tmp holds exactly data (read back from the SD card)
-static PSX3D_COLD bool reads_back(const char *tmp, const void *data, size_t size, refusal_t *why)
+// the .tmp holds exactly data (read back from the SD card), compared in
+// chunks of the caller's scratch buffer
+static PSX3D_COLD bool reads_back_in(const char *tmp, const void *data, size_t size, refusal_t *why,
+	unsigned char *buf, size_t cap)
 {
-	unsigned char buf[4096];
 	FILE *f = fopen(tmp, "rb");
 	bool ok = f != NULL;
 	if(!ok)note_failure(why,"open",tmp,errno,0,0);
-	for (size_t at = 0; ok && at < size; at += sizeof(buf)) {
-		size_t n = size - at < sizeof(buf) ? size - at : sizeof(buf);
+	for (size_t at = 0; ok && at < size; at += cap) {
+		size_t n = size - at < cap ? size - at : cap;
 		errno=0;size_t got=fread(buf,1,n,f);
 		ok=got==n && !memcmp(buf,(const char *)data+at,n);
 		if(!ok)note_failure(why,got==n ? "compare" : "read",tmp,errno,n,got);
@@ -467,6 +608,110 @@ static PSX3D_COLD bool reads_back(const char *tmp, const void *data, size_t size
 		if (fclose_at(f, tmp)){note_failure(why,"close",tmp,errno,0,0);ok=false;}
 	}
 	return ok;
+}
+
+// Callers on small thread stacks and in-game saves: a 4 KB buffer on the stack.
+static PSX3D_COLD bool reads_back(const char *tmp, const void *data, size_t size, refusal_t *why)
+{
+	unsigned char buf[4096];
+	return reads_back_in(tmp, data, size, why, buf, sizeof(buf));
+}
+
+static BB_MENU_CODE bool reads_back_with(const char *tmp, const void *data, size_t size, refusal_t *why,
+	void *scratch, size_t cap)
+{
+	return scratch && cap >= 4096 ? reads_back_in(tmp, data, size, why, scratch, cap) : reads_back(tmp, data, size, why);
+}
+
+bool safe_verify(const char *path, const void *data, size_t size)
+{
+	return safe_verify_in(path, data, size, NULL, 0);
+}
+
+BB_MENU_CODE bool safe_verify_in(const char *path, const void *data, size_t size, void *scratch, size_t cap)
+{
+	refusal_t why = {0};
+	return reads_back_with(path, data, size, &why, scratch, cap);
+}
+
+bool safe_publish_new(const char *path, const char *stage, const void *data, size_t size, void *scratch, size_t cap)
+{
+	refusal_t why = {.op = "write", .role = "temporary"};
+	if (!strcmp(path, stage)) return false;
+	if (!write_tmp(stage, data, size, &why) || !reads_back_with(stage, data, size, &why, scratch, cap))
+		return refused(&why);
+	STEP();
+	if (safe_name(path, NULL) != SAFE_NAME_ABSENT) return false;
+	if (rename(stage, path)) {
+		note_failure(&why, "rename", stage, errno, 0, 0);
+		return refused(&why);
+	}
+	return true;
+}
+
+/* A rename that never replaces a file. rename() does on the 3DS: libctru's archive_rename (archive_dev.o) answers
+ * "already exists" from FSUSER_RenameFile by FSUSER_DeleteFile on the target and a second FSUSER_RenameFile. Here
+ * the SD card's own rename refuses (EEXIST); on a host, link() does. */
+static BB_MENU_CODE int rename_new(const char *from, const char *to)
+{
+#ifdef __3DS__
+	if (strncmp(from, "sdmc:/", 6) || strncmp(to, "sdmc:/", 6)) {errno = EXDEV; return -1;}
+	uint16_t source[SAFE_PATH_CAP + 1], target[SAFE_PATH_CAP + 1];
+	ssize_t a = utf8_to_utf16(source, (const uint8_t *)from + 5, SAFE_PATH_CAP);
+	ssize_t b = utf8_to_utf16(target, (const uint8_t *)to + 5, SAFE_PATH_CAP);
+	if (a <= 0 || a >= SAFE_PATH_CAP || b <= 0 || b >= SAFE_PATH_CAP) {errno = ENAMETOOLONG; return -1;}
+	source[a] = target[b] = 0;
+	FS_Archive sdmc;
+	if (R_FAILED(FSUSER_OpenArchive(&sdmc, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, "")))) {errno = EIO; return -1;}
+	Result rc = FSUSER_RenameFile(sdmc, fsMakePath(PATH_UTF16, source), sdmc, fsMakePath(PATH_UTF16, target));
+	FSUSER_CloseArchive(sdmc);
+	if (R_SUCCEEDED(rc)) return 0;
+	errno = R_DESCRIPTION(rc) == RD_ALREADY_EXISTS ? EEXIST : R_DESCRIPTION(rc) == RD_NOT_FOUND ? ENOENT : EIO;
+	return -1;
+#else
+	if (link(from, to)) return -1;
+	(void)unlink(from);   /* to is in place; a stage name left over is the caller's own, never read */
+	return 0;
+#endif
+}
+static BB_MENU_CODE int scheduled_rename_new(const char *a, const char *b)
+{
+	if (!safe_checkpoint()) {errno = ECANCELED; return -1;}
+	return SCHEDULED_IO(rename_new(a, b), a);
+}
+
+/* safe_publish_new for a path a complete folder listing showed absent (with its .bak and .tmp). Three card lookups
+ * fewer, each a walk of the folder: no size check before the read-back (the read-back proves every byte and the end),
+ * no stage check (the caller's stage name is private), and no check that path is still absent: the rename itself
+ * refuses an existing path (rename_new), so a file that appeared after the listing is never replaced. */
+BB_MENU_CODE bool safe_publish_fresh(const char *path, const char *stage, const void *data, size_t size, void *scratch, size_t cap)
+{
+	refusal_t why = {.op = "write", .role = "temporary"};
+	if (!strcmp(path, stage)) return false;
+	FILE *f = fopen(stage, "wb");
+	if (!f) {note_failure(&why, "open", stage, errno, 0, 0); return refused(&why);}
+	bool ok = true;
+	for (size_t at = 0; ok && at < size; at += CHUNK) {
+		size_t n = size - at < CHUNK ? size - at : CHUNK;
+		errno = 0;
+		size_t got = fwrite((const char *)data + at, 1, n, f);
+		ok = got == n;
+		if (!ok) note_failure(&why, "write", stage, errno, n, got);
+	}
+	if (fclose_at(f, stage)) {note_failure(&why, "close", stage, errno, 0, 0); ok = false;}
+	if (!ok || !reads_back_with(stage, data, size, &why, scratch, cap)) {
+		/* only this call's bytes are there: a cut-off stage left as path's .tmp would read as a damaged copy and
+		 * stop every later launch (an owner record's .tmp did) */
+		refused(&why);
+		cleanup_remove(stage);
+		return false;
+	}
+	STEP();
+	if (scheduled_rename_new(stage, path)) {
+		note_failure(&why, "rename", stage, errno, 0, 0);
+		return refused(&why);
+	}
+	return true;
 }
 
 PSX3D_COLD bool safe_restore(const char *path, const safe_format_t *fmt, const void *data,
@@ -481,7 +726,7 @@ PSX3D_COLD bool safe_restore(const char *path, const safe_format_t *fmt, const v
 	// the leftovers aside before the copy is written where they are
 	if (!safe_park(tmp)){note_failure(&why,"park",tmp,errno,0,0);return refused(&why);}
 	STEP();
-	if (read_copy(bak, fmt, NULL, &why, false) != GOOD && !safe_park(bak)){note_failure(&why,"park",bak,errno,0,0);return refused(&why);}
+	if (read_copy(bak, fmt, NULL, &why, false, NULL) != GOOD && !safe_park(bak)){note_failure(&why,"park",bak,errno,0,0);return refused(&why);}
 	STEP();
 	if (!write_tmp(tmp, data, fmt->size, &why) || !reads_back(tmp, data, fmt->size, &why)) {
 		refused(&why);
@@ -615,29 +860,57 @@ bool safe_recovery_probe(void)
 }
 #endif
 
+BB_LATE_COLD void safe_release(void *data)
+{
+	void (*release)(void *) = __atomic_load_n(&buffers_release, __ATOMIC_ACQUIRE);
+	if (release)
+		release(data);
+	else
+		free(data);
+}
+
+#ifdef __3DS__
+static bool (*startup_absent)(const char *) BB_LATE_BSS;
+
+BB_MENU_CODE void safe_startup_probe(bool (*absent)(const char *))
+{
+    startup_absent = absent;
+}
+#endif
+
+BB_MENU_CODE void *safe_startup_load(const char *path, const safe_format_t *fmt, safe_info_t *info)
+{
+#ifdef __3DS__
+    if (startup_absent && startup_absent(path)) {
+        *info = (safe_info_t){.outcome = SAFE_ABSENT};
+        return NULL;
+    }
+#endif
+    return safe_load(path, fmt, 0, info);
+}
+
 void *safe_load(const char *path, const safe_format_t *fmt, unsigned skip, safe_info_t *info)
 {
 	unsigned pauses=2;
 	refusal_t why={.pauses=&pauses};
-	static const char *const ext[] = { [SAFE_CURRENT] = "", [SAFE_BACKUP] = ".bak", [SAFE_TEMP] = ".tmp" };
 	safe_info_t dummy;
 	if (!info)
 		info = &dummy;
 	*info = (safe_info_t){ .outcome = SAFE_NO_MEMORY, .from = SAFE_NONE, .failed = true };
-	void *buf = fmt->size ? malloc(fmt->size) : NULL;
+	void *buf = fmt->size ? buffer_alloc(fmt->size) : NULL;
 	if (!buf)
 		return NULL;
 	int weak = SAFE_NONE;   // the first weak copy: used if none is good
 	bool damaged = false, unreadable = false;
+	size_t bytes = 0;
 	for (int s = SAFE_CURRENT; s <= SAFE_TEMP; s++) {
-		char name[528];
+		char name[SAFE_PATH_CAP];
 		if (skip & (1u << s))
 			continue;
-		name_with(name, sizeof(name), path, ext[s]);
-		copy_t r = read_copy(name, fmt, buf, &why, false);   // only a good copy is returned
+		copy_t r = safe_candidate_path(name, path, s) ? read_copy(name, fmt, buf, &why, false, &bytes) : UNREADABLE;
 		if (r == GOOD) {
 			*info = (safe_info_t){ .outcome = SAFE_LOADED, .from = (safe_source_t)s,
-				.rejected = damaged || unreadable || weak != SAFE_NONE };
+				.rejected = damaged || unreadable || weak != SAFE_NONE, .bytes = bytes };
 			return buf;
 		}
 		if (r == WEAK && weak == SAFE_NONE)
@@ -649,11 +922,10 @@ void *safe_load(const char *path, const safe_format_t *fmt, unsigned skip, safe_
 	}
 	// a copy that could not be read may be the good one: no weak copy over it
 	if (weak != SAFE_NONE && !unreadable) {
-		char name[528];
-		name_with(name, sizeof(name), path, ext[weak]);
-		copy_t r = read_copy(name, fmt, buf, &why, false);
+		char name[SAFE_PATH_CAP];
+		copy_t r = safe_candidate_path(name, path, weak) ? read_copy(name, fmt, buf, &why, false, &bytes) : UNREADABLE;
 		if (r == WEAK) {
-			*info = (safe_info_t){ .outcome = SAFE_LOADED, .from = (safe_source_t)weak, .rejected = damaged, .weak = true };
+			*info = (safe_info_t){ .outcome = SAFE_LOADED, .from = (safe_source_t)weak, .rejected = damaged, .weak = true, .bytes = bytes };
 			return buf;
 		}
 		unreadable |= r == UNREADABLE;
@@ -661,7 +933,7 @@ void *safe_load(const char *path, const safe_format_t *fmt, unsigned skip, safe_
 	damaged |= weak != SAFE_NONE;
 	*info = (safe_info_t){ .outcome = unreadable ? SAFE_UNREADABLE : damaged ? SAFE_DAMAGED : SAFE_ABSENT,
 		.from = SAFE_NONE, .rejected = damaged || unreadable, .failed = unreadable };
-	free(buf);
+	safe_release(buf);
 	return NULL;
 }
 
@@ -695,29 +967,27 @@ bool safe_repair(const char *path, const safe_format_t *fmt, const void *data, s
 
 bool safe_stat(const char *path, const safe_format_t *fmt, time_t *mtime)
 {
-	unsigned pauses=2;
-	refusal_t why={.pauses=&pauses};
-	char other[528];
-	struct stat st;
+	unsigned pauses = 2;
+	refusal_t why = {.pauses = &pauses};
 	bool unsure = false;
-	errno = 0;
-	bool found = stat(path, &st) == 0;
-	unsure |= !found && errno != ENOENT;
-	if (!found) {
-		name_with(other, sizeof(other), path, ".bak");
-		errno = 0;
-		found = stat(other, &st) == 0;
-		unsure |= !found && errno != ENOENT;
+	if (mtime) *mtime = 0;
+	for (safe_source_t s = SAFE_CURRENT; s <= SAFE_TEMP; s++) {
+		char name[SAFE_PATH_CAP];
+		struct stat st;
+		if (!safe_candidate_path(name, path, s)) return true;
+		if (stat(name, &st)) {
+			unsure |= errno != ENOENT;
+			continue;
+		}
+		if (s == SAFE_TEMP) {
+			copy_t copy = read_copy(name, fmt, NULL, &why, true, NULL);
+			unsure |= copy == UNREADABLE;
+			if (!usable(copy)) continue;
+		}
+		if (mtime) *mtime = st.st_mtime;
+		return true;
 	}
-	if (!found) {
-		name_with(other, sizeof(other), path, ".tmp");
-		copy_t t = read_copy(other, fmt, NULL, &why, false);
-		found = usable(t) && stat(other, &st) == 0;
-		unsure |= !found && t != ABSENT && t != DAMAGED;
-	}
-	if (mtime)
-		*mtime = found ? st.st_mtime : 0;
-	return found || unsure;
+	return unsure;
 }
 
 void safe_remove(const char *path)

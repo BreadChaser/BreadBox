@@ -16,6 +16,8 @@ typedef unsigned char u8;typedef uint32_t u32;typedef uint16_t u16;
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define INITIAL_TOP_TAG 65535
 #define REG_PC 15
+#define PROFILE_EVENT(n) ((void)0)
+void smc_storm_clear(void){}
 u32 arm_iwram_dispatch[8192],reg[64],rom_branch_hash[16];
 u8 iwram[65536],ewram[524288],cache[4096],*ram_translation_cache=cache,*rom_translation_cache=cache;
 u8 *ram_translation_ptr,*last_ram_translation_ptr,*rom_translation_ptr,*last_rom_translation_ptr;

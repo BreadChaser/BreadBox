@@ -5,14 +5,19 @@
 // with the time it was saved. Loading has two more pages (L/R): the save
 // backups' ring of automatic saves (same grid) and the memory card copies
 // (a list), see history.h.
+#include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <math.h>
 #include <sys/stat.h>
 #include "app_policy.h"
+#include "cold_code.h"
 #include "bb_save.h"
+#include "ui_words.h"
 #include <sys/types.h>
 #include "theme.h"
 #include "app_paths.h"
@@ -25,16 +30,21 @@
 #include "app_input.h"
 #include "ui_list.h"
 #include "ui_pause.h"
+#include "ui_guard.h"
 #include "ui.h"
 #include "uisound.h"
 #include "libui.h"
 #include "scene.h"
 #include "devtools.h"
 #include "safefile.h"
+#include "postcard_files.h"
+#include "ui_words.h"
 #include "history.h"
 #include "statefile.h"
 #include "postcards.h"
+#include "postcard_fill.h"
 #include "bb_slots.h"
+#include "page_turn.h"
 #include <unistd.h>
 
 #define SLOTS SLOT_COUNT   // BreadBox: twelve slots, shown 1..12 (app_policy.h, bb_slots.h); files .st0 .. .st11
@@ -188,18 +198,127 @@ void state_thumb_restore(const char *prefix, int slot)
 	free(file);
 }
 
+static bool postcard_valid(const void *data, size_t size)
+{
+	return state_check(data, size) == STATE_OK;
+}
+
+static safe_format_t postcard_format(void)
+{
+	safe_format_t fmt = emu_state_format();
+	fmt.deep = postcard_valid;
+	return fmt;
+}
+
+static BB_MENU_CODE bool ps1_token_equal(const states_token_t *a, const states_token_t *b)
+{
+	if (!a || !b || a->kind == STATES_TOKEN_NONE || a->kind != b->kind) return false;
+	return a->kind == STATES_TOKEN_EMPTY || (a->source == b->source && a->present == b->present &&
+		a->id == b->id && a->crc == b->crc && a->data_len == b->data_len && a->saved == b->saved);
+}
+static BB_MENU_CODE bool ps1_stream_crc(FILE *f, size_t n, u32 *crc_out)
+{
+	u8 small[4096], *buf = n > sizeof(small) ? malloc(32768) : NULL;
+	size_t cap = buf ? 32768 : sizeof(small);
+	if (!buf) buf = small;
+	u32 crc = 0; bool ok = fseek(f, 0, SEEK_SET) == 0;
+	while (ok && n) {
+		size_t k = n < cap ? n : cap;
+		if (fread(buf, 1, k, f) != k) ok = false;
+		else { crc = state_crc32(buf, k, crc); n -= k; }
+	}
+	if (buf != small) free(buf);
+	if (ok) *crc_out = crc;
+	return ok;
+}
+static BB_MENU_CODE bool ps1_raw_crc_fp(FILE *f, u32 *crc_out, u32 *len_out)
+{
+	u8 small[4096], *buf = malloc(32768);
+	size_t cap = buf ? 32768 : sizeof(small), total = 0, n;
+	if (!buf) buf = small;
+	u32 crc = 0; bool ok = fseek(f, 0, SEEK_SET) == 0;
+	while (ok && (n = fread(buf, 1, cap, f)) > 0) { crc = state_crc32(buf, n, crc); total += n; if (n < cap) break; }
+	if (ferror(f)) ok = false;
+	if (buf != small) free(buf);
+	if (ok) { *crc_out = crc; *len_out = (u32)total; }
+	return ok;
+}
+static BB_MENU_CODE bool ps1_raw_crc(const char *path, u32 *crc_out, u32 *len_out)
+{
+	FILE *f = fopen(path, "rb");
+	if (!f) return false;
+	bool ok = ps1_raw_crc_fp(f, crc_out, len_out);
+	if (fclose(f)) ok = false;
+	return ok;
+}
+static BB_MENU_CODE bool ps1_sealed_from_fp(FILE *f, size_t file_size, const safe_format_t *fmt,
+	bool verify_crc, state_trailer_t *out)
+{
+	u8 head[32]; state_trailer_t t;
+	if (file_size != fmt->size || file_size < sizeof(head) + sizeof(t)) return false;
+	if (fseek(f, 0, SEEK_SET) != 0 || fread(head, 1, sizeof(head), f) != sizeof(head) || (fmt->valid && !fmt->valid(head))) return false;
+	if (fseek(f, -(long)sizeof(t), SEEK_END) != 0 || fread(&t, sizeof(t), 1, f) != 1) return false;
+	if (memcmp(t.magic, "PSX3Dsv1", 8) || t.version != 1 || !(t.flags & STATE_SEALED) ||
+	    t.data_len > file_size - sizeof(t) || t.disc[sizeof(t.disc) - 1]) return false;
+	if (verify_crc) {
+		u32 dcrc = 0;
+		if (!ps1_stream_crc(f, t.data_len, &dcrc) || state_crc32(&t, offsetof(state_trailer_t, crc), dcrc) != t.crc) return false;
+	}
+	*out = t; return true;
+}
+
+static BB_MENU_CODE bool state_probe(const char *prefix, int slot, u32 *saved, states_token_t *tok, bool verify_crc, u8 known_present)
+{
+	char path[PATH_LEN], cand[SAFE_PATH_CAP];
+	safe_format_t fmt = postcard_format();
+	unsigned present = known_present;
+	*saved = 0; memset(tok, 0, sizeof(*tok));
+	slot_path(path, sizeof(path), prefix, slot, false);
+	safe_name_t names = known_present ? SAFE_NAME_PRESENT : safe_candidates(path, &present);
+	if (names == SAFE_NAME_ABSENT) { tok->kind = STATES_TOKEN_EMPTY; return false; }
+	if (names != SAFE_NAME_PRESENT || !present) return true;
+	safe_source_t first = (safe_source_t)__builtin_ctz(present);
+	bool have_first = false, single = (present & (present - 1)) == 0;
+	u32 first_mtime = 0, first_crc = 0, first_len = 0;
+	for (safe_source_t from = SAFE_CURRENT; from <= SAFE_TEMP; from++) {
+		if (!(present & (1u << from)) || !safe_candidate_path(cand, path, from)) continue;
+		if (from == SAFE_TEMP) {
+			safe_outcome_t o = safe_check_state_copy(cand, &fmt);
+			if (o != SAFE_LOADED && o != SAFE_DAMAGED)
+				return known_present ? state_probe(prefix, slot, saved, tok, verify_crc, 0) : true;
+			if (o == SAFE_DAMAGED && !single) continue;
+		}
+		FILE *f = fopen(cand, "rb"); struct stat st;
+		if (!f || fstat(fileno(f), &st)) {
+			if (f) fclose(f);
+			return known_present ? state_probe(prefix, slot, saved, tok, verify_crc, 0) : true;
+		}
+		state_trailer_t t;
+		if (ps1_sealed_from_fp(f, (size_t)st.st_size, &fmt, verify_crc, &t)) {
+			if (!fclose(f)) {
+				*saved = (u32)st.st_mtime;
+				*tok = (states_token_t){ .kind = STATES_TOKEN_SEALED, .source = (u8)from,
+					.present = (u8)present, .id = t.id, .crc = t.crc, .data_len = t.data_len, .saved = t.saved };
+			}
+			return true;
+		}
+		if (from == first) { first_mtime = (u32)st.st_mtime; have_first = ps1_raw_crc_fp(f, &first_crc, &first_len); }
+		if (fclose(f)) { have_first = false; return true; }
+	}
+	if (have_first) {
+		*saved = first_mtime;
+		*tok = (states_token_t){ .kind = STATES_TOKEN_RAW, .source = (u8)first,
+			.present = (u8)present, .crc = first_crc, .data_len = first_len };
+	}
+	return true;
+}
+
 // saved time of a state: its file, else its backup, else a good unfinished
 // copy (a first save cut off before it was put in place)
 static bool state_stat(const char *prefix, int slot, u32 *saved)
 {
-	char path[PATH_LEN];
-	safe_format_t fmt = emu_state_format();
-	time_t t;
-	slot_path(path, sizeof(path), prefix, slot, false);
-	if (!safe_stat(path, &fmt, &t))
-		return false;
-	*saved = (u32)t;
-	return true;
+	states_token_t tok;
+	return state_probe(prefix, slot, saved, &tok, false, 0);
 }
 
 bool state_thumb_write(const char *prefix, int slot)
@@ -236,55 +355,294 @@ static bool make_tex(C3D_Tex *t, const u16 *img)
 	return true;
 }
 
-static void scan(browser_t *b, const char *prefix)
-{
-	u16 *px = malloc(TW * TH * 2);
+static void card_select(browser_t *b);
 
-	for (int i = 0; i < SLOTS; i++) {
-		slot_t *s = &b->slot[i];
-		s->used = state_stat(prefix, i, &s->saved);
-		if (!s->used || !px)
+/* The numbered slots with a file in the folder (.stN, .stN.bak or .stN.tmp, in any letter case: the SD
+ * card's names are not case-sensitive), in one pass over it instead of three stats per slot (each stat of a
+ * name scans the whole folder on the 3DS). false: the folder could not be listed. A listing only draws: a
+ * press reads its slot by name first (slot_check), and the pause card's X target is asked by name. */
+static BB_MENU_CODE bool states_list_slots(const char *prefix, u32 *mask, u8 *present_out)
+{
+	*mask = 0;
+	if (present_out)
+		memset(present_out, 0, SLOTS);
+	const char *slash = strrchr(prefix, '/');
+	const char *base = slash ? slash + 1 : prefix;
+	size_t base_len = strlen(base);
+	char dir[PATH_LEN];
+	snprintf(dir, sizeof(dir), "%.*s", slash ? (slash == prefix ? 1 : (int)(slash - prefix)) : 1, slash ? prefix : ".");
+	DIR *d = opendir(dir);
+	if (!d)
+		return false;
+	struct dirent *e;
+	for (errno = 0; (e = readdir(d)); errno = 0) {
+		const char *n = e->d_name, *digits = n + base_len + 3;
+		if (strncasecmp(n, base, base_len) || strncasecmp(n + base_len, ".st", 3) || !*digits ||
+		    (digits[0] == '0' && digits[1] >= '0' && digits[1] <= '9'))
 			continue;
-		thm_hdr_t h;
-		if (thumb_read(prefix, i, px, &h, false) && make_tex(&s->tex, px)) {
-			s->tex_ok = s->thumb = true;
-			s->saved = h.saved;
+		size_t len = strspn(digits, "0123456789");
+		if (!len || len > 2)
+			continue;
+		unsigned bit = !digits[len] ? (1u << SAFE_CURRENT) :
+			!strcasecmp(digits + len, ".bak") ? (1u << SAFE_BACKUP) :
+			!strcasecmp(digits + len, ".tmp") ? (1u << SAFE_TEMP) : 0;
+		if (!bit)
+			continue;
+		int slot = atoi(digits);
+		if (slot < SLOTS) {
+			*mask |= 1u << slot;
+			if (present_out)
+				present_out[slot] |= (u8)bit;
 		}
 	}
-	if (px && video_snapshot(px, TW, TH))
-		b->now_ok = make_tex(&b->now, px);
-	if (!b->saving) {
-		// the ring: <backups>/<game>/, the game being the prefix's file name
-		const char *game = strrchr(prefix, '/');
-		game = game ? game + 1 : prefix;
-		b->ring_n = history_list(game, false, b->ring_e, RING);
-		for (int i = 0; i < b->ring_n; i++) {
-			slot_t *s = &b->ring[i];
-			char thm[620];
-			s->used = true;
-			s->saved = (u32)b->ring_e[i].when;
-			snprintf(thm, sizeof(thm), "%s.thm", b->ring_e[i].path);
-			u8 *file = px && b->ring_e[i].thumb ? safe_load(thm, &thm_fmt, 0, NULL) : NULL;
-			if (file) {
-				memcpy(px, file + sizeof(thm_hdr_t), TW * TH * 2);
-				s->tex_ok = s->thumb = make_tex(&s->tex, px);
-				free(file);
+	bool failed = errno != 0;
+	closedir(d);
+	return !failed;
+}
+
+/* Slot i as the board shows it, read by name: is a state there (its file, backup or an unfinished copy; an
+ * SD card that cannot say counts as there), when it was saved, and its picture. The same read the board made
+ * for every slot before its first frame; now one slot at a time on a reader thread (postcard_fill.c), and here
+ * before a press on a slot. slot_job_read does the files, slot_job_apply puts the slot up (a texture upload). */
+typedef struct { pc_fill_job job; const char *prefix; bool used, pic, verify; u32 saved, id; thm_hdr_t h; u16 *px; states_token_t token; u8 listed_present[SLOTS]; } slot_job;
+static BB_MENU_CODE void slot_job_read(pc_fill_job *job)
+{
+	slot_job *j = (slot_job *)job;
+	j->pic = false;
+	j->px = NULL;
+	u8 known = (!j->verify && job->card >= 0 && job->card < SLOTS) ? j->listed_present[job->card] : 0;
+	j->used = state_probe(j->prefix, job->card, &j->saved, &j->token, j->verify, known);
+	if (j->used) {
+		j->px = malloc(TW * TH * 2);
+		j->pic = j->px && thumb_read(j->prefix, job->card, j->px, &j->h, false);
+	}
+	// what the slot shows: used, its time, its picture's time and pixels (a press compares it, slot_check)
+	u32 head[4] = { j->used, j->saved, j->pic, j->pic ? j->h.saved : 0 };
+	j->id = state_crc32(head, sizeof(head), 0);
+	if (j->pic)
+		j->id = state_crc32(j->px, TW * TH * 2, j->id);
+}
+
+static BB_MENU_CODE void slot_job_apply(browser_t *b, slot_job *j)
+{
+	slot_t *s = &b->slot[j->job.card];
+	if (s->tex_ok) {
+		video_gpu_idle();
+		C3D_TexDelete(&s->tex);
+	}
+	s->tex_ok = s->thumb = false;
+	s->used = j->used;
+	s->saved = j->saved;
+	if (j->pic && make_tex(&s->tex, j->px)) {
+		s->tex_ok = s->thumb = true;
+		s->saved = j->h.saved;
+	}
+	free(j->px);
+	j->px = NULL;
+}
+
+/* A started read onto its slot once it has finished; wait: now. b NULL: the board is closing, nothing is put
+ * up. false: still reading. shown[slot]: what the slot now shows (slot_job_read's id). */
+static BB_MENU_CODE bool slot_take(browser_t *b, slot_job *j, bool wait, u32 *shown, states_token_t *tokens)
+{
+	if (j->job.card < 0)
+		return true;
+	if (wait)
+		pc_fill_wait(&j->job);
+	else if (!pc_fill_done(&j->job))
+		return false;
+	if (b) {
+		shown[j->job.card] = j->id;
+		if (tokens)
+			tokens[j->job.card] = j->token;
+		slot_job_apply(b, j);
+	}
+	else {
+		free(j->px);
+		j->px = NULL;
+	}
+	j->job.card = -1;
+	return true;
+}
+
+/* The slot the next read is for: the selected one, else the nearest unread one. -1: all read. */
+static BB_MENU_CODE int slot_next(u32 unread, int sel)
+{
+	int best = -1, best_d = SLOTS;
+	for (int i = 0; i < SLOTS; i++)
+		if (unread >> i & 1) {
+			int d = i > sel ? i - sel : sel - i;
+			if (d < best_d) {
+				best_d = d;
+				best = i;
 			}
 		}
-		// the memory cards' copies, newest first per card
-		char group[PATH_LEN], ext[16];
-		const char *label;
-		hist_entry_t *list = malloc(CARD_COPIES * sizeof(*list));
-		b->cards = malloc(CARD_COPIES * sizeof(*b->cards));
-		for (int c = 0; list && b->cards && cards_backup_group(c, group, sizeof(group), ext, sizeof(ext), &label); c++) {
-			int n = history_list(group, true, list, CARD_COPIES);
-			for (int i = 0; i < n && b->cards_n < CARD_COPIES; i++)
-				if (!strcmp(list[i].ext, ext))
-					b->cards[b->cards_n++] = (card_copy_t){ list[i], c, label };
+	return best;
+}
+
+/* After a frame: a finished read goes up and the next one starts (the selected slot first; none while a card
+ * animates). */
+static BB_MENU_CODE void slot_fill_step(browser_t *b, slot_job *j, u32 *unread, u32 listed, bool animating, u32 *shown, states_token_t *tokens)
+{
+	if (!slot_take(b, j, false, shown, tokens) || animating)
+		return;
+	int next = slot_next(*unread & listed, b->sel);
+	if (next < 0)
+		return;
+	*unread &= ~(1u << next);
+	pc_fill_start(&j->job, next, slot_job_read);
+}
+
+static BB_MENU_CODE void slot_refresh(browser_t *b, const char *prefix, int i, u32 *shown, states_token_t *tokens, bool verify)
+{
+	slot_job now = { .job = { .card = i }, .prefix = prefix, .verify = verify };
+	slot_job_read(&now.job);
+	shown[i] = now.id;
+	tokens[i] = now.token;
+	slot_job_apply(b, &now);
+}
+
+static BB_MENU_CODE bool slot_probe_matches(browser_t *b, const char *prefix, int i, u32 *k,
+	u32 *shown, states_token_t *tokens, const states_token_t *want)
+{
+	u32 cur_saved = 0; states_token_t cur_tok;
+	state_probe(prefix, i, &cur_saved, &cur_tok, false, 0);
+	if (ps1_token_equal(want, &cur_tok)) return true;
+	slot_refresh(b, prefix, i, shown, tokens, false);
+	b->confirm = false; *k &= ~(KEY_A | KEY_X);
+	return true;
+}
+/* What a press on the Slots page acts on is the exact state copy shown on the slot. Opening Replace? or
+ * Delete? on an already-read slot with a verified token does no SD read; actions (Load, Replace, Delete)
+ * join any reader in flight and check that token directly against the copy on disk. */
+static BB_MENU_CODE bool slot_check(browser_t *b, const char *prefix, u32 *unread, u32 *k, slot_job *j,
+	u32 *shown, states_token_t *tokens, const states_token_t *confirm_tok)
+{
+	int i = b->sel;
+	if (b->page != STATES_PAGE_SLOTS || !(*k & (KEY_A | KEY_X))) return false;
+	bool read = !(*unread >> i & 1) && j->job.card != i;
+	bool fresh = read && b->slot[i].used && tokens[i].kind != STATES_TOKEN_NONE;
+	if (fresh && !b->confirm && ((b->saving && (*k & KEY_A)) || (*k & KEY_X))) return true;
+	if (fresh && (*k & KEY_X) && b->confirm && b->confirm_delete && confirm_tok->kind != STATES_TOKEN_NONE) {
+		slot_take(b, j, true, shown, tokens); return true;
+	}
+	if (fresh && ((b->saving && (*k & KEY_A) && b->confirm && !b->confirm_delete && confirm_tok->kind != STATES_TOKEN_NONE) ||
+	              (!b->saving && (*k & KEY_A)))) {
+		slot_take(b, j, true, shown, tokens);
+		return slot_probe_matches(b, prefix, i, k, shown, tokens, b->saving ? confirm_tok : &tokens[i]);
+	}
+	if (j->job.card == i) {
+		bool was_used = b->slot[i].used; states_token_t was_tok = tokens[i]; u32 was_id = shown[i];
+		slot_take(b, j, true, shown, tokens); *unread &= ~(1u << i);
+		bool same = read ? (shown[i] == was_id && ps1_token_equal(&was_tok, &tokens[i])) : b->slot[i].used == was_used;
+		if (!same || (!read && !b->saving && (*k & KEY_A) && tokens[i].kind == STATES_TOKEN_NONE)) {
+			if (b->confirm || (!b->saving && (*k & KEY_A))) *k &= ~(KEY_A | KEY_X);
+			b->confirm = false; return true;
 		}
-		free(list);
+		if ((b->saving && (*k & KEY_A) && !b->confirm) || (*k & KEY_X)) return true;
+		return slot_probe_matches(b, prefix, i, k, shown, tokens, (b->saving && b->confirm) ? confirm_tok : &tokens[i]);
+	}
+	slot_take(b, j, true, shown, tokens);
+	slot_job now = { .job = { .card = i }, .prefix = prefix };
+	slot_job_read(&now.job); *unread &= ~(1u << i);
+	bool same = read ? (now.id == shown[i] && ps1_token_equal(&tokens[i], &now.token)) : now.used == b->slot[i].used;
+	if (same && read) { free(now.px); return true; }
+	shown[i] = now.id; tokens[i] = now.token; slot_job_apply(b, &now);
+	if (!same || (!read && !b->saving && (*k & KEY_A) && now.token.kind == STATES_TOKEN_NONE)) {
+		if (b->confirm || (!b->saving && (*k & KEY_A))) *k &= ~(KEY_A | KEY_X);
+		b->confirm = false;
+	}
+	return true;
+}
+
+// the ring: <backups>/<game>/, the game being the prefix's file name; read when its page first opens
+static BB_MENU_CODE void ring_load(browser_t *b, const char *prefix, bool *loaded)
+{
+	if (*loaded)
+		return;
+	*loaded = true;
+	const char *game = strrchr(prefix, '/');
+	game = game ? game + 1 : prefix;
+	b->ring_n = history_list(game, false, b->ring_e, RING);
+	u16 *px = b->ring_n > 0 ? malloc(TW * TH * 2) : NULL;
+	for (int i = 0; i < b->ring_n; i++) {
+		slot_t *s = &b->ring[i];
+		char thm[620];
+		s->used = true;
+		s->saved = (u32)b->ring_e[i].when;
+		snprintf(thm, sizeof(thm), "%s.thm", b->ring_e[i].path);
+		u8 *file = px && b->ring_e[i].thumb ? safe_load(thm, &thm_fmt, 0, NULL) : NULL;
+		if (file) {
+			memcpy(px, file + sizeof(thm_hdr_t), TW * TH * 2);
+			s->tex_ok = s->thumb = make_tex(&s->tex, px);
+			free(file);
+		}
 	}
 	free(px);
+}
+
+// the memory cards' copies, newest first per card; read when their page first opens
+static BB_MENU_CODE void cards_load(browser_t *b, bool *loaded)
+{
+	if (*loaded)
+		return;
+	*loaded = true;
+	char group[PATH_LEN], ext[16];
+	const char *label;
+	hist_entry_t *list = malloc(CARD_COPIES * sizeof(*list));
+	b->cards = malloc(CARD_COPIES * sizeof(*b->cards));
+	for (int c = 0; list && b->cards && cards_backup_group(c, group, sizeof(group), ext, sizeof(ext), &label); c++) {
+		int n = history_list(group, true, list, CARD_COPIES);
+		for (int i = 0; i < n && b->cards_n < CARD_COPIES; i++)
+			if (!strcmp(list[i].ext, ext))
+				b->cards[b->cards_n++] = (card_copy_t){ list[i], c, label };
+	}
+	free(list);
+	card_select(b);
+}
+
+/* Where loading opens, trunk's rule: the last slot used this session if it holds a save, else the newest
+ * (equal dates: the first; a slot with no date counts as oldest). The board opens on its first listed slot and
+ * moves there once every listed slot is read, unless the player pressed or touched anything first. */
+static BB_MENU_CODE int slot_newest(const browser_t *b, int open)
+{
+	if (b->slot[open].used)
+		return open;
+	int best = -1;
+	for (int i = 0; i < SLOTS; i++)
+		if (b->slot[i].used && (best < 0 || b->slot[i].saved > b->slot[best].saved))
+			best = i;
+	return best < 0 ? open : best;
+}
+
+/* The board's first frame: the listing, the paused frame (saving) and the page it opens on. The slots'
+ * files are read after the board is up (slot_next, slot_check); a listed slot is drawn used until then.
+ * Returns the listed slots. */
+static BB_MENU_CODE u32 board_open(browser_t *b, const char *prefix, bool *ring_loaded, bool *cards_loaded, u8 *present_out)
+{
+	(void)state_crc32(NULL, 0, 0);   // initialize CRC table on menu thread before reader starts
+	u32 listed;
+	if (!states_list_slots(prefix, &listed, present_out)) {
+		listed = (1u << SLOTS) - 1u;   // unlisted: every slot is read by name, as before
+		if (present_out)
+			memset(present_out, 0, SLOTS);
+	}
+	for (int i = 0; i < SLOTS; i++)
+		b->slot[i].used = listed >> i & 1;
+	if (b->saving) {
+		u16 *px = malloc(TW * TH * 2);
+		if (px && video_snapshot(px, TW, TH))
+			b->now_ok = make_tex(&b->now, px);
+		free(px);
+	} else if (b->page == STATES_PAGE_RING)
+		ring_load(b, prefix, ring_loaded);
+	else if (b->page == STATES_PAGE_CARDS)
+		cards_load(b, cards_loaded);
+	if (!b->saving && !b->slot[b->sel].used)   // loading: start on the first listed slot (dates come with the reads)
+		for (int i = SLOTS - 1; i >= 0; i--)
+			if (b->slot[i].used)
+				b->sel = i;
+	return listed;
 }
 
 static void release(browser_t *b)
@@ -369,32 +727,233 @@ static void card_select(browser_t *b)
 
 // X X on a slot: it goes into the ring, so Undo in the pause menu brings it back
 states_deleted_t states_deleted;
-static bool slot_delete(const char *prefix, int slot)
+static time_t postcard_saved(const char *path)
 {
-	char path[PATH_LEN], thm[PATH_LEN], ext[8];
-	const char *game = strrchr(prefix, '/');
-	game = game ? game + 1 : prefix;
-	slot_path(path, sizeof(path), prefix, slot, false);
-	slot_path(thm, sizeof(thm), prefix, slot, true);
-	snprintf(ext, sizeof(ext), ".st%d", slot);
-	char bak[PATH_LEN + 8], tbak[PATH_LEN + 8];
-	snprintf(bak, sizeof(bak), "%s.bak", path);
-	snprintf(tbak, sizeof(tbak), "%s.bak", thm);
-	// the slot's file, or its backup if that is all there is
-	bool cur = access(path, F_OK) == 0, old = !cur && access(bak, F_OK) == 0;
-	hist_entry_t e;
 	unsigned reason, saved = 0, id;
-	if (cur || old)
-		state_file_info(cur ? path : bak, &reason, &saved, &id);
-	if ((cur || old) && !history_adopt(game, HIST_DELETE, ext, cur ? path : bak, cur ? thm : tbak, saved, &e)) {
-		emu_osd_alert("Could not delete: the save could not be moved to the backups");
+	state_file_info(path, &reason, &saved, &id);
+	return saved;
+}
+static const char states_stale_load_osd[] BB_MENU_CONST = "That postcard changed. Open Load again to see it.";
+const char states_stale_save_osd[] BB_MENU_CONST = "That postcard changed. Open Save again to replace it.";
+static const char states_repaired_osd[] BB_MENU_CONST = "That save was damaged: loaded its backup and repaired the file";
+static const char states_repaired_fail_osd[] BB_MENU_CONST = "That save was damaged: loaded its backup, could not fix the file";
+static const char states_restarted_osd[] BB_MENU_CONST = "That save is damaged: the game was restarted";
+static const char states_other_disc_osd[] BB_MENU_CONST = "That save is for a disc that is not part of this game here";
+static const char states_nomem_osd[] BB_MENU_CONST = "Not enough memory to load a postcard";
+static const char states_empty_osd[] BB_MENU_CONST = "Postcard %d is empty";
+static const char states_gone_osd[] BB_MENU_CONST = "That postcard is gone";
+static const char states_version_osd[] BB_MENU_CONST = "That save is from an incompatible version";
+static const char states_damaged_osd[] BB_MENU_CONST = "That save is damaged and has no good backup";
+
+BB_MENU_CODE bool states_token_matches_buf(const void *data, size_t size, safe_source_t source, const states_token_t *expected)
+{
+	if (!expected || expected->kind == STATES_TOKEN_NONE || !data || source != expected->source)
+		return false;
+	state_trailer_t t;
+	bool crc_ok = false;
+	bool has = state_trailer_read(data, size, &crc_ok, &t);
+	if (expected->kind == STATES_TOKEN_SEALED)
+		return has && crc_ok && (t.flags & STATE_SEALED) &&
+			t.id == expected->id && t.crc == expected->crc &&
+			t.data_len == expected->data_len && t.saved == expected->saved;
+	if (expected->kind == STATES_TOKEN_RAW)
+		return !(has && (t.flags & STATE_SEALED)) && (u32)size == expected->data_len &&
+			state_crc32(data, size, 0) == expected->crc;
+	return false;
+}
+
+BB_MENU_CODE bool states_load_expected(const char *path, int slot, const states_token_t *expected,
+	bool (*take_undo)(void *), void *undo_ctx, bool *kept_out,
+	bool (*unserialize)(const void *, size_t), const char **alert_out, const char **osd_out, bool *partly_out)
+{
+	safe_format_t fmt = emu_state_format();
+	safe_info_t info;
+	unsigned skip = 0;
+	bool ok = false, found = false, version = false, changed = false, no_memory = false, other_disc = false;
+	if (kept_out) *kept_out = false;
+	*partly_out = false; *alert_out = *osd_out = NULL;
+	for (;;) {
+		void *buf = safe_load(path, &fmt, skip, &info);
+		found |= info.rejected; no_memory |= info.failed;
+		if (!buf) break;
+		found = true; skip |= (2u << info.from) - 1;
+		if (expected) {
+			state_result_t chk = state_check(buf, fmt.size);
+			if (chk != STATE_OK) { version |= chk == STATE_VERSION; free(buf); continue; }
+			if (!states_token_matches_buf(buf, fmt.size, info.from, expected)) { free(buf); *osd_out = states_stale_load_osd; return false; }
+			if (take_undo && kept_out) *kept_out = take_undo(undo_ctx);
+		}
+		ok = unserialize(buf, fmt.size);
+		if (!ok) {
+			version |= state_last_result == STATE_VERSION;
+			changed |= state_last_result == STATE_PARTLY;
+			other_disc |= state_last_result == STATE_OTHER_DISC;
+			free(buf);
+			if (expected || changed || other_disc) break;
+			continue;
+		}
+		if (info.from != SAFE_CURRENT) {
+			bool fixed = safe_repair(path, &fmt, buf, info.from);
+			const char *dot = strrchr(path, '.');
+			if (slot >= -1 && dot) {
+				char prefix[PATH_LEN];
+				snprintf(prefix, sizeof(prefix), "%.*s", (int)(dot - path), path);
+				state_thumb_restore(prefix, slot);
+			}
+			*alert_out = fixed ? states_repaired_osd : states_repaired_fail_osd;
+		}
+		free(buf); break;
+	}
+	if (ok) return true;
+	*partly_out = changed;
+	if (changed) *alert_out = states_restarted_osd;
+	else if (other_disc) *alert_out = states_other_disc_osd;
+	else if (no_memory) *osd_out = states_nomem_osd;
+	else if (!found) *osd_out = expected ? states_stale_load_osd : slot >= 0 ? states_empty_osd : states_gone_osd;
+	else if (version) *osd_out = states_version_osd;
+	else *alert_out = states_damaged_osd;
+	return false;
+}
+
+static BB_MENU_CODE bool ps1_token_matches(const char *source_path, const void *data, size_t size,
+	safe_source_t selected, unsigned present, const void *exp_ptr)
+{
+	const states_token_t *exp = exp_ptr;
+	if (!exp || exp->kind == STATES_TOKEN_NONE)
+		return false;
+	if (!source_path)
+		return exp->kind == STATES_TOKEN_EMPTY;
+	if (exp->source != selected || exp->present != present)
+		return false;
+	if (data)
+		return states_token_matches_buf(data, size, selected, exp);
+	if (exp->kind == STATES_TOKEN_SEALED) {
+		FILE *f = fopen(source_path, "rb"); struct stat st; state_trailer_t t;
+		safe_format_t fmt = emu_state_format();
+		bool ok = f && !fstat(fileno(f), &st) && ps1_sealed_from_fp(f, (size_t)st.st_size, &fmt, true, &t) &&
+			t.id == exp->id && t.crc == exp->crc && t.data_len == exp->data_len && t.saved == exp->saved;
+		if (f && fclose(f)) ok = false;
+		return ok;
+	}
+	if (exp->kind != STATES_TOKEN_RAW)
+		return false;
+	u32 rcrc = 0, rlen = 0;
+	return ps1_raw_crc(source_path, &rcrc, &rlen) && rcrc == exp->crc && rlen == exp->data_len;
+}
+static const postcard_metadata postcard_meta = {.saved = postcard_saved, .matches = ps1_token_matches};
+bool states_slot_used(const char *path)
+{
+	return postcard_present(path);
+}
+
+/* The pause card's used slots and its X target, the first free slot (emu.c menu_scan), from one listing
+ * per call. A listed slot counts as used. An unlisted one is asked by name (states_slot_used) until the first
+ * free slot is found: a file the listing missed, or a name the SD card cannot answer for, is used, so X never
+ * writes over a postcard the listing left out. Unlisted slots after it count as free. No listing: every slot
+ * by name, as before. Nothing is kept between calls. */
+BB_MENU_CODE void states_slots_scan(const char *prefix, int *used, int *free_card)
+{
+	u32 listed;
+	bool have = states_list_slots(prefix, &listed, NULL);
+	*used = 0;
+	*free_card = -1;
+	for (int i = 0; i < SLOTS; i++) {
+		bool in = have && (listed >> i & 1);
+		if (!in && (!have || *free_card < 0)) {
+			char path[PATH_LEN];
+			slot_path(path, sizeof(path), prefix, i, false);
+			in = states_slot_used(path);
+		}
+		if (in)
+			(*used)++;
+		else if (*free_card < 0)
+			*free_card = i;
+	}
+}
+
+int states_backup_slot(const char *path, const char *group, hist_entry_t *entry)
+{
+	safe_format_t fmt = postcard_format();
+	postcard_change change = postcard_archive(path, &fmt, group, strrchr(path, '.'), HIST_SAVE, &postcard_meta, false);
+	if (change.result == POSTCARD_MISSING) return 0;
+	if (change.result != POSTCARD_KEPT) return -1;
+	*entry = change.entry;
+	return 1;
+}
+
+BB_MENU_CODE int states_backup_slot_expected(const char *path, const char *group, hist_entry_t *entry, const states_token_t *expected)
+{
+	if (!expected) return states_backup_slot(path, group, entry);
+	safe_format_t fmt = postcard_format();
+	postcard_change change = postcard_archive_expected(path, &fmt, group, strrchr(path, '.'), HIST_SAVE, &postcard_meta, false, expected);
+	if (change.result == POSTCARD_MISSING) return 0;
+	if (change.result == POSTCARD_STALE) return -2;
+	if (change.result != POSTCARD_KEPT) return -1;
+	*entry = change.entry;
+	return 1;
+}
+
+int states_swap_slot(const char *path, const char *thumb, const char *group, const hist_entry_t *entry, hist_entry_t *moved)
+{
+	unsigned present;
+	safe_name_t names = safe_candidates(path, &present);
+	if (names == SAFE_NAME_UNREADABLE || (present && !(present & (1u << SAFE_CURRENT)))) return -1;
+	if (present && !history_adopt(group, HIST_SAVE, strrchr(path, '.'), path, thumb, postcard_saved(path), moved)) return -1;
+	if (history_take(entry, path)) return present != 0;
+	if (present) history_take(moved, path);
+	return -1;
+}
+
+bool states_undo_delete(const char *path, const char *group, bool redo, hist_entry_t *entry)
+{
+	safe_format_t fmt = postcard_format();
+	if (!redo) {
+		postcard_result result = postcard_restore(path, entry);
+		if (result == POSTCARD_KEPT) return true;
+		if (result != POSTCARD_MISSING && result != POSTCARD_OCCUPIED)
+			ui_confirm_ok(UI_PC_RESTORE_TITLE, UI_PC_CHECK_SD, true);
 		return false;
 	}
-	if (cur || old)
-		states_deleted = (states_deleted_t){ true, slot, e };
-	safe_remove(path);   // its backup and temp files
-	safe_remove(thm);
+	postcard_change change = postcard_archive(path, &fmt, group, strrchr(path, '.'), HIST_DELETE, &postcard_meta, true);
+	if (change.result != POSTCARD_KEPT) {
+		if (change.result != POSTCARD_MISSING) ui_confirm_ok(UI_PC_DELETE_TITLE, UI_PC_CHECK_SD, true);
+		return false;
+	}
+	*entry = change.entry;
 	return true;
+}
+
+states_deleted_t states_find_deleted(const char *group)
+{
+	states_deleted_t deleted = {0};
+	unsigned slot;
+	char prefix[PATH_LEN];
+	if (snprintf(prefix, sizeof(prefix), "%s/%s", PSX3D_STATE_DIR, group) < (int)sizeof(prefix) &&
+	    postcard_last_deleted(group, prefix, ".st", &deleted.entry, &slot) && slot < SLOTS) {
+		deleted.done = true;
+		deleted.slot = (int)slot;
+	}
+	return deleted;
+}
+
+typedef struct {
+	bb_later_task task;
+	char prefix[PATH_LEN];
+	safe_format_t format;
+	int slot;
+	states_token_t expected;
+	postcard_change change;
+} ps1_delete_job;
+static const char deleting_postcard[] BB_MENU_CONST = "Deleting...";
+static BB_MENU_CODE __attribute__((optimize("Os"), noinline)) void ps1_delete_run(void *arg)
+{
+	ps1_delete_job *j = arg;
+	char path[PATH_LEN], ext[8];
+	const char *game = strrchr(j->prefix, '/');
+	game = game ? game + 1 : j->prefix;
+	slot_path(path, sizeof(path), j->prefix, j->slot, false);
+	snprintf(ext, sizeof(ext), ".st%d", j->slot);
+	j->change = postcard_archive_expected(path, &j->format, game, ext, HIST_DELETE, &postcard_meta, true, &j->expected);
 }
 
 // ---------------------------------------------------------------- drawing
@@ -449,6 +1008,26 @@ static int states_bar(const browser_t *b, ui_button_t *out)
 // owns the slot textures, the view only points at them.
 static pc_view slot_view;
 static int slot_tossed = -1;
+static BB_MENU_CODE __attribute__((optimize("Os"), noinline)) bool ps1_delete_step(browser_t *b, const char *prefix, ps1_delete_job *del, bool *deleting, u32 *shown, states_token_t *tokens)
+{
+	if (!bb_later_done(&del->task)) return false;
+	*deleting = false; slot_view.notice = NULL;
+	if (del->change.result == POSTCARD_KEPT) { states_deleted = (states_deleted_t){ true, del->slot, del->change.entry }; slot_tossed = del->slot; pc_animate(&slot_view, PC_ANIM_TOSS, del->slot); }
+	else if (del->change.result == POSTCARD_STALE) slot_refresh(b, prefix, del->slot, shown, tokens, true);
+	else if (del->change.result != POSTCARD_MISSING) ui_confirm_ok(UI_PC_DELETE_TITLE, UI_PC_CHECK_SD, true);
+	return true;
+}
+static BB_MENU_CODE __attribute__((optimize("Os"), noinline)) void ps1_delete_start(ps1_delete_job *del, bool *deleting, const char *prefix, int slot, const states_token_t *tok)
+{
+	if (strlen(prefix) >= sizeof(del->prefix)) return;
+	del->task = (bb_later_task){ .fn = ps1_delete_run, .arg = del };
+	strcpy(del->prefix, prefix);
+	del->format = postcard_format();
+	del->slot = slot;
+	del->expected = *tok;
+	*deleting = true; slot_view.notice = deleting_postcard; slot_view.notice_t = 2.5f;
+	bb_later_do(&del->task);
+}
 static void view_sync(browser_t *b)
 {
  pc_view *v=&slot_view;
@@ -462,6 +1041,15 @@ static void view_sync(browser_t *b)
  v->nbar=states_bar(b,v->bar);
 }
 static flist_t state_list;
+static int backup_rows(const browser_t *b)
+{ return b->page==STATES_PAGE_CARDS?b->cards_n:SLOTS; }
+
+static int *backup_selection(browser_t *b)
+{
+ if(b->page==STATES_PAGE_CARDS)return &b->card_sel;
+ return b->page==STATES_PAGE_RING?&b->ring_sel:&b->sel;
+}
+
 static const char *state_label(int row,void *ud) {
  browser_t *b=ud;static char line[96];
  if(b->page==STATES_PAGE_CARDS) {
@@ -470,9 +1058,11 @@ static const char *state_label(int row,void *ud) {
  else snprintf(line,sizeof(line),"Slot %d",SLOT_NO(row));
  return line;
 }
+static bool ring_unavailable(const browser_t *b) { return b->ring_n < 0; }
 static const char *state_value(int row,void *ud) {
  browser_t *b=ud;static char when[40];
  if(b->page==STATES_PAGE_CARDS){age_text(when,sizeof(when),(u32)b->cards[row].e.when);return when;}
+ if(b->page==STATES_PAGE_RING && ring_unavailable(b))return "Unavailable";
  slot_t *slot=b->page==STATES_PAGE_RING?&b->ring[row]:&b->slot[row];
  if(!slot->used)return "Empty";
  if(slot->saved){age_text(when,sizeof(when),slot->saved);return when;}return "Saved";
@@ -509,6 +1099,13 @@ static bool pick_plays(const browser_t *b)
 	const slot_t *s = &b->slot[b->sel];
 	return b->saving ? !s->used || (b->confirm && !b->confirm_delete) : s->used;
 }
+static void slot_confirm(browser_t *board, ui_guard_t *guard, bool deleting)
+{
+	ui_page_navigate(PAGE_POSTCARD_INLINE);
+	board->confirm = true;
+	board->confirm_delete = deleting;
+	ui_guard_arm(guard, 0);
+}
 int states_run(bool saving, const char *prefix, const char *title, int *slot, states_pick_t *pick)
 {
 	static browser_t b;
@@ -518,121 +1115,134 @@ int states_run(bool saving, const char *prefix, const char *title, int *slot, st
 	b.title = title;
 	b.page = saving ? STATES_PAGE_SLOTS : pick->page;
 	b.sel = (*slot >= 0 && *slot < SLOTS) ? *slot : 0;
+	const int open_sel = b.sel;
+	bool settle = !saving;   // loading: one move to the newest once the dates are read, until the first press or touch
 	unsigned linear_before = (unsigned)(linearSpaceFree() / 1024);
-	scan(&b, prefix);
+	bool ring_loaded = false, cards_loaded = false;
+	ps1_delete_job del = { 0 };
+	slot_job job = { .job = { .card = -1, .toss_state = &del.task.state }, .prefix = prefix };
+	u32 listed = board_open(&b, prefix, &ring_loaded, &cards_loaded, job.listed_present), unread = (1u << SLOTS) - 1u;   // no slot read yet
+	u32 shown[SLOTS] = { 0 };
+	states_token_t tokens[SLOTS], confirm_tok = { 0 };
+	memset(tokens, 0, sizeof(tokens));
+	pc_fill_guard(&job.job);   // Home, sleep and exit wait for a read in flight
  pc_open(&slot_view,saving,false,title,"PS1");slot_tossed=-1;
+ const bool paper=theme_is_room();
  u64 postcard_tick=svcGetSystemTick();
  {int used=0;for(int i=0;i<SLOTS;i++)used+=b.slot[i].used;
   log_printf("pause: PS1 %s board, %d of %d slots used, linear free %uK -> %uK (the slot pictures took %uK)\n",saving?"save":"load",used,SLOTS,
    linear_before,(unsigned)(linearSpaceFree()/1024),linear_before-(unsigned)(linearSpaceFree()/1024));}
-	if (!saving && !b.slot[b.sel].used)   // loading: start on the newest save
-		for (int i = 0, best = -1; i < SLOTS; i++)
-			if (b.slot[i].used && (best < 0 || b.slot[i].saved > (u32)best)) {
-				best = (int)b.slot[i].saved;
-				b.sel = i;
-			}
-	card_select(&b);
 
 	int result = -1;
+	ui_guard_t guard = {0};   // Replace? and Toss?: the second press waits UI_GUARD_DESTRUCTIVE_TICKS from the question's first drawn frame
+	bool deleting = false;
 	while (aptMainLoop()) {
 		if (dev_tick(true) || dev_ui_pending()) break;
 		input_poll();
 		ui_button_t bar[STATES_BAR_MAX];
-		u32 k = ui_bar_input(bar, states_bar(&b, bar), input_keys_down());
-        if(b.page==STATES_PAGE_SLOTS) {
-            int before=b.sel;slot_view.sel=b.sel;
-            bool hit=!pc_animating(&slot_view) && pc_input(&slot_view,&k);
-            b.sel=slot_view.sel;
-            if(hit)k|=KEY_A;
-            if(before!=b.sel)b.confirm=false;   /* pc_input made the move sound */
-        }
-        k=ui_swap_keys(k,pick_plays(&b)?KEY_A:UI_SWAP_MENU);
+		u32 edges = input_keys_down();
+		u32 k = deleting ? 0 : ui_bar_input(bar, states_bar(&b, bar), edges);
+		if (edges || (input_keys_held() & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_CPAD_UP | KEY_CPAD_DOWN | KEY_CPAD_LEFT | KEY_CPAD_RIGHT)))
+			settle = false;   // the player is choosing: the board never moves the selection after this
+		int before_card = b.card_sel;
+		if (deleting) {
+			if (ps1_delete_step(&b, prefix, &del, &deleting, shown, tokens)) postcard_tick = svcGetSystemTick();
+		} else if (b.page == STATES_PAGE_SLOTS) {
+			int before = b.sel; slot_view.sel = b.sel;
+			bool hit = !pc_animating(&slot_view) && pc_input(&slot_view, &k);
+			b.sel = slot_view.sel;
+			if (hit) k |= KEY_A;
+			if (before != b.sel) { b.confirm = false; settle = false; }
+		} else if (paper) k = ui_card_input_ends(&state_list, backup_rows(&b), backup_selection(&b), k);
+		if (b.confirm) k = ui_guard_keys(k, ui_guard_age(&guard, ui_motion_clock()), UI_GUARD_DESTRUCTIVE_TICKS);   /* guard touch after it becomes KEY_A */
+		bool checked = !deleting && slot_check(&b, prefix, &unread, &k, &job, shown, tokens, &confirm_tok);
+		k = ui_swap_keys(k, pick_plays(&b)?KEY_A:UI_SWAP_MENU);
+		if (!deleting && !checked) slot_check(&b, prefix, &unread, &k, &job, shown, tokens, &confirm_tok);
 
-		if (!saving && (k & (KEY_L | KEY_R))) {
+		if (!deleting && !saving && (k & (KEY_L | KEY_R))) {
+			ui_page_navigate(k & KEY_R ? PAGE_POSTCARDS_NEXT : PAGE_POSTCARDS_PREV);
 			b.page = (b.page + (k & KEY_R ? 1 : 2)) % 3;
 			b.confirm = false;
-			sfx_play(SFX_TAB);
+			if (b.page == STATES_PAGE_RING) ring_load(&b, prefix, &ring_loaded);
+			else if (b.page == STATES_PAGE_CARDS) cards_load(&b, &cards_loaded);
+			if (paper) state_list.init = false;
+			if (!ui_page_turns()) sfx_play(SFX_MOVE);
 			k = 0;
 		}
-		if (k & KEY_B) {
-			if (!b.confirm)
-				break;
-			b.confirm = false;
-			k = 0;
-		}
-		if (b.page == STATES_PAGE_RING) {
-			if (grid_input(k, &b.ring_sel, false) && b.ring_sel < b.ring_n) {
-				pick->page = STATES_PAGE_RING;
-				pick->entry = b.ring_e[b.ring_sel];
-				result = STATES_PAGE_RING;
-				sfx_now(SFX_LOAD);sfx_card_closes();
-				break;
+		if (k & KEY_B) { if (!b.confirm) break; b.confirm = false; k = 0; }
+		if (deleting) {
+		} else if (b.page == STATES_PAGE_RING) {
+			bool picked = paper ? (k & KEY_A) != 0 : grid_input(k, &b.ring_sel, false);
+			if (picked && b.ring_sel < b.ring_n) {
+				pick->page = STATES_PAGE_RING; pick->entry = b.ring_e[b.ring_sel];
+				result = STATES_PAGE_RING; sfx_now(SFX_LOAD); sfx_card_closes(); break;
 			}
 		} else if (b.page == STATES_PAGE_CARDS) {
-			int before = b.card_sel;
- k=ui_list_input(&state_list,b.cards_n,&b.card_sel,k,false);
+			if (!paper) k = ui_list_input(&state_list, b.cards_n, &b.card_sel, k, false);
 			if (b.card_sel < b.card_top) b.card_top = b.card_sel;
 			if (b.card_sel >= b.card_top + CARD_ROWS) b.card_top = b.card_sel - CARD_ROWS + 1;
-			if (b.card_sel != before)
-				card_select(&b);
+			if (b.card_sel != before_card) card_select(&b);
 			if ((k & KEY_A) && b.card_sel < b.cards_n &&
-			    ui_confirm_action("Put this memory card back?",
+			    ui_confirm_destructive_action("Put this memory card back?",
 					"The game restarts with this card. The card as it is now and the game as it is now are kept in the backups.",
 					"A  Put it back", true)) {
-				pick->page = STATES_PAGE_CARDS;
-				pick->entry = b.cards[b.card_sel].e;
-				result = STATES_PAGE_CARDS;
-				break;
+				pick->page = STATES_PAGE_CARDS; pick->entry = b.cards[b.card_sel].e;
+				result = STATES_PAGE_CARDS; break;
 			}
 		} else {
 			bool picked = grid_input(k, &b.sel, true);
 			slot_t *s = &b.slot[b.sel];
 			if (picked && saving) {
 				if (s->used && !(b.confirm && !b.confirm_delete)) {
-					b.confirm = true;
-					b.confirm_delete = false;
+					slot_confirm(&b, &guard, false);
+					confirm_tok = tokens[b.sel];
 					sfx_play(SFX_MOVE);
 				} else {
-					result = STATES_PAGE_SLOTS;
-					sfx_now(SFX_SAVE);sfx_card_closes();
-					break;
+					pick->token = (b.confirm && !b.confirm_delete) ? confirm_tok : tokens[b.sel];
+					result = STATES_PAGE_SLOTS; sfx_now(SFX_SAVE); sfx_card_closes(); break;
 				}
 			} else if (picked && s->used) {
-				result = STATES_PAGE_SLOTS;
-				sfx_now(SFX_LOAD);sfx_card_closes();
-				break;
-			} else if (picked)
-				sfx_cancel();   // an empty card when loading: nothing to take
+				pick->token = tokens[b.sel];
+				result = STATES_PAGE_SLOTS; sfx_now(SFX_LOAD); sfx_card_closes(); break;
+			} else if (picked) sfx_cancel();
 			if ((k & KEY_X) && s->used) {
 				if (b.confirm && b.confirm_delete) {
-					if (slot_delete(prefix, b.sel)) {
- slot_tossed=b.sel;pc_animate(&slot_view,PC_ANIM_TOSS,b.sel);   // cleared once it has landed
-					}
 					b.confirm = false;
+					ps1_delete_start(&del, &deleting, prefix, b.sel, &confirm_tok);
 				} else {
-					b.confirm = true;
-					b.confirm_delete = true;
+					slot_confirm(&b, &guard, true);
+					confirm_tok = tokens[b.sel];
 					sfx_play(SFX_MOVE);
 				}
 			}
 		}
-
- int list_sel=b.page==STATES_PAGE_CARDS?b.card_sel:b.page==STATES_PAGE_RING?b.ring_sel:b.sel;
- flist_update(&state_list,list_sel,b.page==STATES_PAGE_CARDS?b.cards_n:SLOTS,UI_LIST_ROWS);
+		if (settle && !(unread & listed) && job.job.card < 0 && !deleting && !b.confirm && !pc_animating(&slot_view)) {
+			settle = false; b.sel = slot_newest(&b, open_sel);
+		}
+		int list_sel = *backup_selection(&b), n = backup_rows(&b);
+		if (!paper) flist_update(&state_list, list_sel, n, UI_LIST_ROWS);
+		else if (b.page != STATES_PAGE_SLOTS) ui_card_update(&state_list, list_sel, n);
 		lift_update(&b, b.page == STATES_PAGE_RING ? b.ring : b.slot, b.page == STATES_PAGE_RING ? b.ring_sel : b.sel);
- u64 tick=svcGetSystemTick();
- view_sync(&b);pc_tick(&slot_view,(float)(tick-postcard_tick)/SYSCLOCK_ARM11);
- postcard_tick=tick;
- if(slot_tossed>=0 && !pc_animating(&slot_view)) {
-  slot_t *gone=&b.slot[slot_tossed];
-  if(gone->tex_ok){video_gpu_idle();C3D_TexDelete(&gone->tex);}
-  memset(gone,0,sizeof(*gone));pc_card_clear(&slot_view.card[slot_tossed]);slot_tossed=-1;view_sync(&b);
- }
-
-        ui_pause_frame();
-		ui_begin();
-		video_present_vsync(b.page != STATES_PAGE_SLOTS, draw_top, draw_bottom, &b);   // the board covers the game
+		u64 tick = svcGetSystemTick();
+		view_sync(&b);
+		if (deleting) { slot_view.nbar = 0; slot_view.notice_t = 2.5f; }
+		pc_tick(&slot_view, (float)(tick - postcard_tick) / SYSCLOCK_ARM11);
+		postcard_tick = tick;
+		if (slot_tossed >= 0 && !pc_animating(&slot_view)) {
+			slot_t *gone = &b.slot[slot_tossed];
+			if (gone->tex_ok) { video_gpu_idle(); C3D_TexDelete(&gone->tex); }
+			memset(gone, 0, sizeof(*gone)); pc_card_clear(&slot_view.card[slot_tossed]); listed &= ~(1u << slot_tossed); unread |= 1u << slot_tossed; job.listed_present[slot_tossed] = 0; tokens[slot_tossed] = (states_token_t){ .kind = STATES_TOKEN_EMPTY }; slot_tossed = -1; view_sync(&b);
+		}
+		ui_pause_frame(); ui_begin();
+		ui_page_present(b.page != STATES_PAGE_SLOTS, draw_top, draw_bottom, &b);   // the board covers the game
+		if (!deleting) slot_fill_step(&b, &job, &unread, listed, pc_animating(&slot_view), shown, tokens);   // after the frame
 	}
+	if (deleting) {
+		bb_save_settle();
+		if (del.change.result == POSTCARD_KEPT) states_deleted = (states_deleted_t){ true, del.slot, del.change.entry };
+	}
+	slot_take(NULL, &job, true, shown, NULL);   // a read still going: done before the board goes
+	pc_fill_unguard();
 	*slot = b.sel;
  if(slot_tossed>=0){slot_t *gone=&b.slot[slot_tossed];if(gone->tex_ok && gspHasGpuRight()){video_gpu_idle();C3D_TexDelete(&gone->tex);}memset(gone,0,sizeof(*gone));slot_tossed=-1;}
  pc_close(&slot_view);
@@ -640,20 +1250,11 @@ int states_run(bool saving, const char *prefix, const char *title, int *slot, st
 	return result;
 }
 
-// ---------------------------------------------------------------- resume
-
 typedef struct { C3D_Tex tex; bool tex_ok, older, over_failed; u32 saved; float t; const char *title; } resume_t;
-
 static void resume_top(void *ud); /* shared presentation */
-
-// The question's bar is the shared one (bb_pause.h bb_continue_bar): B Back, X Start over, A Continue, and
-// Y Older only when the backups have one.
 static void resume_bottom(void *ud); /* shared presentation */
 
-// The game was auto-saved when it was last closed: offer to continue.
-// RESUME_CONTINUE: load the auto-save; RESUME_START: start the game;
-// RESUME_OLDER: show the ring of automatic saves; RESUME_BACK: B, or the app closed while it asked (nothing
-// chosen: the caller keeps the Continue point); RESUME_NONE: no prompt.
+// B and app close keep the Continue point. Y opens Older when there are backups.
 int states_resume_prompt(const char *prefix, const char *title, bool over_failed)
 {
 	static resume_t r;
@@ -674,6 +1275,7 @@ int states_resume_prompt(const char *prefix, const char *title, bool over_failed
 		r.saved = h.saved;
 	}
 	free(px);
+	if (!ui_page_turn_pending(PAGE_OLDER_BACK)) ui_page_navigate(PAGE_CONTINUE_OPEN);
 	int resume = RESUME_BACK;   // closed while asking: nothing chosen
 	while (aptMainLoop()) {
 		dev_tick_keys();
@@ -685,13 +1287,14 @@ int states_resume_prompt(const char *prefix, const char *title, bool over_failed
 		if (answer == BB_CONTINUE_OVER) { resume = RESUME_START; break; }
 		if (answer == BB_CONTINUE_OLDER) { resume = RESUME_OLDER; break; }
 		if (answer == BB_CONTINUE_BACK) break;
-
-        ui_pause_frame();
+		ui_pause_frame();
 		ui_begin();
-		video_present_vsync(false, resume_top, resume_bottom, &r);
+		ui_page_present(false, resume_top, resume_bottom, &r);
 	}
-	if (r.tex_ok)
-		C3D_TexDelete(&r.tex);
+	if (r.tex_ok) C3D_TexDelete(&r.tex);
+	if (resume == RESUME_BACK && aptMainLoop()) ui_page_navigate(PAGE_CONTINUE_BACK);
+	else if (resume == RESUME_OLDER && aptMainLoop()) ui_page_navigate(PAGE_OLDER_OPEN);
+	else if (resume == RESUME_CONTINUE || resume == RESUME_START) ui_page_game_started();
 	return resume;
 }
 

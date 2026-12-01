@@ -15,10 +15,14 @@ with tempfile.TemporaryDirectory() as d:
  subprocess.run([exe],check=True)
 
 with tempfile.TemporaryDirectory() as d:
+ exe=str(Path(d)/'damaged-text')
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'tests/app/host'),'-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-I'+str(root/'core/deps/libretro-common/include'),'-include',str(root/'tests/gba_saves/host.h'),str(root/'tests/gba_saves/damaged_text.c'),str(root/'app/ui/playlog.c'),str(root/'app/ui/safefile.c'),'-o',exe],check=True)
+ for file in ('playlog','favourites'):
+  for damage in ('directory','large','boundary','directory-with-backup','directory-prebad'):
+   with tempfile.TemporaryDirectory() as card:
+    subprocess.run([exe,file,damage],cwd=card,check=True)
+
+with tempfile.TemporaryDirectory() as d:
  exe=str(Path(d)/'writer')
  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-DSAVE_WRITER_TEST','-pthread','-fsanitize=address,undefined','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-I'+str(root/'tests/gba_saves'),str(root/'tests/gba_saves/writer.c'),str(root/'app/ui/save_writer.c'),'-o',exe],check=True)
  subprocess.run([exe],check=True)
-with tempfile.TemporaryDirectory() as d:
- exe=str(Path(d)/'adoption')
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),str(root/'tests/gba_saves/adoption.c'),str(root/'systems/gba/gba_saveid.c'),str(root/'systems/gba/gba_settings.c'),str(root/'app/ui/safefile.c'),'-lz','-o',exe],check=True)
- subprocess.run([exe],cwd=d,check=True)

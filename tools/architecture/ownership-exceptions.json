@@ -46,10 +46,10 @@
    }
   },
   "app/ui/covers.c": {
-   "reason": "cover fetch reads disc lists from the PS1 library entry (audit step 3)",
+   "reason": "the cover cache reads the release key from the library entry",
    "approved": {
     "ps1-content-type": [
-     "const game_t *g = cover_game(game, &scratch);"
+     "const game_t *g = cover_game(game, scratch);"
     ]
    }
   },
@@ -57,12 +57,8 @@
    "reason": "cover fetch reads disc lists from the PS1 library entry (audit step 3) (moved with the covers split, S9)",
    "approved": {
     "ps1-content-type": [
-     "typedef struct {game_t game;",
-     "static __attribute__((unused)) const game_t *cover_game(int id, cover_record *scratch)",
-     "scratch->game=(game_t){.title=(char *)it.title,.cover_key=(char *)it.key,.group=(char *)it.code,.ndiscs=it.path!=NULL};",
-     "scratch->game.discs[0]=(char *)it.path;return &scratch->game;",
-     "scratch->game=(game_t){.title=scratch->title,.cover_key=scratch->key,.ndiscs=1};",
-     "scratch->game.discs[0]=scratch->path;return &scratch->game;"
+     "game_t game;",
+     "const game_t *cover_game(int id, cover_record *record);"
     ]
    }
   },
@@ -71,15 +67,22 @@
    "approved": {
     "ps1-content-type": [
      "cover_record scratch; const game_t *g=cover_game(covers_tslots[i].game,&scratch);",
-     "static bool fetch_cover(const game_t *g, bool *retry, cover_t *c)",
+     "static bool fetch_cover(cover_lane *l, const game_t *g, bool *retry, cover_t *c)",
      "snprintf(disc, sizeof(disc), \"%s\", g->ndiscs > 0 ? g->discs[0] : \"\");",
-     "static bool load_cover(const game_t *g, bool *retry, bool refresh, cover_t *c, bool *fresh)",
+     "static bool load_cover(cover_lane *l, const game_t *g, bool *retry, bool refresh, bool cache_only, cover_t *c, bool *fresh)",
      "if (strchr(g->cover_key,'/') && g->ndiscs) {",
      "snprintf(local,sizeof(local),\"%s\",g->discs[0]);",
-     "static bool upgrade_cover(const game_t *g, bool *retry, cover_t *c)",
+     "static bool upgrade_cover(cover_lane *l, const game_t *g, bool *retry, cover_t *c)",
      "const game_t *g = library_get(i);",
-     "const game_t *g = cover_game(game, &scratch);",
-     "const game_t *g = cover_game(game, &scratch);"
+     "const game_t *g = game >= 0 ? cover_game(game, &scratch) : NULL;",
+     "const game_t *item;",
+     "const game_t *g = w.item;",
+     "const game_t *now = cover_game(s->game, &current);",
+     "BB_MENU_CODE const game_t *cover_game(int id, cover_record *record)",
+     "const game_t *game = library_get(id);",
+     "path = game->ndiscs > 0 ? game->discs[0] : NULL;",
+     "record->game = (game_t){",
+     ".ndiscs = path != NULL, .discs = {path ? record->path : NULL},"
     ]
    }
   },
@@ -220,6 +223,15 @@
      "ok = fread(hd, 1, 12, f) == 12 && !memcmp(hd, \"P3TH\", 4);",
      "} else if (!strcmp(g_cfg.last_game_path, path) && g_cfg.last_game_state[0]) {",
      "snprintf(j->base, sizeof(j->base), \"%s/%s\", PSX3D_STATE_DIR, g_cfg.last_game_state);"
+    ]
+   }
+  },
+  "app/services/covers_fill.c": {
+   "reason": "the cover fill reads each game's cover key through cover_game, which reads the PS1 library entry (moved out of covers_fetch.c, same line)",
+   "approved": {
+    "ps1-content-type": [
+     "const game_t *g = cover_game(id, &scratch);",
+     "const game_t *entry = cover_game(id, record);"
     ]
    }
   }

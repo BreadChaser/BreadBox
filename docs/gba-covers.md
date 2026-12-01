@@ -20,7 +20,15 @@ name first (central directory only), then the outer filename. Cartridge header
 code (0xAC, already present in the shared index) supplies No-Intro fallback
 names. Header titles are not treated as unique identifiers. The shared driver
 uses 15-second connect / 30-second overall timeouts and retries transient
-failures; only confirmed 404 misses enter the 14-day cache.
+failures. Pictures come from two sources in order, defined in one table in
+`covers_internal.h`: the libretro thumbnail site, then the same files in the
+`libretro-thumbnails` GitHub repositories (`raw.githubusercontent.com`, folder
+names with `_` for spaces, branch `master`; a git symlink arrives as a few bytes
+naming the real file and is followed). A source that fails three files in a row
+is skipped for ten minutes. A 404 enters the 14-day cache only when every source
+asked said so and one of them has served a picture this session (or two said
+it); otherwise the game is asked again next session. The state file's stamp
+(the version plus `COVER_STATE_SUFFIX`) drops old "not found" marks once when it changes.
 
 A PNG next to the ROM wins, followed by the ROM directory's `covers/<stem>.png`,
 then `3ds/BreadBox/covers/gba/<sanitized stem>.png`. Those overrides are checked

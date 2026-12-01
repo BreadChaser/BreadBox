@@ -17,29 +17,29 @@ core.mk keys (make syntax, prefixed with the id; see docs/dev/new-system.md):
   <id>_CORE_JIT_HEADER, <id>_CORE_JIT_DEFINES, <id>_CORE_JIT_EXPR
                       optional: a header of the core, the defines its CTR build
                       uses, and the C expression of its translation-cache bytes
+  <id>_CORE_FIXED_CALLS
+                      optional: object.o:caller:original:replacement:call_count
+  <id>_CORE_RESTORE_DATA
+                      1 = every load restores the core's mutable initialized data to
+                      its first-bind image (a C++ core with constant-initialized statics)
+  <id>_CORE_LOADABLE_KIB
+                      the core is not linked into the app: tools/build/core-loadable.py links it on its own
+                      at a fixed place in the executable arena (this many KiB) and the app loads it from RomFS
+  <id>_CORE_SESSION_MEMORY
+                      1 = the core allocates only from a per-launch arena and ends the
+                      session instead of failing (tools/build/core_memory.py, systems/<id>/<id>_mem.c)
 build/3ds/Makefile reads <id>_CORE_INCLUDES and <id>_CORE_LIBS from the same file."""
 from pathlib import Path
 import os, re, shlex, subprocess, sys, tempfile
 
+from coremk import ROOT, data_section, loadable_header, loadable_kib, resets_data, session_memory, settings
+import core_calls
+import core_memory
 from jobs import make_parallelism
 
-ROOT = Path(__file__).resolve().parents[2]
 env = dict(os.environ)
 arm = Path(env.get('DEVKITARM', '/opt/devkitpro/devkitARM')) / 'bin' / 'arm-none-eabi-'
 env.setdefault('CTRULIB', '/opt/devkitpro/libctru')
-
-
-def settings(system):
-    """The <id>_CORE_* assignments of systems/<id>/core.mk, without the prefix."""
-    out = {}
-    for line in (ROOT / 'systems' / system / 'core.mk').read_text().splitlines():
-        m = re.match(r'\s*%s_CORE_(\w+)\s*:?=\s*(.*?)\s*(?:#.*)?$' % re.escape(system), line)
-        if m:
-            out[m[1]] = m[2]
-    for key in ('DIR', 'MAKE', 'ARCHIVE', 'PREFIX'):
-        if key not in out:
-            sys.exit('systems/%s/core.mk: missing %s_CORE_%s' % (system, system, key))
-    return out
 
 
 def build(system):
@@ -55,8 +55,17 @@ def build(system):
     raw = out / (system + '.raw.o')
     blob = out / (system + '_core_blob.o')
     archive = out / cfg['ARCHIVE']
-    newest = max(archive.stat().st_mtime_ns, Path(__file__).stat().st_mtime_ns,
+    newest = max(archive.stat().st_mtime_ns, Path(__file__).stat().st_mtime_ns, (Path(__file__).parent / 'coremk.py').stat().st_mtime_ns,
+                 (Path(__file__).parent / 'core_memory.py').stat().st_mtime_ns,
                  (ROOT / 'systems' / system / 'core.mk').stat().st_mtime_ns)
+    fixed_calls = {}
+    for spec in cfg.get('FIXED_CALLS', '').split():
+        obj, caller, source, target, count = spec.split(':')
+        fixed_calls.setdefault(obj, []).append((caller, source, target, int(count)))
+    if fixed_calls and not cfg.get('OBJECT_ORDER'):
+        sys.exit(f'{system}: fixed call redirection requires an object order')
+    if fixed_calls:
+        newest = max(newest, Path(core_calls.__file__).stat().st_mtime_ns)
     if cfg.get('OBJECT_ORDER'):
         newest = max(newest, (ROOT/cfg['OBJECT_ORDER']).stat().st_mtime_ns)
     if not blob.exists() or newest > blob.stat().st_mtime_ns:
@@ -69,15 +78,22 @@ def build(system):
             order = (ROOT/cfg['OBJECT_ORDER']).read_text().splitlines()
             if len(order)!=len(set(order)) or set(order)!=set(names):
                 sys.exit('core object-order manifest differs from archive: '+system)
+            if not fixed_calls.keys() <= set(order):
+                sys.exit(f'{system}: missing fixed call object')
             with tempfile.TemporaryDirectory(dir=out) as td:
                 ordered=[]
                 for name in order:
                     path=Path(td)/name
                     path.write_bytes(subprocess.check_output([str(arm)+'ar','p',str(archive),name]))
+                    for spec in fixed_calls.get(name, ()):
+                        core_calls.retarget(path, *spec)
                     ordered.append(str(path))
                 subprocess.run([str(arm)+'ld','-r',*ordered,'-o',str(raw)],check=True)
         else:
             subprocess.run([str(arm) + 'ld', '-r', '--whole-archive', str(archive), '--no-whole-archive', '-o', str(raw)], check=True)
+        if session_memory(system):
+            # Every allocation and file call of the core goes to its session arena (before the prefix: these stay undefined).
+            core_memory.apply(system, raw, str(arm) + 'nm', str(arm) + 'objcopy')
         symbols = subprocess.check_output([str(arm) + 'nm', '-g', '--defined-only', str(raw)], text=True)
         rename = out / 'symbols.txt'
         rename.write_text(''.join('%s %s%s\n' % (line.split()[-1], cfg['PREFIX'], line.split()[-1])
@@ -89,10 +105,31 @@ def build(system):
             if len(words) >= 3 and words[0].isdigit():
                 name = words[1]
                 if any(name == p or name.startswith(p + '.') for p in ('.text', '.rodata', '.data', '.bss', '.init_array', '.fini_array')):
-                    args += ['--rename-section', '%s=.sys.%s%s' % (name, system, name)]
+                    # A core that resets its data on load keeps its mutable data in a
+                    # section the linker brackets (system-linker.py); the rest is unchanged.
+                    renamed = data_section(name, system) if resets_data(system) else None
+                    args += ['--rename-section', '%s=%s' % (name, renamed or '.sys.%s%s' % (system, name))]
         subprocess.run(args + [str(raw), str(blob)], check=True)
     subprocess.run([sys.executable, str(ROOT / 'tools/build/retro-bindings.py'),
-                    system, cfg['PREFIX'], str(out / ('retro_bindings_' + system + '.c')), cfg.get('HOST_OMIT','')], check=True)
+                    system, cfg['PREFIX'], str(out / ('retro_bindings_' + system + '.c')), cfg.get('HOST_OMIT',''),
+                    *(['--restore-data'] if resets_data(system) else []),
+                    *(['--session-memory'] if session_memory(system) else []),
+                    *(['--loadable'] if loadable_kib(system) else [])], check=True)
+    if loadable_kib(system):
+        # The loader's room (systems/<id>/<id>_blob.c): the image starts on the arena's first whole page.
+        text = loadable_header(system)
+        # The app's functions the core calls (its session functions and host hooks, bb_<id>_*): nothing in the app
+        # calls them, so the app's link keeps them by name (-u) for the core's second link to find
+        # (build/3ds/Makefile; core-loadable.py). Library functions the core calls are not listed: forcing one into the
+        # app would change its layout; the core links those it does not find (core_memory.STATIC_MEMBERS).
+        names = sorted(n for n in core_memory.undefined(str(arm) + 'nm', blob) if n.startswith('bb_%s_' % system))
+        keep = ''.join('-u %s\n' % n for n in names)
+        exports = out / 'app-exports.rsp'
+        if not exports.exists() or exports.read_text() != keep:
+            exports.write_text(keep)
+        header = out / 'loadable.h'
+        if not header.exists() or header.read_text() != text:
+            header.write_text(text)
     jit = 0
     if 'JIT_EXPR' in cfg:
         # Ask the same preprocessor that compiles the core for its cache sizes.

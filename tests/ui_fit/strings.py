@@ -66,6 +66,7 @@ LONG_FOLDER = 'sdmc:/a/very/long/folder/name/for/all/my/games/PlayStation/'
 
 PROGRAM = r'''
 #include <stdio.h>
+#include <string.h>
 #include "ui_format.h"
 #include "version.h"
 #include "welcome.h"
@@ -84,6 +85,8 @@ static float model(const char *s, void *ud)
 }
 static void say(const char *what, const char *s) { printf("%s\t%s\n", what, s); }
 CREDITS
+static const char credits_game_boy[] = CREDITS_GB;
+static const char credits_spine_font[] = CREDITS_SPINE_FONT;
 INSTALL
 int main(void)
 {
@@ -95,8 +98,14 @@ int main(void)
 			printf("empty-%s-%s\t%s\n", at ? "library" : "room", i >= 2 ? "custom" : "default", t);
 		}
 	for (unsigned i = 0; i < sizeof credits_pages / sizeof *credits_pages; i++) say("credits", credits_pages[i]);
+	say("credits", credits_game_boy);
+	say("credits", credits_spine_font);
 	for (unsigned i = 0; i < sizeof install_pages / sizeof *install_pages; i++) say("install", install_pages[i]);
-	say("start-over", START_OVER_TEXT);
+	{   /* the question's lines are separate paragraphs: each is checked on its own */
+		char over[256];
+		snprintf(over, sizeof over, "%s", START_OVER_TEXT);
+		for (char *line = strtok(over, "\n"); line; line = strtok(NULL, "\n")) say("start-over", line);
+	}
 	say("over-failed", UI_CONTINUE_OVER_FAILED);
 	/* the first-launch welcome's card lines (welcome.c), at the folders above and the biggest counts */
 	const char *welcome[] = { BB_WELCOME_SYSTEMS_1, BB_WELCOME_SYSTEMS_2, BB_WELCOME_RESCAN, BB_WELCOME_UNTOUCHED };
@@ -126,10 +135,12 @@ def production(tree):
     pause_inc = (tree / 'app/ui/components/bb_pause.inc').read_text()
     pause = (tree / 'app/ui/bb_pause.c').read_text()
     prog = PROGRAM.replace('"LONG"', '"' + LONG_FOLDER + '"').replace('WELCOME_BOX', str(ROOM_TEXT) + 'f')
+    prog = prog.replace('CREDITS_GB', c_literal(credits, r'credits_game_boy\[\]\s*=\s*("(?:[^"\\]|\\.)*")', 'the Game Boy credits page'))
+    prog = prog.replace('CREDITS_SPINE_FONT', c_literal(credits, r'credits_spine_font\[\]\s*=\s*("(?:[^"\\]|\\.)*")', 'the spine lettering credits page'))
     prog = prog.replace('CREDITS', c_literal(credits, r'(static const char \*const credits_pages\[\]\s*=\s*\{.*?\n\};)', 'credits pages'))
     prog = prog.replace('INSTALL', c_literal(credits, r'(static const char \*const install_pages\[\]\s*=\s*\{.*?\n\};)', 'install pages'))
     c_literal(pause_inc, r'(over_failed\?UI_CONTINUE_OVER_FAILED:NULL)', 'the Continue question\'s red foot (its ui_words.h words)')
-    prog = prog.replace('START_OVER_TEXT', c_literal(pause, r'ui_confirm_action\("Start over\?",("(?:[^"\\]|\\.)*")', 'the Start over question'))
+    prog = prog.replace('START_OVER_TEXT', c_literal(pause, r'ui_confirm_(?:destructive_)?action\("Start over\?",("(?:[^"\\]|\\.)*")', 'the Start over question'))
     with tempfile.TemporaryDirectory() as td:
         c = Path(td) / 'strings.c'
         c.write_text(prog)

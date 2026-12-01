@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "upload.h"
 extern const uint16_t gba_cc_lut[];
 static uint16_t lut[65536],soft[65536];
 static int side;
@@ -41,23 +42,6 @@ static void colors(void)
  }
  for(unsigned i=1;i<32;i++)assert((lut[i]&31)>=(lut[i-1]&31));
  assert(!strcmp(gba_color_name(-1),"Original (vivid)"));
-}
-static void uploads(void)
-{
- unsigned seed=123;
- for(unsigned mode=0;mode<GBA_COLOR_COUNT;mode++)for(unsigned pad=0;pad<4;pad++)for(unsigned alignment=0;alignment<4;alignment++) {
-  unsigned pitch=480+pad;unsigned char *raw=malloc(pitch*160+4);uint16_t *out=malloc(256*256*2);
-  for(unsigned i=0;i<pitch*160+4;i++){seed=seed*1664525+1013904223;raw[i]=seed>>24;}
-  gba_color_table(lut,mode);memset(out,0xa7,256*256*2);
-  gba_color_upload(out,raw+alignment,pitch,lut);
-  for(unsigned y=0;y<256;y++)for(unsigned x=0;x<256;x++) {
-   unsigned at=((y>>3)*32+(x>>3))*64+(x&1)+((y&1)<<1)+((x&2)<<1)+((y&2)<<2)+((x&4)<<2)+((y&4)<<3);
-   uint16_t want=0xa7a7;
-   if(x<240 && y<160){uint16_t in;memcpy(&in,raw+alignment+y*pitch+x*2,2);want=lut[in];}
-   assert(out[at]==want);
-  }
-  free(raw);free(out);
- }
 }
 static void write_settings(const char *text)
 {
@@ -94,6 +78,6 @@ static void settings(void)
 }
 int main(void)
 {
- colors();uploads();settings();
+ colors();check_color_uploads();settings();
  puts("GBA picture: all RGB565 colors, unchanged identity/correction, preset bounds, fused uploads, stored choices and game inheritance PASS");
 }

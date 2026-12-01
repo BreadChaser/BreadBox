@@ -1025,7 +1025,11 @@ static cpu_alert_type trigger_dma(u32 dma_number, u32 value)
       if(start_type == DMA_START_IMMEDIATELY) {
         // Excutes the DMA now! Copies the data and returns side effects.
         int dma_cycles = 0;
+#ifdef GBA_RAM_RANGES
+        cpu_alert_type ret = smc_dma_transfer(dma_number, &dma_cycles);
+#else
         cpu_alert_type ret = dma_transfer(dma_number, &dma_cycles);
+#endif
         if (!dma_cycles)
           return ret;
         // Sleep CPU for N cycles and return HALT as side effect (so it does).
@@ -1459,9 +1463,7 @@ void function_cc write_backup(u32 address, u32 value)
 #define write_backup8()                                                       \
   write_backup(address & 0xFFFF, value)                                       \
 
-#define write_backup16()                                                      \
-
-#define write_backup32()                                                      \
+#include "backup_bus.h"
 
 #define write_vram8()                                                         \
   address &= ~0x01;                                                           \
@@ -2521,6 +2523,194 @@ cpu_alert_type dma_transfer(unsigned dma_chan, int *usedcycles)
   return ret;
 }
 
+#if defined(GBA_RAM_RANGES) && !defined(MSB_FIRST)
+/* Bulk contiguous DMA fast path for VRAM and untagged work RAM transfers.
+ * Keeps dma_transfer and dma_tf_loop{16,32} pinned and falls back on any
+ * overlap, wrap, region crossing, tagged RAM overlap, or special region. */
+__attribute__((optimize("O2", "no-jump-tables"), noipa))
+int bb_dma_bulk_transfer(unsigned dma_chan, int *usedcycles, cpu_alert_type *alert_out)
+{
+  extern u32 ewram_code_min, ewram_code_max, iwram_code_min, iwram_code_max;
+  dma_transfer_type *dmach = &dma[dma_chan];
+  u32 sdir = dmach->source_direction, ddir = dmach->dest_direction;
+  if ((sdir != DMA_INCREMENT && sdir != DMA_FIXED) ||
+      (ddir != DMA_INCREMENT && ddir != DMA_RELOAD))
+    return 0;
+
+  u32 tfsizes = dmach->length_type == DMA_16BIT ? 1U : 2U;
+  u32 src_ptr = 0x0FFFFFFFU & dmach->source_address & (tfsizes == 1U ? ~1U : ~3U);
+  u32 dst_ptr = 0x0FFFFFFFU & dmach->dest_address & (tfsizes == 1U ? ~1U : ~3U);
+  u32 length = dmach->length;
+  u32 byte_length = length << tfsizes;
+  u32 src_end = MIN(0x10000000U, src_ptr + byte_length * (u32)dma_stride[sdir]);
+  u32 dst_end = MIN(0x10000000U, dst_ptr + byte_length);
+
+  dma_region_type sreg = dma_region_map[src_ptr >> 24];
+  dma_region_type dreg = dma_region_map[dst_ptr >> 24];
+  if (sreg != dma_region_map[src_end >> 24] || dreg != dma_region_map[dst_end >> 24])
+    return 0;
+
+  u8 *dst;
+  u32 vram_off = 0;
+  if (dreg == DMA_REGION_VRAM) {
+    u32 vo = dst_ptr & 0x1FFFFU;
+    if (vo < 0x18000U && vo + byte_length <= 0x18000U)
+      vram_off = vo;
+    else if (vo >= 0x18000U && vo + byte_length <= 0x20000U)
+      vram_off = vo - 0x8000U;
+    else
+      return 0;
+    dst = vram + vram_off;
+  } else if (dreg == DMA_REGION_EWRAM) {
+    u32 doff = dst_ptr & 0x3FFFFU;
+    if (vram_interpreter_active || doff + byte_length > 0x40000U)
+      return 0;
+    if (ewram_code_min <= ewram_code_max &&
+        doff < ewram_code_max + 8U && doff + byte_length > ewram_code_min)
+      return 0;
+    dst = ewram + doff;
+  } else if (dreg == DMA_REGION_IWRAM) {
+    u32 doff = dst_ptr & 0x7FFFU;
+    if (vram_interpreter_active || doff + byte_length > 0x8000U)
+      return 0;
+    if (iwram_code_min <= iwram_code_max &&
+        doff < iwram_code_max + 8U && doff + byte_length > iwram_code_min)
+      return 0;
+    dst = iwram + 0x8000U + doff;
+  } else {
+    return 0;
+  }
+
+  if (sdir == DMA_INCREMENT) {
+    if (sreg == DMA_REGION_GAMEPAK) {
+      if ((src_ptr & 0x1FFFFFFU) + byte_length > gamepak_size)
+        return 0;
+      u32 rem = byte_length, sp = src_ptr;
+      u8 *dp = dst;
+      while (rem) {
+        u32 pg = sp >> 15, po = sp & 0x7FFFU;
+        u8 *blk = memory_map_read[pg];
+        if (!blk)
+          blk = load_gamepak_page(pg & 0x3FFU);
+        u32 chunk = MIN(rem, 0x8000U - po);
+        memcpy(dp, blk + po, chunk);
+        dp += chunk;
+        sp += chunk;
+        rem -= chunk;
+      }
+    } else {
+      const u8 *src;
+      if (sreg == DMA_REGION_EWRAM) {
+        u32 so = src_ptr & 0x3FFFFU;
+        if (so + byte_length > 0x40000U)
+          return 0;
+        src = ewram + so;
+      } else if (sreg == DMA_REGION_IWRAM) {
+        u32 so = src_ptr & 0x7FFFU;
+        if (so + byte_length > 0x8000U)
+          return 0;
+        src = iwram + 0x8000U + so;
+      } else if (sreg == DMA_REGION_VRAM) {
+        u32 so = src_ptr & 0x1FFFFU;
+        if (so < 0x18000U && so + byte_length <= 0x18000U)
+          src = vram + so;
+        else if (so >= 0x18000U && so + byte_length <= 0x20000U)
+          src = vram + (so - 0x8000U);
+        else
+          return 0;
+      } else {
+        return 0;
+      }
+      if (sreg == dreg && src < dst + byte_length && dst < src + byte_length)
+        return 0;
+      memcpy(dst, src, byte_length);
+    }
+    if (tfsizes == 1U) {
+      u16 last;
+      memcpy(&last, dst + byte_length - 2U, 2U);
+      dma_bus_val = last;
+    } else {
+      u32 last;
+      memcpy(&last, dst + byte_length - 4U, 4U);
+      dma_bus_val = last;
+    }
+    dmach->source_address = src_ptr + byte_length;
+  } else {
+    const u8 *src_unit;
+    if (sreg == DMA_REGION_EWRAM) {
+      src_unit = ewram + (src_ptr & 0x3FFFFU);
+    } else if (sreg == DMA_REGION_IWRAM) {
+      src_unit = iwram + 0x8000U + (src_ptr & 0x7FFFU);
+    } else if (sreg == DMA_REGION_VRAM) {
+      u32 so = src_ptr & 0x1FFFFU;
+      if (so >= 0x18000U)
+        so -= 0x8000U;
+      src_unit = vram + so;
+    } else if (sreg == DMA_REGION_GAMEPAK) {
+      u32 pg = src_ptr >> 15;
+      u8 *blk = memory_map_read[pg];
+      if (!blk) {
+        if ((src_ptr & 0x1FFFFFFU) >= gamepak_size)
+          return 0;
+        blk = load_gamepak_page(pg & 0x3FFU);
+      }
+      src_unit = blk + (src_ptr & 0x7FFFU);
+    } else {
+      return 0;
+    }
+    u32 val;
+    if (tfsizes == 1U) {
+      u16 h;
+      memcpy(&h, src_unit, 2U);
+      val = h;
+      u16 *p16 = (u16 *)dst;
+      u32 n = length;
+      if ((uintptr_t)p16 & 2U) {
+        *p16++ = h;
+        n--;
+      }
+      u32 fill = val | (val << 16);
+      u32 *p32 = (u32 *)p16;
+      while (n >= 2U) {
+        *p32++ = fill;
+        n -= 2U;
+      }
+      if (n)
+        *(u16 *)p32 = h;
+    } else {
+      memcpy(&val, src_unit, 4U);
+      u32 *p32 = (u32 *)dst;
+      for (u32 k = 0; k < length; k++)
+        p32[k] = val;
+    }
+    dma_bus_val = val;
+    dmach->source_address = src_ptr;
+  }
+
+  if (dreg == DMA_REGION_VRAM)
+    gba_journal_vram_range(vram_off, byte_length - 1U);
+  if (ddir < 3U)
+    dmach->dest_address = dst_ptr + byte_length;
+
+  if (dmach->repeat_type == DMA_NO_REPEAT ||
+      dmach->start_type == DMA_START_IMMEDIATELY) {
+    u32 cntrl = read_dmareg(REG_DMA0CNT_H, dma_chan);
+    write_dmareg(REG_DMA0CNT_H, dma_chan, cntrl & (~0x8000U));
+    dmach->start_type = DMA_INACTIVE;
+  }
+
+  cpu_alert_type ret = CPU_ALERT_NONE;
+  if (dmach->irq)
+    ret |= flag_interrupt(IRQ_DMA0 << dma_chan);
+  if (usedcycles)
+    *usedcycles += length * (
+      def_seq_cycles[src_ptr >> 24][tfsizes - 1U] +
+      def_seq_cycles[dst_ptr >> 24][tfsizes - 1U]);
+  *alert_out = ret;
+  return 1;
+}
+#endif
+
 // Be sure to do this after loading ROMs.
 
 #define map_rom_entry(type, idx, ptr, mirror_blocks) {                        \
@@ -2633,18 +2823,12 @@ u8 *load_gamepak_page(u32 physical_index)
 static unsigned rom_budget_blocks=4;
 void gba_rom_budget(unsigned blocks) {rom_budget_blocks=blocks>32?32:blocks;}
 #endif
-void init_gamepak_buffer(void)
+__attribute__((noinline))
+void init_gamepak_buffer(unsigned blocks)
 {
   unsigned i;
-  // Try to allocate up to 32 blocks of 1MB each
   gamepak_buffer_count = 0;
-  while (gamepak_buffer_count <
-#ifdef BREADBOX_ARENA
-         rom_budget_blocks
-#else
-         ROM_BUFFER_SIZE
-#endif
-        )
+  while (gamepak_buffer_count < blocks)
   {
     void *ptr = malloc(gamepak_buffer_blocksize);
     if (!ptr)
@@ -2662,6 +2846,17 @@ void init_gamepak_buffer(void)
   gamepak_lru_head = 0;
   gamepak_lru_tail = 32 * gamepak_buffer_count - 1;
 }
+
+#ifdef BREADBOX_ARENA
+static __attribute__((noinline)) bool prepare_gamepak_buffer(u32 raw_size)
+{
+  unsigned blocks = (raw_size + gamepak_buffer_blocksize - 1) / gamepak_buffer_blocksize;
+  unsigned limit = blocks < rom_budget_blocks ? blocks : rom_budget_blocks;
+  unsigned minimum = blocks < 4 ? blocks : 4;
+  init_gamepak_buffer(limit);
+  return gamepak_buffer_count >= minimum;
+}
+#endif
 
 bool gamepak_must_swap(void)
 {
@@ -2969,11 +3164,17 @@ unsigned memory_write_savestate(u8 *dst)
   return (unsigned int)(dst - startp);
 }
 
+#ifdef BREADBOX_ARENA
+__attribute__((noinline))
+#endif
 static s32 load_gamepak_raw(const char *name)
 {
   unsigned i, j;
   u32 raw_size;
   int64_t fsize;
+#ifdef BREADBOX_ARENA
+  memory_term();
+#endif
   gamepak_file_large = filestream_open(name, RETRO_VFS_FILE_ACCESS_READ,
                                        RETRO_VFS_FILE_ACCESS_HINT_NONE);
   if(gamepak_file_large)
@@ -2985,21 +3186,28 @@ static s32 load_gamepak_raw(const char *name)
     }
     gamepak_mini_materialized = false;
 
-    /* filestream_get_size() returns int64_t and can yield a negative
-     * value on error or a value above 4 GiB. Silently casting either to
-     * u32 produces a wrong raw_size that downstream code happily uses to
-     * malloc, memset and map. Reject both cases up front. */
     fsize = filestream_get_size(gamepak_file_large);
-    if (fsize <= 0 || fsize > (int64_t)0x20000000)   /* > 512MiB: not a GBA ROM */
+    if (fsize <= 0)
     {
       filestream_close(gamepak_file_large);
       gamepak_file_large = NULL;
       return -1;
     }
-    raw_size = (u32)fsize;
+    /* Ordinary GBA cartridges expose only the first 32 MiB. The frontend
+     * rejects oversized bank-switched cartridges before opening the core. */
+    raw_size = fsize > 0x02000000 ? 0x02000000 : (u32)fsize;
 
     // Round size to 32KB pages
     raw_size = (raw_size + 0x7FFF) & ~0x7FFF;
+#ifdef BREADBOX_ARENA
+    /* Allocate only the file's blocks. The 1 MiB mirror image below has
+     * its own allocation and still uses one block for the real header. */
+    if (!prepare_gamepak_buffer(raw_size))
+    {
+      memory_term();
+      return -2;
+    }
+#endif
     gamepak_file_blocks = raw_size >> 15;
     gamepak_mirror_1m = (raw_size == 0x00100000);
     gamepak_size = gamepak_mirror_1m ? 0x00400000 : raw_size;
@@ -3267,8 +3475,9 @@ u32 load_gamepak(const struct retro_game_info* info, const char *name,
 {
    char game_code[5] = {0,0,0,0,0};
 
-   if (load_gamepak_raw(name))
-      return -1;
+   s32 load_result = load_gamepak_raw(name);
+   if (load_result)
+      return load_result;
 
    gamepak_header_nonstandard =
       (gamepak_buffers[0][3] != 0xEA) || (gamepak_buffers[0][0xB2] != 0x96);

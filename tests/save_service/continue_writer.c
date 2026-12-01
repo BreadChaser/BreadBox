@@ -7,20 +7,41 @@
  *    the ordinary end); when both fail, Retry writes the newest;
  * 2c: the newest waiting pause point is kept when the end's or HOME/sleep's new point cannot be made;
  * 3: Start over fails closed: an SD error at the stat (point or backup), or a failed rename, keeps the hold and
- *    each original at its place or in the backups; a failed read only loses the date. */
+ *    each original at its place or in the backups; a failed read only loses the date;
+ * 3b: Start over waits for a Continue write that is in flight (settle), then moves both points to the backups. */
 #define main legacy_check_main
 #include "check.c"
 #undef main
 #include <errno.h>
+#include <sched.h>
 #include <pthread.h>
 #include "bb_final.h"
 static pthread_t main_thread;
 static bool on_main(void){return pthread_equal(pthread_self(),main_thread);}
-/* 1: every allocation on the core (main) thread fails; 2: calloc only (what the old pause metadata used) */
+/* 1: every main-thread allocation fails; 2: calloc only; 3: the next malloc. */
 static int fail_alloc;
 void *__real_malloc(size_t);void *__real_calloc(size_t,size_t);
-void *__wrap_malloc(size_t n){return fail_alloc==1 && on_main()?NULL:__real_malloc(n);}
+void *__wrap_malloc(size_t n)
+{
+ if(on_main() && fail_alloc==3){fail_alloc=0;return NULL;}
+ return fail_alloc==1 && on_main()?NULL:__real_malloc(n);
+}
 void *__wrap_calloc(size_t n,size_t z){return fail_alloc && on_main()?NULL:__real_calloc(n,z);}
+static bool allow_linear;
+static void *linear_block;
+void *linearAlloc(size_t bytes)
+{
+ assert(on_main());
+ if(!allow_linear)return NULL;
+ assert(!linear_block);
+ return linear_block=__real_malloc(bytes);
+}
+void linearFree(void *data)
+{
+ assert(on_main() && data && data==linear_block);
+ free(data);
+ linear_block=NULL;
+}
 /* the next write of the Continue point off the main thread waits at its start until released; fails if fail_held */
 static int hold_next,held,released,fail_held;
 /* SD errors for Start over: stat (EIO), the read of a point's date, a rename */
@@ -81,6 +102,11 @@ static bool in_history(int value)
  for(int i=0;i<k;i++)if(pos[i]==value)return true;
  return false;
 }
+static int aside_done,aside_ok,aside_joining;
+static __thread int in_aside;
+/* The event that orders the case: the Start over thread is waiting for the later thread (the join the settle makes) */
+void save_join_probe(void){if(in_aside)__atomic_store_n(&aside_joining,1,__ATOMIC_RELEASE);}
+static void *aside_thread(void *unused){(void)unused;in_aside=1;aside_ok=bb_save_continue_aside();__atomic_store_n(&aside_done,1,__ATOMIC_RELEASE);return NULL;}
 int main(int argc,char **argv)
 {
  assert(argc==2 && !chdir(argv[1]) && getcwd(top,sizeof(top)));main_thread=pthread_self();
@@ -137,6 +163,28 @@ int main(int argc,char **argv)
  release();void *ok;assert(!pthread_join(t,&ok) && ok);bb_save_settle();
  assert(point()==60 && backup()==42 && !bb_save_final_failed());
  assert(bb_save_end(false));bb_save_settle();
+
+ /* A heap allocation can fail even though a separate linear block is free.
+  * A failed write retains that block. Retry publishes it and the main thread
+  * reclaims it after the writer completes. */
+ if(want("linear-snapshot")){
+  fresh_dir("linear-snapshot");begin();
+  hold_next=1;fail_held=1;position=71;allow_linear=true;fail_alloc=3;
+  assert(bb_save_state_end(BB_SLOT_CONTINUE,true));
+  wait_held();assert(linear_block && point()==99);
+  release();assert(bb_save_end(false));bb_save_settle();
+  bb_save_collect();assert(linear_block && bb_save_final_failed() && !bb_save_final_uncaptured());
+  assert(bb_save_final_retry() && point()==71 && backup()==99);
+  bb_save_collect();assert(!linear_block);
+
+  begin();position=72;fail_alloc=3;
+  assert(bb_save_state_end(BB_SLOT_CONTINUE,true));
+  assert(bb_save_end(false));bb_save_settle();
+  assert(linear_block && point()==72 && backup()==71 && !bb_save_final_failed());
+  bb_save_collect();assert(!linear_block);
+  allow_linear=false;
+  puts("Continue snapshot survives heap exhaustion and a write failure, then is reclaimed by the main thread: PASS");
+ }
 
  /* 2a: the older write fails after the newer point was taken: the newer one lands, the older is let go;
   * Retry and the ordinary end never put it back */
@@ -213,6 +261,23 @@ int main(int argc,char **argv)
   position=43;assert(bb_save_state_end(BB_SLOT_CONTINUE,true));assert(bb_save_end(false));bb_save_settle();
   assert(point()==before[0] && backup()==before[1]);
   assert((point()==99 || in_history(99)) && (backup()==98 || in_history(98)));
+ }
+ /* 3b: Start over while a Continue point is still being written: it waits for that write (it never
+  * runs beside it: it would find the file half-replaced and refuse, or the write would land after it and bring
+  * the old point back); the point and its backup end in the backups, nothing is left at the Continue file */
+ if(want("over-waits-write")){fresh_dir("over-waits-write");
+  begin();hold_next=1;position=42;assert(bb_save_pause_take());bb_save_pause_put();bb_save_pause_over();wait_held();   /* a point being written */
+  bb_save_continue_hold(true);   /* the Continue question's hold */
+  pthread_t t;aside_done=aside_ok=aside_joining=0;
+  assert(!pthread_create(&t,NULL,aside_thread,NULL));
+  /* no time window: Start over either reaches the join (the writer is held, so it cannot finish) or finishes without
+   * waiting; both are events, and whichever comes first is the verdict */
+  while(!__atomic_load_n(&aside_joining,__ATOMIC_ACQUIRE) && !__atomic_load_n(&aside_done,__ATOMIC_ACQUIRE))sched_yield();
+  if(!__atomic_load_n(&aside_joining,__ATOMIC_ACQUIRE)){fprintf(stderr,"over-waits-write: Start over ran while the point was being written (it never waited for the writer)\n");release();pthread_join(t,NULL);bb_save_settle();return 1;}
+  release();pthread_join(t,NULL);bb_save_settle();
+  if(!aside_ok || point()>=0 || backup()>=0 || !in_history(42) || !in_history(99)){
+   fprintf(stderr,"over-waits-write: ok %d point %d backup %d (the write landed after Start over)\n",aside_ok,point(),backup());return 1;}
+  quit(8);assert(point()==8 && backup()<0);
  }
  puts("Continue writer: allocation failure at a pause (queued / in-flight older point), a written-now end beside a held write, an older write failing after a newer point (Retry / end / both failing), a waiting pause point kept when the next cannot be made (end / checkpoint), Start over with stat/rename/read errors: the newest point wins, nothing overlaps, originals kept: PASS");
  return 0;

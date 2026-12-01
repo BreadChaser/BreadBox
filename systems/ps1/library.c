@@ -6,6 +6,7 @@
 // no type, no free-space queries), so it stays quick on huge SD cards, and
 // the result is cached in library.txt. What a limit leaves out is counted
 // and logged, never dropped silently.
+#include "page_turn.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -30,12 +31,14 @@
 #include "bb_disc.h"
 #include "devtools.h"
 #include "ps1_library.h"
+#include "cold_code.h"
 
 #define LIB_CACHE PSX3D_DIR "/library.txt"
 
 game_t *ps1_library_games;
 static game_t *visible_games;
 static int visible_count,visible_capacity;
+BB_LATE_BSS static bool visible_fixed;   /* visible_games is the boot block (ps1_library_reserve): never moved or freed */
 static bool visible_borrowed;
 int ps1_library_ngames;
 static bool library_building;
@@ -82,7 +85,7 @@ static void library_free(void)
 
 static u64 index_wait_started;
 static bool index_wait_slow;
-static bool index_progress_shown;
+static bool index_progress_shown, index_progress_requested;
 static void draw_index_progress(void *unused); /* rendered by the shared library component */
 static bool wait_index(void)
 {
@@ -98,7 +101,8 @@ static bool wait_index(void)
         if (ui_swap_keys(k | (canceling ? KEY_B : 0), UI_SWAP_MENU) & KEY_B) return bb_index_complete();
         index_wait_slow=osGetTime()-index_wait_started>=2000;
         ui_begin();
-        video_present_vsync(false, NULL, draw_index_progress, NULL);
+        if(!index_progress_shown)ui_page_navigate(index_progress_requested ? PAGE_SEARCH_OPEN : PAGE_SEARCH_AUTO);   /* the progress page turns in over the page that asked for the scan */
+        ui_page_present(false, NULL, draw_index_progress, NULL);
         index_progress_shown=true;
     }
     return true;
@@ -204,6 +208,15 @@ static bool load_cache(const char *root)
 	return ok && ps1_library_ngames > 0;
 }
 
+/* Boot (the shell's init, before the library index starts): the published rows at their full size, once, at the
+ * bottom of the heap. Grown later by realloc they moved whenever games were added, often while the importer's
+ * 4.25 MiB workspace was live, and then sat mid-heap through every game. Failure keeps the growing array. */
+BB_MENU_CODE void ps1_library_reserve(void)
+{
+ if(visible_games)return;
+ game_t *rows=malloc(MAX_GAMES*sizeof(*rows));
+ if(rows){visible_games=rows;visible_capacity=MAX_GAMES;visible_fixed=true;}
+}
 /* UI-owned staging arrays never replace the published rows until fully sorted. */
 static bool reserve_visible(void)
 {
@@ -240,7 +253,8 @@ static void retire_published_builder(void)
 {
  library_free();
  // Only public rows remain after settlement, sized to the actual row count.
- if(visible_count){game_t *rows=realloc(visible_games,visible_count*sizeof(*rows));if(rows){visible_games=rows;visible_capacity=visible_count;}}
+ if(visible_fixed);
+ else if(visible_count){game_t *rows=realloc(visible_games,visible_count*sizeof(*rows));if(rows){visible_games=rows;visible_capacity=visible_count;}}
  else {free(visible_games);visible_games=NULL;visible_capacity=0;}
  for(int i=0;i<visible_count;i++){free(visible_games[i].group);visible_games[i].group=NULL;}
 }
@@ -308,15 +322,40 @@ static void candidate_consume(void){if(candidate_current){free(candidate_current
 /* A terminal LIMITED/ERROR walk can publish an empty presentation too.
  * Cache settlement is separate from having rows ready for a caller. */
 static bool library_index_busy(void) {if(!bb_index_generation())return bb_index_busy();return ps1_phase || ps1_snapshot!=bb_index_generation() || !ps1_loaded || ps1_published_candidates!=bb_index_ps1_count();}
-static void settle_visible(void)
+/* The list is final for this scan: the index is complete and every candidate is published and settled. */
+BB_LATE_COLD bool ps1_library_final(void) {return bb_index_complete() && !library_index_busy() && !ps1_needs_settle;}
+static BB_MENU_CODE void settle_visible(void)
 {
  if(!ps1_needs_settle || bb_index_busy())return;
+ // Retiring reallocates the published rows and frees their group strings: a cover lane may be reading one. The covers'
+ // drain boundary (the same one every other publication takes) holds it off; not drained yet: asked again next frame.
+ if(!ps1_covers_held){if(!covers_library_try_begin())return;ps1_covers_held=true;}
  if(bb_index_status()==BB_INDEX_COMPLETE) {
   game_t *old=ps1_library_games;int count=ps1_library_ngames;ps1_library_games=visible_games;ps1_library_ngames=visible_count;
   save_cache(lib_root);ps1_library_games=old;ps1_library_ngames=count;
  }
  ps1_needs_settle=false;retire_published_builder();ps1_library_scan_free();ps1_noted=0;
+ ps1_covers_held=false;covers_library_end();
 }
+/* Game launch (bb_session_begin, after the launch drain: no index job can run): a build still in progress
+ * keeps its 168 KiB game table, candidate and reference lists and candidate reads alive through the game,
+ * wherever they landed (on the Old 3DS the table sat between 9.7 MB of free heap and halved the largest
+ * block). They are dropped here, as an I/O failure drops them, and the build starts again on return. The
+ * shelf's visible rows stay. */
+BB_MENU_CODE void ps1_library_release_menu(void)
+{
+ if(ps1_phase || ps1_library_games || ps1_io.count) {
+  candidate_done();ps1_library_scan_free();library_free();ps1_phase=0;ps1_force=true;ps1_needs_settle=false;ps1_noted=0;
+ }
+ library_building=false;
+ int state=bb_later_state(&presentation_cache);
+ if(state!=BB_LATER_READING && state!=BB_LATER_QUEUED) {
+  free(presentation_cache.buf);presentation_cache.buf=NULL;presentation_cache.size=0;presentation_generation=0;
+  __atomic_store_n(&presentation_cache.state,BB_LATER_IDLE,__ATOMIC_RELEASE);
+ }
+ if(ps1_covers_held){ps1_covers_held=false;covers_library_end_launch();}
+}
+
 bool library_poll_index(void)
 {
     bb_index_service();
@@ -432,10 +471,11 @@ bool library_poll_index(void)
     return false; /* staging progress does not change published shelves */
 }
 bool library_poll_adapter(bool refresh) {return refresh || ps1_phase ? library_poll_index() : false;}
-library_result library_load_result(const char *root, bool rescan)
+static library_result load_result_loop(const char *root, bool rescan)
 {
     if(!root || !*root)return LIBRARY_EMPTY;
-    index_wait_started=osGetTime();index_wait_slow=false;index_progress_shown=false;
+    index_wait_started=osGetTime();index_wait_slow=false;index_progress_shown=false;index_progress_requested=rescan || ui_page_turn_pending(PAGE_COLLECTION_OPEN) ||
+        ui_page_turn_pending(PAGE_EMPTY_OPEN) || ui_page_turn_pending(PAGE_FOLDERS_PICK);
     ui_swap_enter();
     bb_index_start(root,rescan);
     if(rescan){ps1_loaded=false;ps1_force=true;}
@@ -461,10 +501,18 @@ library_result library_load_result(const char *root, bool rescan)
             return LIBRARY_CANCELLED;
         }
         index_wait_slow=osGetTime()-index_wait_started>=2000;
-        ui_begin();video_present_vsync(false,NULL,draw_index_progress,NULL);
+        ui_begin();
+        if(!index_progress_shown)ui_page_navigate(index_progress_requested ? PAGE_SEARCH_OPEN : PAGE_SEARCH_AUTO);
+        ui_page_present(false,NULL,draw_index_progress,NULL);
         index_progress_shown=true;
     }
     return LIBRARY_CANCELLED;
+}
+library_result library_load_result(const char *root, bool rescan)
+{
+    library_result r=load_result_loop(root,rescan);
+    if(index_progress_shown && aptMainLoop())ui_page_navigate(r==LIBRARY_CANCELLED ? PAGE_SEARCH_BACK : PAGE_SEARCH_FINISHED);   /* the page that follows turns the progress away */
+    return r;
 }
 bool library_load(const char *root,bool rescan)
 {

@@ -6,6 +6,7 @@
 #include "../../gba-core/video.cc"
 extern "C" {
 void gba_journal_row(unsigned, int) {}
+void reload_timing_info(void) {}   /* video_reload_counters rebuilds the wait states (gba_memory.c) */
 const GixFrame *gba_index_frame(void){return NULL;}
 int gba_index_row(unsigned,const int*,int){return 0;}
 unsigned gba_index_enabled,gba_journal_enabled;

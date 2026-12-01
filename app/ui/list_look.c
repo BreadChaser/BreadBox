@@ -8,8 +8,10 @@
 #include "ui.h"
 #include "ui_style.h"
 #include "libui.h"
+#include "doodle.h"
 #include "look_style.h"
 #include "covers.h"
+#include "cover_wait.h"
 #include "scene.h"
 #include "ui_format.h"
 #include "cold_code.h"
@@ -19,7 +21,7 @@
 #include "icons.h"
 
 static flist_t games_list, systems_list;
-static PSX3D_COLD void list_home_rect(const bb_home_picture *, int, float *, float *, float *, float *);
+static void list_home_rect(const bb_home_picture *, int, float *, float *, float *, float *);
 static PSX3D_COLD int home_count(const bb_home_picture *h) { return bb_home_count(h->have_continue); }
 static PSX3D_COLD const bb_home_place *home_place(const bb_home_picture *h, int i) { return bb_home_at(i,h->have_continue); }
 
@@ -135,26 +137,21 @@ PSX3D_COLD int list_look_home_hit(const bb_home_picture *h, int x, int y)
  }
  return -1;
 }
-/* The D-pad moves between the tiles as they stand (PSX3D v0.5.2): up / down to the nearest tile in another
-   row, left / right within the row. Returns the place's action there, -1 at an edge. */
+/* Up and Down follow the entry order; the tile grid also has two side-by-side pairs. */
 PSX3D_COLD int list_look_home_move(const bb_home_picture *h, int direction)
 {
- int n=home_count(h),current=-1,best=-1;
- for(int i=0;i<n;i++)if(home_place(h,i)->action==h->action)current=i;
- if(current<0)return -1;
- float cx,cy,cw,ch,best_d=UI_LOOK_FAR;
- list_home_rect(h,current,&cx,&cy,&cw,&ch);
- for(int i=0;i<n;i++) {
-  float x,y,w,height;
-  if(i==current)continue;
-  list_home_rect(h,i,&x,&y,&w,&height);
-  float dx=x+w/2-(cx+cw/2),dy=y+height/2-(cy+ch/2);
-  bool row=y<cy+ch && cy<y+height;
-  bool ok=direction==LIST_UP ? dy<0 && !row : direction==LIST_DOWN ? dy>0 && !row : direction==LIST_LEFT ? dx<0 && row : dx>0 && row;
-  float d=direction<=LIST_DOWN ? fabsf(dy)*UI_LOOK_ROW_WEIGHT+fabsf(dx) : fabsf(dx);
-  if(ok && d<best_d){best_d=d;best=i;}
+ if (direction <= LIST_DOWN)
+  return bb_home_step(h->action, direction == LIST_UP ? -1 : 1, h->have_continue)->action;
+ if (look_style()->home_row_height) return -1;
+ int first_pair = h->have_continue ? UI_LOOK_TWO : UI_LOOK_ONE;
+ for (int i = first_pair; i < home_count(h); i++) {
+  if (home_place(h, i)->action != h->action) continue;
+  bool right_cell = (i - first_pair) % UI_LOOK_TWO;
+  if (right_cell == (direction == LIST_LEFT))
+   return home_place(h, i + (right_cell ? -1 : 1))->action;
+  break;
  }
- return best<0 ? -1 : home_place(h,best)->action;
+ return -1;
 }
 
 #include "components/list_look.inc"

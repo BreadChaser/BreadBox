@@ -382,13 +382,23 @@ static void poisoning(void)
 }
 
 // own saves: the layout is measured, the trailer written, a sealed state
+// The trailer of a state, read into one of a few rotating copies (state_trailer_read fills the caller's
+// storage: two reads never share one).
+static const state_trailer_t *trailer_of(const void *data, size_t size, bool *crc_ok)
+{
+	static state_trailer_t copy[4];
+	static unsigned next;
+	state_trailer_t *t = &copy[next++ % 4];
+	return state_trailer_read(data, size, crc_ok, t) ? t : NULL;
+}
+
 // is checked whole (every damaged byte refused before the core reads it)
 static void trailer(void)
 {
 	snprintf(ctx, sizeof(ctx), "trailer");
 	CHECK(state_tail_measured == STATE_TAIL);
 	bool crc_ok;
-	const state_trailer_t *t = state_trailer(good, STATE_SIZE, &crc_ok);
+	const state_trailer_t *t = trailer_of(good, STATE_SIZE, &crc_ok);
 	CHECK(t && crc_ok && !(t->flags & STATE_SEALED) && t->tail == STATE_TAIL &&
 	      t->data_len == pad_at + PADS * PAD_SIZE && !strcmp(t->disc, "Game (Disc 2).cue") && t->disc_index == 1);
 	CHECK(state_crc32("123456789", 9, 0) == 0xcbf43926u);   // the CRC-32 check value
@@ -398,7 +408,7 @@ static void trailer(void)
 		unsigned first = t->id;
 		unsigned char *again = malloc(STATE_SIZE);
 		CHECK(__wrap_retro_serialize(again, STATE_SIZE));
-		const state_trailer_t *t2 = state_trailer(again, STATE_SIZE, NULL);
+		const state_trailer_t *t2 = trailer_of(again, STATE_SIZE, NULL);
 		CHECK(t2 && t2->id != first);
 		char info[4096];
 		snprintf(info, sizeof(info), "%s/psx3d-states-info-%ld.bin", test_tmp_base(), (long)getpid());
@@ -413,12 +423,12 @@ static void trailer(void)
 		CHECK(!state_file_info(info, &reason, &saved, &id) && !id && !saved);
 		remove(info);
 		free(again);
-		t = state_trailer(good, STATE_SIZE, &crc_ok);
+		t = trailer_of(good, STATE_SIZE, &crc_ok);
 	}
 	unsigned char *s = malloc(STATE_SIZE);
 	memcpy(s, good, STATE_SIZE);
 	CHECK(state_seal(s, STATE_SIZE));
-	t = state_trailer(s, STATE_SIZE, &crc_ok);
+	t = trailer_of(s, STATE_SIZE, &crc_ok);
 	CHECK(t && crc_ok && (t->flags & STATE_SEALED));
 	CHECK(try_load(s, STATE_SIZE) == STATE_OK);
 	CHECK(!memcmp(s, good, STATE_SIZE - sizeof(state_trailer_t)));   // sealing changes only the trailer
@@ -443,7 +453,7 @@ static void trailer(void)
 	size_t full = pad_at + PADS * PAD_SIZE;
 	unsigned char *tight = malloc(full + 8);
 	CHECK(__wrap_retro_serialize(tight, full + 8));
-	CHECK(!state_trailer(tight, full + 8, NULL) && !state_seal(tight, full + 8));
+	CHECK(!trailer_of(tight, full + 8, NULL) && !state_seal(tight, full + 8));
 	CHECK(try_load(tight, full + 8) == STATE_OK);
 	free(tight);
 	free(s);

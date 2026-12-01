@@ -8,6 +8,7 @@
 #include "app_main.h"
 #include "room.h"
 #include "room_refresh.h"
+#include "cold_code.h"
 #include <citro3d.h>
 
 static const char *const part_name[ROOM_PACE_PARTS] = { "before", "top", "bottom", "spines", "hands", "library", "tv", "preload", "labels", "logic", "cover" };
@@ -28,6 +29,9 @@ static struct {
 void room_pace_diagnostic(void) { R.diagnostic = true; }
 bool room_pace_return_pending(void) { return R.returned!=0; }
 void room_pace_return_start(void) { R.returned = svcGetSystemTick(); R.last=0; }
+#ifdef BB_UI_FIXTURES
+unsigned room_pace_return_ms(void) { return R.returned ? (unsigned)((svcGetSystemTick() - R.returned) / (SYSCLOCK_ARM11 / 1000)) : 0; }
+#endif
 static void refresh_report(void)
 {
  if(!R.frames)return;
@@ -38,9 +42,17 @@ static void refresh_report(void)
   R.label?R.label:"room",R.frames,R.lost,three_plus,R.worst,p99);
  memset(R.hist,0,sizeof(R.hist));R.frames=R.lost=R.worst=0;
 }
+static BB_MENU_CODE void untracked_present(void)
+{
+ // Settings and other screens present frames without arming the Room timer.
+ // The interval from before that visit belongs to neither screen.
+ R.last=0;R.returned=0;
+ P.last=0;
+ memset(P.part,0,sizeof(P.part));
+}
 void room_pace_presented(void)
 {
- if(!R.armed){R.last=0;R.returned=0;return;}
+ if(!R.armed){untracked_present();return;}
  R.armed=false;
  u64 now=svcGetSystemTick();
  if(R.returned){
@@ -87,6 +99,12 @@ void room_pace_restart(void)
 	refresh_report(); R.label=NULL;
 	P.label = NULL;
 	P.last = 0;
+}
+
+BB_MENU_CONST static const char span_format[] = "pace: span %s %.2f ms\n";
+BB_MENU_CODE void room_pace_span(const char *what, u64 began)
+{
+	log_printf(span_format, what, ms(svcGetSystemTick() - began));
 }
 
 void room_pace_add(int part, u64 ticks)

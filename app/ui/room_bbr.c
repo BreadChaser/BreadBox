@@ -1,7 +1,8 @@
-// BreadBox room: the portable half (no SDK). Reads the BBR tables (v3: the room's styles), holds the
+// BreadBox room: the portable half (no SDK). Reads the BBR tables (v4: the room, its styles and lightmaps), holds the
 // main menu's camera motion and navigation (as the UI mock R10 does them) and
 // builds the bookcase's far view. room_scene.c draws; tests/room checks this.
 #include "room.h"
+#include "cold_code.h"
 #include "ui_motion.h"
 #include <math.h>
 #include <stdio.h>
@@ -23,24 +24,31 @@ static bool fail(char *err, size_t cap, const char *what)
 
 static unsigned light_gen;   // room_file.gen: never the same twice, across files too (a reload is a new light: room_parse uses style 0)
 
-bool room_parse(room_file *f, const void *data, size_t size, char *err, size_t cap)
+BB_MENU_CODE const int16_t *room_luv(const room_file *f)
+{
+	if (!f->head || f->head->version != 4 || !f->idx) return NULL;
+	return (const void *)((const uint8_t *)f->idx + (((size_t)f->head->nidx * 2 + 3) & ~(size_t)3));
+}
+
+BB_MENU_CODE bool room_parse(room_file *f, const void *data, size_t size, char *err, size_t cap)
 {
 	memset(f, 0, sizeof(*f));
 	const uint8_t *d = data;
 	if (!d || size < sizeof(room_bbr_header) || ((uintptr_t)d & 3)) return fail(err, cap, "not a room file");
 	const room_bbr_header *h = data;
-	if (memcmp(h->magic, "BBR1", 4) || h->version < 1 || h->version > 3) return fail(err, cap, "not a BBR room file");
-	// v1/v2: plain meshes (props.bbr; v2's probes and lightmap uv are skipped); v3: the room
+	if (memcmp(h->magic, "BBR1", 4) || h->version < 1 || h->version > 4 || h->version == 3) return fail(err, cap, "not a BBR room file");
+	// v1/v2: plain meshes (props.bbr; v2's probes and lightmap uv are skipped); v4: the room (v3, its light per vertex, is gone)
 	if (h->stride != (h->version == 2 ? 20 : 16)) return fail(err, cap, "unknown vertex format");
 	f->stride = h->stride;
 	unsigned skip = h->version == 2 ? h->flags : 0;   // v2: the header's flags field counts its probes
-	f->nstyle = h->version == 3 ? h->flags : 0;
-	if (h->version == 3 && !f->nstyle) return fail(err, cap, "a room file without styles");
+	f->nstyle = h->version == 4 ? h->flags : 0;
+	if (h->version == 4 && !f->nstyle) return fail(err, cap, "a room file without styles");
 	if (!h->nvert || h->nvert > 65536 || !h->nidx || h->nidx % 3) return fail(err, cap, "bad mesh size");
 	size_t o = sizeof(*h);
 	size_t tables = (size_t)h->ntex * sizeof(room_bbr_tex) + (size_t)h->npart * sizeof(room_bbr_part) +
 		(size_t)h->nanchor * sizeof(room_bbr_anchor) + (size_t)skip * sizeof(room_probe) + (size_t)f->nstyle * sizeof(room_bbr_style);
-	size_t mesh = (size_t)h->nvert * f->stride + (size_t)h->nidx * 2;
+	size_t luv_at = ((size_t)h->nidx * 2 + 3) & ~(size_t)3;
+	size_t mesh = (size_t)h->nvert * f->stride + (h->version == 4 ? luv_at + (size_t)h->nvert * 4 : (size_t)h->nidx * 2);
 	if (o + tables + mesh > size) return fail(err, cap, "room file is cut short");
 	f->head = h;
 	f->tex = (const void *)(d + o); o += (size_t)h->ntex * sizeof(room_bbr_tex);
@@ -54,9 +62,8 @@ bool room_parse(room_file *f, const void *data, size_t size, char *err, size_t c
 	for (unsigned i = 0; i < h->ntex; i++) {
 		const room_bbr_tex *t = &f->tex[i];
 		if (t->size && ((size_t)t->offset > size || t->size > size - t->offset)) return fail(err, cap, "texture outside the file");
-		if (t->fmt != ROOM_TEX_RUNTIME && t->fmt != ROOM_TEX_RGBA5551 && t->fmt != ROOM_TEX_RGB565 && t->fmt != ROOM_TEX_RGBA4444)
-			return fail(err, cap, "texture format");
-		if (t->fmt != ROOM_TEX_RUNTIME && t->size != (uint32_t)t->w * t->h * 2) return fail(err, cap, "texture size");
+		if (t->fmt > ROOM_TEX_RGB8) return fail(err, cap, "texture format");
+		if (t->fmt != ROOM_TEX_RUNTIME && t->size != (uint32_t)t->w * t->h * (t->fmt == ROOM_TEX_RGB8 ? 3 : 2)) return fail(err, cap, "texture size");
 	}
 	for (unsigned i = 0; i < f->nstyle; i++) {
 		const room_bbr_style *s = &f->style[i];
@@ -65,6 +72,8 @@ bool room_parse(room_file *f, const void *data, size_t size, char *err, size_t c
 		if ((s->probes & 3) || s->probes > size || probes > size - s->probes) return fail(err, cap, "style probes outside the file");
 		if (s->atlas >= h->ntex || f->tex[s->atlas].fmt != ROOM_TEX_RGBA5551 || !f->tex[s->atlas].size) return fail(err, cap, "style atlas");
 		if (s->range != 0 && s->range != 2 && s->range != 4) return fail(err, cap, "style light range");
+		if (s->light >= h->ntex || f->tex[s->light].fmt != ROOM_TEX_RGB8 || f->tex[s->light].w != ROOM_LIGHT_W || f->tex[s->light].h != ROOM_LIGHT_H)
+			return fail(err, cap, "style atlas");   // its lightmap (the same wording: no new constant)
 		unsigned w = f->tex[s->atlas].w, th = f->tex[s->atlas].h;
 		if (w < 8 || w > 1024 || (w & (w - 1)) || th < 8 || th > 1024 || (th & (th - 1))) return fail(err, cap, "style atlas size");
 		for (unsigned j = 0; j < i; j++)
@@ -185,29 +194,6 @@ const room_bbr_tex *room_tex(const room_file *f, const char *name)
 
 const char *const room_place_id[ROOM_PLACES] = { "continue", "library", "settings", "together", "share" };
 const char *const room_place_group[ROOM_PLACES] = { "p_tv", "p_lib", "p_set", "p_tog", "p_share" };
-
-// The mock's map: the TV, bookcase and scope along the wall, the cushions and
-// the coffee table in front of them.
-static const signed char nav_map[ROOM_PLACES][4] = {
-	//               up             down           left           right
-	[ROOM_CONTINUE] = { -1,            ROOM_TOGETHER, ROOM_SETTINGS, ROOM_LIBRARY },
-	[ROOM_LIBRARY]  = { -1,            ROOM_SHARE,    ROOM_CONTINUE, ROOM_SETTINGS },
-	[ROOM_SETTINGS] = { -1,            ROOM_SHARE,    ROOM_LIBRARY,  ROOM_CONTINUE },
-	[ROOM_TOGETHER] = { ROOM_CONTINUE, -1,            ROOM_SHARE,    ROOM_SHARE },
-	[ROOM_SHARE]    = { ROOM_LIBRARY,  -1,            ROOM_TOGETHER, ROOM_TOGETHER },
-};
-
-int room_nav(int place, int dir)
-{
-	if ((unsigned)place >= ROOM_PLACES || (unsigned)dir > ROOM_RIGHT) return -1;
-	return nav_map[place][dir];
-}
-
-int room_cycle(int place, int step)
-{
-	if ((unsigned)place >= ROOM_PLACES) return ROOM_CONTINUE;
-	return ((place + step) % ROOM_PLACES + ROOM_PLACES) % ROOM_PLACES;
-}
 
 // ---------------------------------------------------------------- camera
 
@@ -544,6 +530,12 @@ static void lit_bytes(const room_file *f, const float light[3], const float add[
 #define LAMP_NX 8
 #define LAMP_NY 4
 #define BACK_K .58f   // a cubby's back: darker than the light in front of it (room_case_mesh)
+// x the room file's own factor (`post` anchor [2]; 0 or absent: 1): how dark the bookcase's backs are is the room's call
+static float back_k(const room_file *f)
+{
+	const float *post = room_anchor(f, "post");
+	return BACK_K * (post && post[2] > 0 ? post[2] : 1);
+}
 #define WHITE_U 36.0f   // a white texel patch of the far-view texture (room_shelf_texture)
 #define WHITE_V 220.0f
 
@@ -556,6 +548,7 @@ int room_lamp_mesh(const room_file *f, int cubby, float lamp, int slot, room_ver
 	float light[3];
 	room_cubby_light_f(f, &g, light);
 	int nv = 0;
+	const float bk = back_k(f);
 	// the back: the same quad as room_case_mesh's, cut in cells, each corner lit
 	for (int j = 0; j < LAMP_NY; j++)
 		for (int i = 0; i < LAMP_NX && nv + 6 <= cap; i++) {
@@ -568,7 +561,7 @@ int room_lamp_mesh(const room_file *f, int cubby, float lamp, int slot, room_ver
 			for (int q = 0; q < 4; q++) {
 				float add[3];
 				room_lamp_at(&g, lamp, cx[q], cy[q], z, add);
-				lit_bytes(f, light, add, BACK_K, rgb[q]);
+				lit_bytes(f, light, add, bk, rgb[q]);
 			}
 			nv += put_quad4(out + nv, xa, xb, ya, yb, z, z, ua, va, ub, vb, slot, rgb);
 		}
@@ -625,9 +618,10 @@ room_pose room_wall_pose(const room_file *f, int owned, float hy)
 room_pose room_section_pose(const room_file *f, float camx, float base, float hmax, float pk, float speed)
 {
 	(void)f;
-	// Close up: the shelves are near, with whole spines in view.
+	// Close up: the shelves are near, with whole spines in view. A tall box (over about 147 mm) sets the distance
+	// itself: the chosen one, drawn forward by the shelf's tip, still stands whole in the picture.
 	(void)speed;
-	float d0 = fmaxf(325, 540 * (hmax + 26) / 240), D = lerpf(d0, 660, pk);
+	float d0 = fmaxf(fmaxf(325, 540 * (hmax + 26) / 240), hmax * 2.56f + 13), D = lerpf(d0, 660, pk);
 	float y = base + hmax / 2 + 4 + 20 * pk;
 	return (room_pose){ { camx, y + 8, -D }, { camx, y, 0 }, 600, 12, D };
 }
@@ -701,7 +695,7 @@ int room_case_mesh(const room_file *f, const room_section *s, const room_case_pl
 		room_case_geo g;
 		room_case_section(f, i, &g);
 		uint8_t l[3];
-		room_cubby_light(f, &g, .58f, l);
+		room_cubby_light(f, &g, back_k(f), l);
 		nv += put_quad(out + nv, g.xl, g.xr, g.base, g.base + c[3] - board, depth - 8, TILE_U(BACK_COL) + .5f, TILE_V(BACK_ROW) + .5f,
 			TILE_U(BACK_COL) + 127.5f, TILE_V(BACK_ROW) + 63.5f, slot, l);
 	}
@@ -835,13 +829,17 @@ static void disc(tile_t t, float cx, float cy, float rad, int r, int g, int b)
 }
 static float hash1(int i) { float x = sinf(i * 127.1f + 311.7f) * 43758.5453f; return x - floorf(x); }
 
+// The tile is 128 x 64 texels on a cubby about 35 x 13 pixels from Home: nothing in it is finer than the screen can
+// show (a grain every 3.7 texels shimmered into bright streaks as the camera swayed). Grain every 14 texels at
+// +-3 %, a tone of its own per plank, a seam two texels wide.
 static void paint_back(tile_t t)   // planks of warm wood, darker under the board and at the sides
 {
 	for (int y = 0; y < 64; y++)
 		for (int x = 0; x < 128; x++) {
-			int plank = x / 32;
-			float grain = .9f + .1f * sinf(x * 1.7f + sinf(y * .21f + plank * 2.1f) * 2.4f) + .05f * (hash1(plank * 7 + y / 9) - .5f);
-			float k = grain * (x % 32 == 0 ? .7f : 1) * (.55f + .45f * clampf((63 - y) / 20.0f, 0, 1)) * (.8f + .2f * clampf(fminf(x, 127 - x) / 14.0f, 0, 1));
+			int plank = x / 32, in = x % 32;
+			float grain = .95f + .03f * sinf(x * .45f + sinf(y * .07f + plank * 2.1f) * 1.2f) + .06f * (hash1(plank * 7) - .5f);
+			float seam = in < 2 ? .82f : in < 4 ? .93f : 1;
+			float k = grain * seam * (.55f + .45f * clampf((63 - y) / 20.0f, 0, 1)) * (.8f + .2f * clampf(fminf(x, 127 - x) / 14.0f, 0, 1));
 			dot(t, x, y, (int)(120 * k), (int)(78 * k), (int)(46 * k));
 		}
 }

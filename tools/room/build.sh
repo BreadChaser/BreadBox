@@ -72,7 +72,7 @@ fi
 quick=()
 [ $mode = quick ] && quick=(--quick)
 room "$out/lamplight" "${quick[@]}" || { grep -E 'CLIP|FRAME|Error|Traceback|failed' "$out/lamplight/build.log" | tail -20 >&2; fail "the room did not build ($out/lamplight/build.log)"; }
-grep -E '^(CLIP-CHECK|style|room\.bbr|ROOM-BUILD-OK)' "$out/lamplight/build.log" || :
+grep -E '^(CLIP-CHECK|lightmap|style|room\.bbr|TOP-EDGE|TOP-EDGE-SELFTEST|ROOM-BUILD-OK)' "$out/lamplight/build.log" || :
 [ -s "$out/lamplight/room.bbr" ] && [ -s "$out/lamplight/OK" ] || fail "no success marker: the room build stopped early ($out/lamplight/build.log)"
 [ "$(sha256sum < "$out/lamplight/room.bbr" | cut -d' ' -f1)" = "$(cat "$out/lamplight/OK")" ] || fail "room.bbr is not the file this run wrote"
 # the gates must still catch what they are for: a lamp in the bookcase, a desk sunk into the floor

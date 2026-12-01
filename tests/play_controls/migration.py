@@ -2,7 +2,7 @@
 from pathlib import Path
 import os, subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
-s=(root/'app/ui/config.c').read_text();body=s[s.index('static bool legacy_left_file'):s.index('void config_load(void)')]
+s=(root/'app/ui/config.c').read_text();body=s[s.index('static bool legacy_left_file'):s.index('static config_result config_status')]
 with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as td:
  p=Path(td);source=r'''
 #include <assert.h>
@@ -14,6 +14,11 @@ with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as td:
 #include <sys/stat.h>
 #define APP_SD_ROOT "box"
 #define PATH_LEN 512
+#define CONFIG_FILE_MAX (1024*1024)
+#include <errno.h>
+#include <unistd.h>
+static __attribute__((unused)) FILE *safe_text_open(const char *p,size_t m){struct stat st;if(!lstat(p,&st) && S_ISREG(st.st_mode) && (unsigned long)st.st_size>m){errno=EFBIG;return NULL;}return fopen(p,"r");}
+static size_t rchar_now(void){FILE *f=fopen("/proc/self/io","r");char l[128];size_t v=0;while(f && fgets(l,sizeof(l),f))if(sscanf(l,"rchar: %zu",&v)==1)break;if(f)fclose(f);return v;}
 #define PSX3D_CONFIG "box/config.ini"
 static struct {int touch_click_left;} g_cfg;
 static unsigned saves;
@@ -29,6 +34,10 @@ int main(void){
  g_cfg.touch_click_left=0;migrate_touch_side();assert(!g_cfg.touch_click_left && saves==1);
  remove("box/config/touch-side-migrated-v1");remove("box/games/old.ini");
  put("box/config/gba.ini","touch_side=1\n");migrate_touch_side();assert(g_cfg.touch_click_left && saves==2);
+ /* a legacy file far bigger than any real one is never read */
+ remove("box/config/touch-side-migrated-v1");remove("box/config/gba.ini");g_cfg.touch_click_left=0;
+ put("box/games/huge.ini","x=1\n");assert(!truncate("box/games/huge.ini",8<<20));
+ {size_t before=rchar_now();migrate_touch_side();assert(!g_cfg.touch_click_left && rchar_now()-before<256*1024);}
  puts("PASS: legacy PS1 game/GBA system side migrates once; subsequent right-side choice survives");
 }
 ''';(p/'check.c').write_text(source)

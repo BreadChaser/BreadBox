@@ -1,0 +1,15 @@
+bake-inputs.txt
+bbr3.py
+beams.py
+build.py
+clip.py
+depth.py
+gi.py
+lightmap.py
+lights.json
+preview.py
+rig.py
+scene.py
+soft.py
+tex.py
+topedge.py

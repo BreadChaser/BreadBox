@@ -1,5 +1,5 @@
 """The Lamplight room's geometry: low-poly models, world-projected textures, walls and
-floor cut into 30 cm cells so baked light lands on vertices. Geometry only: no Blender objects (gi.py bakes its light,
+floor as whole faces (their light is a texture: lightmap.py). Geometry only: no Blender objects (gi.py bakes its light,
 bbr3.py writes it). Space: metres, x right, y into the room (back wall y = 2.0), z up (Blender's world).
 
 Includes the geometry and anchors the app needs: the bookcase
@@ -12,7 +12,6 @@ import math
 from mathutils import Vector
 
 W1 = (1.0, 1.0, 1.0)
-REFINE = {}                           # (part, normal, offset) -> {world axis: [line coords]}: refine.json (build.py)
 D = 32.0                              # architecture texels per metre (tex.D)
 FRONT = 1.58                          # the bookcase's front plane: BBR z = 0 here (bbr3.to_bbr)
 
@@ -34,6 +33,9 @@ CARD = dict(x=0.88, y=0.12, w=0.118, h=0.160, pitch=-0.2)   # the hands' card cl
 POSTER = dict(x=RX0, y=0.55, z=1.5, w=0.48, h=0.66)          # the BreadBox poster (left wall, picture at run time; out of the Home view)
 BOARD = dict(x=RX1, y=0.25, z=1.42, w=0.86, h=0.54)          # the corkboard (right wall, postcards at run time; out of the Home view)
 DESK_DZ = 0.0                         # the desk's height offset (0; build.py --sink-selftest sinks it)
+WALL_BACK = 0.002                     # how far the poster's and the board's backing stand off their wall (the wall behind them is cut out)
+PLANT = (2.05, 0.95)                  # the potted plant's place on the floor (lights.json room.plant)
+FIXTURE = True                        # the picture light's boxes on the bookcase (build.py: off with the `fixture` fix)
 WINDOW_GLOW = 0.0                     # the window bloom's size (m); 0 = none (build.py: a style's glow 'window')
 CUSHIONS = {'cushion1': (-1.38, 0.7, 20), 'cushion2': (-0.62, 0.62, -10)}
 
@@ -46,6 +48,7 @@ class Part:
         self.name, self.mat, self.tint, self.group = name, mat, tint, group
         self.smooth, self.unlit, self.dim, self.emit, self.cast = smooth, unlit, dim, emit, cast
         self.vcol = None              # unlit vertex colour by position (the sky's gradient): fn(style, p) -> rgb
+        self.hidden = False           # baked (an occluder with its own light) but left out of the room file's mesh
         self.v, self.n, self.f, self.uv = [], [], [], []   # uv per face corner, in texture repeats
 
     def grid(self, p0, eu, ev, nu, nv, uvf, fu=None, fv=None):
@@ -120,18 +123,46 @@ def box(R, part, lo, hi, faces='px nx py ny pz nz', cell=0.35, density=D, rot=Fa
         p0, eu, ev = FACES[fc](x0, y0, z0, x1, y1, z1)
         nu, nv = cells(Vector(eu).length, cell), cells(Vector(ev).length, cell)
         uvf = uvmap[fc] if uvmap and fc in uvmap else R.world_uv(part.mat, density, eu, ev, rot=rot)
-        fu = fv = None
-        if REFINE:
-            e1, e2 = Vector(eu), Vector(ev)
-            n = e1.cross(e2).normalized()
-            key = (part.name, tuple(round(x, 2) for x in n), round(n.dot(Vector(p0)), 3))
-            if key in REFINE:
-                def fr(e, k, lines):
-                    a = max(range(3), key=lambda i: abs(e[i]))
-                    out = {0.0, 1.0} | {(c - p0[a]) / e[a] for c in lines.get(a, []) + [math.floor(p0[a] / cell) * cell + cell * i for i in range(-1, k + 2)]}
-                    return sorted(x for x in out if -1e-9 <= x <= 1 + 1e-9 and (x in (0.0, 1.0) or 1e-3 < x < 1 - 1e-3))
-                fu, fv = fr(e1, nu, REFINE[key]), fr(e2, nv, REFINE[key])
-        part.grid(p0, eu, ev, nu, nv, uvf, fu, fv)
+        if not part.smooth:   # flat faces carry their light in the lightmap: no cells for it (smooth props keep theirs: vertex light, their shape)
+            nu = nv = 1
+        part.grid(p0, eu, ev, nu, nv, uvf)
+
+
+AXES = {'ny': (0, 2), 'py': (0, 2), 'px': (1, 2), 'nx': (1, 2), 'pz': (0, 1), 'nz': (0, 1)}   # a face's two in-plane world axes
+
+
+def ring_face(R, part, lo, hi, hole, cell=0.5, fitted=False, face='ny', density=D):
+    """One face of the box lo..hi with a rectangular hole (a0, a1, b0, b1 along the face's two in-plane axes: x and
+    z for a wall across the room, y and z for a side wall, x and y for the floor): what another part covers there
+    is not drawn. Two surfaces a few millimetres apart fight for the 16-bit depth buffer from Home (depth.py), so a
+    covered face is cut out instead of left underneath. fitted: the face's texture is fitted to the whole face (each
+    strip takes its share; -y faces only), else the part's world projection."""
+    ia, ib = AXES[face]
+    a0, a1, b0, b1 = hole
+    la, ha, lb, hb = lo[ia], hi[ia], lo[ib], hi[ib]
+    assert not fitted or face == 'ny'
+    for sa, ea, sb, eb in ((la, a0, lb, hb), (a1, ha, lb, hb), (a0, a1, lb, b0), (a0, a1, b1, hb)):
+        if ea - sa < 1e-6 or eb - sb < 1e-6:
+            continue
+        l, h = list(lo), list(hi)
+        l[ia], h[ia], l[ib], h[ib] = sa, ea, sb, eb
+        um = {'ny': fit_uv(((sa - la) / (ha - la), (sb - lb) / (hb - lb), (ea - la) / (ha - la), (eb - lb) / (hb - lb)))} if fitted else None
+        box(R, part, tuple(l), tuple(h), faces=face, cell=cell, uvmap=um, density=density)
+
+
+def rim(part, c, r0, r1, z, seg=8):
+    """A flat ring facing up at height z over c, between the radii r0 and r1 (a mug's rim around its coffee)."""
+    c = Vector(c)
+    base = len(part.v)
+    for r in (r0, r1):
+        for i in range(seg + 1):
+            a = 2 * math.pi * i / seg
+            part.v.append(c + Vector((r * math.cos(a), r * math.sin(a), z)))
+            part.n.append(Vector((0, 0, 1)))
+    for i in range(seg):
+        idx = [base + i, base + seg + 1 + i, base + seg + 2 + i, base + i + 1]
+        part.f.append(idx)
+        part.uv.append([(0.5, 0.5)] * 4)
 
 
 def cyl(part, c, r0, r1, h, seg=10, caps='top', urep=1.0, cell=None):
@@ -172,7 +203,7 @@ def cyl(part, c, r0, r1, h, seg=10, caps='top', urep=1.0, cell=None):
 def build_shell(R):
     cell = 0.3
     fl = R.add(Part('floor', 'floor'))
-    box(R, fl, (RX0, RY0, -0.05), (RX1, RY1, 0.0), faces='pz', cell=cell)
+    ring_face(R, fl, (RX0, RY0, -0.05), (RX1, RY1, 0.0), (RUG[0], RUG[2], RUG[1], RUG[3]), cell=cell, face='pz')   # the rug covers the rest
     ce = R.add(Part('ceiling', 'flat', 'ceiling'))
     box(R, ce, (RX0, RY0, RZ), (RX1, RY1, RZ + 0.05), faces='nz', cell=0.6)
     bm = R.add(Part('beam', 'woodv'))
@@ -181,14 +212,17 @@ def build_shell(R):
     x0, x1, z0, z1 = WIN
     for (a, b, za, zb) in [(RX0, x0, WAIN, RZ), (x1, RX1, WAIN, RZ), (x0, x1, z1, RZ), (x0, x1, WAIN, z0)]:
         box(R, wall, (a, RY1, za), (b, RY1 + 0.01, zb), faces='ny', cell=cell)
-    box(R, wall, (RX0 - 0.01, RY0, WAIN), (RX0, RY1, RZ), faces='px', cell=cell)
-    box(R, wall, (RX1, RY0, WAIN), (RX1 + 0.01, RY1, RZ), faces='nx', cell=cell)
+    for face, lo, hi, w in (('px', (RX0 - 0.01, RY0, WAIN), (RX0, RY1, RZ), POSTER), ('nx', (RX1, RY0, WAIN), (RX1 + 0.01, RY1, RZ), BOARD)):
+        # the poster's and the corkboard's backing cover the wall behind them
+        ring_face(R, wall, lo, hi, (w['y'] - w['w'] / 2, w['y'] + w['w'] / 2, w['z'] - w['h'] / 2, w['z'] + w['h'] / 2), cell=cell, face=face)
     wa = R.add(Part('wainscot', 'wainscot'))
     box(R, wa, (RX0, RY1 - 0.02, 0), (RX1, RY1, WAIN), faces='ny', cell=cell, density=D / 0.9)
     box(R, wa, (RX0, RY0, 0), (RX0 + 0.02, RY1, WAIN), faces='px', cell=cell, density=D / 0.9)
     box(R, wa, (RX1 - 0.02, RY0, 0), (RX1, RY1, WAIN), faces='nx', cell=cell, density=D / 0.9)
     tr = R.add(Part('trim', 'wood'))
-    box(R, tr, (RX0, RY1 - 0.05, WAIN - 0.02), (RX1, RY1, WAIN + 0.04), faces='ny pz', cell=0.6)
+    bx0, bx1 = (CASE['x0'] - CASE['upr'] / 2) / 1000, (CASE['x0'] + CASE['bays'] * CASE['bay'] + CASE['upr'] / 2) / 1000
+    for xa, xb in ((RX0, bx0), (bx1, RX1)):   # not behind the bookcase: its cubbies' backs stand 18 mm in front of the rail
+        box(R, tr, (xa, RY1 - 0.05, WAIN - 0.02), (xb, RY1, WAIN + 0.04), faces='ny pz', cell=0.6)
     box(R, tr, (RX0, RY0, WAIN - 0.02), (RX0 + 0.05, RY1 - 0.05, WAIN + 0.04), faces='px pz', cell=0.6)
     box(R, tr, (RX1 - 0.05, RY0, WAIN - 0.02), (RX1, RY1 - 0.05, WAIN + 0.04), faces='nx pz', cell=0.6)
     fr = R.add(Part('frame', 'flat', 'frame'))
@@ -210,16 +244,19 @@ def build_shell(R):
     sky_lo, sky_hi = (x0 - 0.5, RY1 + 0.45, z0 - 0.45), (x1 + 0.5, RY1 + 0.46, z1 + 0.45)
     sg = R.add(Part('sky_grad', 'flat', unlit=True, cast=False))
     sg.vcol = ('sky', sky_hi[2], sky_lo[2])
-    sg.grid((sky_lo[0], sky_lo[1] + 0.01, sky_lo[2]), (sky_hi[0] - sky_lo[0], 0, 0), (0, 0, sky_hi[2] - sky_lo[2]), 1, 16,
+    sg.grid((sky_lo[0], sky_lo[1] + 0.06, sky_lo[2]), (sky_hi[0] - sky_lo[0], 0, 0), (0, 0, sky_hi[2] - sky_lo[2]), 1, 16,
             lambda p, s_, t_: (0.5, 0.5))
     sk = R.add(Part('sky_hills', 'sky_hills', unlit=True, cast=False))
     box(R, sk, (sky_lo[0], sky_lo[1] - 0.005, sky_lo[2]), (sky_hi[0], sky_hi[1] - 0.005, sky_hi[2]), faces='ny', cell=10,
         uvmap={'ny': fit_uv()})
     rg = R.add(Part('rug', 'rug'))
     box(R, rg, (RUG[0], RUG[1], 0.0), (RUG[2], RUG[3], RUG[4]), faces='pz', cell=0.4, uvmap={'pz': fit_uv()})
+    rim_uv = fit_uv((0.02, 0.02, 0.06, 0.06))   # its edge, in the border's colour: the floor under it is not drawn
+    box(R, rg, (RUG[0], RUG[1], 0.0), (RUG[2], RUG[3], RUG[4]), faces='ny px nx py', cell=0.4, uvmap={f: rim_uv for f in ('ny', 'px', 'nx', 'py')})
     # the dusk print on the back wall, left of the lamp
     po = R.add(Part('print_frame', 'wood'))
-    box(R, po, (-2.15, RY1 - 0.03, 1.28), (-1.55, RY1, 2.08), faces='ny px nx pz nz', cell=0.5)
+    box(R, po, (-2.15, RY1 - 0.03, 1.28), (-1.55, RY1, 2.08), faces='px nx pz nz', cell=0.5)
+    ring_face(R, po, (-2.15, RY1 - 0.03, 1.28), (-1.55, RY1, 2.08), (-2.11, -1.59, 1.32, 2.04))   # the print covers the rest
     pp = R.add(Part('print', 'poster'))
     box(R, pp, (-2.11, RY1 - 0.031, 1.32), (-1.59, RY1 - 0.03, 2.04), faces='ny', cell=0.5, uvmap={'ny': fit_uv()})
 
@@ -230,7 +267,7 @@ def build_walls(R):
     for key, sx in (('poster', 1), ('board', -1)):
         w = POSTER if key == 'poster' else BOARD
         x, y, z, hw, hh = w['x'], w['y'], w['z'], w['w'] / 2, w['h'] / 2
-        t, d = 0.035, 0.03                    # frame width, depth off the wall
+        t, d = 0.035, 0.04                    # frame width, depth off the wall (the app's layers on the backing need 35 mm)
         xa, xb = (x, x + sx * d) if sx > 0 else (x + sx * d, x)
         fr = R.add(Part(key + '_frame', 'wood'))
         fx = 'px' if sx > 0 else 'nx'
@@ -238,9 +275,38 @@ def build_walls(R):
                        ((xa, y - hw - t, z - hh), (xb, y - hw, z + hh)), ((xa, y + hw, z - hh), (xb, y + hw + t, z + hh))):
             box(R, fr, lo, hi, faces=fx + ' py ny pz nz', cell=0.5)
         bk = R.add(Part(key + '_back', 'cork' if key == 'board' else 'flat', 'mat' if key == 'poster' else None))
-        xs = x + sx * 0.012
+        xs = x + sx * WALL_BACK
         lo, hi = ((x, y - hw, z - hh), (xs, y + hw, z + hh)) if sx > 0 else ((xs, y - hw, z - hh), (x, y + hw, z + hh))
         box(R, bk, lo, hi, faces=fx, cell=0.15)
+
+
+def bookcase_edges():
+    """The bookcase's long front edges, for the soft fringe (build.py add_fringe): [(a, b, out)] in metres, `out` the
+    unit direction away from the wood in the front plane: under and over every board, both sides of every upright."""
+    c = CASE
+    upr, board = c['upr'] / 1000, c['board'] / 1000
+    xs = [(c['x0'] + k * c['bay']) / 1000 for k in range(c['bays'] + 1)]
+    X0, X1 = xs[0] - upr / 2, xs[-1] + upr / 2
+    top, y = c['top'] / 1000, FRONT - 0.002
+    out = []
+    for r in range(c['rows'] + 1):
+        zt = (c['base'] + r * c['gap']) / 1000
+        for k in range(c['bays']):
+            xa, xb = xs[k] + upr / 2, xs[k + 1] - upr / 2
+            if r < c['rows']:
+                out.append((Vector((xa, y, zt)), Vector((xb, y, zt)), Vector((0, 0, 1))))
+            if r > 0:
+                out.append((Vector((xa, y, zt - board)), Vector((xb, y, zt - board)), Vector((0, 0, -1))))
+    for r in range(c['rows']):               # the uprights' inner edges, between the boards (a board's own face is wood already)
+        za, zb = (c['base'] + r * c['gap']) / 1000, (c['base'] + (r + 1) * c['gap']) / 1000 - board
+        for i, x in enumerate(xs):
+            if i > 0:
+                out.append((Vector((x - upr / 2, y, za)), Vector((x - upr / 2, y, zb)), Vector((-1, 0, 0))))
+            if i < len(xs) - 1:
+                out.append((Vector((x + upr / 2, y, za)), Vector((x + upr / 2, y, zb)), Vector((1, 0, 0))))
+    out.append((Vector((X0, y, 0.0)), Vector((X0, y, top)), Vector((-1, 0, 0))))
+    out.append((Vector((X1, y, 0.0)), Vector((X1, y, top)), Vector((1, 0, 0))))
+    return out
 
 
 def build_bookcase(R):
@@ -259,13 +325,19 @@ def build_bookcase(R):
         zt = (c['base'] + r * c['gap']) / 1000
         box(R, bc, (X0 + upr, Y0, zt - board), (X1 - upr, Y1, zt), faces='pz nz ny', cell=0.4)
     box(R, bc, (X0 - 0.03, Y0 - 0.03, top), (X1 + 0.03, Y1, top + 0.06), cell=0.4)                  # crown
-    box(R, bc, (X0 + upr, Y0 + 0.01, 0.0), (X1 - upr, Y0 + 0.03, c['base'] / 1000 - board), faces='ny pz', cell=0.4)  # plinth
+    for k in range(c['bays']):   # the plinth, between the uprights (their faces stand 10 mm in front of it)
+        box(R, bc, (xs[k] + upr / 2, Y0 + 0.01, 0.0), (xs[k + 1] - upr / 2, Y0 + 0.03, c['base'] / 1000 - board), faces='ny pz', cell=0.4)
+    # the case's own back is the bake's (it stops the light and gives the cubbies their bounce) and is not drawn: the
+    # app draws every cubby's back itself (room_case_mesh) 2 mm from this one, and from Home the two fought for the
+    # 16-bit depth buffer (bright streaks that moved with the camera)
     back = R.add(Part('bookcase_back', 'wood', group='p_lib', dim=0.8))
+    back.hidden = True
     box(R, back, (X0, Y1 - 0.01, 0.0), (X1, Y1, top), faces='ny', cell=0.3, rot=True)
-    pl = R.add(Part('picture_light', 'metal', group='p_lib'))
-    box(R, pl, (-0.4, Y0 - 0.02, top - 0.01), (0.4, Y0, top + 0.01), cell=1)
-    box(R, pl, (-0.42, Y0 - 0.16, top - 0.01), (0.42, Y0 - 0.09, top + 0.05), cell=1)
-    box(R, pl, (-0.01, Y0 - 0.1, top), (0.01, Y0 - 0.02, top + 0.02), cell=1)
+    if FIXTURE:
+        pl = R.add(Part('picture_light', 'metal', group='p_lib'))
+        box(R, pl, (-0.4, Y0 - 0.02, top - 0.01), (0.4, Y0, top + 0.01), cell=1)
+        box(R, pl, (-0.42, Y0 - 0.16, top - 0.01), (0.42, Y0 - 0.09, top + 0.05), cell=1)
+        box(R, pl, (-0.01, Y0 - 0.1, top), (0.01, Y0 - 0.02, top + 0.02), cell=1)
 
 
 def build_tv(R):
@@ -276,13 +348,14 @@ def build_tv(R):
     box(R, st, (0.38, -0.2, 0.0), (0.43, 0.2, 0.06), cell=1)
     tvb = R.add(Part('tvbody', 'tv_front', group='p_tv'), loc=loc, rz=rz)
     W, H, Dp = 0.6, 0.46, 0.44
-    box(R, tvb, (-W / 2, -Dp / 2, 0.46), (W / 2, Dp / 2, 0.46 + H), faces='ny', cell=1, uvmap={'ny': fit_uv((0, 0, 1, 1))})
+    sx0, sx1, sz0, sz1 = -W / 2 + 0.03, -W / 2 + 0.03 + 0.44, 0.46 + 0.05, 0.46 + 0.05 + 0.34
+    ring_face(R, tvb, (-W / 2, -Dp / 2, 0.46), (W / 2, Dp / 2, 0.46 + H), (sx0, sx1, sz0, sz1), cell=1, fitted=True)   # the glass covers the rest
     box(R, tvb, (-W / 2, -Dp / 2, 0.46), (W / 2, Dp / 2, 0.46 + H), faces='px nx pz', cell=0.3)
     tvr = R.add(Part('tvrear', 'flat', 'knob', group='p_tv'), loc=loc, rz=rz)
     box(R, tvr, (-0.2, Dp / 2, 0.52), (0.2, Dp / 2 + 0.2, 0.86), faces='px nx pz', cell=1)
     bz = R.add(Part('tvbezel', 'flat', 'glass', group='p_tv'), loc=loc, rz=rz)
     sx0, sx1, sz0, sz1 = -W / 2 + 0.03, -W / 2 + 0.03 + 0.44, 0.46 + 0.05, 0.46 + 0.05 + 0.34
-    box(R, bz, (sx0, -Dp / 2 - 0.004, sz0), (sx1, -Dp / 2, sz1), faces='ny', cell=1)
+    ring_face(R, bz, (sx0, -Dp / 2 - 0.004, sz0), (sx1, -Dp / 2, sz1), (sx0 + 0.02, sx1 - 0.02, sz0 + 0.02, sz1 - 0.02), cell=1)   # the picture covers the rest
     # the picture (BBR part tv_screen, the app's `tv` texture: 128 x 96 texels of a 128 x 128 picture)
     pic = R.add(Part('tv_screen', 'tv', group='tv_screen', unlit=True, cast=False), loc=loc, rz=rz)
     box(R, pic, (sx0 + 0.02, -Dp / 2 - 0.006, sz0 + 0.02), (sx1 - 0.02, -Dp / 2 - 0.005, sz1 - 0.02), faces='ny', cell=0.1,
@@ -311,16 +384,17 @@ def build_desk(R):
     mt = R.add(Part('pulls', 'metal'), loc=(0, 0, DESK_DZ))
     for xa in (X0, X1 - 0.42):
         for zc in (0.25, 0.57):
-            box(R, mt, (xa + 0.17, Y0 - 0.018, zc), (xa + 0.25, Y0, zc + 0.02), cell=1)
+            box(R, mt, (xa + 0.17, Y0 - 0.028, zc), (xa + 0.25, Y0, zc + 0.02), cell=1)   # 28 mm proud: two depth steps clear of the drawer's face from Home
     dl = R.add(Part('desklamp', 'metal'), loc=(2.05, 1.72, 0.76))
     cyl(dl, (0, 0, 0), 0.07, 0.06, 0.02, seg=8, caps='top')
     cyl(dl, (0, 0, 0.02), 0.008, 0.008, 0.32, seg=5, caps='')
     ds = R.add(Part('deskshade', 'metal'), loc=(2.05, 1.66, 0.76))
     cyl(ds, (0, 0, 0.30), 0.09, 0.03, 0.09, seg=10, caps='')
     mg = R.add(Part('mug', 'flat', 'mug'), loc=(2.22, 1.86, 0.76))
-    cyl(mg, (0, 0, 0), 0.04, 0.04, 0.09, seg=8, caps='top')
+    cyl(mg, (0, 0, 0), 0.04, 0.04, 0.09, seg=8, caps='')
+    rim(mg, (0, 0, 0), 0.034, 0.04, 0.09)
     cf = R.add(Part('coffee', 'flat', 'coffee'), loc=(2.22, 1.86, 0.76))
-    cyl(cf, (0, 0, 0.08), 0.034, 0.034, 0.001, seg=8, caps='top')
+    cyl(cf, (0, 0, 0.089), 0.034, 0.034, 0.001, seg=8, caps='top')   # level with the rim: nothing over it
 
 
 def build_scope(R):
@@ -330,7 +404,8 @@ def build_scope(R):
     box(R, body, (-W / 2, -Dp / 2, 0.02), (W / 2, Dp / 2, 0.02 + H), faces='px nx pz py', cell=1,
         uvmap={f: fit_uv() for f in ('px', 'nx', 'pz', 'py')})
     fr = R.add(Part('scope_front', 'scope_front', **g), loc=SCOPE_LOC, rz=SCOPE_RZ)
-    box(R, fr, (-W / 2, -Dp / 2, 0.02), (W / 2, Dp / 2, 0.02 + H), faces='ny', cell=1, uvmap={'ny': fit_uv()})
+    ring_face(R, fr, (-W / 2, -Dp / 2, 0.02), (W / 2, Dp / 2, 0.02 + H),
+              (-W / 2 + W * 8 / 128, -W / 2 + W * 76 / 128, 0.02 + H - H * 68 / 96, 0.02 + H - H * 10 / 96), cell=1, fitted=True)   # the screen covers the rest
     ft = R.add(Part('scope_feet', 'flat', 'knob', **g), loc=SCOPE_LOC, rz=SCOPE_RZ)
     for xa in (-W / 2 + 0.02, W / 2 - 0.06):
         box(R, ft, (xa, -Dp / 2 + 0.02, 0), (xa + 0.04, -Dp / 2 + 0.07, 0.02), cell=1)
@@ -393,10 +468,53 @@ def build_table(R):
     wx = R.add(Part('candle_wax', 'flat', 'wax', emit='wax', **g), loc=(0.55, 0.36, Z))
     cyl(wx, (0, 0, 0.06), 0.04, 0.04, 0.001, seg=8, caps='top')
     mg = R.add(Part('mug2', 'flat', 'mug', **g), loc=(1.25, 0.33, Z))
-    cyl(mg, (0, 0, 0), 0.042, 0.042, 0.095, seg=8, caps='top')
+    cyl(mg, (0, 0, 0), 0.042, 0.042, 0.095, seg=8, caps='')
+    rim(mg, (0, 0, 0), 0.036, 0.042, 0.095)
     cf = R.add(Part('coffee2', 'flat', 'coffee', **g), loc=(1.25, 0.33, Z))
-    cyl(cf, (0, 0, 0.085), 0.036, 0.036, 0.001, seg=8, caps='top')
+    cyl(cf, (0, 0, 0.094), 0.036, 0.036, 0.001, seg=8, caps='top')
     R.mug = Vector((1.25, 0.33, Z + 0.1))
+
+
+SEATS = 'round'                       # the floor seats by the TV: 'round' poufs or the 'square' cushions (lights.json room.seats)
+POUF_R, POUF_H = 0.31, 0.27
+
+
+def lathe(part, c, prof, seg, urep, vstep=0.5, top=None):
+    """A surface of revolution about +z at c: prof [(radius, z)] bottom to top, seg sides; u wraps urep times (urep =
+    seg / 2: the texture's repeats on segment lines), v vstep a ring. top: (z, uv scale) closes it with a fan to a
+    centre at that height (its uv planar, a repeat every `scale` metres)."""
+    c = Vector(c)
+    base = len(part.v)
+    for j, (r, z) in enumerate(prof):
+        for i in range(seg + 1):
+            a = 2 * math.pi * i / seg
+            part.v.append(c + Vector((r * math.cos(a), r * math.sin(a), z)))
+            part.n.append(Vector((math.cos(a), math.sin(a), 0.3)).normalized())
+    for j in range(len(prof) - 1):
+        for i in range(seg):
+            a = base + j * (seg + 1) + i
+            idx = [a, a + 1, a + seg + 2, a + seg + 1]
+            part.f.append(idx)
+            part.uv.append([(urep * ((k - base) % (seg + 1)) / seg, vstep * ((k - base) // (seg + 1))) for k in idx])
+    if top:
+        tz, sc = top
+        ring = base + (len(prof) - 1) * (seg + 1)
+        ctr = len(part.v)
+        part.v.append(c + Vector((0, 0, tz)))
+        part.n.append(Vector((0, 0, 1)))
+        for i in range(seg):
+            idx = [ring + i, ring + i + 1, ctr]
+            part.f.append(idx)
+            part.uv.append([((part.v[k].x - c.x) / sc, (part.v[k].y - c.y) / sc) for k in idx])
+
+
+def pouf(R, name, mat, cx, cy, rz, r=POUF_R, h=POUF_H, seg=16):
+    """A round floor pouf: bellied sides, a rounded top edge and a button dent in the middle."""
+    on_rug = RUG[0] + r < cx < RUG[2] - r and RUG[1] + r < cy < RUG[3] - r
+    cu = R.add(Part(name, mat, group='p_tog', smooth=True), loc=(cx, cy, RUG[4] if on_rug else 0.0), rz=rz)
+    prof = [(0.86 * r, 0.0), (0.98 * r, 0.22 * h), (1.02 * r, 0.5 * h), (0.96 * r, 0.78 * h), (0.82 * r, 0.93 * h),
+            (0.55 * r, 0.995 * h), (0.25 * r, 0.985 * h)]
+    lathe(cu, (0, 0, 0), prof, seg, seg / 2, top=(0.93 * h, 0.3))
 
 
 def cushion(R, name, mat, cx, cy, rz, s=0.62, h=0.17):
@@ -431,9 +549,9 @@ def leaves(R, part, cx, cy, z, n, h0, h1, r0, r1, w, lean):
 
 
 def build_plant(R):
-    pt = R.add(Part('pot', 'flat', 'pot'), loc=(2.05, 0.95, 0))
+    pt = R.add(Part('pot', 'flat', 'pot'), loc=(PLANT[0], PLANT[1], 0))
     cyl(pt, (0, 0, 0), 0.13, 0.17, 0.32, seg=10, caps='top')
-    lf = R.add(Part('snake', 'flat', 'plant2', smooth=True), loc=(2.05, 0.95, 0))
+    lf = R.add(Part('snake', 'flat', 'plant2', smooth=True), loc=(PLANT[0], PLANT[1], 0))
     leaves(R, lf, 0, 0, 0.3, 9, 0.55, 0.22, 0.06, 0.03, 0.035, 0)
 
 
@@ -460,7 +578,7 @@ def build(texsize):
     build_scope(R)
     build_table(R)
     for name, (cx, cy, rz) in CUSHIONS.items():
-        cushion(R, name, 'fabric1' if name == 'cushion1' else 'fabric2', cx, cy, math.radians(rz))
+        (pouf if SEATS == 'round' else cushion)(R, name, 'fabric1' if name == 'cushion1' else 'fabric2', cx, cy, math.radians(rz))
     build_plant(R)
     build_sprites(R)
     return R

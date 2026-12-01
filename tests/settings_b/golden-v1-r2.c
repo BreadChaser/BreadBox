@@ -14,7 +14,7 @@ void music_play(bool b){(void)b;}void music_update(void){}
 bool audio_capture_start(void){return false;}bool audio_test_tone_toggle(void){return false;}
 void breadbox_import_offer(bool b){(void)b;}
 void sfx_play(int n){(void)n;}
-void sfx_now(int n){(void)n;}void sfx_default(int n){(void)n;}void sfx_cancel(void){}void sfx_flush(void){}void sfx_card_closes(void){}bool sfx_close_said(void){return false;}
+void sfx_now(int n){(void)n;}void sfx_default(int n){(void)n;}void sfx_cancel(void){}void sfx_flush(void){}void sfx_new_frame(void){}void sfx_page_turn(void){}void sfx_card_closes(void){}bool sfx_close_said(void){return false;}
 void bb_credits_run(void){}
 bool room_show_hands;
 bool ps1_3d_available(void){return g_new3ds;}

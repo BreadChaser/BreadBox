@@ -1,5 +1,7 @@
 #include "bb_final.h"
+#include "bb_state_disk.h"
 #include "bb_writers.h"
+#include "cold_code.h"
 #include <stdlib.h>
 #include <string.h>
 #ifdef __3DS__
@@ -12,34 +14,58 @@ static void nap(void){struct timespec t={0,1000000};nanosleep(&t,NULL);}
 /* Three PS1 cards plus Continue; spare slots for future adapters. Each file taken gets the next
  * generation: per path the newest wins. A write of an older one is skipped once a newer one is on
  * the SD card, and an older failed one is let go then (its bytes are kept until that moment). */
-static struct { char path[512];safe_format_t fmt;void *data;size_t identity;uint32_t saved,gen;int state;bool stale;void (*done)(void *,bool);void *ctx; } files[BB_FINAL_SLOTS];
+static struct { char path[512];safe_format_t fmt;void *data;size_t identity;uint32_t saved,gen;int state;bool stale;void (*done)(void *,bool);void *ctx;void (*release)(void *); } files[BB_FINAL_SLOTS];
 static uint32_t generation;
 static int capture_failed;
-static unsigned metadata_lock,write_lock;
+static unsigned metadata_lock,file_lock;
 /* Busy: sleep, never spin. On Old the later thread holding it runs on core 0 below the menu thread,
  * so a waiter that spins there never lets it finish (the menu would hang). */
 static void lock(void){while(__atomic_exchange_n(&metadata_lock,1,__ATOMIC_ACQUIRE))nap();}
 static void unlock(void){__atomic_store_n(&metadata_lock,0,__ATOMIC_RELEASE);}
 static int state_of(unsigned i){return __atomic_load_n(&files[i].state,__ATOMIC_ACQUIRE);}
-/* One write at a time, whoever calls (the later thread, the menu's retry, a game's end): the
- * validator context below and the shared .tmp paths are never used by two writes at once. */
-static void write_begin(void){while(__atomic_exchange_n(&write_lock,1,__ATOMIC_ACQUIRE))nap();}
-static void write_end(void){__atomic_store_n(&write_lock,0,__ATOMIC_RELEASE);}
+/* Serialize previews with deferred file rotation. Writers also share the
+ * validator context, so only one can run at a time. */
+static bool file_begin(bool (*cancel)(void *),void *arg)
+{
+ while(!cancel || !cancel(arg)){
+  if(!__atomic_exchange_n(&file_lock,1,__ATOMIC_ACQUIRE))return true;
+  nap();
+ }
+ return false;
+}
+static void file_end(void){__atomic_store_n(&file_lock,0,__ATOMIC_RELEASE);}
+bool bb_final_read_begin(bool (*cancel)(void *),void *arg){return file_begin(cancel,arg);}
+void bb_final_read_end(void){file_end();}
 static const void *checking;
 static const safe_format_t *checking_format;
 static size_t checking_identity;
+static BB_MENU_CODE bool same_state_identity(const void *head)
+{
+ const bb_state_header *old=head,*current=checking;
+ return !memcmp(old,current,offsetof(bb_state_header,bytes)) &&
+  old->identity==current->identity && old->content_bytes==current->content_bytes;
+}
 static bool same_header(const void *head)
-{return !memcmp(head,checking,checking_identity) && (!checking_format->valid || checking_format->valid(head));}
+{
+ bool same=!checking_format->retire && checking_format->legacy_size && checking_identity==offsetof(bb_state_header,crc)?
+  same_state_identity(head):!memcmp(head,checking,checking_identity);
+ return same && (!checking_format->valid || checking_format->valid(head));
+}
 /* Under the lock: a kept file let go (its owner told, its bytes freed), the slot free again. */
 static void retire(unsigned i)
 {
  if(files[i].done)files[i].done(files[i].ctx,false);
- free(files[i].data);files[i].data=NULL;files[i].done=NULL;files[i].stale=false;
+ files[i].release(files[i].data);files[i].data=NULL;files[i].done=NULL;files[i].stale=false;
  __atomic_store_n(&files[i].state,BB_FINAL_EMPTY,__ATOMIC_RELEASE);
 }
 int bb_final_take(const char *path,const safe_format_t *fmt,void *data,uint32_t saved,size_t identity)
 {
- if(!path || strlen(path)>=sizeof(files[0].path) || !fmt || !data || !fmt->size || identity>fmt->head)return -1;
+ return bb_final_take_with_release(path,fmt,data,saved,identity,free);
+}
+int bb_final_take_with_release(const char *path,const safe_format_t *fmt,void *data,uint32_t saved,
+ size_t identity,void (*release)(void *))
+{
+ if(!path || strlen(path)>=sizeof(files[0].path) || !fmt || !data || !fmt->size || identity>fmt->head || !release)return -1;
  lock();
  int pick=-1;   /* a free slot, else the oldest written one (only its outcome is forgotten) */
  for(unsigned i=0;i<BB_FINAL_SLOTS;i++){
@@ -49,6 +75,7 @@ int bb_final_take(const char *path,const safe_format_t *fmt,void *data,uint32_t 
  }
  if(pick>=0){
   files[pick].done=NULL;files[pick].ctx=NULL;files[pick].stale=false;files[pick].gen=++generation;
+  files[pick].release=release;
   strcpy(files[pick].path,path);files[pick].fmt=*fmt;files[pick].data=data;files[pick].saved=saved;files[pick].identity=identity;
   __atomic_store_n(&files[pick].state,BB_FINAL_QUEUED,__ATOMIC_RELEASE);
  }
@@ -59,7 +86,10 @@ void bb_final_after(int i,void (*done)(void *,bool),void *ctx)
 void bb_final_drop(int i)
 {
  if(i<0 || i>=BB_FINAL_SLOTS)return;
- lock();if(state_of(i)==BB_FINAL_QUEUED)retire(i);unlock();
+ lock();
+ int state=state_of(i);
+ if(state==BB_FINAL_QUEUED || state==BB_FINAL_FAILED)retire(i);
+ unlock();
 }
 void bb_final_defer_failed(int i)
 {if(i>=0 && i<BB_FINAL_SLOTS)__atomic_store_n(&files[i].state,BB_FINAL_FAILED,__ATOMIC_RELEASE);}
@@ -79,25 +109,25 @@ static void newest_written(unsigned i)
 bool bb_final_write(int i)
 {
  if(i<0 || i>=BB_FINAL_SLOTS)return false;
- write_begin();
+ file_begin(NULL,NULL);
  lock();
  int state=state_of(i);
  bool skip=(state==BB_FINAL_QUEUED || state==BB_FINAL_FAILED) && files[i].stale;
  if(skip)retire(i);   /* a newer one is on the SD card: this one is never written over it */
  unlock();
- if(skip || (state!=BB_FINAL_QUEUED && state!=BB_FINAL_FAILED)){write_end();return skip || state==BB_FINAL_WRITTEN;}
+ if(skip || (state!=BB_FINAL_QUEUED && state!=BB_FINAL_FAILED)){file_end();return skip || state==BB_FINAL_WRITTEN;}
  bool owned=bb_writer_begin();
  safe_format_t fmt=files[i].fmt;checking=files[i].data;checking_format=&files[i].fmt;checking_identity=files[i].identity;
  if(checking_identity)fmt.valid=same_header;
  bool ok=owned && safe_write(files[i].path,&fmt,files[i].data,true);
  checking=NULL;checking_format=NULL;
  if(owned)bb_writer_end();
- if(ok){free(files[i].data);files[i].data=NULL;if(files[i].done)files[i].done(files[i].ctx,true);files[i].done=NULL;}
+ if(ok){files[i].release(files[i].data);files[i].data=NULL;if(files[i].done)files[i].done(files[i].ctx,true);files[i].done=NULL;}
  lock();
  if(ok)newest_written(i);
  else __atomic_store_n(&files[i].state,BB_FINAL_FAILED,__ATOMIC_RELEASE);
  unlock();
- write_end();return ok;
+ file_end();return ok;
 }
 bool bb_final_failed(void)
 {

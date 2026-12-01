@@ -69,7 +69,8 @@ void history_session_begin(bool enable,const char *group);
 bool history_add_quiet(const char *,hist_kind_t,const char *,const void *,size_t);
 // Move an existing file (and its thumbnail thm, may be NULL) into the
 // backups as the group's newest entry, written at when (0: now). Never
-// copies. false: nothing moved. *out (may be NULL): the entry.
+// copies. False: the archive could not be verified. A failed rollback can
+// leave a recoverable file at the logged backup name. *out: a verified entry.
 bool history_adopt(const char *group, hist_kind_t kind, const char *ext, const char *file, const char *thm,
 	time_t when, hist_entry_t *out);
 // The file name the next entry gets (the folder is created); write it
@@ -78,7 +79,7 @@ bool history_next(const char *group, hist_kind_t kind, const char *ext, time_t w
 void history_added(const char *group, const char *path);
 // Write data as a new entry (crash-safe, no thumbnail)
 bool history_add(const char *group, hist_kind_t kind, const char *ext, const void *data, size_t size);
-// The group's entries, newest first (at most max); returns the count.
+// The group's entries, newest first (at most max); returns -1 on an incomplete scan.
 // cards: true for memory card copies, false for the ring.
 int history_list(const char *group, bool cards, hist_entry_t *out, int max);
 // Put an entry back as <file> (its thumbnail as <file>.thm): a rename

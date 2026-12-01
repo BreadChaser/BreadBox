@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The question for a save that may be from another emulator, as the player meets it. The
-production ui_confirm_pick_n() (app/ui/ui.c) and the GBA question (systems/gba/gba.c save_damaged_ask) run on
+production ui_confirm_pick_n() (app/ui/ui_questions.c) and the GBA question (systems/gba/gba.c save_damaged_ask) run on
 scripted frames and APT events, linked with the real bb_save.c, safe files and history on a temporary SD card,
 with a 128 KiB battery and a first-seen 32 KiB .sav. B, HOME > Close, power-off, sleep/wake again and again and
 A pressed twice from the screen before must leave every file byte for byte (and draw nothing once the GPU is
@@ -25,7 +25,7 @@ def between(text, start, end_function):
     return text[i:j]
 
 
-ui = (root / 'app/ui/ui.c').read_text()
+ui = (root / 'app/ui/ui.c').read_text() + (root / 'app/ui/ui_questions.c').read_text()
 gba = (root / 'systems/gba/gba.c').read_text()
 picker = between(ui, 'typedef struct { const char *title, *message; ui_button_t tab[UI_BAR_MAX]; int n, lit; } pick_n_t;', 'ui_confirm_pick_n')
 question = between(gba, '#define FOREIGN_TITLE', 'save_damaged_ask')
@@ -42,20 +42,33 @@ def function(name):
     return ui[m.start():j].replace('PSX3D_COLD ', '')
 
 
-gate = '\n'.join(function(n) for n in ('motion_now', 'swap_sound', 'ui_swap_keys', 'ui_swap_confirm_keys', 'ui_swap_enter'))
+def block(start, end):
+    i = ui.index(start)
+    return ui[i:ui.index(end, i)]
+
+
+gate = '\n'.join(function(n) for n in ('motion_now', 'ui_moved', 'swap_sound', 'ui_swap_keys', 'ui_swap_rearm', 'ui_swap_confirm_keys_for', 'ui_swap_confirm_keys', 'ui_swap_enter'))
+# The real dialog loop for the clock, Restore and Start empty questions.
+confirm = '\n'.join([block('typedef struct { const char *title, *message, *action; ui_button_t bar[2];', '\n'),
+                     block('static const char *confirm_label', '// A question with two tabs'),
+                     block("// Each answer's own icon", '// Something the player only takes note of').replace('BB_MENU_CODE ', '')])
 code = r'''
 #define main legacy_check_main
 #include "check.c"
 #undef main
 #include "gba_cart.h"
 #include <ftw.h>
-typedef uint32_t u32;typedef uint8_t u8;
+typedef uint32_t u32;typedef uint8_t u8;typedef uint64_t u64;
 #define PSX3D_COLD
 #include "ui_style.h"
+#include "page_turn.h"
+#include "ui_guard.h"
 #define UI_BAR_MAX 6
+#define UI_CONFIRM_PAIR 2
+#define UI_CONFIRM_SINGLE 1
 #define UI_SWAP_MENU 0u
 #define SYSCLOCK_ARM11 1000000ULL
-enum {KEY_A=1,KEY_B=2,KEY_L=4,KEY_R=8,KEY_LEFT=16,KEY_RIGHT=32,KEY_CPAD_LEFT=64,KEY_CPAD_RIGHT=128,KEY_TOUCH=256};
+enum {KEY_A=1,KEY_B=2,KEY_L=4,KEY_R=8,KEY_LEFT=16,KEY_RIGHT=32,KEY_CPAD_LEFT=64,KEY_CPAD_RIGHT=128,KEY_TOUCH=256,KEY_X=512,KEY_Y=1024};
 enum {UI_ICON_RIGHT=1,UI_ICON_BACK,UI_ICON_CHECK,UI_ICON_CROSS,UI_ICON_EXIT,UI_ICON_RESCAN,UI_ICON_TOGGLE,UI_ICON_PLAY,
  UI_ICON_PLUS,UI_ICON_RESET,UI_ICON_LOAD,UI_ICON_START};
 #include "ui_actions.h"
@@ -70,8 +83,9 @@ static int sounds[SFX_N],dims;
 static void sfx_play(int e){sounds[e]++;}
 static void sfx_now(int e){sounds[e]++;}
 static void sfx_default(int e){(void)e;}
-static void sfx_flush(void){}
-static u32 ui_resume_pending,swap_keys,swap_buffer,swap_token,swap_buffer_token,swap_buffer_tick,swap_enter_tick;
+static void sfx_flush(void){}__attribute__((unused)) static void sfx_new_frame(void){}__attribute__((unused)) static void sfx_page_turn(void){}
+static u32 ui_resume_pending,swap_keys,swap_buffer,swap_token,swap_buffer_token,swap_buffer_tick;
+static ui_guard_t swap_guard;
 static bool gpu_right;static int draws,drawn_lit,drawn_n;
 static u8 drawn_icons[UI_BAR_MAX];
 static bool aptMainLoop(void){char c=script[frame];if(c=='C' || c=='P'){gpu_right=false;return false;}return c!=0;}
@@ -83,16 +97,30 @@ static int ui_tabs_hit(int n,u32 k){(void)n;(void)k;return -1;}
 static void ui_begin(void){}
 static void ui_menu_backdrop(void){}
 static void ui_menu_header(const char *t,const char *r){(void)t;(void)r;}
-static void dialog_text(const char *m,int page,bool one){(void)m;(void)page;(void)one;}
+static void ui_dialog_body(const char *title,const char *scope,const char *m,int page){(void)title;(void)scope;(void)m;(void)page;}
+static void ui_trace_choices(const char *title,const ui_button_t *bar,int count,int focus)
+{(void)title;(void)bar;(void)count;(void)focus;}
 static void ui_tabs_draw(const ui_button_t *b,int n,int lit){drawn_n=n;if(!draws)drawn_lit=lit;   /* the choice when it first shows */
  for(int i=0;i<n;i++)drawn_icons[i]=b[i].icon;}
 static void ui_menu_top(void *p){(void)p;}
 static void video_present_vsync(bool g,void (*t)(void *),void (*d)(void *),void *p)
 {(void)g;(void)t;assert(gpu_right);d(p);draws++;clock_us+=1000000/60;dims+=ui_resume_pending!=0;}
 static bool dev_remote_game(void){return false;}
-static bool ui_confirm_choice(const char *a,const char *b,const char *c,const char *d,bool e){(void)a;(void)b;(void)c;(void)d;(void)e;abort();}
+static bool gspHasGpuRight(void){return gpu_right;}
+static int ui_dialog_pages(const char *m){(void)m;return 1;}
+static void ui_room_card_text_open(void){}
+static bool ui_room_card_text_settled(void){return true;}
+static bool settings_ui_active(void){return false;}
+static bool dev_tick(bool g){(void)g;return false;}
+static bool dev_ui_pending(void){return false;}
+static u32 ui_bar_input(ui_button_t *b,int n,u32 k){(void)b;(void)n;return k;}
+static void ui_pause_frame(void){}
+static void sfx_cancel(void){}
+static void confirm_draw(void *p){(void)p;}
+static void ui_dialog_scene_tick(float dt){(void)dt;}
+enum {KEY_DOWN=2048,KEY_UP=4096,KEY_CPAD_DOWN=8192,KEY_CPAD_UP=16384};
 static void ui_format_when(char *o,size_t n,time_t t){(void)t;snprintf(o,n,"then");}
-''' + gate + '\n' + picker + '\n' + question + r'''
+''' + gate + '\n' + confirm + '\n' + picker + '\n' + question + r'''
 #define BIG (128u*1024u)
 static unsigned char full_ram[BIG],original[32768],good[BIG];
 static bool full_battery(void **p,size_t *n){*p=full_ram;*n=BIG;return true;}
@@ -121,9 +149,9 @@ static void setup(const char *name,bool backup)
  if(backup){history_fake_now=1700000000;assert(history_add("test-test-unique",HIST_SAVE,".sav",good,BIG));history_fake_now=0;}
  put("battery.sav",original,sizeof(original));
 }
-#define LEAD 20   /* 333 ms at 60 Hz: past the gate's UI_MOTION_CONFIRM_S */
-static char scripted[256];
-static bool start_at(const char *keys,int lead){char e[256];snprintf(scripted,sizeof(scripted),"%.*s%s",lead,"....................",keys);
+#define LEAD 40   /* 667 ms at 60 Hz: past the guard's UI_GUARD_DESTRUCTIVE_TICKS (560 ms from the first frame) */
+static char scripted[512];
+static bool start_at(const char *keys,int lead){char e[256];snprintf(scripted,sizeof(scripted),"%.*s%s",lead,"............................................................................................................",keys);
  script=scripted;frame=0;clock_us+=10000000;memset(sounds,0,sizeof(sounds));dims=0;gpu_right=true;draws=0;drawn_n=drawn_lit=-1;memset(full_ram,0xa5,BIG);bool ok=bb_save_begin(&config,e,sizeof(e));assert(ok || !e[0]);return ok;}
 static bool start(const char *keys){return start_at(keys,LEAD);}
 static bool untouched_ram(void){for(size_t i=0;i<BIG;i++)if(full_ram[i]!=0xa5)return false;return true;}
@@ -184,6 +212,23 @@ int main(int argc,char **argv)
   EXPECT(originals==1 && n==1+b,"the original byte for byte in Backups");
   if(ok)EXPECT(bb_save_end(false),"end");
  }
+ /* The destructive Yes/No questions of a damaged save and clock (gba.c save_damaged_ask: Start over, Restore, Start empty), through the
+  * real dialog loop and gate at 60 Hz: the same press 1, 2 and 20 frames after it opens only asks; B backs out; a press after the wait answers. */
+ {static const char *const kinds[]={"clock-start-over","restore","start-empty"};
+  static const int gaps[]={1,2,20};
+  for(int q=0;q<3;q++){
+   bb_save_damage d={.clock=q==0,.backup=q==1,.when=1700000000};
+   for(unsigned g=0;g<3;g++){
+    const char *name=kinds[q];char keys[160];size_t n=0;keys[n++]='A';for(int i=0;i<gaps[g];i++)keys[n++]='.';keys[n++]='A';
+    memcpy(keys+n,".B.B",5);   /* Back (a second B for the question behind Other choices) */
+    script=keys;frame=0;clock_us+=10000000;gpu_right=true;
+    EXPECT(save_damaged_ask(&d)==BB_DAMAGE_BACK,"a quick second A answered a destructive question");
+    EXPECT(gaps[g]>0,"gap");
+   }
+   {const char *name=kinds[q];char keys[160];memset(keys,'.',45);keys[45]='A';keys[46]=0;
+    script=keys;frame=0;clock_us+=10000000;gpu_right=true;
+    EXPECT(save_damaged_ask(&d)==(q==1?BB_DAMAGE_RESTORE:BB_DAMAGE_EMPTY),"A after the wait did not answer");}
+  }}
  if(fails)return 1;
  puts("foreign save question (real shared gate, menu mask, 60 Hz): B, Close, power-off, sleep, A from the screen before or inside the confirm delay: no byte changed, no dim; Restore/Back chosen first; Use it only when chosen; dialog/move/confirm sounds: PASS");
  return 0;
@@ -197,7 +242,7 @@ with tempfile.TemporaryDirectory() as t:
                     '-Wno-unused-parameter', '-DSAVE_WRITER_TEST', '-fsanitize=address,undefined', '-pthread',
                     '-I' + str(root / 'tests/save_service'), '-I' + str(root / 'app/ui'), '-I' + str(root / 'include/breadbox'),
                     '-I' + str(root / 'platform/3ds'), '-I' + str(root / 'systems/gba'), '-I' + str(root / 'tests/gba_saves'),
-                    str(t / 'question.c')] + [str(root / 'app/ui' / f) for f in ('bb_save.c', 'bb_final.c', 'save_writer.c', 'safefile.c', 'history.c')]
+                    str(t / 'question.c')] + [str(root / 'app/ui' / f) for f in ('bb_save.c', 'postcard_files.c', 'bb_final.c', 'save_writer.c', 'safefile.c', 'history.c')]
                    + ['-lz', '-o', str(exe)], check=True)
     sd = t / 'sd'
     sd.mkdir()

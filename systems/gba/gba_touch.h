@@ -16,6 +16,7 @@ extern gba_touch_config gba_touch_settings;
 #define GBA_TOUCH_BITS ((15u<<16)|(3u<<21))
 static inline uint32_t gba_touch_bit(unsigned slot) {return 1u<<(16+slot+(slot>=4));}
 void gba_touch_begin(uint32_t keys[16],uint32_t *turbo_a,uint32_t *turbo_b,bool new_model,bool rewind);
+void gba_touch_begin_from_input(uint32_t keys[16],uint32_t *turbo_a,uint32_t *turbo_b,bool new_model,bool rewind);
 void gba_touch_reset(void);
 enum { GBA_TOUCH_MENU_EVENT=1, GBA_TOUCH_STATS_EVENT=2, GBA_TOUCH_DIRTY_EVENT=4,
  GBA_TOUCH_TOGGLE_EVENT=8, GBA_TOUCH_HOLD_EVENT=16, GBA_TOUCH_REWIND_EVENT=32,

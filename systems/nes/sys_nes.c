@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "app_policy.h"
+#include "bb_packages.h"
 #include "libretro.h"
 #include "app_main.h"
 #include "bb_system.h"
@@ -61,9 +62,8 @@ static bb_run_result run(const bb_launch *l,char *error,size_t cap)
  return bb_retro_ctr_run(l,&d,error,cap);
 }
 static const bb_dev_ops dev={.state=bb_retro_ctr_state,.key=bb_retro_ctr_key};
-/* The cardboard box on the shelf: 127 x 178 x 34 mm. */
-static const bb_package package={.width=127,.height=178,.depth=34,.style=BB_PACKAGE_CARTON,
- .spine_head=0xff2a2a2e,.band=0xff2a2a2e};
+/* The cardboard box on the shelf (bb_packages.h). */
+static const bb_package package=BB_PACKAGE_NES_CARTON;
 const bb_system_t bb_system_nes={.controls=true,.cheats=&bb_retro_ctr_cheats,
  .settings=settings,.nsettings=3,.setting_value=setting_value,.setting_change=setting_change,.setting_clear=setting_clear,.setting_source=setting_source,.settings_open=settings_open,.abi=BB_SYSTEM_ABI,.id="nes",.name="Nintendo Entertainment System",.short_name="NES",.release_year=1983,.release_month=7,
  .models=BB_MODEL_ALL,.link=BB_LINK_STATIC,.stereo=BB_STEREO_NONE,

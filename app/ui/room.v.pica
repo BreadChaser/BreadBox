@@ -1,6 +1,7 @@
 ; Vertex shader for the BreadBox room (room_scene.c). One vertex format for
-; everything (BBR v3, tools/room/source/SPEC.md): position + w (shorts), uv in texels x 16
+; everything (BBR v4, tools/room/source/SPEC.md): position + w (shorts), uv in texels x 16
 ; (shorts), colour (bytes, raw 0-255).
+; The room's own mesh also has a lightmap uv (v3, texels x 16): its baked light is a texture.
 ; Meshes: w = palette slot; the vertex goes through its slot's affine matrix
 ; and takes its slot's tint; colour x lscale.x (range / 1020; the combiner scales x4):
 ; 1.0 = 128 (range 2) or 63.75 (range 4), up to the style's light range.
@@ -17,15 +18,19 @@
 .bool sprite
 
 .constf k(0.0, 1.0, 0.5, 3.0)
+; the lightmap is 512 x 256 (ROOM_LIGHT_W/H): uv in texels x 16 -> s, 1 - t
+.constf lm(0.0001220703125, -0.000244140625, 0.0, 1.0)
 .constf kc(0.0, 0.00392156863, 0.0, 0.0)   ; y: 1/255 (sprites, alpha)
 
 .out outpos position
 .out outtc0 texcoord0
+.out outtc1 texcoord1
 .out outclr color
 
 .alias inpos v0
 .alias intex v1
 .alias inclr v2
+.alias inluv v3
 
 .proc main
 	mov r0.xyz, inpos.xyz
@@ -76,6 +81,9 @@
 	add r6.xy, texscale.zw, r6.xy
 	mov r6.zw, k.xx
 	mov outtc0, r6
+	mul r6.xy, lm.xy, inluv.xy
+	add r6.xy, lm.zw, r6.xy
+	mov outtc1, r6
 	mov outclr, r5
 	end
 .end

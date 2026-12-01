@@ -14,6 +14,9 @@
 #include "bb_system.h"
 #include "retro_rewind.h"
 #include "gba_speed.h"
+#ifdef __3DS__
+#include "gba_saveid.h"
+#endif
 
 /* New 3DS GBA keeps ~25-30 MB free after the 32 MB cartridge cache; PS1 uses
  * 24 MB. A history this size holds about a minute in action games. */
@@ -22,8 +25,8 @@
 #define KEEP_FREE   (8u * 1024 * 1024)   /* save service, audio, Continue state */
 
 extern size_t gba_session_state_size(void);
-extern bool gba_session_state_save(void *, size_t, size_t *);
-extern bb_state_result gba_session_state_load(const void *, size_t, bool);
+extern bool gba_state_capture(void *, size_t, size_t *);   /* sys_gba.c: stamped with the BIOS, checked on the way back */
+extern bb_state_result gba_state_restore(const void *, size_t, bool, const char **);
 extern bool gba_session_rtc_get(void *, size_t), gba_session_rtc_set(const void *, size_t);
 
 static bool ff_on, rw_hold, previous_toggle, ff_arm, touch_ff, touch_rw, touch_toggle;
@@ -33,15 +36,15 @@ static unsigned step_phase;
 static bool save(void *buf, size_t n)
 {
 	size_t len = 0;
-	return gba_session_state_save(buf, n, &len) && len == n;
+	return gba_state_capture(buf, n, &len) && len == n;
 }
 static bb_state_result load(const void *buf, size_t n)
 {
- gba_picture_reset();
 	/* The clock goes on: keep the game's RTC as it is now (as state loads do). */
 	u32 rtc[3];
 	bool has_rtc = gba_session_rtc_get(rtc, sizeof(rtc));
-	bb_state_result r = gba_session_state_load(buf, n, false);
+	const char *why;
+	bb_state_result r = gba_state_restore(buf, n, false, &why);
 	if (has_rtc && r != BB_STATE_DAMAGED)
 		gba_session_rtc_set(rtc, sizeof(rtc));
 	return r;
@@ -67,6 +70,11 @@ void gba_speed_apply(void)
 
 void gba_speed_begin(u32 held)
 {
+#ifdef __3DS__
+	/* Remote and direct Continue launches skip the ordinary Continue probe. */
+	gba_saveid_finish_launch();
+	gba_launch_progress_end();   /* the game runs: no launch picture after this */
+#endif
 	ff_on = rw_hold = previous_toggle = false;
 	touch_ff=touch_rw=touch_toggle=false;
  blocked = held;   // buttons still held from the menu must be released first

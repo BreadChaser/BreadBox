@@ -43,12 +43,13 @@ typedef struct {int page;hist_entry_t entry;} states_pick_t;
 typedef struct {u32 key;const char *label;int icon;bool on;} ui_button_t;
 static const ui_button_t bb_continue_bar[4];
 static const char *script;static unsigned frame;static bool confirm_yes;
-static bool went_back,decline_fails,shown_failed;static int declined,loaded;static char game_title[8]="game";
+static bool went_back,decline_fails,shown_failed,older_available,older_load;
+static int older_cards;static int declined,loaded;static char game_title[8]="game";
 static bool aptMainLoop(void){return script[frame] && script[frame]!='C';}
 static void dev_tick_keys(void){}
 static void input_poll(void){}
-static u32 input_keys_down(void){char c=script[frame++];return c=='A'?KEY_A:c=='B'?KEY_B:c=='X'?KEY_X:0;}
-static int history_list(const char *g,bool c,hist_entry_t *e,int n){(void)g;(void)c;(void)e;(void)n;return 0;}
+static u32 input_keys_down(void){char c=script[frame++];return c=='A'?KEY_A:c=='B'?KEY_B:c=='X'?KEY_X:c=='Y'?KEY_Y:0;}
+static int history_list(const char *g,bool c,hist_entry_t *e,int n){(void)g;(void)c;(void)e;(void)n;return older_available;}
 static bool point_unseen;   /* the SD card stops showing the point after a failed Start over */
 static bool state_stat(const char *p,int s,u32 *saved){(void)p;(void)s;*saved=1;return !point_unseen;}
 static bool thumb_read(const char *p,int s,u16 *px,thm_hdr_t *h,bool k){(void)p;(void)s;(void)px;(void)h;(void)k;return false;}
@@ -57,6 +58,7 @@ static void C3D_TexDelete(C3D_Tex *t){(void)t;}
 static u32 ui_bar_input(const ui_button_t *b,int n,u32 k){(void)b;(void)n;return k;}
 static u32 ui_swap_keys(u32 k,u32 m){(void)m;return k;}
 static void ui_swap_enter(void){}
+#include "page_turn.h"
 static void ui_pause_frame(void){}
 static void ui_begin(void){}
 static void resume_top(void *p){(void)p;}
@@ -64,16 +66,24 @@ static void resume_bottom(void *p);
 static void video_present_vsync(bool b,void (*t)(void*),void (*d)(void*),void *p){(void)b;(void)t;d(p);}
 static void sfx_play(int s){(void)s;}
 static void sfx_now(int s){(void)s;}
-static void sfx_flush(void){}
+static void sfx_flush(void){}__attribute__((unused)) static void sfx_new_frame(void){}__attribute__((unused)) static void sfx_page_turn(void){}
 static bool ui_confirm_action(const char *a,const char *b,const char *c,bool d){(void)a;(void)b;(void)c;(void)d;return confirm_yes;}
+static bool ui_confirm_destructive_action(const char *a,const char *b,const char *c,bool d){return ui_confirm_action(a,b,c,d);}
 static bool state_load_from(int s){(void)s;loaded++;return true;}
 static void osd(const char *f,...){(void)f;}
 static void log_printf(const char *f,...){(void)f;}
 static bool continue_frozen;
 static bool unseen_after_fail;
 static bool continue_declined(void){declined++;continue_frozen=decline_fails;bool ok=!decline_fails;point_unseen=!ok && unseen_after_fail;decline_fails=false;return ok;}
-static int states_run(bool s,const char *p,const char *t,int *slot,states_pick_t *pick){(void)s;(void)p;(void)t;(void)slot;(void)pick;return 0;}
-static bool state_load_file(const char *p,int s){(void)p;(void)s;return false;}
+static int states_run(bool s,const char *p,const char *t,int *slot,states_pick_t *pick)
+{
+ (void)s;(void)p;(void)t;(void)slot;
+ assert(pick->page == STATES_PAGE_RING && ui_page_turn_pending(PAGE_OLDER_OPEN));
+ older_cards++;
+ page_turn_host_frame(&older_cards);
+ return older_load ? STATES_PAGE_RING : -1;
+}
+static bool state_load_file(const char *p,int s){(void)p;(void)s;if(older_load)loaded++;return older_load;}
 static void bb_continue_went_back(void){went_back=true;}
 ''' + re.search(r'typedef struct \{ C3D_Tex tex;[^}]*\} resume_t;', states)[0] + r'''
 static void resume_bottom(void *p){shown_failed|=((resume_t *)p)->over_failed;}
@@ -81,7 +91,8 @@ static void resume_bottom(void *p){shown_failed|=((resume_t *)p)->over_failed;}
     + '\n' + function(states, 'states_resume_prompt') + '\n' + function(emu, 'continue_prompt') + r'''
 static bool run(const char *keys,bool yes)
 {
- script=keys;frame=0;confirm_yes=yes;went_back=shown_failed=continue_frozen=false;declined=loaded=0;
+ script=keys;frame=0;confirm_yes=yes;went_back=shown_failed=continue_frozen=false;declined=loaded=older_cards=0;
+ page_turn_host=(page_turn_host_t){0};
  return continue_prompt("prefix");
 }
 int main(void)
@@ -97,6 +108,11 @@ int main(void)
  decline_fails=true;assert(run("X.X",true) && !went_back && declined==2 && !loaded && shown_failed);   /* a second try that works */
  decline_fails=unseen_after_fail=true;assert(!run("X",true) && went_back && declined==1 && !loaded);   /* no point to show: back */
  unseen_after_fail=point_unseen=false;
+ older_available=older_load=true;
+ assert(run(".Y.",false) && older_cards==1 && loaded==1 && page_turn_host.started[0]==2);
+ older_load=false;
+ assert(!run(".Y.B.",false) && older_cards==1 && !loaded && went_back);
+ assert(page_turn_host.started[0]==2 && page_turn_host.started[1]==1);
  puts("PS1 Continue question: B and Close answer leave (nothing runs); A loads the point; X starts over; a failed Start over keeps the question up with the failure words: PASS");
  return 0;
 }
@@ -104,7 +120,7 @@ int main(void)
 with tempfile.TemporaryDirectory() as td:
     src = Path(td) / 'ps1.c'
     src.write_text(code)
-    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-fsanitize=address,undefined', str(src), '-o', str(Path(td) / 'ps1')], check=True)
+    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-fsanitize=address,undefined', '-I'+str(root/'include/breadbox'), str(src), '-o', str(Path(td) / 'ps1')], check=True)
     if subprocess.run([str(Path(td) / 'ps1')]).returncode:
         bad.append('the PS1 Continue question answers wrongly')
 # every PS1 Continue writer stops at continue_frozen (sleep, HOME, timer/pause auto-save, the end's)

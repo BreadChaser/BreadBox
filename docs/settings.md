@@ -13,7 +13,8 @@ One list per page, no tab bar; each system has its own page. `app/settings/setti
 Settings          Customize >  Systems >  Collection >  Updates >  About >
   Customize       Theme (Room (Day), Room (Night), PSX3D, Simple) | Hands > (dev switch roomhands)
                   | FF keys | Rewind keys (New) | Touch buttons (New: their side)  <- the shared shortcuts. one home
-  Systems         one row per registered system with settings (PlayStation, Game Boy Advance; NES when built)
+                  | Clear all drawings
+  Systems         one row per registered system with settings (PlayStation, Game Boy Advance, Game Boy / Color; NES when built)
     <system>      its rows under red headings (Picture, Controls, Saves, Cartridge, Cheats), then More: Advanced >, Help
       Advanced    the rows the adapter marks advanced (PS1: Speed, Compatibility, Troubleshooting), Help
   Collection      Games folder | Import again from PSX3D
@@ -23,7 +24,7 @@ Settings          Customize >  Systems >  Collection >  Updates >  About >
 
 - A game's own Settings (the shelf's X, pause > Settings) open straight on its system list, titled with the
   game; Advanced is one level below it. In a running game the list does not repeat what the pause card owns:
-  Cheats (both systems) and GBA's Button mappings.
+  Cheats (PlayStation and GBA; Game Boy has Cheats only on the pause card) and GBA's Button mappings.
 - B goes up one level (from the top list or a game's list it leaves Settings); tapping the title does the same.
   Each page reopens on the row it was left on. L / R jump to the previous / next section on a system's list
   (L inside a section first goes to its first row); they do not wrap. START opens the focused row's help.
@@ -128,6 +129,12 @@ X Inherit removes a game's explicit choice; Y resets this scope. Existing saved
 - **Cheats.** Per game; while playing they are in Pause.
 
 The 3D slider continues to control layer depth with every picture choice.
+
+## Game Boy and Game Boy Color
+
+On a console with a 3D screen, the slider controls the depth of backgrounds,
+windows and sprites. The picture is mono with the slider down, during rewind,
+or when a frame cannot be layered. Postcards use the mono picture.
 
 ## Defaults and presets
 
@@ -246,11 +253,19 @@ Saved values for forced or removed options:
 Developer switches (`switches.txt`, remote `load`/batch): these stay developer-only. They never appear in the menu and are never saved
 (devswitch.c restores them before local play):
 `remote token=`, `stats`, `noskip`, `frameskip=`, `fs1`, `fs3`, `clock=`, `cdra=`, `state=`,
-`slider=`, `stereo=`, `pmu=`, `gldbg=`, `vramdump=`, `autosavetest=`, `record`/`record_seconds=`,
+`slider=`, `stereo=`, `pmu=`, `gldbg=`, `vramdump=`, `record`/`record_seconds=`,
 `replay=`, `nosputhread`, `nogputhread`, `acap`, `prof`, `aa`, `sbs`, `showright`, `gpu_async`,
 `gpu_flush`, `pmuphase`, `pmuclass`, `rtfs*`, `ff`, `floataudio`, `frontend`, `fsmart`,
-`wsbundle`/`wsscreen=`, `oldmode`, `o:<core option>=<value>` (any core option per load,
+`wsbundle`/`wsscreen=`, `o:<core option>=<value>` (any core option per load,
 including forced ones, for A/B tests), and `o:auto_floor=N`.
+
+`autosavetest=N` (a periodic auto-save into numbered slot 9, for tests) exists only in builds made with `BB_AUTOSAVE_TEST` (`make cia-development VERSION=<test number> EXTRA_DEFS=-DBB_AUTOSAVE_TEST`); a release image that contains it fails the release check.
+
+`oldmode` is a startup token for private `make cia-development BB_OLDMODE=1`
+builds. Add it to BreadBox's `switches.txt` alongside the existing remote
+authorization on a New 3DS. Status keeps the physical console model and reports
+the mode, measured CPU clock, requested syscore share, chosen core, and measured
+core 1 headroom. Restart the app after changing the file.
 
 Rule: a forced option may still be overridden **per load** with `o:` for tests.
 That keeps the A/B workflow intact and is invisible to players.

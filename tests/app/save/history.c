@@ -202,6 +202,15 @@ int main(void)
 	}
 	CHECK(history_list("Loose", false, e, 64) == HIST_RING && seed_of(e[0].path) == 60 + HIST_RING + 2);
 
+	// a game's first backup inside a session: its group folder does not exist yet; without it every
+	// battery write of a first-played game fails and no Continue point is made
+	snprintf(ctx, sizeof(ctx), "first backup in a session");
+	history_session_begin(true, "Fresh");
+	CHECK(history_add_quiet("Fresh", HIST_SAVE, ".sav", "save", 4));
+	CHECK(history_add_quiet("Fresh", HIST_SAVE, ".sav", "save", 4));
+	CHECK(history_list("Fresh", false, e, 64) == 2);
+	history_session_begin(false, NULL);
+
 	if (system("rm -rf h x x.thm big old Game.st3")) {}
 	if (chdir("/")) {}
 	rmdir(dir);

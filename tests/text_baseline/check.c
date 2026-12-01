@@ -180,7 +180,7 @@ static void body_surfaces(void)
 	for (float y = UI_ROOM_ROWS_Y; y <= UI_ROOM_HINT_Y; y += UI_ROOM_LIST_STEP)
 		for (unsigned i = 0; i < sizeof(px) / sizeof(px[0]); i++)
 			on_line("room card line", UI_PAPER_TOP(y, px[i] / 30.0f), px[i] / 30.0f, y);
-	on_line("game card foot line", UI_PAPER_TOP(UI_ROOM_GAME_HINT_Y, UI_ROOM_HINT_PX / 30.0f), UI_ROOM_HINT_PX / 30.0f, UI_ROOM_GAME_HINT_Y);
+	on_line("game card facts", UI_PAPER_TOP(UI_ROOM_FACTS_Y, UI_TEXT_FLOOR), UI_TEXT_FLOOR, UI_ROOM_FACTS_Y);
 	/* the postcards: the handwriting on the back's first address line (pc_hand: UI_PAPER_TOP(0) about the line), the
 	   Continue postcard's name lines, its foot and the blank card's line */
 	on_line("postcard handwriting", UI_PC_TOP_RULE_Y + UI_PAPER_TOP(0, UI_PC_HAND_BIG), UI_PC_HAND_BIG, UI_PC_TOP_RULE_Y);

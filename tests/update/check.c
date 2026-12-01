@@ -17,6 +17,21 @@ int main(int argc,char **argv)
  bb_update_manifest m;assert(bb_update_manifest_parse(valid,strlen(valid),&m));assert(m.version==16401 && m.size==9000);
  assert(bb_update_newer(BB_UPDATE_TITLE,16401,16400));
  assert(!bb_update_newer(BB_UPDATE_TITLE,16400,16400));assert(!bb_update_newer(BB_UPDATE_TITLE,16399,16400));assert(!bb_update_newer(BB_UPDATE_TITLE,65536,16400));assert(!bb_update_newer(BB_UPDATE_TITLE+1,16401,16400));
+ /* The updater's plain number comparison, unchanged since 0.9.4, already orders the new title numbers
+  * (tools/build/title-version.py); these cases document that, they test no new updater code. */
+ assert(bb_update_newer(BB_UPDATE_TITLE,25743,25697));   /* 0.9.5 over 0.9.4.18 */
+ assert(bb_update_newer(BB_UPDATE_TITLE,25743,25742));   /* 0.9.5 over 0.9.4.63 */
+ assert(!bb_update_newer(BB_UPDATE_TITLE,25743,25746));  /* 0.9.4 -> 0.9.5.3 is past 0.9.5 */
+ /* Test consoles past 0.9.5 (25744+, owner 2026-11-20) are never offered the 0.9.5 release:
+  * the updater reports up to date and installs nothing. */
+ assert(!bb_update_newer(BB_UPDATE_TITLE,25743,25744) && !bb_update_newer(BB_UPDATE_TITLE,25743,25806));
+ assert(!bb_update_newer(BB_UPDATE_TITLE,25743,25743));
+ /* Test numbers go on past 0.9.5.63 (owner, 2026-11-20): a test console on 0.9.6.1 (25808) is offered neither
+  * 0.9.5 nor 0.9.6 (25807): up to date, nothing installed (only an FBI delete brings a release back). */
+ assert(!bb_update_newer(BB_UPDATE_TITLE,25743,25808) && !bb_update_newer(BB_UPDATE_TITLE,25807,25808));
+ assert(bb_update_newer(BB_UPDATE_TITLE,25871,25808));   /* 0.9.7 over 0.9.6.1 */
+ assert(bb_update_newer(BB_UPDATE_TITLE,25807,25746));   /* 0.9.6 over 0.9.5.3 */
+ assert(bb_update_newer(BB_UPDATE_TITLE,25679,16790));   /* the Old's pre-0.9.0 series is older than any release */
  for(size_t n=0;n<strlen(valid);n++)assert(!bb_update_manifest_parse(valid,n,&m));
  char bad[4096];
  const char *pairs[][2]={{"16401","65536"},{"16401","016401"},{"16401","-1"},{"9000","67108865"},{"9000","0"},{"9000","1e6"},{"000400000B0B0B00","000400000C3D3D00"},{"1.0.1","1\\u002e0"},{"https://github.com/BreadChaser/BreadBox/","http://github.com/BreadChaser/BreadBox/"},{"BreadBox.cia","Other.cia"},{"title_id","other"},{"size","title_version"},{"1.0.1","bad version"},{"16401","42949672960"},{"BreadChaser/BreadBox/","BreadChaser/Other/"},{"github.com/","github.com.evil/"},{"BreadBox.cia","BreadBox.cia?download=1"},{"BreadBox.cia","BreadBox.cia#fragment"},{"0000000000000000000000000000000000000000000000000000000000000000","FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"}};

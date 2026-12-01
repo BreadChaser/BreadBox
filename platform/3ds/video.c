@@ -9,6 +9,8 @@
 #include "app_config.h"
 #include "bb_platform.h"
 #include "platform_video.h"
+#include "video_close.h"
+#include "cold_code.h"
 #include "dev_switches.h"
 #include "ui_pause.h"
 #include "covers.h"
@@ -292,7 +294,27 @@ void video_exit(void)
 	gfxExit();
 }
 
+__attribute__((__noinline__, BB_MENU_SECTION("text")))
+void video_texture_unbind(void)
+{
+ /* The RGBA state cache in C2D and Citro3D's unit pointer have separate lifetimes.
+  * The platform texture already exists for the whole life of the renderer. */
+ C2D_Prepare();
+ C3D_TexBind(0, &tex);
+}
+
+__attribute__((__noinline__, BB_MENU_SECTION("text")))
+Result video_gpu_flush_linear(const void *data, u32 size)
+{
+ return video_gpu_accepting() ? GSPGPU_FlushDataCache(data, size) : -1;
+}
+
 C3D_RenderTarget *video_bottom_target(void) { return bottom; }
+
+__attribute__((BB_MENU_SECTION("text"))) u32 *video_menu_bottom_pixels(void)
+{
+	return bottom ? (u32 *)bottom->frameBuf.colorBuf : NULL;
+}
 
 void *video_framebuffer(unsigned width, unsigned height, size_t *pitch)
 {

@@ -11,6 +11,8 @@
 #include "app_input.h"
 #include "presets.h"
 #include "app_main.h"
+#include "bb_controls.h"
+#include "bb_settings.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,21 +22,50 @@ bool g_new3ds, sw_o3ds, sw_nosputhread, sw_nogputhread, sw_noskip, sw_fs1, sw_fs
 int g_syscore_pct;
 char sw_cdra[8], sw_clock[8], sw_opt[8][48];
 void log_printf(const char *fmt, ...) { (void)fmt; }
+/* the settings file's writer thread: here, at once */
+void bb_later(void (*fn)(void *), void *arg) { fn(arg); }
+void bb_save_settle(void) {}
 static int maps[INPUT_REMAP_N], hotkeys[INPUT_HOTKEY_N];
+static unsigned config_writes;
+static const char *const pairs[] = {"off", "SELECT+R", "X", "Y", "SELECT+L"};
+
+int __real_rename(const char *from, const char *to);
+int __wrap_rename(const char *from, const char *to)
+{
+ int result = __real_rename(from,to);
+ if (!result && !strcmp(from,PSX3D_CONFIG ".tmp") && !strcmp(to,PSX3D_CONFIG))
+  config_writes++;
+ return result;
+}
+
+const bb_system_t *bb_system_by_id(const char *id)
+{
+ static const bb_system_t gb = {.fast_forward=true,.rewind=true};
+ return !strcmp(id,"gb") ? &gb : NULL;
+}
 
 void input_map_reset(void) { memset(maps, 0, sizeof(maps)); }
 int input_map_raw(int i) { return maps[i]; }
 int input_map_factory(int i) { return 0; }
 void input_map_set(int i,int v) { maps[i]=v; }
 const char *input_map_key_name(int i) { static char key[16]; snprintf(key,sizeof(key),"test%d",i); return key; }
-int input_hotkey_factory(int i) { (void)i; return 0; }
+int input_hotkey_factory(int i) { return i ? 4 : 1; }
 int input_hotkey_get(int i) { return hotkeys[i]; }
 void input_hotkey_set(int i,int v) { hotkeys[i]=v; }
-void input_hotkey_load(int i,const char *v) { hotkeys[i]=atoi(v); }
-void input_hotkey_cycle(int i,int dir) { hotkeys[i]+=dir; }
+void input_hotkey_load(int i,const char *v)
+{
+ for (unsigned j=0;j<sizeof(pairs)/sizeof(*pairs);j++)
+  if (!strcmp(v,pairs[j])) { hotkeys[i]=j; return; }
+}
+void input_hotkey_cycle(int i,int dir) { hotkeys[i]=(hotkeys[i]+5+dir)%5; }
+u32 input_hotkey_mask(int i)
+{
+ static const u32 masks[]={0,(1u<<9)|(1u<<5),1u<<2,1u<<3,(1u<<9)|(1u<<4)};
+ return masks[hotkeys[i]];
+}
 bool ps1_3d_available(void) { return g_new3ds; }
 const char *input_hotkey_key_name(int i) { return i ? "hotkey_rewind" : "hotkey_ff"; }
-const char *input_hotkey_combo_name(int i) { return "off"; }
+const char *input_hotkey_combo_name(int i) { return pairs[i]; }
 void input_touch_begin(void) {}
 void input_touch_reset(void) {}
 /* This fixture tests renderer persistence, not adapter binding provenance. */
@@ -54,6 +85,32 @@ static void file(const char *path, const char *text)
 	assert(f);
 	fputs(text, f);
 	fclose(f);
+}
+
+static void shared_hotkey_writes(void)
+{
+ bb_controls controls;
+ uint32_t keys[BB_CONTROL_BUTTONS];
+ for (unsigned i=0;i<BB_CONTROL_BUTTONS;i++) keys[i]=1u<<i;
+ file(PSX3D_CONFIG,"hotkey_ff=SELECT+R\nhotkey_rewind=SELECT+L\n");
+ file(PSX3D_DIR "/games/test.ini","hotkey_ff=off\n");
+ config_load();
+ config_game_begin("test");
+ assert(input_hotkey_get(0)==0 && bb_settings_hotkey_get(0)==1);
+ bb_controls_open(&controls,"gb","test",BB_OLD,keys,false);
+
+ config_writes=0;
+ assert(bb_controls_change(&controls,BB_CONTROL_FF_ROW,1));
+ assert(config_writes==1 && input_hotkey_get(0)==0 && bb_settings_hotkey_get(0)==3);
+
+ assert(bb_controls_clear(&controls,BB_CONTROL_FF_ROW));
+ assert(config_writes==2 && input_hotkey_get(0)==0 && bb_settings_hotkey_get(0)==1);
+ assert(bb_controls_change(&controls,BB_CONTROL_REWIND_ROW,-1));
+ assert(config_writes==3 && input_hotkey_get(1)==3);
+ config_game_end();
+ config_load();
+ assert(input_hotkey_get(0)==1 && input_hotkey_get(1)==3);
+ puts("PASS: Game Boy shared key edits commit config.ini once and preserve game exceptions");
 }
 
 int main(void)
@@ -95,5 +152,6 @@ int main(void)
   config_load();
   assert(!strcmp(options_get("pcsx_rearmed_dithering"),"enabled"));
  }
+ shared_hotkey_writes();
  puts("PASS: legacy renderer/unai configs ignored; GPU-only options; 3D follows the console (no setting); dithering forced");
 }

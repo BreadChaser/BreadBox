@@ -23,7 +23,8 @@ HEADER
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Wno-format-truncation \
   -I "$work" -I "$repo/app/ui" -I "$repo/include/breadbox" -I "$repo/platform/3ds" -I "$repo/core/deps/libretro-common/include" \
   "$repo/tests/renderer_config.c" "$repo/app/ui/config.c" \
-  "$repo/systems/ps1/options.c" "$repo/systems/ps1/gamecfg.c" "$repo/systems/ps1/presets.c" \
+  "$repo/systems/ps1/options.c" "$repo/systems/ps1/gamecfg.c" "$repo/systems/ps1/gamecfg_hold.c" "$repo/app/ui/config_scope.c" "$repo/systems/ps1/presets.c" \
+  -DBB_RETRO_SPEED -Wl,--wrap=rename "$repo/app/ui/bb_controls.c" "$repo/app/ui/bb_profile.c" \
   -DPSX3D_DEFAULTS="\"$repo/assets/romfs/presets/defaults.ini\"" \
   "$repo/systems/ps1/clip.c" "$repo/app/ui/theme.c" "$repo/app/ui/safefile.c" "$repo/tools/input-replay/mock-core.c" -lz -o "$work/test"
 mkdir -p "$work/sdmc:/3ds/BreadBox/games"

@@ -34,7 +34,8 @@ static void writer_main(void *arg)
         LightLock_Unlock(&w->lock);
         bool ok=w->write(w->active);
         LightLock_Lock(&w->lock);
-        w->ok=ok;w->busy=false;
+        __atomic_store_n(&w->ok,ok,__ATOMIC_RELAXED);
+        w->busy=false;
         LightEvent_Signal(&w->done);
         LightLock_Unlock(&w->lock);
     }
@@ -64,7 +65,8 @@ void save_writer_submit(save_writer *w,const void *snapshot)
     /* Compare only immutable snapshots, never worker-owned durable metadata.
      * A failed attempt is retried even when its bytes have not changed. */
     const void *last=w->pending?w->next:w->active;
-    if((w->pending || (w->valid && (w->busy || w->ok))) && !memcmp(last,snapshot,w->bytes)) {
+    if((w->pending || (w->valid && (w->busy || __atomic_load_n(&w->ok,__ATOMIC_RELAXED)))) &&
+       !memcmp(last,snapshot,w->bytes)) {
         LightLock_Unlock(&w->lock);return;
     }
     memcpy(w->next,snapshot,w->bytes);w->pending=true;
@@ -77,7 +79,8 @@ bool save_writer_flush(save_writer *w)
     for(;;) {
         LightLock_Lock(&w->lock);
         if(!w->pending && !w->busy) {
-            bool ok=w->ok;LightLock_Unlock(&w->lock);return ok;
+            bool ok=__atomic_load_n(&w->ok,__ATOMIC_RELAXED);
+            LightLock_Unlock(&w->lock);return ok;
         }
         LightEvent_Clear(&w->done);
         LightLock_Unlock(&w->lock);
@@ -86,7 +89,9 @@ bool save_writer_flush(save_writer *w)
 }
 bool save_writer_failed(save_writer *w)
 {
-    LightLock_Lock(&w->lock);bool failed=!w->ok;LightLock_Unlock(&w->lock);return failed;
+    /* The frame loop only needs the last result. Flush and submit still
+     * take the lock to read it together with the rest of the writer state. */
+    return !__atomic_load_n(&w->ok,__ATOMIC_RELAXED);
 }
 void save_writer_stop(save_writer *w)
 {

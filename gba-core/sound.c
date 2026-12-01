@@ -66,7 +66,7 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
 
   fixed8_24 fifo_fractional = ds->fifo_fractional;
   u32 buffer_index = ds->buffer_index;
-  s32 current_sample, next_sample;
+  s32 current_sample, next_sample, diff7;
 
   /* 8-bit FIFO samples placed at full 16-bit scale; x256 is exact, so no
    * precision is created or lost here, but the interpolator below now
@@ -82,6 +82,11 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
 
     sample_status = ds->status;
   }
+
+  /* Both samples are multiples of 128 (256 >> volume_halve), so diff >> 7 is
+   * in [-510, 510] and (diff >> 7) * (frac >> 8) fits in signed 32 bits with
+   * bit-identical rounding to the 64-bit ((s64)diff * (frac >> 8) + 32768) >> 16. */
+  diff7 = (next_sample - current_sample) >> 7;
 
   // Unqueue 1 sample from the base of the DS FIFO and place it on the audio
   // buffer for as many samples as necessary. If the DS FIFO is 16 bytes or
@@ -103,10 +108,8 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
         /* render samples RIGHT */
         while(fifo_fractional <= 0xFFFFFF)
         {
-           /* diff can reach +/-65280 and the fraction 65535, so the
-            * product needs 64 bits (single smull/mulh on 32-bit targets). */
-           s32 dest_sample = current_sample + (s32)
-              ((((s64)(next_sample - current_sample) * (fifo_fractional >> 8)) + (1 << 15)) >> 16);
+           s32 dest_sample = current_sample +
+              (((diff7 * (s32)(fifo_fractional >> 8)) + (1 << 8)) >> 9);
 
            sound_buffer[buffer_index + 1]     += dest_sample;
 
@@ -119,8 +122,8 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
         /* render samples LEFT */
         while(fifo_fractional <= 0xFFFFFF)
         {
-           s32 dest_sample = current_sample + (s32)
-              ((((s64)(next_sample - current_sample) * (fifo_fractional >> 8)) + (1 << 15)) >> 16);
+           s32 dest_sample = current_sample +
+              (((diff7 * (s32)(fifo_fractional >> 8)) + (1 << 8)) >> 9);
 
            sound_buffer[buffer_index]     += dest_sample;
 
@@ -133,8 +136,8 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
         /* render samples LEFT and RIGHT. */
         while(fifo_fractional <= 0xFFFFFF)
         {
-           s32 dest_sample = current_sample + (s32)
-              ((((s64)(next_sample - current_sample) * (fifo_fractional >> 8)) + (1 << 15)) >> 16);
+           s32 dest_sample = current_sample +
+              (((diff7 * (s32)(fifo_fractional >> 8)) + (1 << 8)) >> 9);
 
            sound_buffer[buffer_index]     += dest_sample;
            sound_buffer[buffer_index + 1] += dest_sample;

@@ -27,6 +27,7 @@ static unsigned latch_waits,report_frames,rendered,held=255,dev_drawn;
 static bool clock_reset,audio_paused,undo_ready;static gba_clock clock;
 static unsigned slots[8],writes,actions;static bool fail_undo;
 static bool bb_save_exists(unsigned n){return n==12;}
+static const char *bb_save_refusal(void){return 0;}   /* no load refused for a reason here */
 static bool bb_save_state(unsigned n,bool save){slots[writes++]=n;if(n==11 && fail_undo)return false;tick+=250;if(!save)audio_paused=true;return true;}
 static bool save_state(unsigned n){return bb_save_state(n,true);}
 static bool load_state(unsigned n){return bb_save_state(n,false);}
@@ -47,9 +48,12 @@ int main(void){gba_clock_reset(&clock,tick,1000);actions=4;run();assert(!audio_p
 s=(r/'systems/common/retro_ctr.c').read_text();a=s.index('  if(actions&');b=s.index('  if((actions&1)',a)
 check('NES quick-save avoids postcards and rebases',prefix+r'''
 static struct {uint64_t frames;} host={90};
-static unsigned report_drawn,report_shown,drawn,shown,injected_frames;
+static unsigned report_drawn,report_shown,drawn,shown,injected_frames,flushes;
+static void flush_picture(void){flushes++;}   /* the newest skipped picture is uploaded before the pause card */
+#define speed_menu_enter() ((void)0)   /* Game Boy builds' fast-forward helper: a no-op macro elsewhere */
+#define speed_menu_leave() ((void)0)
 static void run(void){'''+s[a:b]+r'''}
-int main(void){actions=2;run();assert(writes==1 && slots[0]==12);assert(clock_reset && !held && report==tick && report_frames==90);}
+int main(void){actions=2;run();assert(writes==1 && slots[0]==12 && flushes==1);assert(clock_reset && !held && report==tick && report_frames==90);}
 ''')
 s=(r/'systems/nes/core/libretro/libretro.cpp').read_text()
 # C-shaped RAM helper uses the same two memory devices as the real core.

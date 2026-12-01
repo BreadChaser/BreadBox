@@ -39,6 +39,9 @@ void sfx_play(int event);
 void sfx_default(int event);   /* the gate's sound for A/B: only if the frame has none yet */
 void sfx_now(int event);       /* the shared list/card/board moves: at once, never replaced */
 void sfx_cancel(void);         /* forget the frame's sound: a dead press, or a game takes over */
+void sfx_turn_arm(bool on);    /* a page turn is asked for: the press's own sound waits for it (false: it will not start, the press's sound plays) */
+void sfx_page_turn(void);      /* a page turn starts: its sound now, in place of the press's own; nothing else of this frame's replaces it (sfx_new_frame) */
+void sfx_new_frame(void);      /* the input gate: a new press may have its own sound again */
 void sfx_flush(void);
 void sfx_card_closes(void);   /* a postcard board's save/load sound stands for the pause card closing after it */
 bool sfx_close_said(void);    /* ui_pause_close: true once, when a board already made the sound */

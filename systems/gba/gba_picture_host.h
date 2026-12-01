@@ -17,4 +17,5 @@ typedef struct {
  void (*sample)(const void *,size_t);
 } gba_picture_host;
 extern const gba_picture_host gba_picture_bridge;
+bool gba_frame_upload_mono(const gba_picture_host *host,const void *pixels,size_t pitch);
 #endif

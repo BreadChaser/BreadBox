@@ -4,6 +4,8 @@
 // normals computed once at load), the case's parts as rigid draws. Skin tone and
 // gloves come from the settings. Menu-only: released before a game.
 #include "app_policy.h"
+#include "cover_wait.h"
+#include "cold_code.h"
 #include <malloc.h>
 #include <math.h>
 #include <stdio.h>
@@ -35,6 +37,7 @@ _Static_assert(sizeof(prop_vertex) == 16, "prop vertex");
 
 static struct {
 	bool tried, ok;
+	bool late, skip;              // the take-out stopped waiting for the load (it goes on in the background) / this pull goes without the hands
 	void *file, *props_file;
 	hands_file f;
 	room_file props;
@@ -57,27 +60,14 @@ static struct {
 	float sample_t, sample_now;
 	hands_frame sampled;
 } H = { .case_cover = -2 };
+static int case_wait BB_LATE_BSS;   // the pencil dots painted on the case's front (cover_wait.h); 0 none (outside H: H is initialized data, which is pinned)
 static int case_band = -1, case_making = -2;   // the case texture being made (case_texture_step)
 
-const hands_file *room_hands_file(void) { return H.ok ? &H.f : NULL; }
+const hands_file *room_hands_file(void) { return H.ok && !H.skip ? &H.f : NULL; }
 
 // the hands' file read ahead in parts (room_hands_preload_step)
 // the hands file read by the later thread (bb_save.h): the menu thread never waits for the SD card
 static struct { bb_later_file job, props; bool on; } pre;
-
-static void *read_all(const char *path, size_t *size)
-{
-	FILE *fp = fopen(path, "rb");
-	if (!fp) return NULL;
-	fseek(fp, 0, SEEK_END);
-	long n = ftell(fp);
-	fseek(fp, 0, SEEK_SET);
-	void *p = n > 0 ? memalign(16, (size_t)n) : NULL;
-	if (p && fread(p, 1, (size_t)n, fp) != (size_t)n) { free(p); p = NULL; }
-	fclose(fp);
-	*size = (size_t)n;
-	return p;
-}
 
 // rows top first -> PICA 8x8 tiles, Morton order (as room_scene.c)
 static void tile(u16 *dst, const u16 *src, int w, int h)
@@ -88,7 +78,7 @@ static void tile(u16 *dst, const u16 *src, int w, int h)
 }
 
 // In five parts, one a frame ahead of time (room_hands_preload_step; all of it took one 17 ms
-// frame in Azahar, about twice that on the console), or all at once (room_hands_open).
+// frame in Azahar, about twice that on the console): never all at once.
 static float prepare_ms = 1.5f;
 void room_hands_prepare_ms(float ms) { prepare_ms = ms; }
 static int load_parts;
@@ -178,15 +168,16 @@ static bool load_part(int part)
 	case 0: {
 	size_t size, psize;
 	char err[64];
-	if (pre.on && bb_later_wait(&pre.job)) { H.file = pre.job.buf; size = pre.job.size; }   // read ahead (now, if not yet)
-	else { free(pre.job.buf); H.file = read_all(HANDS_PATH, &size); hands_parsed = false; }
+	// read ahead by the later thread (room_hands_preload_step starts this part only when both reads are over); the menu thread never reads them
+	if (pre.on && bb_later_wait(&pre.job)) { H.file = pre.job.buf; size = pre.job.size; }
+	else { free(pre.job.buf); H.file = NULL; size = 0; }
 	pre.job.buf = NULL;
 	if (!H.file || !(hands_parsed || hands_parse(&H.f, H.file, size, err, sizeof(err)))) {
 		log_printf("hands: %s: %s\n", HANDS_PATH, H.file ? err : "missing");
 		return false;
 	}
 	if (pre.on && bb_later_wait(&pre.props)) { H.props_file = pre.props.buf; psize = pre.props.size; }
-	else { free(pre.props.buf); H.props_file = read_all(PROPS_PATH, &psize); props_parsed = false; }
+	else { free(pre.props.buf); H.props_file = NULL; psize = 0; }
 	pre.props.buf = NULL;
 	if (!H.props_file || !(props_parsed || room_parse(&H.props, H.props_file, psize, err, sizeof(err)))) {
 		log_printf("hands: %s: %s\n", PROPS_PATH, H.props_file ? err : "missing");
@@ -281,18 +272,17 @@ static bool load_part(int part)
 	return ok;
 }
 static bool load_next(void) { return load_part(load_parts++); }
-static bool load(void)
-{
-	while (load_parts < 5)
-		if (!load_next()) return false;
-	return true;
-}
 
 // Ahead of time, a little per frame: the files read by the later thread (bb_save.h), the load
 // a part a frame, then the index rests ~1.5 ms a frame.
 bool room_hands_preload_step(void)
 {
 	hands_prepare_mitten = g_cfg.hand_glove == HAND_MITTENS;
+	/* one step a frame, whoever asks: a draw path (both eyes, the box, the hands) may ask several times in one frame */
+	static u64 last_step;
+	u64 now = svcGetSystemTick();
+	if (last_step && now - last_step < SYSCLOCK_ARM11 / 125) return H.tried;
+	last_step = now;
 	if (H.tried) {   // the index rests ahead, ~1.5 ms a frame (room_hands_prepare_ms)
 		if (!H.ok || !room_show_hands) return true;
 		static u64 step_ticks;   // the last keyframe's cost: one more only if it fits
@@ -316,18 +306,27 @@ bool room_hands_preload_step(void)
 	int st = bb_later_state(&pre.props);
 	if (st != BB_LATER_DONE && st != BB_LATER_FAILED) return false;
 	if (room_show_hands && load_parts == 1 && !bb_later_done(&cpu)) return false;   // its arithmetic still on the later thread
-	if (!load_next()) { H.tried = true; room_hands_release(); }   // as room_hands_open on a failure
+	if (!load_next()) { room_hands_release(); H.tried = true; }   // given up for this menu: release clears everything, then the answer stays "done, no hands" (ready, not retried)
 	else if (load_parts >= 5) { H.tried = true; H.ok = true; }
 	return false;
 }
 
+/* The load has three answers, read by the menu thread only: still loading, loaded, failed (a missing or damaged file: no hands until a game has started). The
+ * take-out never cancels or clears it: when it stops waiting (the later thread is busy with a game's save) the load goes on in the background and the NEXT
+ * pull uses the hands once they are loaded; room_hands_late only remembers that waiting did not pay, for this menu. */
+bool room_hands_loaded(void) { return H.tried && H.ok; }
+bool room_hands_failed(void) { return H.tried && !H.ok; }
+bool room_hands_late(void) { return H.late; }
+void room_hands_set_late(void) { H.late = true; }
+void room_hands_late_clear(void) { H.late = false; }   /* the Collection is entered again: the first box may wait again */
+/* The pull that starts now: with the hands (they are loaded and their case is ready), or without (nothing of them is drawn until the pull is over) */
+void room_hands_pull(bool with) { H.skip = !with; }
+
+/* The hands, if they are loaded: false while the preload still runs (the menu thread never reads or loads them all at once; it asks again next frame) */
 bool room_hands_open(void)
 {
-	if (H.tried) return H.ok;
-	H.tried = true;
-	H.ok = load();
-	if (!H.ok) room_hands_release();
-	return H.ok;
+	if (!H.tried) (void)room_hands_preload_step();
+	return H.tried && H.ok && !H.skip;
 }
 
 void room_hands_release(void)
@@ -352,6 +351,7 @@ void room_hands_release(void)
 	free(H.file);
 	free(H.props_file);
 	memset(&H, 0, sizeof(H));
+	case_wait = 0;
 	hands_parsed = props_parsed = false;
 	load_parts = 0;
 	load_ticks = 0;
@@ -388,9 +388,21 @@ static void case_band_make(const room_hands_case *b, int band)
 }
 // budget 0: all of it now. Only the box's colours are in it (the cover and the spine are not)
 static int case_key(const room_hands_case *b) { return (int)((b->color & 0xffffff) ^ (b->side * 2654435761u)) & 0x7fffffff; }
+// The pencil dots of a box whose cover is on its way go on the case's front (the face a box without its picture shows):
+// only when they change (every 450 ms), and nothing at all when no box waits.
+BB_MENU_CODE static void wait_sync(const room_hands_case *b)
+{
+	int want = !b->cover && b->wait > 0 ? b->wait : 0;
+	if (case_wait == want || !H.case_tex.data) return;
+	u32 c = b->color ? b->color : 0xff282830;
+	bool light = ((c & 0xff) * 3 + ((c >> 8) & 0xff) * 6 + ((c >> 16) & 0xff)) / 10 > 128;
+	cover_wait_paint(H.case_tex.data, CASE_TEX, c565(c), light ? c565(0x121c2a) : c565(0xc4e3ef), want);
+	C3D_TexFlush(&H.case_tex);
+	case_wait = want;
+}
 static bool case_texture_step(const room_hands_case *b, u64 budget)
 {
-	if (H.case_cover == case_key(b)) return true;
+	if (H.case_cover == case_key(b)) { wait_sync(b); return true; }
 	if (!H.case_tex.data) return false;
 	if (case_making != case_key(b)) { case_making = case_key(b); case_band = 0; H.case_cover = -2; }
 	u64 t0 = svcGetSystemTick();
@@ -401,12 +413,14 @@ static bool case_texture_step(const room_hands_case *b, u64 budget)
 	if (case_band < CASE_TEX / 8) return false;
 	C3D_TexFlush(&H.case_tex);
 	H.case_cover = case_key(b);
+	case_wait = 0;   // freshly made: a plain face
 	case_making = -2;
+	wait_sync(b);
 	return true;
 }
 static void case_texture(const room_hands_case *b)
 {
-	if (H.case_cover == case_key(b)) return;
+	if (H.case_cover == case_key(b)) { wait_sync(b); return; }
 	u64 t0 = svcGetSystemTick();
 	int from = case_making == case_key(b) ? case_band : 0;
 	case_texture_step(b, 0);
@@ -624,8 +638,8 @@ float room_hands_draw(const hands_clip *c, float t, const float place[12], const
 	return fr.fade;
 }
 
-// The camera of a clip frame (its space) with this frame's look: for the shelf.
-bool room_hands_camera(const hands_clip *c, float t, float cam[7])
+// The camera of a clip frame (its space) with this frame's look, and where the case's foot is then: for the shelf.
+bool room_hands_camera(const hands_clip *c, float t, float cam[7], float foot[3])
 {
 	if (!H.ok || !c) return false;
 	hands_frame fr;
@@ -636,5 +650,7 @@ bool room_hands_camera(const hands_clip *c, float t, float cam[7])
 	if (hold) sample(hold, 0, &fr);
 	else sample(c, t, &fr);
 	memcpy(cam, fr.cam, sizeof(fr.cam));
+	bool held = fr.objects & (1u << HANDS_CASE);
+	for (int i = 0; i < 3; i++) foot[i] = held ? fr.obj[HANDS_CASE][i * 4 + 3] : fr.cam[3 + i];
 	return true;
 }

@@ -5,6 +5,7 @@
 | palm_single.svg | "Palm Tree" by Algot Runeman (runeman.org) | CC0 |
 | palm_bushy.svg, palms_pair_a.png, palms_pair_b.png | palm tree silhouettes | CC0 |
 | Michroma-Regular.ttf | Michroma by Vernon Adams | SIL OFL 1.1 (Michroma-OFL.txt) |
+| app/ui/spine_caps_font.h, assets/romfs/font/spine_caps.cov (PlayStation spine capitals, made by spine_caps.py) | Libre Franklin by The Libre Franklin Project Authors, rasterized to hinted 4-bit glyphs | SIL OFL 1.1 ([license](LibreFranklin-OFL.txt)) |
 | tests/fonts/DejaVuSans.ttf (host tests only, not shipped) | DejaVu Sans 2.37 by the DejaVu fonts team, from Bitstream Vera (Bitstream, Inc.) and Arev (Tavmjong Bah) | Bitstream Vera and Arev font licenses ([license](../../tests/fonts/LICENSE-DejaVu.txt)) |
 
 ## BreadClip logo
@@ -42,12 +43,20 @@ originals, which are not in the repository).
 
 ## Cheat codes
 
-`assets/romfs/cheats/` is the Sony - PlayStation cheat collection from the
+`assets/romfs/cheats/` holds the Sony - PlayStation, Nintendo - Game Boy
+Advance, Game Boy and Game Boy Color cheat collections from the
 [libretro-database](https://github.com/libretro/libretro-database) (commit
-12c21cf, 2026-10-10), licensed under
-[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) by the
-libretro contributors. The files are unmodified; the license is included as
-`assets/romfs/cheats/LICENSE.txt`.
+f89f09cbe13f9f7863ecf20d0ebf2c5ce53be029, 2026-11-22; game names, serials and CRCs from its no-intro lists),
+licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+by the libretro contributors. `tools/cheats/pack.py` packs the lists into one
+indexed file per system (`ps1.bbc`, `gba.bbc`, `gb.bbc`): the cheat names and
+codes are unchanged, except that HTML entities and double-encoded characters in names are repaired, the
+handful of names listed in `tools/cheats/name-fixes.tsv` are changed or left out after the cheat was run and did not
+do what its name says, the same code listed twice keeps its longer
+description and codes that still need a typed value or that the emulator cores
+cannot run are left out. The `.bbc` files are CC BY-SA 4.0, not GPL; the license
+is included as `assets/romfs/cheats/LICENSE.txt` and the rebuild steps are in
+`docs/cheat-data.md`.
 
 ## Box art names
 

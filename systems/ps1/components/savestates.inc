@@ -31,6 +31,10 @@ static void draw_top(void *ud)
 	C2D_DrawRectSolid(0, 0, 0.6f, UI_TOP_SCREEN_WIDTH, UI_SCREEN_HEIGHT, theme()->help_bg);
 	char line[128], when[40];
 	if (b->page == STATES_PAGE_RING) {
+		if (ring_unavailable(b)) {
+			draw_preview(NULL, b->ring_sel, "Backups unavailable", UI_CHECK_SD_RETRY);
+			return;
+		}
 		slot_t *s = &b->ring[b->ring_sel];
 		if (b->ring_sel >= b->ring_n) {
 			draw_preview(NULL, b->ring_sel, "Nothing here yet", "Automatic saves appear here");
@@ -82,17 +86,30 @@ static void draw_top(void *ud)
 	draw_preview(t, b->sel, s->used ? "No preview" : "Empty", line);
 }
 
+static void backup_row(int row,void *ud,ui_card_row_t *out)
+{
+ out->label=state_label(row,ud);
+ out->value=state_value(row,ud);
+}
+
+static void backups_card(browser_t *b)
+{
+ int n=backup_rows(b),sel=*backup_selection(b);
+ const ui_card_t card={.title=b->page==STATES_PAGE_CARDS?"Memory cards":"Auto-saves"};
+ ui_card_draw(&state_list,n,sel,backup_row,b,&card);
+}
+
 static void draw_bottom(void *ud)
 {
 	browser_t *b = ud;
  if(b->page==STATES_PAGE_SLOTS){postcards_bottom(&slot_view);return;}
- scene_draw(true);
- int n=b->page==STATES_PAGE_CARDS?b->cards_n:SLOTS;
- int sel=b->page==STATES_PAGE_CARDS?b->card_sel:b->page==STATES_PAGE_RING?b->ring_sel:b->sel;
- ui_list_draw(&state_list,n,sel,state_label,state_value,b,accent[sel&3],NULL);
- ui_list_context(b->saving?"Save postcard":"Load postcard",b->confirm?(b->confirm_delete?"X: Delete?":"A: Replace?"):
-  b->page==STATES_PAGE_CARDS?"Memory cards":b->page==STATES_PAGE_RING?"Auto-saves":"Postcards");
- if(!n)ui_text_ex(NULL,160,90,UI_FONT_BODY,theme()->text_muted,C2D_AlignCenter,"No memory card copies yet");
+ if(theme_is_room())backups_card(b);
+ else {
+  scene_draw(true);
+  int n=backup_rows(b),sel=*backup_selection(b);
+  ui_list_draw(&state_list,n,sel,state_label,state_value,b,accent[sel&3],NULL);
+  if(!n)ui_text_ex(NULL,160,90,UI_FONT_BODY,theme()->text_muted,C2D_AlignCenter,"No memory card copies yet");
+ }
 	ui_button_t bar[STATES_BAR_MAX];
 	ui_bar_draw(bar, states_bar(b, bar));
 }

@@ -35,6 +35,8 @@ Vendor the core under `systems/<id>/core/`, retaining its license and provenance
 | `<id>_CORE_PREPARE` | optional command run at repository root before building the blob |
 | `<id>_CORE_LIBDIRS` | optional repository-relative SDK/library roots (each has `lib/`); precede installed SDK libraries |
 | `<id>_CORE_LICENSE` | must be compatible with GPL-2.0-or-later |
+| `<id>_CORE_RESTORE_DATA` | `1` for a C++ core: every load restores its initialized data to the first-bind image (see libretro-host.md) |
+| `<id>_CORE_SESSION_MEMORY` | `1`: the core allocates only from a per-launch arena and running out ends the session (`tools/build/core_memory.py`; needs `systems/<id>/<id>_mem.c`; see gb-memory.md) |
 
 `tools/build/core-blob.py <id>` (run by `make`) builds it into
 `build/systems/<id>/<id>_core_blob.o`. All of its sections become `.sys.<id>.*`. The

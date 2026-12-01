@@ -12,7 +12,7 @@ def fn(name,src=s):
  while depth:
   depth+=(src[end]=='{')-(src[end]=='}');end+=1
  return src[m.start():end]
-loop=fn('share_about_run');loop=loop[loop.index('{')+1:loop.index('\n\treturn;\n')+len('\n\treturn;\n')]
+loop=fn('share_about_run');loop=loop[loop.index('{')+1:loop.rindex('}')]+'\treturn;\n'   # the function's body, ending as it always did
 state=s[s.index('static uint8_t qr['):s.index('static void draw_top')]
 items=s[s.index('enum { SHARE_RELEASE'):s.index('// Runs until B')]
 # Test the actual find_cia function against AM/FS stubs, not a rewritten policy.
@@ -28,6 +28,8 @@ code=r'''
 #include "share.h"
 #include "ui_motion.h"
 #include "qrcode.h"
+#include "page_turn.h"
+static void sfx_cancel(void) {}
 #include "title_version.h"
 bool theme_is_room(void){return true;}   /* the Room: Share glides there and back */
 typedef unsigned u32;typedef unsigned short u16;typedef unsigned long long u64;typedef int Handle;
@@ -151,14 +153,14 @@ int main(void){
   {25631,"BreadBox 0.9.1"},
   {25615,"BreadBox 0.9.0. This file differs from the version running here"},
   {32783,"BreadBox 1.0.0. This file differs from the version running here"},
-  {25616,"BreadBox test build 25616. This file differs from the version running here"},
-  {25630,"BreadBox test build 25630. This file differs from the version running here"},
+  {25616,"BreadBox 0.9.0.1. This file differs from the version running here"},
+  {25630,"BreadBox 0.9.0.15. This file differs from the version running here"},
   {16642,"BreadBox test build 16642. This file differs from the version running here"}};
  // A test build compares counters: its own file is the same, the release file is not.
  static const struct {u16 running,v;int homebrew;const char *note;} test_builds[]={
-  {25620,25620,0,"BreadBox test build 25620"},
+  {25620,25620,0,"BreadBox 0.9.0.5"},
   {25620,25631,0,"BreadBox 0.9.1. This file differs from the version running here"},
-  {25620,25620,1,"BreadBox test build 25620. This file differs from the version running here"},
+  {25620,25620,1,"BreadBox 0.9.0.5. This file differs from the version running here"},
   {25620,25631,1,"BreadBox 0.9.1"}};
  invalid=0;
  for(unsigned k=0;k<sizeof versions/sizeof versions[0];k++){
@@ -169,7 +171,7 @@ int main(void){
   running_version=test_builds[k].running;cia_version=test_builds[k].v;homebrew=test_builds[k].homebrew;assert(find_cia());
   if(strcmp(cia_note,test_builds[k].note)){fprintf(stderr,"Share on test build %u, file %u, 3dsx %d: got '%s', want '%s'\n",test_builds[k].running,test_builds[k].v,test_builds[k].homebrew,cia_note,test_builds[k].note);abort();}
  }
- free(data);puts("Share production loop PASS: camera .65s/pose/reversal, 600 stable QR frames, missing/invalid CIA, CIA version text 0.9.0/0.9.1/1.0.0/test builds, QR back/X stop, HOME-close entry/dialog");
+ free(data);puts("Share production loop PASS: camera .65s/pose/reversal, 600 stable QR frames, missing/invalid CIA, CIA version text 0.9.0/0.9.1/1.0.0/test builds 0.9.0.N, QR back/X stop, HOME-close entry/dialog");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='share-room-',dir=os.environ.get('TMPDIR')) as tmp:

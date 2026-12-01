@@ -19,6 +19,8 @@ typedef struct {
 	int spine;               // spine atlas cell, -1 none
 	u8 region;               // SHELF_REGION_*: the original-style spine
 	u8 discs;                // discs in the case (0 unknown: one)
+	bool nocover;            // its small cover was looked for and there is none: no colour is coming
+	bool logo;               // its game logo came from the card's spine cache this session: a return waits for it
 	char serial[12];         // product code from the file name ("SLPS-01234"), "" unknown
 	u32 last, seconds;       // play history
 	char title[BB_LIBRARY_TITLE];

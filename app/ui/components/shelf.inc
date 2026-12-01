@@ -3,8 +3,10 @@
 static void draw_top(void *unused)
 {
  (void)unused;
- if(theme_is_room())shelf_scene_top(&view);else list_look_library_top(&view);
+ if(entry_scene)entry_scene->draw_top(entry_scene->userdata);
+ else if(theme_is_room())shelf_scene_top(&view);else list_look_library_top(&view);
  home_slow_banner();
+ ui_notice_offline(covers_offline_frames());   // "no internet": once a session, a struck-out signal
  bb_update_draw_notice();
 }
 
@@ -12,7 +14,10 @@ static void draw_bottom(void *unused)
 {
  (void)unused;
  ui_begin();
- if(theme_is_room()){shelf_scene_bottom(&view);ui_bar_draw(bar(),BB_LIBRARY_ACTIONS);}
- else list_look_library_bottom(&view,bar(),BB_LIBRARY_ACTIONS);
- ui_trace_library(&view,bar(),BB_LIBRARY_ACTIONS);
+ int nbar;
+ const ui_button_t *buttons = bar(&nbar);
+ doodle_page_next();   /* the shown card or list carries the page's drawing (doodle.h) */
+ if(theme_is_room()){shelf_scene_bottom(&view);ui_bar_draw(buttons,nbar);}
+ else list_look_library_bottom(&view,buttons,nbar);
+ ui_trace_library(&view,buttons,nbar);
 }

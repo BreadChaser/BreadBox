@@ -1,13 +1,24 @@
 #include "shelf_scene_internal.h"
+#include "spine_finish.h"
+#include "spine_paper.h"
+#include "spine_kept.h"
+#include "covers_match.h"
+#include "look_theme.h"
+// The 0.9.5 look (A1 stock, B2 finish and light) is the default; BB_SHELF_FLAT_LOOK builds trunk's flat spines.
+#ifdef BB_SHELF_FLAT_LOOK
+#define LOOK_FN
+#else
+#define LOOK_FN BB_MENU_CODE   /* functions the look grows: placed in the layout gaps (cold_code.h) */
+#endif
 
 static int room_lookahead(int r, const int *visible, int n);
 static int room_target_spines(int r, int *indices, int cap);
 // ---------------------------------------------------------------- close-up spine cells
 // The shelf whose real spines are built: the one the camera is close to.
 // In the room the highlighted section's spines are baked already on the wall view.
-static int close_row(void)
+BB_MENU_CODE int shelf_scene_active_row(void)
 {
-	if (!shelf_scene_view->nrows) return -1;
+	if (!shelf_scene_live() || !shelf_scene_view->nrows) return -1;
 	return shelf_scene_view->level == SHELF_ALL && shelf_scene_view->zoom < .01f ? (shelf_scene_view->hsel < shelf_scene_view->nrows ? shelf_scene_view->hsel : -1) : shelf_scene_view->row < shelf_scene_view->nrows ? shelf_scene_view->row : -1;
 }
 static int px_of(float mm, float s) { return (int)lroundf(mm * s); }
@@ -15,6 +26,7 @@ static int px_of(float mm, float s) { return (int)lroundf(mm * s); }
 // Oversized rows use compact title strips rather than starving visible spines.
 static void cells_for(int r)
 {
+	if (!shelf_scene_live()) return;
 	unsigned key = shelf_scene_view->layout;
 	if (shelf_scene_state.cell_row == r && shelf_scene_state.cell_key == key) return;
 	const shelf_row *row = &shelf_scene_view->rows[r];
@@ -29,8 +41,7 @@ static void cells_for(int r)
 	if (shelf_scene_state.ch < K) shelf_scene_state.ch = K;
 	if (shelf_scene_state.ch > ATLAS) shelf_scene_state.ch = ATLAS;
 	int rows = ATLAS / shelf_scene_state.ch;
-	int need = row->n < ROOM_BOXES + 2 ? row->n : ROOM_BOXES + 2;
-	if (need < 1) need = 1;
+	int need = shelf_scene_cells_needed(row);   // what one cubby can show of this shelf
 	int need_cols = (need + rows * shelf_scene_state.atlases - 1) / (rows * shelf_scene_state.atlases);
 	int limit = ATLAS / need_cols;
 	shelf_scene_state.compact = shelf_scene_state.cw > limit;
@@ -44,10 +55,11 @@ static void cells_for(int r)
 	shelf_scene_state.cell_row = r;
 	shelf_scene_state.cell_key = key;
 }
+// a valid cell's helpers (spine_width, cell_rect, shelf_scene_spine_uv): only for a cell shelf_scene_cell_of gave, behind shelf_scene_live()
 static int spine_width(const shelf_box *b) { int w = K * px_of(b->t, shelf_scene_view->rows[shelf_scene_state.cell_row].s); return w < shelf_scene_state.cw ? w : shelf_scene_state.cw; }
 int shelf_scene_cell_of(const shelf_box *b)
 {
-	if (shelf_scene_state.cell_row < 0 || shelf_scene_state.cell_row != close_row()) return -1;   // cells belong to one shelf
+	if (!shelf_scene_live() || shelf_scene_state.cell_row < 0 || shelf_scene_state.cell_row != shelf_scene_active_row()) return -1;   // cells belong to one shelf
 	for (int i = 0; i < shelf_scene_state.cells; i++)
 		if (shelf_scene_state.cell[i].system == b->system && shelf_scene_state.cell[i].row == b->row && shelf_scene_state.cell[i].used) return i;
 	return -1;
@@ -108,7 +120,27 @@ static u32 clamp_lightness(u32 c, float lo, float hi)
 // dominant saturated colour (carton spines): twelve hue bins weighted by saturation x
 // value, the top bin's weighted mean, lightness kept in 18-82 %; a grey cover: its average.
 #define HUE_BINS 12
-static void average_color(shelf_box *b, C3D_Tex *t, const Tex3DS_SubTexture *s)
+#ifndef BB_SHELF_FLAT_LOOK
+// ---------------------------------------------------------------- the spine's stock (A1, spine_paper.c)
+BB_MENU_CODE static int paper_family(const shelf_box *b)
+{
+	const bb_package *pk = box_package(b);
+	if (!pk || pk->style == BB_PACKAGE_CASE) return SPINE_PAPER_JEWEL;
+	return pk->band_label ? SPINE_PAPER_GBA : SPINE_PAPER_GB;
+}
+BB_MENU_CODE static u32 abgr(uint32_t rgb) { return shelf_scene_rgba(rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255); }
+// A box's stock (0xRRGGBB): its known side, its cover's edge (`edge`, 0: no cover yet), else its system's paper.
+// The covers' name is asked only where a side or an edition can be known by it (Game Boy Advance, PlayStation):
+// a Game Boy name would come from the index, under its lock.
+BB_MENU_CODE static uint32_t box_stock(const shelf_box *b, uint32_t edge)
+{
+	int family = paper_family(b);
+	char name[256];
+	bool named = family != SPINE_PAPER_GB && covers_release_name(b->cover, name, sizeof(name));
+	return spine_paper(family, b->region, named ? name : NULL, edge);
+}
+#endif
+LOOK_FN static void average_color(shelf_box *b, C3D_Tex *t, const Tex3DS_SubTexture *s)
 {
 	const u16 *px = t->data;
 	u32 w = (u32)(s->right * t->width + .5f), h = (u32)((1 - s->bottom) * t->height + .5f), r = 0, g = 0, bl = 0, k = 0;
@@ -127,6 +159,7 @@ static void average_color(shelf_box *b, C3D_Tex *t, const Tex3DS_SubTexture *s)
 			bin[i][0] += wt; bin[i][1] += wt * fr; bin[i][2] += wt * fg; bin[i][3] += wt * fb;
 			total += wt;
 		}
+	b->nocover = false;
 	if (k) b->color = shelf_scene_rgba(r * 255 / 31 / k, g * 255 / 63 / k, bl * 255 / 31 / k, 255);
 	if (!b->color) b->color = 0xff010101;
 	int top = 0;
@@ -134,6 +167,10 @@ static void average_color(shelf_box *b, C3D_Tex *t, const Tex3DS_SubTexture *s)
 	u32 a = k && total > .06f * k && bin[top][0] > 0
 		? shelf_scene_rgba(bin[top][1] / bin[top][0] * 255, bin[top][2] / bin[top][0] * 255, bin[top][3] / bin[top][0] * 255, 255) : b->color;
 	b->accent = clamp_lightness(a, .18f, .82f) | 0xff000000u;
+#ifndef BB_SHELF_FLAT_LOOK
+	// a carton's printed stock (A1): from the colour of its cover's edges, on this same small copy
+	if (paper_family(b) != SPINE_PAPER_JEWEL) b->accent = abgr(box_stock(b, spine_edge_stock(px, t->width, w, h)));
+#endif
 }
 static float even(float v) { return K * roundf(v / K); }   // whole close-up pixels
 #define INK_CENTER .48f    // where the middle of the letters sits in the line box, from its top
@@ -142,7 +179,7 @@ static float even(float v) { return K * roundf(v / K); }   // whole close-up pix
 // NULL until then and offline: spines then carry the maker's name as plain text.
 static const logo_t *logo_of(const bb_system_t *sys)
 {
-	if (!sys || !sys->logo_url) return NULL;
+	if (!shelf_scene_live() || !sys || !sys->logo_url) return NULL;   // a released scene makes no texture
 	logo_t *free_slot = NULL;
 	for (int i = 0; i < LOGOS; i++) {
 		if (shelf_scene_state.logos[i].system == sys) return shelf_scene_state.logos[i].ok ? &shelf_scene_state.logos[i] : NULL;
@@ -168,6 +205,34 @@ static const logo_t *logo_of(const bb_system_t *sys)
 	free_slot->aspect = (float)w / h;
 	free_slot->ok = true;
 	return free_slot;
+}
+// What the card can still bring for a spine's game logo (covers_spine_due); 0 for a system without game logos.
+// (behind shelf_scene_live(), as spine_offer, spine_art_get, bake, room_target_spines and room_lookahead: their callers ask first)
+BB_MENU_CODE static int spine_due(const shelf_box *b)
+{
+	return b->cover < 0 || !b->system->spine_art ? 0 : covers_spine_due(b->cover, shelf_scene_view->layout);
+}
+// Its game logo is on the card: seen this session (kept with the colours) or listed in the spine cache.
+BB_MENU_CODE static bool spine_on_card(const shelf_box *b)
+{
+	return b->logo || (b->cover >= 0 && b->system->spine_art && covers_spine_on_card(b->cover) != 0);   // unknown: wait
+}
+// The cell carries its system's final mark: the logo once it is decoded (asking for it, so a covered
+// return primes it), else the name, final only when no logo file is still to be read from the card.
+BB_MENU_CODE bool shelf_scene_mark_final(const shelf_box *b, int cell)
+{
+	if (!shelf_scene_live()) return false;
+	if (logo_of(b->system)) return shelf_scene_state.cell[cell].logo;
+	return !covers_logo_due(b->system);
+}
+// The cell carries its game logo's final look: the logo the card brought is baked, or none is coming from the card
+// (a download is never waited for).
+BB_MENU_CODE bool shelf_scene_game_logo_final(const shelf_box *b, int cell)
+{
+	if (!shelf_scene_live()) return false;
+	if (!spine_on_card(b)) return true;   // only a logo on the card is waited for: never one that may not exist
+	int due = spine_due(b);
+	return !due || (due > 1 && shelf_scene_state.cell[cell].game_logo >= (due == 3 ? 1 : 2));
 }
 // the system's downloaded logo centred at cx, cy within w x h; false: none (yet)
 static bool spine_logo(const bb_system_t *sys, float cx, float cy, float w, float h)
@@ -222,53 +287,6 @@ static void spine_across(const char *s, float cx, float cy, float w, float h, u3
 	if (tw > w * .86f) { sc *= w * .86f / tw; tw = w * .86f; }
 	C2D_DrawText(&t, C2D_WithColor, even(cx - tw / 2), even(cy - 15 * sc), Z, sc, sc, ink);
 }
-// The title down the spine (letter tops toward the front cover), centred on
-// the spine's middle `mid` (kept inside [y0, y0 + len]), as large as the spine allows.
-// A long title is made smaller (to 10 px), then squeezed along the spine (to 60 %),
-// and only then cut short. outline: a 1 px ring around the letters (0 none).
-static void spine_title(const char *title, float cx, float mid, float y0, float len, float w, u32 ink, u32 outline)
-{
-	float px = clampf(w / K - 8, 8, 15), sc = text_px(px * K), sx = 1, tw = 0;
-	char s[SHELF_TITLE + 4];
-	snprintf(s, sizeof(s), "%s", title);
-	C2D_Text t;
-	C2D_TextBufClear(shelf_scene_state.text);
-	if (!C2D_TextFontParse(&t, NULL, shelf_scene_state.text, s)) return;
-	C2D_TextGetDimensions(&t, sc, sc, &tw, NULL);
-	if (tw > len) {
-		float least = fminf(px, 10);
-		if (px * len / tw >= least) px *= len / tw;
-		else if (least / px * .6f * tw <= len) { sx = len / (tw * least / px); px = least; }
-		else {
-			int n = (int)strlen(title), cut = (int)(n * len / (tw * .6f * least / px)) - 2;
-			px = least;
-			sx = .6f;
-			for (cut = cut < n ? cut : n; cut > 1; cut--) {
-				while (cut > 1 && title[cut - 1] == ' ') cut--;
-				snprintf(s, sizeof(s), "%.*s...", cut, title);
-				C2D_TextBufClear(shelf_scene_state.text);
-				if (!C2D_TextFontParse(&t, NULL, shelf_scene_state.text, s)) return;
-				C2D_TextGetDimensions(&t, text_px(px * K), text_px(px * K), &tw, NULL);
-				if (tw * sx <= len) break;
-			}
-		}
-		sc = text_px(px * K);
-		C2D_TextGetDimensions(&t, sc, sc, &tw, NULL);
-	}
-	tw *= sx;
-	C2D_TextOptimize(&t);
-	float lh = 30 * sc, start = even(clampf(mid - tw / 2, y0, y0 + len - tw));
-	C2D_ViewSave(&shelf_scene_view_saved);
-	C2D_ViewTranslate(cx, start);
-	C2D_ViewRotate(PI / 2);
-	// across the spine: the letters' ink (caps and x-height, not the empty line box) is centred
-	float off = -even(lh * INK_CENTER);
-	if (outline)
-		for (int d = 0; d < 4; d++)
-			C2D_DrawText(&t, C2D_WithColor, (d == 0 ? -K : d == 1 ? K : 0), off + (d == 2 ? -K : d == 3 ? K : 0), Z, sc * sx, sc, outline);
-	C2D_DrawText(&t, C2D_WithColor, 0, off, Z, sc * sx, sc, ink);
-	C2D_ViewRestore(&shelf_scene_view_saved);
-}
 // A real spine scan of the game, fetched at runtime like the covers (gba-spine-sources.md).
 // Hook for a later round: none yet, every spine is drawn.
 static const C3D_Tex *spine_scan(const shelf_box *b)
@@ -298,15 +316,63 @@ static void jewel_black(float x, float y, float w, float h)
 		rect(x + w - r, y0, r, y1 - y0, grey565(side[i]));
 	}
 }
+typedef struct {
+	C3D_Tex *tex;
+	Tex3DS_SubTexture sub;
+	u8 light, publisher;
+	bool lowres;
+} spine_art;
+
+BB_MENU_CODE static void spine_offer(const shelf_box *b, int rank)
+{
+	bb_catalog_item item;
+	if (!bb_library_item(b->system, b->row, &item) || item.cover_id != b->cover) return;
+	bb_library_key(b->system, &item);
+	if (strcmp(item.key, b->key)) return;
+	covers_spine_offer(b->cover, item.path, shelf_scene_view->layout, shelf_scene_state.frame, rank);
+}
+
+BB_MENU_CODE static bool spine_art_get(const shelf_box *b, int rank, spine_art *art)
+{
+	if (b->cover < 0 || !b->system->spine_art) return true;
+	return covers_spine_get(b->cover, shelf_scene_view->layout, shelf_scene_state.frame, rank,
+	                        &art->tex, &art->sub, &art->light, &art->publisher, &art->lowres);
+}
+
+BB_MENU_CODE static bool spine_art_draw(const spine_art *art, float cx, float mid, float w, float h, u32 stock)
+{
+	if (!art->tex) return false;
+	const Tex3DS_SubTexture *s = &art->sub;
+	float scale = fminf(2, fminf((w - 2 * K) / s->height, h / s->width));
+	if (!(scale > 0)) return false;
+	// Keep the rotated quad on the atlas pixel grid. At native fit each source
+	// texel lands once, before the perspective sampler reads the printed spine.
+	float dx = fmaxf(1, roundf(scale * s->height)), dy = fmaxf(1, roundf(scale * s->width));
+	float x = roundf(cx - dx / 2), y = roundf(mid - dy / 2);
+	const float p[4][2] = { { x, y }, { x+dx, y }, { x+dx, y+dy }, { x, y+dy } };
+	float uv[4][2] = { { s->left, s->bottom }, { s->left, s->top }, { s->right, s->top }, { s->right, s->bottom } };
+	int paper = (54 * ch(stock, 0) + 183 * ch(stock, 1) + 19 * ch(stock, 2)) >> 8;
+	if (abs(paper - art->light) < 48) {
+		float step = s->top - s->bottom;
+		u32 color = art->light >= 128 ? 0xff080808 : 0xfffffbf8;
+		const u32 tint[4] = { color, color, color, color };
+		for (int i = 0; i < 4; i++) uv[i][1] -= step;
+		shelf_scene_tquad(art->tex, p, uv, tint);
+		for (int i = 0; i < 4; i++) uv[i][1] += step;
+	}
+	const u32 white[4] = { 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff };
+	shelf_scene_tquad(art->tex, p, uv, white);
+	return true;
+}
+
 // One spine into its cell, K texels per close-up pixel. Jewel
 // cases by the game's region: North America black, PAL black or dark blue with a PAL tag
 // and a light foot band, Japan a white spine card with the product code at the foot.
 // Cartons: a real spine scan when there is one, else one solid colour from the cover's
-// dominant saturated colour, the title, and GAME BOY ADVANCE as plain text at the foot.
+// dominant saturated colour. The game logo or title sits above the plain-text credit.
 // No slot numbers on any box. Called with the atlas bound.
-static void bake(shelf_box *b, int cell, C3D_Tex *cover, const Tex3DS_SubTexture *cs)
+LOOK_FN static bool bake(shelf_box *b, int cell, const spine_art *art)
 {
-	(void)cover; (void)cs;
 	const bb_package *pk = b->system->package;
 	bool cased = pk && pk->style == BB_PACKAGE_CASE;
 	float s = shelf_scene_view->rows[shelf_scene_state.cell_row].s;
@@ -319,23 +385,51 @@ static void bake(shelf_box *b, int cell, C3D_Tex *cover, const Tex3DS_SubTexture
 		const float uv[4][2] = { { 0, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } };
 		const u32 white[4] = { 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff };
 		shelf_scene_tquad((C3D_Tex *)scan, p, uv, white);
-		return;
+		return false;
 	}
 	if (!cased) {
+#ifdef BB_SHELF_FLAT_LOOK
 		u32 c = b->accent ? b->accent : clamp_lightness(placeholder(b, 1), .18f, .82f);
-		u32 ink = shelf_carton_ink(c);
+#else
+		u32 c = b->accent ? b->accent : abgr(box_stock(b, 0));   // A1: the system's paper until the cover is there
+#endif
+		u32 ink = shelf_carton_ink(c);   // the higher-contrast ink on this stock
 		rect(x, y, w, h, c);   // printed ink: no white wash or clipped highlight
+#ifndef BB_SHELF_FLAT_LOOK
+		spine_finish(x, y, w, h, SPINE_FINISH_CARTON, c, hashc(b->key[0] ? b->key : b->title));
+#else
 		u32 edge = shelf_scene_shade(c, .82f);   // the cardboard's folded long edges
 		rect(x, y, K, h, edge);
 		rect(x + w - K, y, K, h, edge);
-		spine_title(b->title, cx, y + h * .44f, y + h * .08f, h * .72f, w, ink, 0);
-		spine_text("GAME BOY ADVANCE", cx, y + h * .84f, h * .13f, fminf(w / K * .3f, 8), ink, 0);
-		return;
+#endif
+		const bb_package *row = box_package(b);
+		bool band = row && row->band_label;
+		bool printed = spine_art_draw(art, cx, y + h * (band ? .44f : .5f), w, h * (band ? .76f : .9f), c);
+		if (band) {
+			if (!printed) shelf_scene_spine_title(b->title, cx, y + h * .44f, y + h * .08f, h * .72f, w, 15, ink, 0);
+			const bb_spine_art *spine = b->system->spine_art;
+			const char *publisher = printed && spine->publisher_name ? spine->publisher_name(art->publisher) : NULL;
+			if (publisher) spine_across(publisher, cx, y + h * .91f, w - 2 * K, h * .10f, ink);
+			else spine_text(row->band_label, cx, y + h * .83f, h * .15f, fminf(w / K * .28f, 10), ink, 0);
+		} else if (!printed)
+			shelf_scene_spine_title(b->title, cx, y + h * .5f, y + h * .05f, h * .9f, w, 20, ink, 0);
+		return printed;
 	}
 	u32 ink = 0xfff6f9fb, dark = 0xff1a1a1a;
+#ifdef BB_SHELF_FLAT_LOOK
+	bool blue = b->region == SHELF_REGION_PAL && hashc(b->title) % 3 == 0;
+	u32 inlay = 0;
+#else
+	// A1: the region's inlay; Platinum silver or Greatest Hits green only for a release that names that edition
+	bool blue = false;
+	uint32_t paper = b->region == SHELF_REGION_JP ? 0 : box_stock(b, 0);
+	u32 inlay = paper && paper != SPINE_PAPER_INLAY ? abgr(paper) : 0;
+	if (inlay) ink = shelf_carton_ink(inlay);
+#endif
 	if (b->region == SHELF_REGION_JP) vgrad(x, y, w, h, 0xffeef2f2, 0xffdce2e2);   // the white spine card
-	else if (b->region == SHELF_REGION_PAL && hashc(b->title) % 3 == 0) vgrad(x, y, w, h, 0xff7a3a22, 0xff52220f);   // #1b2f6a
-	bool black = b->region != SHELF_REGION_JP && !(b->region == SHELF_REGION_PAL && hashc(b->title) % 3 == 0);
+	else if (blue) vgrad(x, y, w, h, 0xff7a3a22, 0xff52220f);   // #1b2f6a
+	else if (inlay) vgrad(x, y, w, h, inlay, shelf_scene_shade(inlay, .9f));
+	bool black = b->region != SHELF_REGION_JP && !blue && !inlay;
 	if (black) jewel_black(x, y, w, h);   // exact greys: no green in the RGB565 atlas (room.h)
 	// the case's plastic: rounded shading across, lighter rails along both long edges
 	else {
@@ -346,9 +440,15 @@ static void bake(shelf_box *b, int cell, C3D_Tex *cover, const Tex3DS_SubTexture
 		const u32 c1[4] = { 0x06000000, 0x38000000, 0x38000000, 0x06000000 };
 		shelf_scene_solid4(q1, c1);
 	}
+	u32 stock = inlay ? inlay : black ? grey565(24) : 0xffe5eaea;
+#ifndef BB_SHELF_FLAT_LOOK
+	spine_finish(x, y, w, h, SPINE_FINISH_INLAY, stock, hashc(b->key[0] ? b->key : b->title));
+#endif
+	bool printed;   // the game's logo in the title's place (A1), else the complete title
 	if (b->region == SHELF_REGION_JP) {
 		spine_head_block(b, x, y, w, h, .75f, dark);
-		spine_title(b->title, cx, y + h * .515f, y + h * .13f, h * .77f, w, 0xff181818, 0);
+		printed = spine_art_draw(art, cx, y + h * .515f, w, h * .77f, 0xffeef2f2);
+		if (!printed) shelf_scene_jewel_title(b->title, cx, y + h * .515f, y + h * .13f, h * .77f, w, 0xff181818);
 		if (b->serial[0]) spine_text(b->serial, cx, y + h * .92f, h * .06f, fminf(w / K * .4f, 7), 0xff303030, 0);
 		else rect(cx - even(w * .25f), y + even(h * .945f), 2 * even(w * .25f), 2 * K, 0xff303030);
 		rect(x, y, K, h, 0x26000000);
@@ -361,7 +461,8 @@ static void bake(shelf_box *b, int cell, C3D_Tex *cover, const Tex3DS_SubTexture
 			rect(x, y + even(h * .94f), w, even(h * .025f), 0xffd6dada);   // the publisher band, plain
 			t0 = .15f;
 		}
-		spine_title(b->title, cx, y + h * (t0 + .90f) / 2, y + h * t0, h * (.90f - t0), w, ink, 0);
+		printed = spine_art_draw(art, cx, y + h * (t0 + .90f) / 2, w, h * (.90f - t0), stock);
+		if (!printed) shelf_scene_jewel_title(b->title, cx, y + h * (t0 + .90f) / 2, y + h * t0, h * (.90f - t0), w, ink);
 		u32 rail = black ? grey565(ROOM_JEWEL_RAIL) : 0x30ffffff;
 		rect(x, y, K, h, rail);
 		rect(x + w - K, y, K, h, rail);
@@ -369,37 +470,70 @@ static void bake(shelf_box *b, int cell, C3D_Tex *cover, const Tex3DS_SubTexture
 	u32 edge = black ? grey565(ROOM_JEWEL_EDGE) : 0x1affffff;
 	rect(x, y, w, K, edge);
 	rect(x, y + h - K, w, K, edge);
+	return printed;
+}
+
+static BB_MENU_CODE int add_spine_candidates(int *visible, int count, const int *extra, int n)
+{
+	for (int j = 0; j < n && count < shelf_scene_state.cells - 2; j++) {
+		int i = 0;
+		while (i < count && visible[i] != extra[j]) i++;
+		if (i == count) visible[count++] = extra[j];
+	}
+	return count;
+}
+
+// A game starts: the open row's visible boxes whose colours are known, for the kept shelf (spine_kept.c).
+bool shelf_scene_launch BB_LATE_BSS;
+
+// Only for a game started from the shelf (a Home Continue after leaving the Library keeps nothing: its view is stale),
+// and only while the room's shelf is drawn (a list look has no spines to see).
+BB_MENU_CODE int shelf_scene_keep_colors(spine_kept_color *out, int cap, const bb_system_t **sys)
+{
+	*sys = NULL;
+	if (!shelf_scene_live() || !shelf_scene_launch || !shelf_scene_view->nrows) return 0;
+	int r = shelf_scene_active_row();
+	if (r < 0 || !shelf_scene_view->rows[r].n) return 0;
+	*sys = shelf_scene_view->rows[r].system;
+	int visible[ROOM_BOXES], n = shelf_scene_visible_spines(r, visible, ROOM_BOXES < cap ? ROOM_BOXES : cap), m = 0;
+	for (int i = 0; i < n; i++) {
+		const shelf_box *b = &shelf_scene_view->rows[r].box[visible[i]];
+		if (!(b->color || b->nocover) || !b->key[0]) continue;
+		out[m++] = (spine_kept_color){ covers_name_hash(b->key), b->color, b->accent, b->nocover && !b->color, b->cover };
+	}
+	return m;
 }
 
 // At the start of the next frame, before any screen target is bound: bake
 // missing spines of the shelf in close-up and learn their cover colours.
-void shelf_scene_bake_pending(void)
+BB_MENU_CODE void shelf_scene_bake_pending(void)
 {
-	if (!shelf_scene_view->nrows) return;
+	if (!shelf_scene_live() || !shelf_scene_view->nrows) return;
 	u64 start = svcGetSystemTick();
-	int r = close_row();
-	if (r < 0 || !shelf_scene_view->rows[r].n || !in_room()) return;
+	int r = shelf_scene_active_row();
+	if (r < 0 || !shelf_scene_view->rows[r].n) return;
 	cells_for(r);
 	int visible[2 * ROOM_BOXES + 2], nvisible = shelf_scene_visible_spines(r, visible, ROOM_BOXES);
 	shelf_box *todo[BAKES_PER_FRAME];
+	spine_art art[BAKES_PER_FRAME];
+	enum { OFFERS_PER_FRAME = 4 };
+	const u64 budget = SYSCLOCK_ARM11 * 3ull / 2000;
+	int offered = 0;
 	int ntodo = 0, colors = 0;
 	shelf_row *row = &shelf_scene_view->rows[r];
 	// The room list is shared with drawing: actual clamped camera, both eyes,
 	// nearest screen center first. Never protect or bake hidden cubby boxes.
-	if (shelf_scene_view->zoom >= .3f) for (int k = 0; k < nvisible; k++) {
-		int c = shelf_scene_cell_of(&row->box[visible[k]]);
-		if (c >= 0) shelf_scene_state.cell[c].used = shelf_scene_state.frame;
-	}
 	int current[ROOM_BOXES];memcpy(current,visible,nvisible*sizeof(*current));
 	int candidates = nvisible;
 	{
         int target[ROOM_BOXES], ntarget=room_target_spines(r,target,ROOM_BOXES);
-        // Before the near boxes fade in, spend the same quota on the destination.
-        if (shelf_scene_view->zoom < .3f) candidates=0;
-        for(int j=0;j<ntarget && candidates<shelf_scene_state.cells-2;j++) {
-            bool found=false;for(int k=0;k<candidates;k++)if(visible[k]==target[j])found=true;
-            if(!found)visible[candidates++]=target[j];
-        }
+		// Reserve the close-up first on the wall. Large cubbies can fill the atlas.
+		if (shelf_scene_view->zoom < .3f && ntarget) {
+			memcpy(visible, target, ntarget * sizeof(*visible));
+			candidates = add_spine_candidates(visible, ntarget, current, nvisible);
+		} else {
+			candidates = add_spine_candidates(visible, nvisible, target, ntarget);
+		}
         for(int j=0;j<candidates;j++){int c=shelf_scene_cell_of(&row->box[visible[j]]);if(c>=0)shelf_scene_state.cell[c].used=shelf_scene_state.frame;}
 
 		const shelf_box *held = shelf_scene_pulled(shelf_scene_view);
@@ -414,12 +548,35 @@ void shelf_scene_bake_pending(void)
 		int ahead = room_lookahead(r, visible, candidates);
 		if (ahead >= 0) visible[candidates++] = ahead;
 	}
-	for (int k = 0; k < candidates && svcGetSystemTick() - start < SYSCLOCK_ARM11 / 300; ) {
-		shelf_box *b = &row->box[visible[k++]];
+	if (covers_return_waits()) {   // a waiting return: every visible spine's needs asked for at once (cheap: no budget)
+		for (int k = 0; k < candidates; k++) {
+			shelf_box *b = &row->box[visible[k]];
+			if (b->system) logo_of(b->system);   // each box's mark (a Favorites row mixes systems)
+			spine_art logo = {0};
+			spine_art_get(b, k, &logo);
+			if (!logo.tex) spine_offer(b, k);   // also when the list was busy for the look-up (an offer is a no-op if made)
+			else b->logo = true;
+			if (!b->color && !b->nocover) covers_spine_kept_color(b->key, &b->color, &b->accent, &b->nocover);
+			if (!b->color && !b->nocover) covers_small_settled(b->cover);
+		}
+		covers_return_offered();   // the lanes start on them now, in their order
+		start = svcGetSystemTick();   // the baking below keeps its own budget
+	}
+	for (int k = 0; k < candidates && svcGetSystemTick() - start < budget; k++) {
+		shelf_box *b = &row->box[visible[k]];
+		spine_art logo = {0};
+		if (!spine_art_get(b, k, &logo) && offered < OFFERS_PER_FRAME) {
+			spine_offer(b, k);
+			offered++;
+		}
+		if (logo.tex) b->logo = true;   // on the card from now on: a return after a game waits for it
+		if (ntodo == BAKES_PER_FRAME) continue;
+		if (!b->color && !b->nocover) covers_spine_kept_color(b->key, &b->color, &b->accent, &b->nocover);   // kept shelf
 		if (!b->color && colors < 1) {
 			Tex3DS_SubTexture s;
 			C3D_Tex *t = covers_small(b->cover, &s);
 			if (t) { average_color(b, t, &s); colors++; }
+			else if (!b->nocover && covers_small_known(b->cover) == 0) b->nocover = true;   // no colour is coming
 		}
 		int c = shelf_scene_cell_of(b);
 		if (c >= 0) {
@@ -430,14 +587,13 @@ void shelf_scene_bake_pending(void)
 			bool want_cover = !shelf_scene_state.cell[c].cover && covers_small(b->cover, &sub);
 			bool want_tint = !shelf_scene_state.cell[c].tinted && b->color;
 			bool want_logo = !shelf_scene_state.cell[c].logo && logo_of(b->system);
-			if (!want_cover && !want_tint && !want_logo) continue;
+			bool want_game_logo = logo.tex && shelf_scene_state.cell[c].game_logo < (logo.lowres ? 1 : 2);
+			if (!want_cover && !want_tint && !want_logo && !want_game_logo) continue;
 		}
-		if (ntodo < BAKES_PER_FRAME) todo[ntodo++] = b;
-		if (ntodo == BAKES_PER_FRAME) break;
+		art[ntodo] = logo;
+		todo[ntodo++] = b;
 	}
 	{
-        // Below the near-case fade threshold the wall uses generic bookcase art.
-        // Only the destination is warmed there; the wall projection is not drawn.
         bool active=shelf_scene_view->zoom>.3f;
         int drawn=active?nvisible:0,baked=0;
         for(int j=0;j<drawn;j++)baked+=shelf_scene_cell_of(&row->box[current[j]])>=0;
@@ -462,8 +618,7 @@ void shelf_scene_bake_pending(void)
 	if (!ntodo) return;
 	int bound = -1;
 	for (int i = 0; i < ntodo; i++) {
-		// a few ms of spines a frame, then the rest next frame: a frame of an animation is 16.7 ms
-		if (svcGetSystemTick() - start > SYSCLOCK_ARM11 / 300) break;
+		if (svcGetSystemTick() - start > budget) break;
 		shelf_box *b = todo[i];
 		int c = shelf_scene_cell_of(b);
 		Tex3DS_SubTexture s;
@@ -475,7 +630,8 @@ void shelf_scene_bake_pending(void)
 			C2D_SceneBegin(shelf_scene_state.atlas_rt[bound]);
 			C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 		}
-		bake(b, c, cover, &s);
+		bool printed = bake(b, c, &art[i]);
+		shelf_scene_state.cell[c].game_logo = printed ? (art[i].lowres ? 1 : 2) : 0;
 		shelf_scene_state.cell[c].system = b->system;
 		shelf_scene_state.cell[c].row = b->row;
 		shelf_scene_state.cell[c].used = shelf_scene_state.frame;

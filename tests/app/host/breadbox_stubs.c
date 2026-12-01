@@ -12,6 +12,6 @@ void sfx_play(int event) { (void)event; }
 void sfx_default(int event) { (void)event; }
 void sfx_now(int event) { (void)event; }
 void sfx_cancel(void) {}
-void sfx_flush(void) {}
+void sfx_flush(void) {}void sfx_new_frame(void){}void sfx_page_turn(void){}
 void sfx_card_closes(void) {}
 bool sfx_close_said(void) { return false; }

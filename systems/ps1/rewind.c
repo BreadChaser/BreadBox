@@ -9,6 +9,7 @@
 #include "libretro.h"
 #include "app_log.h"
 #include "rewind.h"
+#include "cheat_codes.h"
 #include "presets.h"
 #include "app_main.h"
 #include "statefile.h"
@@ -213,6 +214,7 @@ int rewind_step(void)
 // A state was loaded or the game reset: the history no longer leads here.
 void rewind_reset(void)
 {
+	cheats_game_reset();
 	if (!active)
 		return;
 	while (__atomic_load_n(&busy, __ATOMIC_ACQUIRE))

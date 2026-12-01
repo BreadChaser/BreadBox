@@ -78,6 +78,14 @@ void execute_swi_thumb(u32 pc);
 #define armfn_iwram_dispatch      15
 #define armfn_block_load_address  16
 #define armfn_block_store_address 17
+#ifdef GBA_RAM_RANGES
+#define armfn_store_stm_finish    18
+#define armfn_store_stm_push_lr   19
+void arm_store_stm_finish(void);
+void arm_store_stm_push_lr(void);
+#endif
+
+#include "firered_idle.h"
 void arm_block_load_address(void);
 void arm_block_store_address(void);
 
@@ -466,7 +474,7 @@ u32 arm_disect_imm_32bit(u32 imm, u32 *stores, u32 *rotations)
 
 
 #define generate_branch_no_cycle_update(writeback_location, new_pc, mode)     \
-  if(pc == idle_loop_target_pc)                                               \
+  if(pc == arm_idle_pc_##mode)                                               \
   {                                                                           \
     generate_branch_idle_eliminate(writeback_location, new_pc, mode);         \
   }                                                                           \
@@ -1377,6 +1385,11 @@ static void trace_instruction(u32 pc, u32 mode)
 #define generate_store_call_u16()       generate_store_call(1)
 #define generate_store_call_u32()       generate_store_call(2)
 #define generate_store_call_u32_safe()  generate_store_call(3)
+#ifdef GBA_RAM_RANGES
+#define generate_store_call_stm_final() generate_function_far_call(armfn_store_stm_finish)
+#else
+#define generate_store_call_stm_final() generate_store_call_u32()
+#endif
 #define generate_load_call_u8()         generate_load_call_byte(4)
 #define generate_load_call_s8()         generate_load_call_byte(5)
 #define generate_load_call_u16()        generate_load_call_mbyte(6, 1)
@@ -1505,7 +1518,7 @@ static void trace_instruction(u32 pc, u32 mode)
 #define arm_block_memory_final_store(writeback_type)                          \
   arm_generate_load_reg_pc(reg_a1, i, 12);                                    \
   arm_block_memory_writeback_post_store(writeback_type);                      \
-  generate_store_call_u32();                                                  \
+  generate_store_call_stm_final();                                                  \
   write32((pc + 4))                                                           \
 
 #define arm_block_memory_adjust_pc_store()                                    \
@@ -1551,6 +1564,80 @@ static void trace_instruction(u32 pc, u32 mode)
   arm_block_memory_writeback_##writeback_type()                               \
 
 #define arm_block_memory_writeback_pre_store(writeback_type)
+
+/* BIOS memory copies and fills (CpuSet, the decompressors) are charged as the interpreter charges them: each access
+ * at its region's wait states, read at run time from the interpreter's tables, instead of the fixed approximations
+ * translated game code keeps. Pokemon Emerald's per-VBlank CpuSet ran several cycles per word cheaper on the
+ * recompiler than on the interpreter (and mGBA), so its frame work ended early and it read the keypad a VBlank ahead.
+ * Thumb code only (the console BIOS's CpuSet is Thumb; the ARM translator's pinned slot has 132 bytes of room, so
+ * ARM-mode BIOS code, e.g. CpuFastSet and the built-in BIOS, keeps the old charges). The Thumb translator calls this
+ * once per instruction at a BIOS address (pc < 0x4000), before the instruction: it decodes the access and emits the
+ * difference between the region's charge and the translator's fixed one (loads 2, stores 1, block transfers 1 a
+ * register). Stack-relative block transfers (push/pop) keep theirs; PC-relative loads in the BIOS are constants.
+ * Linked in update_gba's slack, so translate_block_thumb grows by the call only. */
+static __attribute__((noinline)) u8 *bios_thumb_charge(u8 *translation_ptr, u32 opcode)
+{
+  u32 hiop = opcode >> 8, wide = 1, charged = 2, count = 1;
+  const u8 *table = &ws_cyc_nseq[0][0];
+  u32 address = reg_a0;
+
+  switch (hiop)
+  {
+    case 0x50 ... 0x5F:   /* str, strh, strb, ldrsb, ldr, ldrh, ldrb, ldrsh [rb + ro] */
+    {
+      u32 op = (opcode >> 9) & 7;
+      wide = op == 0 || op == 4;
+      charged = op < 3 ? 1 : 2;
+      u32 base = thumb_prepare_load_reg(&translation_ptr, reg_a0, (opcode >> 3) & 7);
+      u32 offset = thumb_prepare_load_reg(&translation_ptr, reg_a1, (opcode >> 6) & 7);
+      ARM_ADD_REG_REG(0, reg_a0, base, offset);
+      break;
+    }
+    case 0x60 ... 0x8F:   /* str/ldr, strb/ldrb, strh/ldrh [rb + imm] */
+    {
+      u32 imm = (opcode >> 6) & 0x1F;
+      wide = hiop < 0x70;
+      charged = (hiop & 8) ? 2 : 1;
+      address = thumb_prepare_load_reg(&translation_ptr, reg_a0, (opcode >> 3) & 7);
+      if (imm) {
+        u32 offset = hiop < 0x70 ? imm * 4 : hiop < 0x80 ? imm : imm * 2;
+        ARM_ADD_REG_IMM(0, reg_a0, address, offset, 0);
+        address = reg_a0;
+      }
+      break;
+    }
+    case 0x90 ... 0x9F:   /* str/ldr [sp + imm]: the region is the stack's */
+      charged = (hiop & 8) ? 2 : 1;
+      address = thumb_prepare_load_reg(&translation_ptr, reg_a0, 13);
+      break;
+    case 0xC0 ... 0xCF:   /* stmia/ldmia rb!, {list} */
+      table = &ws_cyc_seq[0][0];
+      charged = 1;
+      {
+        u32 list = opcode & 0xFF;
+        count = word_bit_count(list);
+      }
+      if (!count)
+        return translation_ptr;
+      address = thumb_prepare_load_reg(&translation_ptr, reg_a0, hiop & 7);
+      break;
+    default:
+      return translation_ptr;
+  }
+  /* Leave the region bits in place so the byte load can shift and scale
+   * the table index together. The tables follow live WAITCNT changes. */
+  ARM_AND_REG_IMM(0, reg_a0, address, 15, arm_imm_lsl_to_rot(24));
+  arm_load_imm_32bit(reg_a1, (u32)(table + wide));
+  ARM_LDRB_REG_REG_SHIFT(0, reg_a0, reg_a1, reg_a0, ARMSHIFT_LSR, 23);
+  ARM_SUB_REG_IMM(0, reg_a0, reg_a0, charged, 0);
+  if (count == 1) {
+    ARM_ADD_REG_REG(0, reg_cycles, reg_cycles, reg_a0);
+  } else {
+    ARM_MOV_REG_IMM(0, reg_a1, count, 0);
+    ARM_MLA(0, reg_cycles, reg_a0, reg_a1, reg_cycles);
+  }
+  return translation_ptr;
+}
 
 /* Share bounds/tag decoding outside generated blocks: duplicating both RAM
  * paths and all tag checks at each LDM/STM bloats the 16KiB Old 3DS I-cache.
@@ -1886,11 +1973,19 @@ static u8 *arm_block_ram(u8 **tptr, u32 list, u32 rn, bool load, int delta, u32 
   write32((pc + 4));                                                          \
   generate_indirect_branch_cycle_update(thumb)                                \
 
+#ifdef GBA_RAM_RANGES
+#define thumb_block_store_push_lr()                                           \
+  generate_function_far_call(armfn_store_stm_push_lr);                         \
+  write32((pc + 2))
+#else
+#define thumb_block_store_push_lr() generate_store_call_u32_safe()
+#endif
+
 #define thumb_block_memory_extra_push_lr(base_reg)                            \
   thumb_generate_load_reg(reg_s0, REG_SAVE);                                  \
   generate_add_reg_reg_imm(reg_a0, reg_s0, (bit_count[reg_list] * 4), 0);     \
   thumb_generate_load_reg(reg_a1, REG_LR);                                    \
-  generate_store_call_u32_safe()
+  thumb_block_store_push_lr()
 
 #define thumb_block_memory_load()                                             \
   generate_load_call_u32();                                                   \
@@ -1906,7 +2001,7 @@ static u8 *arm_block_ram(u8 **tptr, u32 list, u32 rn, bool load, int delta, u32 
 
 #define thumb_block_memory_final_store()                                      \
   thumb_generate_load_reg(reg_a1, i);                                         \
-  generate_store_call_u32();                                                  \
+  generate_store_call_stm_final();                                                  \
   write32((pc + 2))                                                           \
 
 #define thumb_block_memory_final_no(access_type)                              \
@@ -2133,10 +2228,7 @@ void init_emitter(bool must_swap) {
   init_bios_hooks();
 
   // Intialize function table
-  reg[REG_USERDEF + armfn_gbaup_idle_arm]   = (u32)arm_update_gba_idle_arm;
-  reg[REG_USERDEF + armfn_gbaup_idle_thumb] = (u32)arm_update_gba_idle_thumb;
-  reg[REG_USERDEF + armfn_gbaup_arm]   = (u32)arm_update_gba_arm;
-  reg[REG_USERDEF + armfn_gbaup_thumb] = (u32)arm_update_gba_thumb;
+  init_arm_idle_handlers(reg + REG_USERDEF);
   reg[REG_USERDEF + armfn_swi_arm]   = (u32)execute_swi_arm;
   reg[REG_USERDEF + armfn_swi_thumb] = (u32)execute_swi_thumb;
   reg[REG_USERDEF + armfn_cheat_arm]   = (u32)arm_cheat_hook;
@@ -2154,6 +2246,9 @@ void init_emitter(bool must_swap) {
 }
 
 u32 execute_arm_translate_internal(u32 cycles, void *regptr);
+#ifdef BREADBOX_ARENA
+__attribute__((noinline))  /* Keep the pinned entry when the frame observer calls it. */
+#endif
 u32 execute_arm_translate(u32 cycles) {
   return execute_arm_translate_internal(cycles, &reg[0]);
 }

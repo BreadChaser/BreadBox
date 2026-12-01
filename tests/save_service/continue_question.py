@@ -65,6 +65,7 @@ static void dev_tick_keys(void){}
 static u32 ui_bar_input(const ui_button_t *b,int n,u32 k){(void)b;(void)n;return k;}
 static u32 ui_swap_keys(u32 k,u32 m){(void)m;return k;}
 static void ui_swap_enter(void){}
+static void ui_swap_cover(void){}
 static void ui_pause_frame(void){}
 static void ui_begin(void){}
 static void draw_continue_top(void *p){(void)p;}
@@ -75,11 +76,16 @@ static const char *stat_fails,*next_stat_fails;   /* this file's stat says EIO (
 int __real_stat(const char *,struct stat *);
 int __wrap_stat(const char *p,struct stat *s){if(stat_fails && !strcmp(p,stat_fails)){errno=EIO;return -1;}return __real_stat(p,s);}
 static void video_present_vsync(bool b,void (*t)(void*),void (*d)(void*),void *p){(void)b;(void)t;if(d==draw_continue)d(p);}
+#include "page_turn.h"
 static void sfx_play(int s){(void)s;}
 static void sfx_now(int s){(void)s;}
-static void sfx_flush(void){}
-static bool ui_confirm_action(const char *a,const char *b,const char *c,bool d){(void)a;(void)b;(void)c;(void)d;return confirm_yes;}
-''' + went_back + '\n'.join(function(pause, n) for n in ('bb_continue_input', 'bb_pause_prompt', 'bb_pause_suspend', 'bb_pause_restore')).replace('config.', 'pause_config.') + '\n' + function(gba, 'apt_event') + r'''
+static void sfx_flush(void){}__attribute__((unused)) static void sfx_new_frame(void){}__attribute__((unused)) static void sfx_page_turn(void){}
+/* The owner-approved Start over question, word for word. */
+static bool ui_confirm_action(const char *a,const char *b,const char *c,bool d){
+ assert(!strcmp(a,"Start over?") && !strcmp(b,"Continue goes to Backups.\nPostcards & saves stay.") && !strcmp(c,"A  Start over") && !d);
+ return confirm_yes;}
+static bool ui_confirm_destructive_action(const char *a,const char *b,const char *c,bool d){return ui_confirm_action(a,b,c,d);}
+''' + went_back + '\n'.join(function(pause, n) for n in ('bb_continue_input', 'prompt_loop', 'bb_pause_prompt', 'bb_pause_suspend', 'bb_pause_restore')).replace('config.', 'pause_config.') + '\n' + function(gba, 'apt_event') + r'''
 static int file_bytes(const char *path,unsigned char *out){FILE *f=fopen(path,"rb");if(!f)return -1;int n=(int)fread(out,1,4096,f);fclose(f);return n;}
 static unsigned char kept[2][4096];static int kept_n[2];
 static char top[512];
@@ -159,6 +165,6 @@ with tempfile.TemporaryDirectory() as td:
     subprocess.run(['cc', '-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-misleading-indentation',
                     '-DSAVE_WRITER_TEST', '-fsanitize=address,undefined', '-pthread', '-Wl,--wrap=stat', '-I' + str(td), '-Itests/save_service',
                     '-Iapp/ui', '-Iinclude/breadbox', '-Iplatform/3ds', '-Itests/gba_saves', str(src),
-                    'app/ui/bb_save.c', 'app/ui/bb_final.c', 'app/ui/save_writer.c', 'app/ui/safefile.c', 'app/ui/history.c',
+                    'app/ui/bb_save.c', 'app/ui/postcard_files.c', 'app/ui/bb_final.c', 'app/ui/save_writer.c', 'app/ui/safefile.c', 'app/ui/history.c',
                     '-lz', '-o', str(td / 'question')], cwd=root, check=True)
     sys.exit(subprocess.run([str(td / 'question'), str(sd)]).returncode)

@@ -17,6 +17,9 @@
 #include "platform_video.h"
 #include "app_input.h"
 #include "ui_motion.h"
+#include "ui_pause.h"
+#include "ui_card_slide.h"
+#include "ui_mark.h"
 #include "uisound.h"
 #include "shelf.h"
 
@@ -143,6 +146,7 @@ static bool selectable(const pc_view *v, int i)
 }
 
 static void pc_layout(const pc_view *v, int i, float *x, float *y, float *w, float *h, float *tilt); /* components/postcards.inc */
+static int pc_hit(const pc_view *v, float x, float y); /* components/postcards.inc */
 
 // the nearest card in a direction (dx, dy), favouring cards in line with it
 static int neighbour(const pc_view *v, int from, float dx, float dy)
@@ -187,22 +191,29 @@ bool pc_input(pc_view *v, u32 *keys)
 	if (k & KEY_TOUCH) {
 		touchPosition tp;
 		hidTouchRead(&tp);
-		for (int i = 0; i < PC_CARDS; i++) {
+		float tx=tp.px,ty=tp.py;
+		int i = -1;
+		if(theme_is_room()) {   // the paper: each card as drawn (tilt, lift, turn), the chosen one on top
+			ui_room_card_unturn(&tx,&ty);
+			i = pc_hit(v, tx, ty);
+			if (i >= 0 && !selectable(v, i)) i = -1;
+		} else for (int c = 0; c < PC_CARDS && i < 0; c++) {   // the list looks: each card's resting box, as always
 			float x, y, w, h, t;
-			if (!selectable(v, i))
-				continue;
-			pc_layout(v, i, &x, &y, &w, &h, &t);
-			if (fabsf(tp.px - x) <= w / 2 && fabsf(tp.py - y) <= h / 2) {
-				if (i == v->sel)
-					pick = true;   // tap the chosen card again to use it
-				v->sel = i;
-				break;
-			}
+			if (!selectable(v, c)) continue;
+			pc_layout(v, c, &x, &y, &w, &h, &t);
+			if (fabsf(tx - x) <= w / 2 && fabsf(ty - y) <= h / 2) i = c;
+		}
+		if (i >= 0) {
+			if (i == before)
+				pick = true;   // tap the card the last frame showed chosen again to use it
+			v->sel = i;
 		}
 	}
-	if (v->sel != before) {
+	if (v->sel != before) {   // moved (a step, a held key's repeat, a tap on another card): the move only
 		v->confirm_replace = v->confirm_delete = false;
 		sfx_now(SFX_MOVE);
+		pick = false;
+		k = ui_moved(k) & ~KEY_X;   // nor a delete (X) on the card just reached
 	}
 	*keys = k;
 	return pick;

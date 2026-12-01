@@ -13,6 +13,16 @@ Nintendo 3DS platform
 
 Artwork, fonts, and cheat sources
   See tools/art/CREDITS.md and the included font and asset licenses.
+  Cheat lists (PlayStation, Game Boy Advance, Game Boy and Game Boy Color):
+  libretro-database (https://github.com/libretro/libretro-database), commit
+  f89f09cbe13f9f7863ecf20d0ebf2c5ce53be029 of 2026-11-22, by the libretro
+  contributors, licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/;
+  license text in assets/romfs/cheats/LICENSE.txt). Changed: filtered (codes the
+  emulator cores cannot run, and codes that need a typed value, are left out; the same
+  code listed twice is kept once) and repacked into one indexed file per system.
+  The three files assets/romfs/cheats/*.bbc are data, not part of the program:
+  they are under CC BY-SA 4.0 and NOT under the GPL that covers the program. How to
+  rebuild them: docs/cheat-data.md.
   Icons by Dreamstale (https://www.flaticon.com/authors/dreamstale) from
   Flaticon (https://www.flaticon.com), under the Flaticon license, not GPL.
 
@@ -40,8 +50,34 @@ Game Boy Advance: gpSP by Exophase and the libretro gpSP contributors
 (https://github.com/libretro/gpsp), GPLv2 family; see gba-core/COPYING.
 Open GBA BIOS by Normmatt and the VBA/VBA-M team, GPLv2; see gba-core/bios.
 
+Game Boy and Game Boy Color: Gambatte by Sindre Aamås and the libretro contributors,
+GPL-2.0 (https://github.com/libretro/gambatte-libretro); see systems/gb/PROVENANCE.md and
+systems/gb/core/COPYING. Its sound resampler, blipper (systems/gb/core/libgambatte/libretro/
+blipper.c and blipper.h), is under the Expat (MIT) license:
+
+  Copyright (C) 2013 - Hans-Kristian Arntzen
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this
+  software and associated documentation files (the "Software"), to deal in the Software
+  without restriction, including without limitation the rights to use, copy, modify, merge,
+  publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+  to whom the Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or
+  substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+  INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+  PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+  FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+  DEALINGS IN THE SOFTWARE.
+
 Room poster: BreadChaser, GPL-2.0-or-later.
 Archivo Black: Archivo Black Project Authors / Omnibus-Type, SIL OFL 1.1
 (see tools/art/ArchivoBlack-OFL.txt). Raster glyphs only; no runtime font file.
+PlayStation spine capitals (app/ui/spine_caps_font.h, assets/romfs/font/spine_caps.cov): rasterized from Libre Franklin,
+Copyright 2020 The Libre Franklin Project Authors, SIL OFL 1.1 (see tools/art/LibreFranklin-OFL.txt).
+Raster glyphs only; no runtime font file.
 
 PCSX-ReARMed vendored commit c8816799b50388e61cfe237fe2cdbb7d8175f20a; maintained directly, no upstream sync.

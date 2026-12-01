@@ -2,6 +2,7 @@
 #ifndef HOST_3DS_H
 #define HOST_3DS_H
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -33,5 +34,23 @@ size_t linearSpaceFree(void);
 #define KEY_CPAD_DOWN (1u<<29)
 #define KEY_CPAD_LEFT (1u<<30)
 #define KEY_CPAD_RIGHT (1u<<31)
+
+typedef int APT_HookType;
+typedef void (*aptHookFn)(APT_HookType, void *);
+typedef struct tag_aptHookCookie {
+ struct tag_aptHookCookie *next;
+ aptHookFn callback;
+ void *param;
+} aptHookCookie;
+enum { APTHOOK_ONSUSPEND = 1, APTHOOK_ONRESTORE, APTHOOK_ONSLEEP, APTHOOK_ONWAKEUP, APTHOOK_ONEXIT };
+#ifdef HOST_APT_HOOKS_EXTERN
+void aptHook(aptHookCookie *c, aptHookFn f, void *p);
+void aptUnhook(aptHookCookie *c);
+#else
+/* Simple HOME / sleep tests call the one registered hook. */
+static aptHookFn host_apt_hook __attribute__((unused));
+static inline void aptHook(aptHookCookie *c, aptHookFn f, void *p) { (void)c; (void)p; host_apt_hook = f; }
+static inline void aptUnhook(aptHookCookie *c) { (void)c; host_apt_hook = NULL; }
+#endif
 
 #endif

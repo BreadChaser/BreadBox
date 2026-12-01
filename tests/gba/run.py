@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix='breadbox-gba-check-') as td:
  td=Path(td)
  def run(name,code):
   f=td/(name+'.c');f.write_text(code)
-  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-Wno-unused-parameter','-fsanitize=address,undefined','-g','-I'+str(root/'systems/gba'),str(f),'-o',str(td/name)],check=True)
+  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-Wno-unused-parameter','-fsanitize=address,undefined','-g','-I'+str(root/'systems/gba'),'-I'+str(root/'include/breadbox'),str(f),'-o',str(td/name)],check=True)
   subprocess.run([str(td/name)],check=True)
  s=(root/'gba-core/gba_memory.c').read_text();a=s.index('#define map_rom_entry');b=s.index('#define map_region',a)
  run('rom-map',r'''
@@ -68,12 +68,13 @@ enum {SFX_SELECT,SFX_BACK,SFX_MOVE,SFX_ERROR,SFX_VALUE,SFX_SAVE,SFX_LOAD,SFX_DIA
 static void sfx_play(int s) {(void)s;}
 static void sfx_now(int s) {(void)s;}
 static void sfx_cancel(void) {}
-static void sfx_flush(void) {}
+static void sfx_flush(void) {}__attribute__((unused)) static void sfx_new_frame(void){}__attribute__((unused)) static void sfx_page_turn(void){}
 static void sfx_card_closes(void) {}
 static bool sw_framelog;
 static unsigned long long svcGetSystemTick(void) {return 0;}
 static unsigned file_of(int card) {return (unsigned)card;}
 static bool bb_save_exists(unsigned file) {return file==1;}   /* slot 2 holds a save */
+static const char *bb_save_refusal(void){return NULL;}   /* no load refused for a reason here */
 static unsigned bb_save_slots_present(void) {return 1u<<1;}
 static bool bb_save_absent(unsigned file) {return file!=1;}
 static char notice[192];
@@ -100,11 +101,14 @@ static unsigned bb_heap_available(void) {return 0;}
 #define KEY_CPAD_UP KEY_UP
 #define KEY_CPAD_DOWN KEY_DOWN
 #include "gba_settings.h"
+#include "page_turn.h"
+#include "ui_words.h"
 GbaSettings gba_settings;
 const char *gba_color_name(int c){return "Original (vivid)";}
 bool gba_settings_solar_game;
 static unsigned changed_field=99,cleared;
-static bool undo_ready;
+static bool undo_ready,undo_delete,undo_checked;
+static bool bb_save_deleted(bool restore){(void)restore;return false;}
 typedef struct {bool init;} flist_t;
 static flist_t menu_list,settings_list;
 #define UI_LIST_ROWS 8
@@ -119,11 +123,13 @@ static void flist_update(flist_t *l,int s,int n,int rows) {}
 static u32 ui_card_input(const flist_t *l,int n,int *sel,u32 k) {return ui_list_input(l,n,sel,k,false);}
 static void ui_card_update(flist_t *l,int s,int n) {}
 static bool ui_confirm(const char *a,const char *b,bool game) {return false;}
+static void ui_confirm_ok(const char *title,const char *message,bool game) {}
 static bool gba_confirm(const char *a,const char *b,const char *action) {return false;}
 static void message(const char *s) {}
+enum { SLOTS_MENU=-3, SLOTS_QUIT=-2, SLOTS_BACK=-1 };
 static int slots_run(bool saving) {return -1;}
 void gba_settings_clear(int row) {cleared++;}
-void gba_settings_set(int row,int dir) {changed_field=row;}
+bool gba_settings_set(int row,int dir) {changed_field=row;return true;}
 static unsigned hotkey_cycles,hotkey_resets;
 static int input_hotkey_factory(int i){return i+7;}
 static void input_hotkey_set(int i,int combo){assert(combo==i+7);hotkey_resets++;}
@@ -148,7 +154,7 @@ static bool save_battery(void) {saves++;return true;}
 static bool state_save(unsigned slot) {if(slot==10)continues++;return true;}
 static unsigned loaded_slot;
 static bool state_load(unsigned slot) {loaded_slot=slot;return true;}
-void gba_settings_save(void) {setting_saves++;}
+bool gba_settings_save(void) {setting_saves++;return true;}
 static void ui_begin(void) {assert(gpu_right);gpu_calls++;}
 static void draw_top(void *p) {}
 static void draw_pause(void *p) {}
@@ -162,8 +168,14 @@ static u32 ui_header_back(u32 k) {return k;}
 static bool gspHasGpuRight(void) {return gpu_right;}
 /* Presentation is covered by the exact-CIA smoke; this fixture tests lifecycle. */
 static u32 ui_swap_keys(u32 keys,u32 mask) {return keys;}
+static u32 ui_resume_pending;   /* the stub swap never fades: the card is never closing */
+#define UI_MOTION_PHASE_OUT 1u
+#define UI_MOTION_PHASE_IN 3u
+#define UI_MOTION_CLOCK_HZ 1000
+#define UI_MOTION_DIM_S .15f
 static u32 ui_swap_confirm_keys(u32 keys,u32 mask) {return keys;}
 static void ui_swap_enter(void) {}
+static void ui_swap_cover(void) {}
 static void ui_pause_frame(void) {}
 static bool ui_pause_open(void) {return apt_alive && gpu_right;}
 static bool ui_pause_close(void) {return apt_alive && gpu_right;}
@@ -207,9 +219,12 @@ static bool bb_save_checkpoint(bool make_continue){bool ok=save_battery();if(mak
 /* the pause's Continue point (bb_save.c, tests/save_service/continue.c): taken before the card, handed on after a frame */
 static unsigned pause_points,pause_puts,puts_before_frame;
 static bool bb_save_pause_take(void){pause_points++;return true;}
+enum {BB_PAUSE_POINT_PENDING};
+static int pause_point;
+static int bb_save_pause_outcome(void){return BB_PAUSE_POINT_PENDING;}
 static void bb_save_pause_put(void){pause_puts++;if(!present_count)puts_before_frame++;}
 static void bb_save_pause_over(void){}
-'''+function(ui,'visible_fields')+'\n'+function(ui,'gba_setting_rows')+'\n'+function(ui,'gba_setting_field')+'\n'+function(ui,'gba_setting_change')+'\n'+function(ui,'gba_setting_clear')+'\n'+function(s,'apply_filter')+'\n'+function(s,'settings_menu')+'\n'+re.search(r'enum \{ BB_PAUSE_RESUME[^;]*;',(root/'include/breadbox/bb_pause.h').read_text())[0]+'\n'+re.search(r'enum \{K_RESUME[^;]*;',pause)[0]+'\ntypedef struct {unsigned char kind,index;} pause_item;static pause_item items[24];static int nitems;typedef struct {int free_card,used,saved_card;unsigned long long saved_until;} bb_pause_slots;static bb_pause_slots slots_now={-1,0,-1,0};\n#define used_count slots_now.used\n#define free_slot slots_now.free_card\nstatic unsigned long long notice_until;static void bb_pause_slots_saved(bb_pause_slots *s,int c){s->saved_card=c;}static bool aptShouldClose(void){return !apt_alive;}\n#define UI_PC_NOTHING_SAVED "Nothing saved yet."\nstatic void bb_pause_scene_set(const char *t,void (*b)(float *),void (*g)(void *)){(void)t;(void)b;(void)g;}\nstatic void quit_picture_take(void){}\n#define menu_title "test"\nstatic void game_in_glass(void *p){(void)p;}\n#define PAUSE_ITEMS 24\n#define SAVED_SECONDS 3\n'+'\n'.join(function(pause,n) for n in ('system_row_shown','rows_build','system_row','pause_count','slots_scan','save_now'))+'\n'+function(pause,'bb_pause_run')+'\n'+function(pause,'bb_pause_suspend')+'\n'+function(pause,'bb_pause_restore')+'\n'+function(s,'apt_event')+r'''
+'''+function(ui,'visible_fields')+'\n'+function(ui,'gba_setting_rows')+'\n'+function(ui,'gba_setting_field')+'\n'+function(ui,'gba_setting_change')+'\n'+function(ui,'gba_setting_clear')+'\n'+function(s,'apply_filter')+'\n'+function(s,'settings_menu')+'\n'+re.search(r'enum \{ BB_PAUSE_RESUME[^;]*;',(root/'include/breadbox/bb_pause.h').read_text())[0]+'\n'+re.search(r'enum \{K_RESUME[^;]*;',pause)[0]+'\ntypedef struct {unsigned char kind,index;} pause_item;static pause_item items[24];static int nitems;typedef struct {int free_card,used,saved_card;unsigned long long saved_until;} bb_pause_slots;static bb_pause_slots slots_now={-1,0,-1,0};\n#define used_count slots_now.used\n#define free_slot slots_now.free_card\nstatic unsigned long long notice_until;static void bb_pause_slots_saved(bb_pause_slots *s,int c){s->saved_card=c;}static unsigned postcard_saved_slot=~0u;static void ui_postcard_saved(unsigned slot){postcard_saved_slot=slot;}static bool aptShouldClose(void){return !apt_alive;}\nstatic void bb_pause_scene_set(const char *t,void (*b)(float *),void (*g)(void *)){(void)t;(void)b;(void)g;}\nstatic void quit_picture_take(void){}\n#define menu_title "test"\nstatic void game_in_glass(void *p){(void)p;}\n#define PAUSE_ITEMS 24\n#define SAVED_SECONDS 3\n'+'\n'.join(function(pause,n) for n in ('system_row_shown','rows_build','system_row','pause_count','slots_scan','save_now'))+'\n'+pause[pause.index('static int closing_row=-1'):pause.index('const char *bb_pause_row_name')].replace('PSX3D_COLD ','')+'\n'+function(pause,'bb_pause_run')+'\n'+function(pause,'bb_pause_suspend')+'\n'+function(pause,'bb_pause_restore')+'\n'+function(s,'apt_event')+r'''
 int main(void) {
  config.pause=session_pause;config.rebase=session_rebase;config.settings=settings_menu;config.reset=gpsp_retro_reset;config.system=&test_system;
  /* HOME > Close wakes with no GPU right. Must exit without unpausing/rendering. */
@@ -235,7 +250,7 @@ int main(void) {
  gpu_calls=0;gpu_right=apt_alive=false;assert(settings_menu());assert(!gpu_calls);
  /* Close after a settings frame propagates before the parent pause redraw. */
  apt_alive=gpu_right=true;test_input=0;assert(settings_menu());assert(gpu_calls==2);
- menu_row=3;test_input=KEY_A;gpu_calls=present_count=0;close_after=2;   /* Resume Save Load Settings */
+ menu_row=5;test_input=KEY_A;gpu_calls=present_count=0;close_after=2;   /* Resume Save Load Reset Quit Settings */
  apt_alive=gpu_right=true;resumes=0;
  assert(pause_menu());assert(gpu_calls==4 && !resumes && audio_paused);
  /* Rows: 4 display rows + fast-forward hotkey; Rewind and its hotkey on the New
@@ -256,22 +271,22 @@ int main(void) {
  close_after=100;present_count=0;apt_alive=gpu_right=true;test_input=KEY_A;menu_row=1;undo_ready=true;
  assert(!pause_menu() && loaded_slot==11 && !undo_ready && !audio_paused);
  test_system.npause_rows=1;test_system.pause_rows=&extra_row;
- menu_row=4;test_input=KEY_LEFT;present_count=0;apt_alive=gpu_right=true;   /* Resume Save Load Settings extra Reset Quit */
+ menu_row=6;test_input=KEY_LEFT;present_count=0;apt_alive=gpu_right=true;   /* Resume Save Load Reset Quit Settings extra */
  assert(!pause_menu() && extra_dir==-1 && !audio_paused);
  /* Optional Controls/Cheats shift descriptor rows without replacing them. */
  test_system.controls=true;test_system.cheats=&extra_row;close_after=2;
- menu_row=4;test_input=KEY_A;present_count=0;apt_alive=gpu_right=true;
+ menu_row=6;test_input=KEY_A;present_count=0;apt_alive=gpu_right=true;
  assert(pause_menu() && controls_calls==1 && !cheats_calls);
- menu_row=5;test_input=KEY_A;present_count=0;apt_alive=gpu_right=true;
+ menu_row=7;test_input=KEY_A;present_count=0;apt_alive=gpu_right=true;
  assert(pause_menu() && controls_calls==1 && cheats_calls==1);
- menu_row=6;test_input=KEY_LEFT;present_count=0;apt_alive=gpu_right=true;
+ menu_row=8;test_input=KEY_LEFT;present_count=0;apt_alive=gpu_right=true;
  assert(!pause_menu() && extra_dir==-2);
  puts("GBA/shared HOME Close, nested settings Close, pause/sleep/wake, Undo, descriptor pause rows, no GPU after exit: PASS");
  /* A game can hide the system's rows (GBA Sunlight outside Boktai): its row is gone. */
- test_system.controls=false;test_system.cheats=0;undo_ready=false;test_system.pause_rows=&hidden_row;rows_build();assert(nitems==6);   /* Resume Save Load Settings Reset Quit */
+ test_system.controls=false;test_system.cheats=0;undo_ready=false;test_system.pause_rows=&hidden_row;rows_build();assert(nitems==6);   /* Resume Save Load Reset Quit Settings */
  test_system.pause_rows=&extra_row;rows_build();assert(nitems==7);undo_ready=true;rows_build();assert(nitems==8 && items[1].kind==K_UNDO);
  /* One tap: the first empty slot (slot 1; slot 2 holds a save); all used: the board. */
- slots_scan();assert(used_count==1 && free_slot==0);assert(save_now()==0 && slots_now.saved_card==0 && state_slot==0);
+ slots_scan();assert(used_count==1 && free_slot==0);assert(save_now()==0 && slots_now.saved_card==0 && state_slot==0 && postcard_saved_slot!=~0u);
  puts("GBA/shared HOME Close, nested settings Close, pause/sleep/wake, Undo, descriptor pause rows, Controls/Cheats rows, hidden rows, Undo only after a load, one-tap save, visible settings rows, no GPU after exit: PASS");
 }
 ''')

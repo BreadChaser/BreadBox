@@ -7,6 +7,7 @@
  * baked into one texture from the cover thumbnails. Menus only: everything
  * here is released before a game starts (shelf_scene_release). */
 #include "shelf_scene_internal.h"
+#include "look_theme.h"
 
 shelf_scene_res shelf_scene_state;
 bool shelf_scene_in_room(void) { return in_room(); }
@@ -30,6 +31,7 @@ static int hands_box(const shelf_box *b)
 // held, turned and opened by the UI mock's baked clips, in the box's slot.
 static bool hands_now(hands_shelf_clip *hc, const shelf_box **box, float slot[3])
 {
+	if (!shelf_scene_view) return false;   // the frame path (hands_track_frame) runs before the camera is seeded: the view only
 	const shelf_box *b = shelf_scene_pulled(shelf_scene_view);
 	if (!b || !room_hands_open()) return false;
 	int kind = hands_box(b);
@@ -42,6 +44,8 @@ static bool hands_now(hands_shelf_clip *hc, const shelf_box **box, float slot[3]
 	return true;
 }
 
+/* The pulled box is drawn by the hands; without them (a take-out that did not wait for the file) it stays in its slot on the shelf: it never vanishes into a gap */
+static BB_MENU_CODE bool box_in_hands(const shelf_box *b, const shelf_box *pulled) { return b == pulled && room_hands_file(); }
 bool shelf_scene_hands(void) { return shelf_scene_hands_open(); }
 
 float shelf_scene_clip_seconds(const shelf_view *v, const char *action, float dflt)
@@ -91,6 +95,7 @@ static void back_text(const char *s, float x, float y, float len, float px, u32 
 // Made in 256 x 256 units (scaled to the target); the case layout's back half shows all of it
 static bool back_bake(const shelf_box *b)
 {
+	if (!shelf_scene_live()) return false;
 	Tex3DS_SubTexture cs;
 	C3D_Tex *cover = covers_get(b->cover, &cs);
 	unsigned who = back_who(b), tier = cover ? covers_full(b->cover) ? 3u : 2u : 1u;
@@ -107,13 +112,16 @@ static bool back_bake(const shelf_box *b)
 	rect(0, 0, 256, 256, bg);
 	vgrad(0, 0, 256, 256, with_alpha(white, gba ? 0 : .08f), with_alpha(0xff000000, .25f));
 	float x0 = 10, x1 = 246;
-	if (gba) {   // the system band down the left
+	const bb_package *row = box_package(b);
+	// a row that prints its system's name down a band (bb_packages.h); a carton without one: the art's colour edge to edge
+	bool band = gba && row && row->band_label;
+	if (band) {
 		const float p[4][2] = { { 0, 0 }, { 30, 0 }, { 30, 256 }, { 0, 256 } };
-		const u32 c[4] = { shelf_scene_rgba(42, 31, 92, 255), shelf_scene_rgba(74, 58, 142, 255), shelf_scene_rgba(74, 58, 142, 255), shelf_scene_rgba(42, 31, 92, 255) };
+		const u32 c[4] = { row->spine_head, row->band, row->band, row->spine_head };
 		shelf_scene_solid4(p, c);
-		back_text("GAME BOY ADVANCE", 6, 246, 236, 14, shelf_scene_rgba(232, 226, 255, 255), -PI / 2);
+		back_text(row->band_label, 6, 246, 236, 14, shelf_scene_rgba(232, 226, 255, 255), -PI / 2);
 		x0 = 40;
-	} else {     // the insert's spine strips at both edges, the title down the left one
+	} else if (!gba) {   // the insert's spine strips at both edges, the title down the left one
 		for (int i = 0; i < 2; i++) {
 			float x = i ? 240 : 0;
 			rect(x, 0, 16, 256, shelf_scene_rgba(12, 12, 14, 255));
@@ -144,7 +152,7 @@ static bool back_bake(const shelf_box *b)
 		rect(x0, y, (x1 - x0) * (i == 6 ? .55f : .92f + .06f * sinf(i * 2.3f)), 3, with_alpha(white, .55f));
 	}
 	// the foot: a darker strip, a blank rating box, small marks (no codes, no numbers)
-	rect(gba ? 30 : 16, 230, 256 - (gba ? 30 : 32), 26, with_alpha(0xff000000, .35f));
+	rect(band ? 30 : gba ? 0 : 16, 230, 256 - (band ? 30 : gba ? 0 : 32), 26, with_alpha(0xff000000, .35f));
 	rect(x0, 234, 14, 18, paper);
 	for (int i = 0; i < 3; i++) rect(x0 + 24, 236 + i * 6, (x1 - x0) * .5f, 2, with_alpha(white, .5f));
 	C2D_ViewRestore(&back_view);
@@ -157,7 +165,8 @@ static bool back_bake(const shelf_box *b)
 // the chosen box's back, made ahead while it is browsed (settled) or in the hands
 static void back_pending(void)
 {
-	if (!shelf_scene_case_back.rt || !shelf_scene_view || shelf_scene_view->level != SHELF_ONE || shelf_scene_view->row >= shelf_scene_view->nrows || !room_hands_file()) return;
+	if (!shelf_scene_live()) return;
+	if (!shelf_scene_case_back.rt || shelf_scene_view->level != SHELF_ONE || shelf_scene_view->row >= shelf_scene_view->nrows || !room_hands_loaded()) return;
 	const shelf_box *b = shelf_scene_pulled(shelf_scene_view);
 	if (!b) {
 		const shelf_row *row = &shelf_scene_view->rows[shelf_scene_view->row];
@@ -175,7 +184,7 @@ static void pre_draw(void)
 	video_pre_draw = next;
 	chained = NULL;
 	if (next) next();
-	if (shelf_scene_state.ready && shelf_scene_view) {
+	if (shelf_scene_live()) {
 		u64 t0 = svcGetSystemTick();
 		shelf_scene_grain_step();
 		shelf_scene_bake_pending();
@@ -189,6 +198,7 @@ static void room_step(void);
 static hands_track hands_tr;
 static void hands_track_frame(void)
 {
+	// shelf_scene_frame only, which has just set the view (it seeds the camera after this)
 	hands_shelf_clip hc;
 	const shelf_box *hb;
 	float slot[3];
@@ -237,6 +247,18 @@ static struct {
 	float cub_t;         // when the cubby in view changed (its boxes fade in)
 	room_box box[ROOM_BOXES];
 } L = { .cub = -1 };
+
+// The Room's shelf scene is live: the Room look, the view set by a Room frame, its GPU parts made, the camera seeded and
+// the room file loaded. Every reader of the view, the cells, logos and atlases or the camera asks this first.
+BB_MENU_CODE bool shelf_scene_live(void) { return shelf_scene_view && shelf_scene_state.ready && L.init && in_room() && theme_is_room(); }
+// Released (shelf_scene_release): no view, no launch, no shelf's cells, the camera seeded again by the next Room frame.
+BB_MENU_CODE void shelf_scene_forget(void)
+{
+	shelf_scene_view = NULL;
+	shelf_scene_launch = false;
+	shelf_scene_state.cell_row = -1;
+	L.init = false;
+}
 
 static float row_total(const shelf_row *row) { return row->n ? row->end - X0 + 2 : 0; }
 
@@ -332,8 +354,11 @@ static bool cam_target(int r, float *x, float *base)
 	return true;
 }
 // once per frame: the wall's row spring, the camera along the shelf, scrolling speed
+// It seeds the camera (L.init), so it and its helpers above (cam_target, row_place, flow, hsel_base) run on the view
+// alone: only from shelf_scene_frame and shelf_scene_top, each right after setting the view.
 static void room_step(void)
 {
+	if (!shelf_scene_view) return;
 	float dt = L.init ? clampf(shelf_scene_view->t - L.t, 0, .1f) : 0;
 	L.t = shelf_scene_view->t;
 	float tx, ty;
@@ -371,6 +396,16 @@ static room_pose mix_lin(const room_pose *a, const room_pose *b, float k)
 
 static int cubbies_used(void) { const room_case_plan *p = room_scene_case_plan(); return p ? p->used : 0; }
 
+// the spine prints this shelf needs at once (shelf_frame.h): by its thinnest box and a cubby's width
+int shelf_scene_cells_needed(const shelf_row *row)
+{
+	if (!shelf_scene_live()) return 0;   // (cells_for's, behind it already)
+	room_case_geo g;
+	float thinnest = 0;
+	for (int i = 0; i < row->n; i++) if (!i || row->box[i].t < thinnest) thinnest = row->box[i].t;
+	return shelf_frame_cells(row->n, thinnest, room_case_section(room_scene_file(), 0, &g) ? g.inner : 0, ROOM_BOXES + 2);
+}
+
 bool shelf_scene_wall_pose(const shelf_view *v, room_pose *out)
 {
 	if (!in_room()) return false;
@@ -385,6 +420,7 @@ bool shelf_scene_wall_pose(const shelf_view *v, room_pose *out)
 // the pulled box's slot in the room: the box standing in its place, its spine plane
 static bool room_slot(const shelf_box *b, float slot[3])
 {
+	if (!shelf_scene_live()) return false;
 	int c;
 	room_case_geo g;
 	float off;
@@ -413,6 +449,7 @@ static bool room_project(const room_pose *p, float eye, float x, float y, float 
 // second line: the bottom card gives the counts.
 static void wall_labels(const room_pose *p)
 {
+	if (!shelf_scene_live()) return;
 	float a = (1 - ui_motion_ease(shelf_scene_view->zoom / .5f)) * ui_motion_ease((shelf_scene_view->t - L.t_run) / .4f);
 	if (a <= .01f) return;
 	float eye = ui_eye * (ui_parallax / 1.5f) * p->eye * .5f;
@@ -432,8 +469,97 @@ static void wall_labels(const room_pose *p)
 	}
 }
 
-void shelf_scene_begin(const shelf_view *v) { L.t_run = v->t; }
+BB_MENU_CODE void shelf_scene_begin(const shelf_view *v, bool returning)
+{
+	L.t_run = returning ? v->t - .4f : v->t;
+	L.cub = returning ? -2 : -1;   // a returned cubby appears with the screen's reveal
+	if (returning) {
+		L.init = false;   // seed the camera from the resolved shelf before drawing it
+	}
+}
 
+// What a visible spine still lacks before a covered return may show it (0: its final look).
+enum { SPINE_NO_CELL = 1, SPINE_NO_COLOR = 2, SPINE_NOT_TINTED = 4, SPINE_NO_MARK = 8, SPINE_NO_GAME_LOGO = 16 };
+static BB_MENU_CODE unsigned spine_missing(const shelf_box *b)
+{
+	if (!shelf_scene_live()) return SPINE_NO_CELL;
+	int c = shelf_scene_cell_of(b);
+	if (c < 0) return SPINE_NO_CELL;
+	Tex3DS_SubTexture s;
+	unsigned m = 0;
+	// No colour (none kept through a game) and not known to have no cover: learnt from its small cover
+	// (read again after a game) on a coming bake.
+	if (!b->color && (!b->nocover || covers_small_known(b->cover) > 0) && (!covers_small_settled(b->cover) || covers_small(b->cover, &s)))
+		m |= SPINE_NO_COLOR;
+	if (b->color && !shelf_scene_state.cell[c].tinted) m |= SPINE_NOT_TINTED;
+	if (!shelf_scene_mark_final(b, c)) m |= SPINE_NO_MARK;
+	if (!shelf_scene_game_logo_final(b, c)) m |= SPINE_NO_GAME_LOGO;
+	return m;
+}
+
+// Every visible spine of the open Room shelf has its final look. No frame is submitted, but a spine's state can upload
+// a texture: call it with the GPU right. A list look (PSX3D, Simple) or a Room not drawn yet has no Room view: false.
+BB_MENU_CODE bool shelf_scene_settled(const shelf_view *v)
+{
+	if (!shelf_scene_live()) return false;
+	const int row = v->level == SHELF_ONE ? v->row : v->hsel;
+	if (row >= v->nrows || !v->rows[row].n) return false;
+	int visible[ROOM_BOXES], count = shelf_scene_visible_spines(row, visible, ROOM_BOXES);
+	for (int i = 0; i < count; i++)
+		if (spine_missing(&v->rows[row].box[visible[i]])) return false;
+	return count > 0;
+}
+
+BB_MENU_CODE bool shelf_scene_prime(const shelf_view *v)
+{
+	const int row = v->level == SHELF_ONE ? v->row : v->hsel;
+	if (row >= v->nrows || !v->rows[row].n || !shelf_scene_state.ready) return true;   // before the frame that seeds the camera: the made parts only
+	covers_pump();
+	shelf_scene_room = theme_room(theme());
+	shelf_scene_frame(v);
+	if (!shelf_scene_live()) return true;   // no Room scene to wait for (the room file did not load)
+	video_gpu_frame_begin();
+	video_gpu_wait_previous();
+	pre_draw();
+	video_hold();
+	int visible[ROOM_BOXES], count = shelf_scene_visible_spines(row, visible, ROOM_BOXES);
+	for (int i = 0; i < count; i++)
+		if (spine_missing(&v->rows[row].box[visible[i]])) return false;
+	return true;
+}
+
+#ifdef BB_UI_FIXTURES
+// Test-hook builds: what the visible spines have at the uncover, to time a return on a console.
+void shelf_scene_ready_report(const shelf_view *v, char *out, size_t cap)
+{
+	const int row = v->level == SHELF_ONE ? v->row : v->hsel;
+	int n = 0, cells = 0, colors = 0, tinted = 0, marks = 0, logos = 0, painted = 0, exist = 0, unknown = 0;
+	if (shelf_scene_live() && row < v->nrows && v->rows[row].n) {
+		int visible[ROOM_BOXES];
+		n = shelf_scene_visible_spines(row, visible, ROOM_BOXES);
+		for (int i = 0; i < n; i++) {
+			unsigned m = spine_missing(&v->rows[row].box[visible[i]]);
+			cells += !(m & SPINE_NO_CELL);
+			colors += !(m & (SPINE_NO_CELL | SPINE_NO_COLOR));
+			tinted += !(m & (SPINE_NO_CELL | SPINE_NOT_TINTED));
+			marks += !(m & (SPINE_NO_CELL | SPINE_NO_MARK));
+			logos += !(m & (SPINE_NO_CELL | SPINE_NO_GAME_LOGO));
+			// The game logo baked into the spine's cell now (what the next, uncovering frame draws), and whether the
+			// game has one at all: seen this session or listed on the card (-1: not known this frame).
+			const shelf_box *b = &v->rows[row].box[visible[i]];
+			const int c = shelf_scene_cell_of(b);
+			painted += c >= 0 && shelf_scene_state.cell[c].game_logo > 0;
+			const int on = b->logo ? 1 : b->cover >= 0 && b->system && b->system->spine_art ? covers_spine_on_card(b->cover) : 0;
+			exist += on > 0;
+			unknown += on < 0;
+		}
+	}
+	snprintf(out, cap, "spines %d: baked %d, colors %d, tinted %d, marks %d, game logos %d; small covers %s; logos painted %d of %d on the card (%d not known)",
+	         n, cells, colors, tinted, marks, logos, covers_cached_art_ready() ? "read" : "not read", painted, exist, unknown);
+}
+#endif
+
+// Only behind shelf_scene_live(): its callers (shelf_scene_visible_spines, room_top) ask first.
 static room_pose room_cam(void)
 {
 	const room_file *f = room_scene_file();
@@ -446,8 +572,11 @@ static room_pose room_cam(void)
 	// a box in the hands: the clip's own camera (straight on, a little from above)
 	hands_shelf_clip hc;
 	const shelf_box *hb;
-	float slot[3], c[7];
-	if (hands_now(&hc, &hb, slot) && hc.camera_k > 0 && room_slot(hb, slot) && room_hands_camera(hc.clip, hc.t, c)) {
+	float slot[3], c[7], foot[3];
+	if (hands_now(&hc, &hb, slot) && hc.camera_k > 0 && room_slot(hb, slot) && room_hands_camera(hc.clip, hc.t, c, foot)) {
+		// a box larger than the clip's own: the camera stands back so far that it is framed as the clip's is
+		const float thw[3] = { hb->t, hb->h, hb->w };
+		shelf_frame_rig(c, foot, shelf_frame_scale(thw, hc.clip->thw));
 		room_pose clip = { { c[0] + slot[0], c[1] + slot[1], c[2] + slot[2] }, { c[3] + slot[0], c[4] + slot[1], c[5] + slot[2] }, F, p.eye,
 			fmaxf(c[5] - c[2], 1) };
 		p = mix_lin(&p, &clip, hc.camera_k);
@@ -537,6 +666,7 @@ static int room_collect_target(int r,int *indices,int cap,int *tested)
 
 int shelf_scene_visible_spines(int r, int *indices, int cap)
 {
+ if (!shelf_scene_live()) return 0;
  if (!shelf_scene_state.visible.valid || shelf_scene_state.visible.frame!=shelf_scene_state.frame || shelf_scene_state.visible.row!=r || shelf_scene_state.visible.layout!=shelf_scene_view->layout) {
   u64 start=svcGetSystemTick();
   shelf_scene_state.visible.tested=0;room_pose p=room_cam();
@@ -557,13 +687,22 @@ int shelf_scene_visible_spines(int r, int *indices, int cap)
 
 // the hands and the case in the room's camera (room_library.after)
 // the case in the hands: the box's cover, its readable spine for the turned case
+// Only behind shelf_scene_live(): warm_case, shelf_scene_case_ready and room_hands_cb ask first.
 static void case_of(const shelf_box *b, room_hands_case *box, Tex3DS_SubTexture *cs)
 {
 	u64 c0 = svcGetSystemTick();
 	C3D_Tex *cover = covers_get(b->cover, cs);
 	room_pace_add(ROOM_PACE_COVER, svcGetSystemTick() - c0);
 	*box = (room_hands_case){ b->cover * 4 + (cover != NULL) * 2, cover, cs, box_color(b), { b->t, b->h, b->w } };
+	if (!cover) box->wait = covers_arriving(b->cover);   // the pencil dots: its cover is on its way
 	box->side = side_color(b);
+	const bb_package *pk = b->system->package;
+	if (cover && !(pk && pk->style == BB_PACKAGE_CASE)) {
+		// a carton's front is its whole cover: the picture keeps its proportions (a case's art sits behind its lid)
+		float part[4] = { cs->left, cs->top, cs->right, cs->bottom };
+		shelf_frame_cover(part, cs->width, cs->height, b->w, b->h);
+		cs->left = part[0]; cs->top = part[1]; cs->right = part[2]; cs->bottom = part[3];
+	}
 	int c = shelf_scene_cell_of(b);
 	if (c >= 0) {
 		float u0, v0, u1, v1;
@@ -581,14 +720,24 @@ static void case_of(const shelf_box *b, room_hands_case *box, Tex3DS_SubTexture 
 // The chosen box's case is made ahead, ~1.5 ms a frame, while nothing is in the hands
 static void warm_case(void)
 {
-	if (!in_room() || !room_hands_file() || shelf_scene_view->level != SHELF_ONE || shelf_scene_view->zoom < .5f || shelf_scene_pulled(shelf_scene_view) ||
+	if (!shelf_scene_live()) return;
+	if (!room_hands_loaded() || shelf_scene_view->level != SHELF_ONE || shelf_scene_view->zoom < .5f || shelf_scene_pulled(shelf_scene_view) ||
 	    shelf_scene_view->row >= shelf_scene_view->nrows || !shelf_scene_view->rows[shelf_scene_view->row].n)
 		return;
 	const shelf_box *b = &shelf_scene_view->rows[shelf_scene_view->row].box[shelf_scene_view->sel[shelf_scene_view->row]];
 	if (shelf_scene_cell_of(b) < 0) return;   // its spine first (the case shows it when turned)
 	static Tex3DS_SubTexture cs;
 	room_hands_case box;
-	case_of(b, &box, &cs);
+	case_of(b, &box, &cs);   // its full-size cover is asked for here, the moment it is highlighted: first in this frame's order
+	// the boxes beside it come next (asked after it, so they rank behind it): taking one of them out is then instant
+	const shelf_row *row = &shelf_scene_view->rows[shelf_scene_view->row];
+	int at = shelf_scene_view->sel[shelf_scene_view->row];
+	for (int d = 1; d <= 2; d++)
+		for (int side = 0; side < 2; side++) {
+			int i = at + (side ? -d : d);
+			if (i >= 0 && i < row->n && row->box[i].cover >= 0)
+				covers_preload(row->box[i].cover);
+		}
 	u64 t0 = svcGetSystemTick();
 	room_hands_case_warm(&box, SYSCLOCK_ARM11 / 1000 * 3 / 2);
 	room_pace_add(ROOM_PACE_PRELOAD, svcGetSystemTick() - t0);
@@ -598,7 +747,10 @@ static void warm_case(void)
 // also gives the case texture a larger share of each frame. True when all three are made, or cannot be made.
 bool shelf_scene_case_ready(const shelf_view *v)
 {
-	if (!in_room() || !room_hands_file() || v->row >= v->nrows || !v->rows[v->row].n) return true;
+	// No live scene: nothing to wait for when none is made (a failed prepare, a list look, no room file): the box comes
+	// out at once. Made but not drawn yet (an A on the shelf's first frame): its first frame is next.
+	if (!shelf_scene_live()) return !(shelf_scene_state.ready && in_room() && theme_is_room());
+	if (!room_hands_loaded() || v->row >= v->nrows || !v->rows[v->row].n) return true;
 	const shelf_box *b = &v->rows[v->row].box[v->sel[v->row]];
 	if (shelf_scene_cell_of(b) < 0) return false;
 	static Tex3DS_SubTexture cs;
@@ -612,6 +764,7 @@ bool shelf_scene_case_ready(const shelf_view *v)
 static void room_hands_cb(const float proj[16], void *ud)
 {
 	(void)ud;
+	if (!shelf_scene_live()) return;
 	hands_shelf_clip hc;
 	const shelf_box *hb;
 	float slot[3];
@@ -630,33 +783,34 @@ static void room_hands_cb(const float proj[16], void *ud)
 	room_hands_light(NULL);
 }
 
-static void room_top(void)
+static BB_MENU_CODE void room_top(void)
 {
+	if (!shelf_scene_live()) return;
 	room_pose p = room_cam();
 	room_library lib = { .hsel = shelf_scene_view->level == SHELF_ALL || shelf_scene_view->zoom < .98f ? shelf_scene_view->hsel : -1, .wall = 1 - ui_motion_ease(shelf_scene_view->zoom), .cur = -1,
 		.box = L.box, .after = room_hands_cb };
-	int cr = shelf_scene_view->zoom > .001f && shelf_scene_view->row < shelf_scene_view->nrows ? shelf_scene_view->row : -1, cubby;
+	int cr = shelf_scene_active_row(), cubby;
 	room_case_geo g;
 	float off;
-	if (cr >= 0 && row_place(cr, shelf_scene_view->cur, &cubby, &g, &off)) {
+	if (cr >= 0 && row_place(cr, row_cur(cr), &cubby, &g, &off)) {
 		const shelf_row *row = &shelf_scene_view->rows[cr];
 		const shelf_box *pulled = shelf_scene_pulled(shelf_scene_view);
 		float zs = ui_motion_ease(shelf_scene_view->zoom);
-		if (cubby != L.cub) { L.cub = cubby; L.cub_t = shelf_scene_view->t; }   // another cubby: its boxes come in over its tile
 		lib.cur = cubby;
-		lib.fade = ui_motion_ease((shelf_scene_view->zoom - .3f) / .4f) * ui_motion_ease((shelf_scene_view->t - L.cub_t) / .25f);
 		lib.lamp = ui_motion_ease((shelf_scene_view->zoom - .6f) / .3f);   // the lamp over the cubby: on as the camera arrives (~0.2 s)
 		// Draw exactly the candidates the atlas scheduler considers visible.
 		int n = 0, cnt = row->n < FLOW_MAX ? row->n : FLOW_MAX, j = cubby - shelf_scene_flowed.first;
 		int indices[ROOM_BOXES], count=shelf_scene_visible_spines(cr,indices,ROOM_BOXES);
+		bool ready = count > 0;
 		for(int k=0;k<count;k++) {
 			int i=indices[k];
 			const shelf_box *b = &row->box[i];
 			float x = g.xin0 + shelf_scene_flowed.lx[i] - off;
-			if (b == pulled) continue;
+			if (box_in_hands(b, pulled)) continue;
 			float near = i == shelf_scene_view->sel[cr] && shelf_scene_view->level == SHELF_ONE ? ui_motion_ease(1 - fabsf(shelf_scene_view->cur - i) * 3) * zs * (1 - shelf_scene_view->pull) : 0;
 			const bb_package *pk = b->system->package;
 			bool cased = pk && pk->style == BB_PACKAGE_CASE;
+			lib.plastic = cased;   // one system to a row (box_light.c)
 			u32 col = box_color(b);
 			room_box *o = &L.box[n++];
 			*o = (room_box){ x, g.base, 5 - UI_SHELF_TIP_MM * near, b->t, b->h, b->w, NULL, 0, 0, 0, 0,
@@ -667,7 +821,7 @@ static void room_top(void)
 				shelf_scene_spine_uv(c, b, &o->u0, &o->v0, &o->u1, &o->v1);
 				o->spine = cell_tex(c);
 				shelf_scene_state.cell[c].used = shelf_scene_state.frame;   // shared visible set: keep its cell
-			}
+			} else ready = false;
 		}
 		// a row its system does not fill: a bookend after its last box (the right end only)
 		// (oiled wood as the far view's, room_shelf_texture)
@@ -675,6 +829,14 @@ static void room_top(void)
 			L.box[n++] = (room_box){ g.xin0 + shelf_scene_flowed.cw[j] + 2 + 3, g.base, 5, 6, BOOKEND_H, 120, NULL, 0, 0, 0, 0,
 				0xff386496, 0xff284a70, 1 };
 		lib.nbox = n;
+		// Once the highlighted cubby is painted, keep those same boxes on the way in.
+		// A late atlas can still fall back to the ordinary close-up after the glide.
+		if (L.cub != cubby && (ready || shelf_scene_view->zoom >= .7f)) {
+			L.cub_t = L.cub == -2 ? shelf_scene_view->t - .25f : shelf_scene_view->t;
+			L.cub = cubby;
+		}
+		if (L.cub == cubby) lib.fade = ui_motion_ease((shelf_scene_view->t - L.cub_t) / .25f);
+		if (lib.fade <= .001f && lib.lamp <= .001f) lib.cur = -1;
 	} else
 		L.cub = -1;
 	room_scene_draw_library(&p, shelf_scene_view->t, &lib);
@@ -687,9 +849,11 @@ static void room_top(void)
 
 void shelf_scene_top(const shelf_view *v)
 {
-	shelf_scene_view = v;
 	shelf_scene_room = theme_room(theme());
-	if (shelf_scene_room && in_room() && shelf_scene_prepare_gpu() && v->nrows) {
+	const bool made = shelf_scene_room && in_room() && shelf_scene_prepare_gpu() && v->nrows;   // a failed prepare releases: the view is set after it
+	shelf_scene_view = v;
+	if (made && !L.init) room_step();   // drawn before the shelf's first frame (Settings shows the Room over a list look): it seeds the camera
+	if (made && shelf_scene_live()) {
 		if (ui_eye <= 0) {
 			C2D_TextBufClear(shelf_scene_state.text);
 		}

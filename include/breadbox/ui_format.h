@@ -27,6 +27,17 @@ static inline void ui_format_when(char *out, size_t cap, time_t when)
 	if (!tm || !strftime(out, cap, "%b %d %Y, %H:%M", tm)) snprintf(out, cap, "an unknown time");
 }
 
+/* "Nov 09" in the year of `now`, "Nov 09 2025" before it; "an unknown time" for 0 */
+static inline void ui_format_day(char *out, size_t cap, time_t when, time_t now)
+{
+	struct tm day, today;
+	struct tm *tm = when ? gmtime(&when) : NULL;
+	if (tm) day = *tm;
+	tm = now ? gmtime(&now) : NULL;
+	bool same_year = tm && (today = *tm, true) && when && day.tm_year == today.tm_year;
+	if (!when || !strftime(out, cap, same_year ? "%b %d" : "%b %d %Y", &day)) snprintf(out, cap, "an unknown time");
+}
+
 /* "0 games", "1 game", "24 games" */
 static inline void ui_format_games(char *out, size_t cap, int n)
 {
@@ -127,21 +138,6 @@ static inline const char *ui_keys_text(const char *combo, char *out, size_t cap)
 	out[n] = 0;
 	return out;
 }
-
-/* Long lists whose names repeat a long start ("Infinite Lives "N. Sanity Beach" Stage", "Infinite Lives
- * "Jungle Rollers" Stage"...): the bytes of whole words (ending in a space) a and b begin with alike, 0 when
- * under `min` bytes or one word. A row that shares that much with the row above shows "... " and the rest, so the part
- * that differs is what fits (deep UI test F05). */
-static inline size_t ui_shared_words(const char *a, const char *b, size_t min)
-{
-	size_t n = 0, word = 0, words = 0;
-	if (!a || !b) return 0;
-	while (a[n] && a[n] == b[n]) { if (a[n] == ' ') { word = n + 1; words++; } n++; }
-	if (!a[n] && !b[n]) return 0;   // the same name twice: nothing to fold
-	return word >= min && words >= 2 ? word : 0;   // two whole words at least: "Infinite " alone says too little
-}
-#define UI_FOLD_MIN 8                 // fold only a start this long, of two words or more ("Infinite Lives ")
-#define UI_FOLD_MARK "... "
 
 #include "ui_words.h"   /* the postcard words: defines only, for files that need nothing else */
 

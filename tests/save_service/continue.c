@@ -3,7 +3,12 @@
  * 1: a pause makes the Continue point (taken at once, written by the later thread), so a crash, a flat
  *    battery or a stalled game after it loses nothing; quitting or HOME while still paused writes it once.
  * 2: while the question is unanswered (or after Back) nothing replaces the Continue point or its backup;
- *    Start over moves both to the backups. */
+ *    Start over moves both to the backups.
+ * 3: a Continue the system refuses at launch (a GBA state made with a BIOS file that is not here), before the load
+ *    or inside it, stops the launch: nothing the game's teardown asks for writes anything; Continue, backup, battery
+ *    and RTC stay byte for byte. Refused during play (the pause's Load board, a quick load), any load only says why
+ *    (the whole reason on the pause card, one line on the game screen): the game goes on and its saves, its RTC and
+ *    a new Continue point are written as usual at quit. */
 #define main legacy_check_main
 #include "check.c"
 #undef main
@@ -36,6 +41,14 @@ static void unchanged(const char *when)
  }
 }
 static char top[512];
+static char said[160];static bool pause_open;
+static void capture(const char *s){snprintf(said,sizeof(said),"%s",s);}
+bool bb_pause_active(void){return pause_open;}
+static void same_file(const char *path,const unsigned char *was,long n,const char *when)
+{
+ unsigned char now[512];
+ if(file_bytes(path,now,512)!=n || memcmp(now,was,(size_t)n)){fprintf(stderr,"%s: %s changed\n",when,path);assert(0);}
+}
 static void fresh_dir(const char *name){assert(!chdir(top) && !mkdir(name,0700) && !chdir(name));history_set_root("history");}
 static void block_state(bool on)
 {
@@ -122,6 +135,62 @@ int main(int argc,char **argv)
  position=7;assert(bb_save_pause_take());bb_save_pause_put();bb_save_settle();
  assert(file_position("game.state10")==7 && !exists("game.state10.bak"));
  assert(bb_save_end(false));bb_save_settle();
- puts("Continue: a pause's point on the card after the first frame (crash, Quit once, HOME once, resume, load, rapid pauses, failed write superseded); unanswered question / Back / power-off keep Continue + backup byte for byte; Start over keeps both in the backups: PASS");
+ /* 3: the system refuses the Continue point before touching the game (a GBA state made with another BIOS) */
+ fresh_dir("refused");two_sessions();remember();
+ unsigned char bat[2][512],clock_[2][64];long bat_n=file_bytes("battery.sav",bat[0],512),clock_n=file_bytes("battery.rtc",clock_[0],64);
+ assert(bat_n>0 && clock_n>0);
+ begin();memset(ram,0x77,128);rtc[0]=4321;refuse=true;
+ assert(!bb_save_state(BB_SLOT_CONTINUE,false));refuse=false;
+ assert(bb_save_stopped() && !bb_save_runnable() && bb_save_refusal() && strstr(bb_save_refusal(),"BIOS"));
+ /* everything the GBA session's teardown and a player could still ask for: no write, no snapshot */
+ assert(!bb_save_queue());assert(bb_save_flush());assert(!bb_save_pause_take());
+ bb_save_checkpoint(true);assert(!bb_save_state(3,true));assert(!bb_save_state(BB_SLOT_QUICK,true));
+ assert(!bb_save_state_end(BB_SLOT_CONTINUE,true));assert(bb_save_end(false));bb_save_settle();
+ unchanged("a refused Continue");
+ /* after the end the run adapter takes it once (then a later launch of another kind sees no stopped session) */
+ assert(!bb_save_stopped() && bb_save_take_stopped() && !bb_save_take_stopped());
+ assert(file_bytes("battery.sav",bat[1],512)==bat_n && !memcmp(bat[0],bat[1],(size_t)bat_n));
+ assert(file_bytes("battery.rtc",clock_[1],64)==clock_n && !memcmp(clock_[0],clock_[1],(size_t)clock_n));
+ assert(!exists("game.state3") && !exists("game.state12"));
+ /* the next session is an ordinary one */
+ begin();assert(!bb_save_stopped() && bb_save_runnable());assert(bb_save_end(false));bb_save_settle();
+ config.notice=capture;
+ /* 3b: refused inside the system's load (BB_STATE_OTHER with a reason) at launch: stopped the same way */
+ fresh_dir("refused-late");two_sessions();remember();
+ bat_n=file_bytes("battery.sav",bat[0],512);clock_n=file_bytes("battery.rtc",clock_[0],64);
+ begin();refuse_late=true;said[0]=0;   /* at launch: the battery and RTC as begin read them (nothing ran) */
+ assert(!bb_save_state(BB_SLOT_CONTINUE,false));refuse_late=false;
+ assert(bb_save_stopped() && !bb_save_runnable() && strstr(bb_save_refusal(),"inside the load") && !said[0]);
+ assert(!bb_save_queue());assert(!bb_save_state_end(BB_SLOT_CONTINUE,true));assert(bb_save_end(false));bb_save_settle();
+ unchanged("a Continue refused inside the load");assert(bb_save_take_stopped());
+ same_file("battery.sav",bat[0],bat_n,"a Continue refused inside the load");same_file("battery.rtc",clock_[0],clock_n,"a Continue refused inside the load");
+ /* 3c: the Continue card refused from the pause's Load board during play: the reason, the game goes on, and quit
+  * writes the battery, the RTC and a new Continue point (nothing holds the Continue point) */
+ for(int late=0;late<2;late++){
+  fresh_dir(late?"in-game-late":"in-game");two_sessions();
+  clock_n=file_bytes("battery.rtc",clock_[0],64);
+  begin();assert(bb_save_runnable());   /* the run loop's first ask: the game is playing */
+  memset(ram,0x5a,128);rtc[0]++;position=61;   /* played: the save and the clock moved on */
+  pause_open=true;said[0]=0;refuse=!late;refuse_late=late;
+  assert(!bb_save_state(BB_SLOT_CONTINUE,false));refuse=refuse_late=false;pause_open=false;
+  assert(!bb_save_stopped() && bb_save_runnable() && bb_save_refusal() && !strcmp(said,bb_save_refusal()));
+  assert(file_position("game.state10")==99 && position==61);   /* nothing loaded */
+  assert(bb_save_queue());
+  assert(bb_save_state_end(BB_SLOT_CONTINUE,true));assert(bb_save_end(false));bb_save_settle();
+  disk(0x5a);
+  unsigned char r[64];assert(file_bytes("battery.rtc",r,64)==clock_n && memcmp(r,clock_[0],(size_t)clock_n));   /* the RTC written */
+  assert(file_position("game.state10")==61 && file_position("game.state10.bak")==99);
+ }
+ /* 3d: a quick load refused during play, outside the pause: the one-line form on the game screen; in the pause the whole reason */
+ fresh_dir("quick");two_sessions();
+ begin();assert(bb_save_runnable());position=30;assert(bb_save_state(BB_SLOT_QUICK,true));
+ refuse=true;said[0]=0;assert(!bb_save_state(BB_SLOT_QUICK,false));assert(!strcmp(said,"needs its BIOS"));
+ pause_open=true;said[0]=0;assert(!bb_save_state(BB_SLOT_QUICK,false));assert(!strcmp(said,"made with a BIOS file that is not here"));
+ refuse=pause_open=false;
+ /* a later save's result is its own: no stale reason */
+ assert(bb_save_state(BB_SLOT_UNDO,true) && !bb_save_refusal());
+ assert(!bb_save_stopped() && bb_save_runnable());assert(bb_save_end(false));bb_save_settle();
+ config.notice=NULL;
+ puts("Continue: a pause's point on the card after the first frame (crash, Quit once, HOME once, resume, load, rapid pauses, failed write superseded); unanswered question / Back / power-off keep Continue + backup byte for byte; Start over keeps both in the backups; a Continue refused at launch (before or inside the load) stops it and writes nothing; refused during play only says why (whole on the pause card, one line on the game screen) and quit saves as usual: PASS");
  return 0;
 }

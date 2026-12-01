@@ -1,0 +1,7 @@
+# system<TAB>list key<TAB>name as upstream has it<TAB>new name ("-" leaves the entry out)<TAB>why (each one run in the emulator, shots kept privately)
+ps1	CTR - Crash Team Racing (USA) (GameShark)	Time Always 0:00:00	Freeze timer (0:00:00 when on before the race starts)	the code stops the timer: on from the start it shows 0:00:00, switched on mid-race it stops at the current time
+gb	2c27ec70	Unlimited Time	-	writes 99 to the time byte but Super Mario Land's HUD timer keeps counting
+ps1	Metal Gear Solid (USA) (Disc 1) (GameShark)	FAMAS Rifle And Ammo	-	the picture freezes on the Rev 1 disc (800B7534 is the earlier disc's place; the Rev 1 list has 800B753C): run on a host core at both points, 600 frames
+ps1	Resident Evil 3 - Nemesis (USA) (GameShark)	Bloody Water	-	the picture freezes in the starting alley whether on before the start or mid-game (host core, 900 frames, run twice)
+ps1	Resident Evil 3 - Nemesis (USA) (GameShark)	Tiny Character When Entering A Save Room	-	the picture freezes in the starting alley whether on before the start or mid-game (host core, 900 frames, run twice)
+ps1	Resident Evil 3 - Nemesis (USA) (GameShark)	Turbo/Slowmo (L1 Up/Down, L1+X to go back to normal)	-	the picture freezes in the starting alley whether on before the start or mid-game (host core, 900 frames, run twice)

@@ -101,6 +101,8 @@ OBJS += libpcsxcore/gte.o libpcsxcore/gte_nf.o libpcsxcore/gte_divider.o
 ifeq "$(ARCH)" "arm"
 OBJS += libpcsxcore/gte_arm.o
 OBJS += libpcsxcore/gte_nf_arm.o
+OBJS += libpcsxcore/gte_dpcs_arm.o
+OBJS += libpcsxcore/gte_colour_arm.o
 else ifneq (,$(filter $(ARCH),aarch64 arm64))
 OBJS += libpcsxcore/gte_arm64.o
 OBJS += libpcsxcore/gte_nf_arm64.o

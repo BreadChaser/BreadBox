@@ -3,6 +3,7 @@
 #ifndef SHELF_SCENE_INTERNAL_H
 #define SHELF_SCENE_INTERNAL_H
 #include "shelf_carton.h"
+#include "shelf_frame.h"
 #include "bb_index.h"
 #include "ui_fit.h"
 #include "app_policy.h"
@@ -46,10 +47,8 @@
 enum { G_BOARD, G_LIP, G_CROWN, G_BACK, G_UPRIGHT, G_FLOOR, G_WALL, G_DESK, G_PLATE, G_COUNT };
 extern const short shelf_scene_grain_region[G_COUNT][4];
 
-// Close-up spines: baked at twice the close-up's screen pixels into two VRAM
-// atlases (one per VRAM bank if need be), so a settled spine is an exact 2:1
-// (Old, 1x) or 1:1 (New, supersampled) copy: crisp, filtered text. Cells
-// are sized for the shelf in close-up and dropped when another one is.
+// Close-up spines use one texel per shelf pixel on both models, in up to
+// two VRAM atlases. Cells are sized for the active shelf.
 #define ATLAS 512
 #define ATLASES 2
 #define K 1                 // atlas texels per close-up screen pixel (the room draws the top screen at 1x on both models)
@@ -67,7 +66,7 @@ typedef struct shelf_scene_res {
 	C3D_RenderTarget *atlas_rt[ATLASES];
 	int atlases;
 	C2D_TextBuf text, cache;
-	struct { const bb_system_t *system; int row; u32 used; bool cover, tinted, logo; } cell[MAX_CELLS];
+	struct { const bb_system_t *system; int row; u32 used; bool cover, tinted, logo; u8 game_logo; } cell[MAX_CELLS];
 	logo_t logos[LOGOS];   // maker marks, from the SD card
 	int cells, cols, per_atlas, cw, ch, cell_row;   // the cell grid of the shelf in close-up
 	unsigned cell_key;
@@ -90,6 +89,8 @@ extern const shelf_view *shelf_scene_view;
 // case's section r, the room is drawn around it (room_scene_draw_library) and only
 // the desk below is painted here. UI mock R10 (#bb10=1): libStep, libPose, libraryDraw.
 static inline bool in_room(void) { const room_file *f = room_scene_file(); return f && room_case_sections(f) > 0; }
+bool shelf_scene_live(void);     // the Room's shelf scene can be read: Room look, view, made, camera seeded, room file (shelf_scene.c)
+void shelf_scene_forget(void);   // shelf_scene_release: no view, launch, cells or seeded camera left
 // shelf_pulled_box and shelf_scene_hands for the scene's own per-frame callers (inlined, as before the split)
 static inline const shelf_box *shelf_scene_pulled(const shelf_view *v)
 {
@@ -138,9 +139,15 @@ bool shelf_scene_radial(C3D_Tex *t, bool dark);
 // shelf_scene_spines.c
 void shelf_scene_bake_pending(void);
 int shelf_scene_cell_of(const shelf_box *b);
+bool shelf_scene_mark_final(const shelf_box *b, int cell);
+bool shelf_scene_game_logo_final(const shelf_box *b, int cell);
 void shelf_scene_spine_uv(int cell, const shelf_box *b, float *u0, float *v0, float *u1, float *v1);
+// shelf_scene_title.c
+void shelf_scene_spine_title(const char *title, float cx, float mid, float y0, float len, float w, float most, u32 ink, u32 outline);
+void shelf_scene_jewel_title(const char *title, float cx, float mid, float y0, float len, float w, u32 ink);
 // shelf_scene.c
 int shelf_scene_visible_spines(int r, int *indices, int cap);
+int shelf_scene_cells_needed(const shelf_row *row);
 
 // The boxes of one shelf flowed through its cubbies (room_case_plan): in order, a cubby
 // takes boxes until it is full; with more boxes than the cubbies hold they share them
@@ -157,7 +164,9 @@ typedef struct shelf_scene_flow {
 } shelf_scene_flow;
 extern shelf_scene_flow shelf_scene_flowed;
 
+// behind shelf_scene_live() only (its callers ask first)
 static inline float row_cur(int r) { return shelf_scene_view->level == SHELF_ONE && r == shelf_scene_view->row ? shelf_scene_view->cur : shelf_scene_view->sel[r]; }
+int shelf_scene_active_row(void);
 
 static inline void solid(const float p[4][2], u32 c) { const u32 cc[4] = { c, c, c, c }; shelf_scene_solid4(p, cc); }
 static inline void rect(float x, float y, float w, float h, u32 c) { const float p[4][2] = { { x, y }, { x + w, y }, { x + w, y + h }, { x, y + h } }; solid(p, c); }
@@ -195,6 +204,8 @@ static inline u32 placeholder(const shelf_box *b, int which)
 	return shelf_scene_placeholder_pal[hashc(b->title) % 8][which];
 }
 static inline u32 box_color(const shelf_box *b) { return b->color ? b->color : placeholder(b, 0); }
+// the box's row of the package table (bb_packages.h): its label and band; NULL for a system without one
+static inline const bb_package *box_package(const shelf_box *b) { return b->system ? b->system->package : NULL; }
 // A box's outer sides (top, bottom, the open edge), the same on the shelf, pulled and in the hand:
 // a jewel case's dark plastic, a carton's own printed colour (never white, never brightened)
 static inline u32 side_color(const shelf_box *b)

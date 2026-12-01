@@ -17,7 +17,10 @@ bridge = cpu[a:cpu.index('\nvoid init_cpu(void)', a)]
 threaded = (r / 'gba-core/cpu_threaded.c').read_text()
 lookup = re.search(r'#ifdef HAVE_VRAM_INTERPRETER\n(.*?)#else', threaded, re.S)[1]
 bridged = re.search(r'#define pc_region_bridged\(r\)\s*\\\n(.*?)\n\n', threaded, re.S)[1]
-for name, body in (('update_timers', timers), ('execute_arm_vram', bridge)):
+sound = (r / 'gba-core/sound.c').read_text()
+a = sound.index('unsigned sound_timer(')
+stimer = sound[a:sound.index('\nvoid sound_reset_fifo(', a)]
+for name, body in (('update_timers', timers), ('execute_arm_vram', bridge), ('sound_timer', stimer)):
     assert body.count('{') == body.count('}'), name
 
 code = r'''#include <assert.h>
@@ -114,9 +117,83 @@ int main(void)
        "translates or bridges, a wild jump sleeps the CPU instead of branching to -1: PASS");
 }
 '''
+sound_code = r'''#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef int8_t s8; typedef uint32_t u32; typedef int32_t s32; typedef int64_t s64;
+typedef u32 fixed8_24;
+#define fp8_24_fractional_part(x) ((x) & 0xFFFFFFu)
+#define BUFFER_SIZE 65536
+enum { DIRECT_SOUND_INACTIVE = 0, DIRECT_SOUND_RIGHT = 1, DIRECT_SOUND_LEFT = 2, DIRECT_SOUND_LEFTRIGHT = 3 };
+typedef struct {
+  s8 fifo[32]; u32 fifo_base, fifo_top, fifo_fractional, buffer_index, volume_halve, status;
+} direct_sound_struct;
+typedef struct { u32 direct_sound_channel; } dma_stub;
+static direct_sound_struct direct_sound_channel[2];
+static dma_stub dma[4];
+static u32 sound_on = 1;
+static s32 sound_buffer[BUFFER_SIZE];
+static void dma_transfer(unsigned ch, int *ret) { (void)ch; *ret += 1; }
+''' + stimer + r'''
+int main(void)
+{
+  dma[1].direct_sound_channel = 99;
+  dma[2].direct_sound_channel = 99;
+  /* Exhaustive check of 32-bit vs 64-bit rounding across all 511 possible diffs and all 65536 fractions. */
+  for (int d = -255; d <= 255; d++) {
+    s32 diff = d * 128;
+    s32 diff7 = diff >> 7;
+    for (u32 f = 0; f < 65536; f++) {
+      s32 ref = (s32)((((s64)diff * f) + (1 << 15)) >> 16);
+      s32 fast = ((diff7 * (s32)f) + (1 << 8)) >> 9;
+      assert(ref == fast);
+    }
+  }
+  /* Exercise the real sound_timer() body for RIGHT, LEFT, LEFTRIGHT x volume_halve {0,1} x extremes. */
+  const s8 vals[] = { -128, -127, -1, 0, 1, 64, 126, 127 };
+  for (u32 mode = DIRECT_SOUND_RIGHT; mode <= DIRECT_SOUND_LEFTRIGHT; mode++) {
+    for (u32 vol = 0; vol <= 1; vol++) {
+      for (unsigned ia = 0; ia < sizeof(vals); ia++) {
+        for (unsigned ib = 0; ib < sizeof(vals); ib++) {
+          direct_sound_struct *ds = &direct_sound_channel[0];
+          memset(ds, 0, sizeof(*ds));
+          ds->fifo[0] = vals[ia];
+          ds->fifo[1] = vals[ib];
+          ds->fifo_top = 20;
+          ds->volume_halve = vol;
+          ds->status = mode;
+          ds->fifo_fractional = (ia * 0x13579u + ib * 0x2468au) & 0xFFFFFFu;
+          u32 step = 0x555555u;
+          s32 cur = (vals[ia] * 256) >> vol;
+          s32 nxt = (vals[ib] * 256) >> vol;
+          s32 expect[16] = {0};
+          u32 frac = ds->fifo_fractional, idx = 0;
+          while (frac <= 0xFFFFFFu) {
+            s32 s = cur + (s32)((((s64)(nxt - cur) * (frac >> 8)) + (1 << 15)) >> 16);
+            if (mode & 2) expect[idx] += s;
+            if (mode & 1) expect[idx + 1] += s;
+            frac += step;
+            idx = (idx + 2) % BUFFER_SIZE;
+          }
+          memset(sound_buffer, 0, 16 * sizeof(s32));
+          sound_timer(step, 0);
+          assert(ds->buffer_index == idx && ds->fifo_fractional == (frac & 0xFFFFFFu));
+          assert(memcmp(sound_buffer, expect, 16 * sizeof(s32)) == 0);
+        }
+      }
+    }
+  }
+  puts("gpSP sound_timer 32-bit interpolation: 33,488,896 exhaustive + 384 live sound_timer cases exact: PASS");
+}
+'''
 with tempfile.TemporaryDirectory() as d:
     p = Path(d)
     (p / 'test.c').write_text(code)
     subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wno-unused-function', '-fsanitize=address,undefined',
                     str(p / 'test.c'), '-o', str(p / 'test')], check=True)
     subprocess.run([str(p / 'test')], check=True)
+    (p / 'sound_test.c').write_text(sound_code)
+    subprocess.run(['cc', '-O2', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+                    str(p / 'sound_test.c'), '-o', str(p / 'sound_test')], check=True)
+    subprocess.run([str(p / 'sound_test')], check=True)

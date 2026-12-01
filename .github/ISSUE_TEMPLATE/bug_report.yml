@@ -24,8 +24,8 @@ body:
     id: version
     attributes:
       label: BreadBox version
-      description: Shown on the Settings card in the room, for example 0.9.4.
-      placeholder: 0.9.4
+      description: Shown on the Settings card in the room, for example 0.9.5.
+      placeholder: 0.9.5
     validations:
       required: true
   - type: dropdown

@@ -14,6 +14,11 @@ SCHEMA = 2
 COMMAND = ['tools/build/container.sh', 'bash', 'tools/build/ci.sh', 'all']
 CONTAINER_COMMAND = COMMAND[1:]
 PHASES = ['toolchain', 'gates', 'build', 'layout', 'host-tests']
+# A layout-only receipt (merge-to-trunk.sh --rebased): a fresh link and the layout stage of one tree, relying on
+# the full receipt of the commit series it was rebased from. Kept in a ledger of its own.
+LAYOUT_COMMAND = ['tools/build/container.sh', 'bash', 'tools/build/ci.sh', 'layout-only']
+LAYOUT_CONTAINER_COMMAND = LAYOUT_COMMAND[1:]
+LAYOUT_LEDGER = '.layout-gate.jsonl'
 
 
 def git(*args):
@@ -91,19 +96,20 @@ def validate(record, sha):
             raise ValueError('invalid artifact digest')
 
 
-def ledgers():
-    if 'TRUNK_GATE_LEDGER' in os.environ:
-        return [Path(os.environ['TRUNK_GATE_LEDGER'])]
-    return [Path(line[9:]) / '.trunk-gate.jsonl' for line in
+def ledgers(name='.trunk-gate.jsonl', variable='TRUNK_GATE_LEDGER'):
+    if variable in os.environ:
+        return [Path(os.environ[variable])]
+    return [Path(line[9:]) / name for line in
             git('worktree', 'list', '--porcelain').splitlines() if line.startswith('worktree ')]
 
 
-def check(sha, for_merge=False):
+def latest(sha, paths):
+    """The newest record for sha across ledgers (by finish time, then ledger order), or None."""
     candidates = []
-    for path in ledgers():
+    for path in paths:
         if not path.exists():
             continue
-        latest = None
+        newest = None
         for line in path.read_text().splitlines():
             try:
                 record = json.loads(line)
@@ -113,14 +119,51 @@ def check(sha, for_merge=False):
                     date = datetime.datetime.fromisoformat(record.get('finished', record.get('date', '')))
                     if date.tzinfo is None:
                         raise ValueError('receipt has no UTC offset')
-                    latest = (date, len(candidates), record)
+                    newest = (date, len(candidates), record)
             except (ValueError, AttributeError):
                 raise ValueError('malformed ledger: ' + str(path))
-        if latest is not None:
-            candidates.append(latest)
-    if not candidates:
+        if newest is not None:
+            candidates.append(newest)
+    return max(candidates, key=lambda row: (row[0], row[1]))[2] if candidates else None
+
+
+def status(sha):
+    """green (an authoritative green receipt), red (the newest receipt failed or is invalid) or none."""
+    record = latest(sha, ledgers())
+    if record is None:
+        return 'none'
+    try:
+        validate(record, sha)
+    except (ValueError, KeyError, TypeError):
+        return 'red'
+    return 'green'
+
+
+def check_layout(sha, relies_on):
+    """The newest layout-only receipt of sha must be green, for this tree and toolchain, relying on relies_on."""
+    record = latest(sha, ledgers(LAYOUT_LEDGER, 'TRUNK_LAYOUT_LEDGER'))
+    if record is None:
+        raise ValueError('no layout-only receipt for ' + sha)
+    if record.get('schema') != SCHEMA or record.get('authority') != 'layout-only' or record.get('result') != 'green':
+        raise ValueError('the newest layout-only receipt of ' + sha + ' is not green')
+    if record.get('relies_on') != relies_on:
+        raise ValueError(f'the layout-only receipt relies on {record.get("relies_on")}, not {relies_on}')
+    if record.get('command') not in (LAYOUT_COMMAND, LAYOUT_CONTAINER_COMMAND):
+        raise ValueError('unexpected layout-only command')
+    if record.get('tree') != git('rev-parse', sha + '^{tree}'):
+        raise ValueError('layout-only receipt tree does not match commit')
+    lock = subprocess.check_output(['git', 'show', sha + ':tools/build/toolchain.lock'])
+    if record.get('toolchain') != digest(lock) or record.get('epoch') != int(git('log', '-1', '--format=%ct', sha)):
+        raise ValueError('layout-only receipt toolchain or source epoch does not match commit')
+    if record.get('phases') != ['layout-only'] or len(record.get('elf', '')) != 64:
+        raise ValueError('layout-only receipt is incomplete')
+    print('trunk-gate: ' + sha + ' has a green layout-only receipt relying on ' + relies_on)
+
+
+def check(sha, for_merge=False):
+    record = latest(sha, ledgers())
+    if record is None:
         raise ValueError('no receipt for ' + sha)
-    record = max(candidates, key=lambda row: (row[0], row[1]))[2]
     if (not for_merge and set(record) == {'sha', 'tree', 'date', 'result'} and
             record['result'] == 'green' and record['tree'] == git('rev-parse', sha + '^{tree}') and
             subprocess.run(['git', 'merge-base', '--is-ancestor', sha, 'refs/heads/trunk'],
@@ -178,13 +221,58 @@ def run(inside):
     return 0 if record['result'] == 'green' else 1
 
 
+def run_layout(relies_on, inside):
+    """Run the layout-only stage on this clean tree and append its receipt to the layout ledger."""
+    sha, tree, dirty = snapshot()
+    if dirty:
+        raise ValueError('the tree is not clean; commit or shelve first')
+    relies_on = git('rev-parse', '--verify', '--end-of-options', relies_on + '^{commit}')
+    command = LAYOUT_CONTAINER_COMMAND if inside else LAYOUT_COMMAND
+    record = dict(schema=SCHEMA, authority='layout-only', sha=sha, tree=tree, relies_on=relies_on, command=command,
+                  toolchain=digest(Path('tools/build/toolchain.lock').read_bytes()), started=stamp(), result='red',
+                  epoch=int(git('log', '-1', '--format=%ct', sha)), phases=[], elf='')
+    out = Path('artifacts')
+    env = dict(os.environ, SOURCE_DATE_EPOCH=str(record['epoch']), PSX3D_COMMIT=sha)
+    try:
+        rc = subprocess.run(command, env=env).returncode
+        if snapshot() != (sha, tree, ''):
+            raise ValueError('HEAD, tree or cleanliness changed during the layout stage')
+        if rc:
+            raise ValueError('layout-only CI exited ' + str(rc))
+        record['phases'] = (out / 'layout-only.jsonl').read_text().splitlines()
+        record['elf'] = digest((out / 'BreadBox.elf').read_bytes())
+        record['result'] = 'green' if record['phases'] == ['layout-only'] else 'red'
+    except (ValueError, OSError) as error:
+        record['failure'] = str(error)
+        print('trunk-gate: ' + str(error), file=sys.stderr)
+    record['finished'] = stamp()
+    path = Path(os.environ.get('TRUNK_LAYOUT_LEDGER', LAYOUT_LEDGER))
+    with path.open('a') as ledger:
+        fcntl.flock(ledger, fcntl.LOCK_EX)
+        ledger.write(json.dumps(record, separators=(',', ':')) + '\n')
+        ledger.flush()
+        os.fsync(ledger.fileno())
+    print('trunk-gate: ' + sha + ' layout-only ' + record['result'] + ' (relies on ' + relies_on + ')')
+    return 0 if record['result'] == 'green' else 1
+
+
 def main():
+    if len(sys.argv) in (3, 4) and sys.argv[1] == '--layout-only' and sys.argv[3:] in ([], ['--inside-container']):
+        return run_layout(sys.argv[2], len(sys.argv) == 4)
+    if len(sys.argv) == 4 and sys.argv[1] == '--check-layout':
+        sha = git('rev-parse', '--verify', '--end-of-options', sys.argv[2] + '^{commit}')
+        check_layout(sha, git('rev-parse', '--verify', '--end-of-options', sys.argv[3] + '^{commit}'))
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] == '--status':
+        print(status(git('rev-parse', '--verify', '--end-of-options', sys.argv[2] + '^{commit}')))
+        return 0
     if len(sys.argv) == 3 and sys.argv[1] in ('--check', '--check-for-merge'):
         sha = git('rev-parse', '--verify', '--end-of-options', sys.argv[2] + '^{commit}')
         check(sha, sys.argv[1] == '--check-for-merge')
         return 0
     if sys.argv[1:] not in ([], ['--inside-container']):
-        raise ValueError('usage: trunk-gate.sh [--check COMMIT | --inside-container]')
+        raise ValueError('usage: trunk-gate.sh [--check COMMIT | --check-for-merge COMMIT | --status COMMIT | '
+                         '--layout-only RELIES_ON [--inside-container] | --check-layout COMMIT RELIES_ON | --inside-container]')
     return run(bool(sys.argv[1:]))
 
 

@@ -35,7 +35,12 @@ the selection on every notebook card and the room's lists. No screen draws its o
 
 Place cards: `components/home.inc` fills the room's shared card (`shelf_scene_card`) with rows from
 `place_cards.c` (Collection counts per system, Settings version / updates / room style, Quit's play today); no new
-drawing. `components/postcards.inc` turns the Continue postcard by the token `UI_PC_CC_TILT` about its middle.
+drawing. The Room's Continue postcard is the shared paper card (turned by `UI_CARD_TILT`).
 
 Box turn loop: shelf_scene.c passes the shelf's turn steps to the hands and the case's turn
 (`hands_shelf_clip.yaw_mode`) to `room_hands_draw`; no drawing change.
+
+Page drawings: `components/doodle.inc` draws the player's drawing layer (a tinted A8 image, colour writes only), the
+pencil button in the sheet's corner and the drawing tray (the shared `ui_tabs_icons` over an opaque base, with its own
+pencil, eraser and undo shapes). `ui_card.c` calls it after the paper's lines and before every word; the list look's
+shelf list and its flat cards call it after their backdrop. `settings_ui.inc` and `shelf.inc` only name the page.

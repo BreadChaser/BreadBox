@@ -25,12 +25,15 @@ tools/build/container.sh bash tools/build/ci.sh all
 
 ```sh
 make -j3                # BreadBox 3dsx and ELF
-make -j3 cia            # installable CIA (alias: make breadbox)
-make cxi BANNERTOOL=/path/to/bannertool MAKEROM=/path/to/makerom
+make -j3 release        # installable CIA and its executable container, numbered as this version's release
+make -j3 cia VERSION=N  # a test CIA (alias: make breadbox); N from the title numbers below
 make BB_EXPERIMENTAL_NES=1   # adds the experimental QuickNES system
+make BB_EXPERIMENTAL_GB=0    # leaves out Game Boy and Game Boy Color (on by default)
+make BB_GB_LAYER3D=0         # leaves out layered 3D for Game Boy and Game Boy Color (on by default)
 ```
 
-Outputs are `build/3ds/BreadBox.{3dsx,elf,cia}`; `make cxi` also builds a
+Give `BANNERTOOL=/path/to/bannertool MAKEROM=/path/to/makerom` when they are not on the path.
+Outputs are `build/3ds/BreadBox.{3dsx,elf,cia}`; `make release` and `make cxi VERSION=N` also build a
 deterministic executable container. CIA tickets are randomized. `make clean`
 cleans the frontend, the shared PS1 core and all generated `build/systems` cores,
 bindings and linker fragments. Frontend objects are isolated in
@@ -56,17 +59,34 @@ from old sketches.
 
 BreadBox has its own version sequence in `apps/breadbox/version.h`
 (`BB_VERSION`, `BB_BUILD`; a build script may still pass the old
-`-DPSX3D_BUILD=...`, which is accepted). The counter is
-`(16 + 16 * major + minor) * 1024 + patch * 16 + 15`: 0.9.0 is 25615,
-0.9.1 is 25631, and 1.0.0 is 32783. Minor is 0..15, patch is 0..63, and
-major is 0..2. The low four bits are 15 for releases; 0..14 are private
-counters below that release. Pre-0.9.0 counters were private too. Runtime
-displays (Share) recognize releases from 25615 onward; other counters display as
-`test build N`. `tools/build/title-version.py` generates the portable
-`include/breadbox/title_version.h` encoder/decoder/text (`header --check` verifies it). `VERSION=N` overrides the counter for
-private test packages; it must fit uint16. Choose test versions at session time
-above the installed version and below the next planned release. Never downgrade
-or reuse a stale test counter for a live session.
+`-DPSX3D_BUILD=...`, which is accepted). The title number contract is written
+once, in `tools/build/title-version.py`:
+
+- Releases 0.9.0 to 0.9.4 kept their published numbers (25615, 25631, 25647,
+  25663, 25679). From 0.9.4 on, each patch release is 64 above the previous one:
+  0.9.5 = 25743, 0.9.6 = 25807. The 0.9 line holds releases up to 0.9.18; each
+  later minor line holds x.y.0 to x.y.15 from its fixed start (0.10.0 = 26639,
+  1.0.0 = 32783).
+- Test build N under release R installs as R + N (N = 1..63; 1..15 under
+  0.9.0-0.9.3) and shows as `R.N`, e.g. 25697 is 0.9.4.18. A test number is any
+  number above the last published release that is not a release number, up to
+  65422 (2.15.13.63, the last one below the last representable release
+  2.15.14); 25744 is 0.9.5.1 and 25808 is 0.9.6.1. A console on a test
+  number is not offered the releases at or below it, so only test consoles take
+  them. Numbers below 0.9.0 (the Old 3DS's private 16xxx series)
+  show as `test build N`.
+- `make release` packages only the release number of `BB_VERSION` (CI builds
+  it). Every other CIA (`make cia`, `cxi`, `cia-development`) needs
+  `VERSION=N`, a test number (`title-version.py check-test`), and stops
+  otherwise; `TITLE_VERSION` cannot be given. Get the
+  next test number with `title-version.py next-test LAST`: it steps over every
+  release number and fails only after 65422. `first-test-from N` moves a counter
+  that a new release left behind (or that sits on a release number) up to the
+  first usable test number.
+- `update-manifest.py` and `update-release-check.py --title-version` accept
+  release numbers only. `title-version.py header` generates the portable
+  `include/breadbox/title_version.h` encoder/decoder/text (`header --check`
+  verifies it). Never downgrade or reuse a stale test number.
 
 Use makerom with `tools/build/makerom-version-fix.patch`, as the container does.
 Stock makerom can drop version bits. Packaging parses the resulting TMD and
@@ -119,6 +139,18 @@ prints what is counted.
   hashes identify the outputs recorded at completion, not their indefinite storage
   or hardware correctness. The public repository's own CI on the pushed commit
   is stronger evidence; protected branch policy must enforce that separately.
+- **Rebased merges** (`merge-to-trunk.sh --rebased <branch> [previous]`, maintainers
+  only): a branch whose earlier head passed the full gate and that was only
+  rebased since may merge without a new full gate when its commits make exactly
+  the same changes (context may differ; `tools/build/rebased-merge.py`), its new
+  head has a green layout-only receipt (`trunk-gate.sh --layout-only <previous>`:
+  a fresh link, the data pins, fixed windows, accepted records, core and pinned
+  code and the gap budget; ledger `.layout-gate.jsonl`) relying on that earlier
+  head, trunk's last full gate is not red, and at most two such merges already
+  wait for one. The merge then runs `$BB_FULL_GATE_QUEUE <new trunk>` to queue a
+  full gate and notes trunk as pending in `.trunk-pending.jsonl`; a red full gate
+  stops further rebased merges and prints the merges since the last green trunk,
+  until a fully gated fix or revert lands.
 
 ### Accepted-build baseline
 
@@ -186,12 +218,114 @@ reference/download/CI artifacts under `artifacts/` remain explicit caches.
 
 The required comparisons are:
 
+- `check-data-pins.py`: absolute addresses of load segments and hot core data,
+  and that every fixed layout window fits (below);
 - `compare.py`: core regions, symbols and core code words;
 - `check-pinned.py`: size, I-cache set and instruction words of pinned frontend
   functions, including the frozen names in `pinned-names.json` and explicit
   absent-symbol explanations in `pinned-missing.json`;
 - `check-system-pinned.py`: frame functions and core blobs, including frozen
   system/object names even when a candidate drops a pin row or object.
+
+The GBA and PlayStation build uses spare bytes inside the existing image.
+Use `BB_MENU_CODE`, `BB_MENU_CONST` and `BB_MENU_DATA` from
+`include/breadbox/cold_code.h` on new menu function and data definitions.
+The linker places each input in an existing alignment gap, with the load
+addresses, mapped sizes and hot data addresses checked against the measured
+layout. Split a large routine or array when it exceeds the largest gap.
+Use `BB_LATE_BSS` for zeroed menu state and keep it within the final mapped
+page.
+
+### Gap room budget
+
+Every link prints `Menu layout gaps:` with, for code, constants, data and late
+zeroed state, the gap room in total, what marked definitions use and what is
+free. `tools/layout/gap-budget.json` holds the free room measured at one base
+commit; branches never edit it. A branch that takes (or frees) room declares
+its draw in a file of its own, `tools/layout/gap-budget.d/<feature>.json`
+(bytes taken per kind, for `shipping` and `gb_on`; a file without `gb_on` takes
+its shipping draw in the Game Boy build too, since the code is in both). The layout
+gate requires the measured free room to equal the base minus every declaration
+in the tree (within `tolerance`), prints the table, and says exactly what to
+declare when they differ. The draw shows in the branch's diff, and two branches
+never edit the same line, so one landing never makes the other re-record.
+`python3 tools/layout/gap_budget.py --summary` prints the base, every
+declaration and the projected free room; `merge-to-trunk.sh` refuses a merge
+whose projected room would cross a fail floor.
+
+The link warns when free code room drops under 96 KiB and fails under 48 KiB
+(constants: 4 KiB and 1 KiB; data and late zeroed state warn under 1 KiB and
+stop at zero). The growth test sizes its fixture from the free room of the
+build under test (75 % of each kind, `GAP_FILL` to change it), proves the
+packer and all pins under that load, and checks that an over-full fixture is
+refused. Nobody edits a fixture size.
+
+Fixed layout windows keep the image stable around unmarked code. Each block of
+the GBA and PlayStation build that grows freely (the frontend's code, its
+render-to-texture and cold code, the end of the code segment, its constants and
+strings, its data and its zeroed variables) ends at the address recorded in
+the `windows` table of `tools/layout/data-pins.json`; `tools/build/system-linker.py`
+writes these ends into the generated linker profile. Code or data that shrinks
+leaves padding, so nothing after it moves (the zeroed variables' padding sits before
+the main thread's TLS block, so the TLS symbols stay put too; the layout check
+shrinks the zeroed state by 12 KiB and compares every later address). A block that grows past its end
+stops the link with the window's name, how many bytes it is over, the input
+sections in it from files your branch changed against `trunk`, and its largest
+ones. Every link prints the bytes left per window. A 3DS program has exactly
+three segments (code, constants, data), so no second code region can take
+overflow; the alignment gaps are the room.
+
+### When the link says a window is full
+
+- **Code** (frontend, render, cold or text window): mark the new or grown
+  functions `BB_MENU_CODE`, or put `BB_MENU_OBJECT;` once at file scope in a
+  file that is all menu code. Split a function that is bigger than the
+  largest gap the message names.
+- **Constants and strings** (sysconst or rodata window, about 400 bytes free):
+  string literals cannot be marked one by one. Put `BB_MENU_OBJECT;` in the
+  file: its string literals, tables and other constants are then linked
+  unmerged into the gaps. A single large table can also be `BB_MENU_CONST`.
+- **Data and zeroed variables** (data or bss window; the zeroed one has no
+  room at all): mark initialized variables `BB_MENU_DATA` and zeroed ones
+  `BB_LATE_BSS`, which places them after everything pinned, in the rest of
+  the image's last page (about 3 KiB, printed as `late_bss`; allocate larger
+  buffers). `BB_MENU_OBJECT` does both for a whole file.
+
+`BB_MENU_OBJECT` is refused for a file the linker script places by name (the
+pinned per-frame objects).
+
+The layout gate also links the tree with the maintainers' test-hook patches
+applied (UI fixture builds, `-DBB_UI_FIXTURES`; the last patch also with Game
+Boy on; `tools/build/hooks-link.sh`, which reads `<name>.patch` files from the
+directory in `BB_TEST_HOOKS`). Hook code and data are marked for the gap pool
+like any menu code, so a change that leaves too little room for them fails
+here, before the test packages break. The import, postcard file, cover fetch
+and cheat menu objects compile for size in all builds. Fixture builds also
+compile the remote, fixture and tracing objects for size. The gap floors
+apply to the fixture links too. Without `BB_TEST_HOOKS` (a contributor's
+build, GitHub's build) the step prints one line and is skipped.
+
+Hot code that does not live inside a pinned core (the PlayStation GTE ARM
+routines and their colour table, the GBA dispatch flush, native translation
+reuse, presenter and colour code) is never packed: it sits in fixed blocks
+bracketed by `__bb_hot_<block>_start/_end`, and `data-pins.json` `hot` pins
+every definition in each block at its measured address and size. New hot code
+goes in a `.bb_hot.text.<block>` section with its own placement and pin; a
+`.bb_hot` section without one fails the link, and any move fails
+`check-data-pins.py` (a change there needs an Old 3DS A/B/A).
+
+The frontend's `PSX3D_COLD` code ends at a fixed address right before the
+cores' own cold code (the PlayStation disc reader threads, the GBA backup and
+serial helpers), which it can therefore never move; that window has no spare
+room, so new cold code is `BB_MENU_CODE`. A `BB_MENU_OBJECT` file moves its
+cold code to the gaps too.
+
+Game Boy is on by default, and a build without it (`BB_EXPERIMENTAL_GB=0`) has the same layout: the core is an image loaded at run time
+(`docs/dev/loadable-core.md`) and its adapter is in the gaps. CI's layout step builds the Game Boy-off configuration too and fails unless
+every pin, fixed window and hot block holds and the PlayStation and GBA code words equal the shipping build's
+(`tools/layout/gb-report.sh`, `config-report.py --require`). NES builds have no fixed windows; the layout checks skip
+them with a message.
+Function approvals in `accepted-changes.json` leave the data pins in force.
 
 Words count as relocations only when the value lands inside the same symbol's
 extent in both images, or in the same unnamed read-only block (same gap between
@@ -201,13 +335,51 @@ never inside an image section, so it can not pass as a pointer (`hotcode.py`).
 **Intentional code changes** (an anim-calm style UI change in a pinned function) are
 accepted one function at a time in `tools/layout/accepted-changes.json`, never by
 moving the baseline or re-recording names. Print a stub with
-`python3 tools/layout/accept-change.py --gate frontend|system BASELINE.elf NEW.elf NAME...`
+`python3 tools/layout/accept-change.py --gate frontend|system|core BASELINE.elf NEW.elf NAME...`
 and fill in `reason` and `evidence` (what was reviewed and measured). An entry pins
 the exact before/after (size and normalized code fingerprint of the baseline and
 the candidate function); it fails when the baseline function is not the recorded
 one, when the candidate drifts from the accepted code, or when the function no
 longer changes. The page offset stays pinned unless the entry sets
-`new_page_offset` with a `page_reason`. Everything not listed keeps its comparison.
+`new_page_offset` with a `page_reason`. PlayStation core records (a core C or core assembly function) require the
+original address and size and fingerprint the raw function bytes, with one
+normalization: for a function in the reviewed list `OPTED_IN` of
+`tools/layout/core_literals.py` (and listed with the same fingerprint in
+`core-literal-reference.json`), the recorded data-address slots of its literal
+pool are first checked and set back to their recorded words. Each data section's
+displacement comes from the section headers (the candidate's start minus the
+recorded start), must be whole 4 KiB pages, and every start and end marker of
+the core's blocks in that section (below) must have moved by exactly it, so no
+core block shifts inside its section or changes size. Only the sections a
+recorded slot points into are displaced this way (`.rodata` and `.bss` today);
+the other blocks' markers are only required to be defined once, inside their
+section. Each slot must equal its recorded word plus
+its section's displacement and carry an `R_ARM_ABS32` relocation whose symbol,
+taken by its index in the symbol table, is the recorded one: the section's own
+symbol (identified by its section index, not its name) or the named symbol,
+defined in that section and lying whole inside its bounds. A section-relative
+target must lie in exactly one sized symbol, the recorded object at the recorded
+offset whole inside the section, or, for an unnamed constant, in no symbol and
+hold the recorded bytes. For every name a slot binds (the named relocation
+symbol, or the covering object's name), every definition of that name that
+starts inside one of the core's blocks, or is absolute, must match the recorded
+list exactly. The core's blocks are the six marker pairs of
+`build/3ds/core-first.ld` that enclose only the core archive: core constants
+(`__psx3d_core_rodata_start` to `_rodata_plain_end`) and tables
+(`_tables_start` to `_tables_end`) in `.rodata`, the core strings section
+(`_strings_start` to `_rodata_end`), `.data` (`_data_start` to `_data_end`) and
+the two `.bss` blocks (`_bss_start` to `_bss_plain_end`, `_bss2_start` to
+`_bss_end`); the libraries' data between them is not core. Each definition is
+compared by its section, its offset inside that section and its size, an
+absolute one by its value and size; a definition added, removed, moved or
+resized there fails. Frontend and library statics that share a bound name
+(trunk defines `active` several times) lie outside the core's blocks and are
+not pinned: they move whenever frontend data grows, and cannot change a slot's
+target, which is taken from the relocation's symbol by index and must be the
+one recorded object at the word. The one-object rule can refuse a good build
+(a symbol from outside the core that overlaps the target counts as a second
+object) but never accepts a wrong target. Every other byte is hashed as built. Everything
+outside the accepted ranges keeps its comparison.
 
 CI runs the gate in the layout step, with `tools/layout/test-pinned.py` (controls:
 instruction/size flips, deleted baseline function, deleted pin row, pointer
@@ -236,6 +408,14 @@ and `XDG_CACHE_HOME` there and never writes to your home folder. Text widths are
 measured with the bundled `tests/fonts/DejaVuSans.ttf`, not a system font. Skipped suites fail the gate; provide
 missing tools instead of treating skips as passes. Tests use substitutes for SDK and
 hardware services and cannot establish real GPU, audio, SD, or suspend behavior.
+
+`gpu-movie-conversion-host` checks PlayStation RGB24 movie conversion natively.
+`gpu-movie-conversion-arm` builds the same check for ARMv6K, requires the
+decoder's saturation instruction, and runs it under QEMU. Both suites are
+required in CI. On a developer machine without ARM tools, explicitly select
+`bash tools/build/host-tests.sh gpu-movie-conversion-host` for the native suite
+alone. The ARM suite uses `ARM_TEST_CC` and `ARM_TEST_QEMU` when set.
+
 The executable settings contract in [settings.md](settings.md) is consumed by
 the build and menu tests. Presets are validated by `tools/presets/check.py` and
 versioned under `assets/romfs/presets`; defaults history and evidence pins must
@@ -244,6 +424,12 @@ remain consistent.
 `ps1-messages` runs the PS1 core notice router and both libretro message callbacks:
 routine BIOS and enabled-hack notices go to the diagnostic log, while actionable
 warnings and game feedback still reach the OSD.
+
+`chd-read` runs the production CHD sector/subchannel readers, ISO adapters and
+read-ahead cache with injected read/decode failures. It also builds truncated and
+corrupt compressed synthetic CHDs and reads them through vendored libchdr with
+libretro VFS and miniz. It checks failure propagation, cache invalidation and
+recovery without game data.
 
 `ps1-pad` sends pad-library byte sequences to the core's pad code (with `ps1_pad.h`) and checks the
 ID a game reads (0x41 digital, 0x73 analog): a probed pad stays digital until the

@@ -88,16 +88,12 @@ int main(void) {
  static const char *const titles[] = { "Collection", "Settings", "Share BreadBox", "Play together", "Quit BreadBox", "Nothing to continue",
   "Nothing here yet", "PlayStation", "Game Boy Advance", "Favorites", "Crash Bandicoot", "Kirby & The Amazing Mirror",
   "Castlevania: Symphony of the Night", "The Legend of Zelda: The Minish Cap (Europe) (En,Fr,De,Es,It)", "Final Fantasy Tactics Advance" };
- const float room_body = UI_ROOM_ROWS_Y - UI_PAPER_CAP, card_body = UI_CARD_ROWS_Y + UI_CARD_ROW - UI_PAPER_CAP;
+ const float room_body = UI_ROOM_CARD_ROWS_Y + UI_CARD_ROW - UI_PAPER_CAP;
  for (unsigned i = 0; i < sizeof(titles) / sizeof(*titles); i++) {
   bool whole = !strcmp(titles[i], "Collection");
-  /* the room's place / Collection card and a shelf's game card (card coordinates, as card_title passes them) */
-  check("room card", 0, UI_ROOM_TEXT_X, UI_ROOM_TEXT_R, UI_ROOM_RULE_Y, room_body, titles[i], NULL, whole);
-  check("room card beside the picture", 0, UI_ROOM_TEXT_X, UI_ROOM_TEXT_X + UI_ROOM_TITLE_W_PICTURE, UI_ROOM_RULE_Y, room_body, titles[i], NULL, false);
-  /* the pause / settings card, with and without its eyebrow */
-  float right = UI_CARD_X + UI_CARD_W - UI_CARD_RIGHT;
-  check("pause card", UI_CARD_Y, UI_CARD_TEXT_X, right, UI_CARD_RULE_Y, card_body, titles[i], NULL, whole);
-  check("pause card with eyebrow", UI_CARD_Y, UI_CARD_TEXT_X, right, UI_CARD_RULE_Y, card_body, titles[i], "GBA", false);
+  float right=UI_CARD_X+UI_CARD_W-UI_CARD_RIGHT;
+  check("Room sheet",UI_CARD_Y,UI_CARD_TEXT_X,right,UI_ROOM_CARD_RULE_Y,room_body,titles[i],NULL,whole);
+  check("Room sheet with scope",UI_CARD_Y,UI_CARD_TEXT_X,right,UI_ROOM_CARD_RULE_Y,room_body,titles[i],"GBA",false);
  }
  if (failures) { printf("Card headers FAIL: %d\n", failures); return 1; }
  puts("Card headers PASS: every title (and eyebrow) on the red rule in the header row, inside the card, above the body's first line; long titles cut to one line; \"Collection\" whole at full size");
@@ -108,18 +104,20 @@ int main(void) {
 
 def audit():
     failures = []
-    # One header routine, one set of numbers: the pause card and the room's cards both call it, nothing else
-    # draws a card title.
-    if 'ui_card_header(ui_text_ex, UI_CARD_TEXT_X, right, UI_CARD_RULE_Y' not in function('ui_card_draw', ui):
-        failures.append('ui_card_draw does not draw its header through ui_card_header')
-    if 'ui_card_header(header_text, UI_ROOM_TEXT_X, UI_ROOM_TEXT_X + width, UI_ROOM_RULE_Y' not in function('card_title', scene):
-        failures.append('shelf_scene_draw.c card_title does not use ui_card_header')
-    for name in ['shelf_bottom', 'shelf_scene_card']:
-        body = function(name, scene)
-        if 'card_title(' not in body:
-            failures.append(f'shelf_scene_draw.c {name}: no card_title')
-        if re.search(r'UI_ROOM_TITLE_(?:Y|PX|STEP)|UI_ROOM_KICKER', body):
-            failures.append(f'shelf_scene_draw.c {name}: a title drawn outside the header row')
+    paper=(root/'app/ui/ui_card.c').read_text()
+    sheet=function('room_sheet_begin',paper)
+    if 'ui_card_header(ui_text_ex,UI_CARD_TEXT_X' not in sheet:
+        failures.append('Room sheet must draw its title through the shared header')
+    for name in ('ui_card_draw_body','ui_room_card_art','ui_room_card_text'):
+        if 'room_sheet_begin(' not in function(name,paper):
+            failures.append(f'{name} bypasses the Room sheet')
+    for name in ('category_card','draw_place_sheet'):
+        body=function(name,scene)
+        if 'ui_card_draw(' not in body or 'card_title(' in body:
+            failures.append(f'{name} bypasses the Room sheet')
+    shelf=function('shelf_bottom',scene)
+    if 'category_card(v)' not in shelf or 'ui_room_card_art(' not in shelf or 'card_title(' in shelf:
+        failures.append('shelf_bottom bypasses the Room sheet')
     # The place's one name.
     for path in sorted([*(root/'app').rglob('*.c'), *(root/'app').rglob('*.inc'), *(root/'app').rglob('*.h'), *(root/'systems').rglob('*.c'),
                         *(root/'systems').rglob('*.inc'), *(root/'include').rglob('*.h')]):

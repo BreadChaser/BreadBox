@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-VENDORED = ('core/', 'gba-core/', 'psx3d/vendor/', 'systems/nes/core/', 'assets/romfs/')
+VENDORED = ('core/', 'gba-core/', 'psx3d/vendor/', 'systems/gb/core/', 'systems/nes/core/', 'assets/romfs/')
 SELF = 'tests/repo_hygiene/'
 # Data, not notes: candidate widescreen patches the catalog points at.
 ALLOWED = ('tools/widescreen/research/',)
@@ -28,7 +28,11 @@ PROSE_NAMES = ('CREDITS', 'TESTING', 'README')
 AUTHORED = PROSE + ('.c', '.h', '.inc', '.cc', '.cpp', '.s', '.S', '.py', '.sh', '.mk', '.ld',
                     '.json', '.js', '.ini', '.pica', '.def', '.tsv', '.cfg', '.rsf')
 
+# Crash and core dumps (a QEMU run leaves qemu_dump_*.core in the working folder): never part of the tree.
+DUMPS = re.compile(r'(^|/)(qemu_dump_[^/]*|[^/]*\.core|core\.\d+|vgcore\.\d+|[^/]*\.dmp)$')
 FOLDERS = re.compile(r'(^|/)(research|archive|notes|reports?|reviews?|journal|[^/]*-journal)/', re.I)
+# Player and contributor docs live in the top-level docs/ folder; a docs folder elsewhere holds old design drafts.
+NESTED_DOCS = re.compile(r'^.+/docs/')
 NAMES = [
     (re.compile(r'\.log$', re.I), 'log file'),
     (re.compile(r'report', re.I), 'report'),
@@ -82,8 +86,14 @@ def problems(files):
     for path, text in sorted(files.items()):
         if path.startswith(VENDORED) or path.startswith(ALLOWED) or path.startswith(SELF):
             continue
+        if DUMPS.search(path):
+            out.append(f'{path}: crash or core dump')
+            continue
         if FOLDERS.search(path):
             out.append(f'{path}: internal-notes folder')
+            continue
+        if NESTED_DOCS.search(path):
+            out.append(f'{path}: docs folder outside docs/ (design drafts)')
             continue
         name = path.rsplit('/', 1)[-1]
         if name.lower().endswith(NOTE_TYPES) or name.lower().endswith('.log'):
@@ -123,6 +133,11 @@ def self_test():
         'docs/m.md': 'Built in /home/someone/projects/app.',
         'app/o.c': '/* server 100.64.0.5:8091 */', 'tools/p.sh': 'ssh 192.168.0.10',
         'app/t.h': '// see devtools/locks/a.lock',
+        # crash dumps, wherever they land
+        'qemu_dump_20261121-210845_4167142.core': None, 'tests/x/core.1234': None, 'build/vgcore.55': None,
+        'tools/y/crash.dmp': None,
+        # design drafts outside the docs folder
+        'psx3d/docs/bottom-screen/bottom-blank.png': None,
     }
     found = {p.split(':')[0] for p in problems(planted)}
     missed = sorted(set(planted) - found)
@@ -135,6 +150,7 @@ def self_test():
         'docs/v.md': 'A round screen flag; tests/settings/fixtures/v1-r2/ holds it.',
         '.gitignore': '/devtools/', 'docs/w.md': 'Version 10.5 of the SDK; 2.7.0 pinned.',
         'docs/x.md': 'Rounded to whole percents; round 2 mm corners.',
+        'core/libpcsxcore/core.c': None, 'systems/gba/core_text.ld': None, 'docs/dev/core-blob.md': None,
     }
     assert not problems(clean), problems(clean)
 

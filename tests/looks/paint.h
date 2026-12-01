@@ -40,7 +40,23 @@ int ui_fit_lines(C2D_Font font,const char *s,float size,float min,float w,int ma
 {(void)font;(void)min;(void)w;(void)max;snprintf(out[0],sizeof(out[0]),"%s",s);*got=size;return 1;}
 C2D_Font libui_font(void){return NULL;}
 static int cover_ids[16],ncover_ids;
-C3D_Tex *covers_get(int id,Tex3DS_SubTexture *sub){(void)sub;cover_ids[ncover_ids++%16]=id;return NULL;}
+static bool cover_cached;
+static int cover_phase, cover_dots, cover_holes;
+C3D_Tex *covers_get(int id,Tex3DS_SubTexture *sub)
+{
+ static int texture;
+ cover_ids[ncover_ids++%16]=id;
+ if (!cover_cached || !sub) return NULL;
+ sub->width = sub->height = 64;
+ return (C3D_Tex *)&texture;
+}
+int covers_arriving(int id){(void)id;return cover_phase;}
+void C2D_DrawCircleSolid(float x,float y,float z,float r,u32 c)
+{
+ (void)x;(void)y;(void)c;
+ if(z==UI_LOOK_MARK_Z && r==UI_LOOK_WAIT_RADIUS) cover_dots++;
+ if(z==UI_LOOK_WAIT_HOLE_Z && r==UI_LOOK_WAIT_HOLE) cover_holes++;
+}
 #include "icons.h"
 static int place_pictures;   /* PSX3D's own pictures drawn (icons.c) */
 bool icons_draw(int slot,int id,float cx,float cy,float size,bool lit,float alpha,float z)

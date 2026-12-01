@@ -40,9 +40,16 @@ def generate(changelog, version_header):
         if release == 'Unreleased' or re.fullmatch(r'\d+\.\d+\.\d+', release):
             release_text(changelog, release)
     text = release_text(changelog, version)
-    return ('/* Release notes from CHANGELOG.md; rebuilt by make. */\n#pragma once\n'
-            f'#define BB_CHANGELOG_VERSION {json.dumps(version)}\n'
-            f'#define BB_CHANGELOG_TEXT {json.dumps(text, ensure_ascii=False)}\n')
+    header = ('/* Release notes from CHANGELOG.md; rebuilt by make. */\n#pragma once\n'
+              f'#define BB_CHANGELOG_VERSION {json.dumps(version)}\n'
+              f'#define BB_CHANGELOG_HAS_HIGHLIGHTS {int(bool(text))}\n')
+    return header, text
+
+
+def write_if_changed(path, text):
+    if not path.exists() or path.read_text() != text:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
 
 
 def main():
@@ -50,14 +57,15 @@ def main():
     parser.add_argument('changelog', type=Path)
     parser.add_argument('version', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--asset', type=Path)
     args = parser.parse_args()
     try:
-        result = generate(args.changelog.read_text(), args.version.read_text())
+        header, text = generate(args.changelog.read_text(), args.version.read_text())
     except ValueError as error:
         parser.exit(1, f'Changelog: {error}\n')
-    if not args.output.exists() or args.output.read_text() != result:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(result)
+    write_if_changed(args.output, header)
+    if args.asset:
+        write_if_changed(args.asset, text)
 
 
 if __name__ == '__main__':

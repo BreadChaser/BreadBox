@@ -98,3 +98,6 @@ retro_bindings_nes.c
 retro_ctr.c
 retro_host.c
 save_writer.c
+gb_stereo_ctr.c
+gb_stereo_gpu.c
+gb_stereo_cpu.c

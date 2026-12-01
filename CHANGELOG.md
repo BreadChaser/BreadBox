@@ -1,6 +1,62 @@
 # Changelog
 
-What changed in each release, newest first. The first block lists short in-app highlights (six at most). Longer release notes follow under Details.
+What changed in each release, newest first. The first block lists short in-app highlights, one point per line. Longer release notes follow under Details.
+
+## v0.9.5 (public beta)
+
+- Game Boy / Color games
+- Cheats, with descriptions
+- Box art downloads again
+- Covers load faster
+- Postcards open at once
+- Saves are safer, with Undo
+- Back to the shelf you left
+- Faster than 0.9.4
+- Hacks faster than 0.9.4
+- Big GBA games now start
+- RE3 and Eagle One fixed
+- New Room cards
+- New Room lighting
+- Draw on your pages
+- Game logos on box spines
+- Page turns in the menus
+- PSX3D Home is a list
+
+### Details
+
+- Game Boy and Game Boy Color games now play, on their own shelf, with pause, postcards, rewind, fast forward, and depth on the 3D slider.
+- The pause card's Cheats page now offers ready-made cheats with descriptions for PlayStation, GBA and Game Boy / Color games, and switching a cheat changes only its own line in your cheat file, so files with more than 20 cheats are no longer cut short.
+- Each setting explains what it does in a box on the top screen, and warns when a choice costs speed.
+- Game boxes have their real retail sizes, Game Boy games come in their own cartons, titles on spines are never cut off, and box finishes catch the Room's light.
+- PlayStation rewind no longer stops after you reset a game's settings (issue #13).
+- A damaged Game Boy save or clock file asks what to do, as GBA saves do.
+- Box art downloads again for new installs: when the usual cover site is down, covers come from a second source.
+- Covers download faster, starting with the games next to the box you have selected.
+- Postcard boards open at once instead of after a few seconds and stay smooth while their pictures fill in, and saving or tossing a postcard no longer freezes the screen.
+- Each GBA game keeps its own save, a deleted postcard can be brought back with Undo, and saves from 0.9.4 carry over, including your Continue, showing progress as they copy. A GBA game's first save no longer fails when other backups exist.
+- Quitting a game takes you back to its shelf with that game selected, and the shelf comes back whole, with its boxes' colors and logos in place.
+- A GBA game's first start is faster and no longer pauses at 100%.
+- Faster than 0.9.4: on Old 3DS Driver 2 Advance and Star X run much faster, GBA games show more pictures per second, Need for Speed: High Stakes runs about 8% faster and Gran Turismo 2 and Silent Hill a little faster; PlayStation movies play faster and zipped GBA games start sooner.
+- GBA hacks that keep rewriting their own code, such as Pokemon Noon, run faster than in 0.9.4: on Old 3DS the slow intro goes from 27% to 46% speed with about half the sound dropouts, on New 3DS from 60% to 75%.
+- ROM hacks that were missing from the Collection now appear, each with its own save.
+- GBA games larger than 32 MiB, such as Pokemon Adventure Red, now start, zipped or not.
+- Resident Evil 3 no longer freezes at the item box or the map, and Eagle One: Harrier Attack reaches the cockpit.
+- The Room has new late-afternoon light and lamplight that reach the shelves.
+- The Room's menus share one paper card, the game card adds letter tabs and play facts, and What's new scrolls.
+- GBA and Game Boy box spines show the game's own logo where one is available.
+- PlayStation spines print the game's title in condensed capitals, as on the retail cases.
+- In the Room and Simple looks, menus turn like the pages of a notebook.
+- Up and Down move between Home's places in every look.
+- In the PSX3D look, Home is a vertical list.
+- Tap the pencil in a page's corner to draw on it; each page keeps its drawing, and Settings can clear them all.
+- Reset game sits above Quit game on the pause card, and an A press made while the card fades no longer lands on another row.
+- On a menu, a direction and A pressed together only move, so a postcard is never saved to the wrong slot.
+- Settings are no longer reset by an SD card read error, and a Continue or postcard that could not be saved says so.
+- On Old 3DS, menus free their memory when a game starts, so saving no longer fails with "Save not made" after several games.
+- A GBA postcard or Continue made with the retail BIOS file now loads with the built-in BIOS, and one that cannot load says why.
+- Start over waits for saves in progress before it moves your Continue.
+- Updates wait for a charger when the battery level cannot be read.
+- Nintendo 64 is still on the way. It is being worked on and is not in this release.
 
 ## v0.9.4 (public beta)
 

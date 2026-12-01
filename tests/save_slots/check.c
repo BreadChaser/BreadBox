@@ -62,12 +62,22 @@ int main(int argc,char **argv)
  /* no picture now: the old one must not date or illustrate the new state */
  have_picture=false;position=3;assert(bb_save_state(3,true));
  assert(!exists("game.state3.thm"));card(3,true,0,0);have_picture=true;
+ hist_entry_t healthy[8];
+ assert(history_list("test-slots",false,healthy,8)==0);
  /* a picture that does not belong to its state is never shown */
  shade=300;position=4;assert(bb_save_state(4,true));card(4,true,240,300);
  FILE *f=fopen("game.state4.thm","r+b");assert(f);assert(!fseek(f,8,SEEK_SET));fputc(0x5a,f);fclose(f);
  card(4,true,0,0);
+ /* Continue uses the same owned state the loader will accept. A basename
+  * file exists on disk, but this game has no active Continue yet. */
+ FILE *stale=fopen("old-basename.state10","wb");assert(stale && !fclose(stale));
+ assert(!bb_save_can_load(10,NULL));
  /* Continue (slot 10) is a postcard too */
  shade=400;position=5;assert(bb_save_checkpoint(true));card(10,true,240,400);
+ assert(bb_save_can_load(10,NULL));
+ assert(!rename("game.state10","game.state10.tmp"));
+ assert(bb_save_can_load(10,NULL));
+ assert(!rename("game.state10.tmp","game.state10"));
  /* the info read does not need a pixel buffer */
  bb_slot_info in;assert(bb_save_slot_info(10,&in,NULL) && in.used && in.w==240);
  /* tossing: the state goes to the backups, the slot and its sidecars are gone */
@@ -79,9 +89,35 @@ int main(int argc,char **argv)
  /* Continue and Undo are never tossed from the board */
  assert(!bb_save_delete(10) && !bb_save_delete(11));card(10,true,240,400);
  /* a slot whose current file is missing but whose backup survives still shows as used */
- shade=500;position=6;assert(bb_save_state(5,true));position=7;assert(bb_save_state(5,true));
+ shade=500;position=6;assert(bb_save_state(5,true));
+ assert(!rename("game.state5.thm","older-picture"));
+ assert(!rename("game.state5.time","older-date"));
+ position=7;assert(bb_save_state(5,true));
  assert(!rename("game.state5","game.state5.gone"));
  assert(bb_save_slot_info(5,&in,px) && in.used && in.w==0);
+ static const char wrong_cartridge[]="bytes from a different cartridge";
+ const safe_format_t raw={.size=sizeof(wrong_cartridge)};
+ assert(safe_write("game.state6.tmp",&raw,wrong_cartridge,false));
+ card(6,true,0,0);
+ assert(bb_save_state(6,true) && bb_save_can_load(6,NULL));
+ n=history_list("test-slots",false,list,8);
+ assert(n==2 && list[0].kind==HIST_SAVE && !strcmp(list[0].ext,".state6u"));
+ assert(safe_verify(list[0].path,wrong_cartridge,sizeof(wrong_cartridge)));
+ assert(safe_write("game.state7.tmp",&raw,wrong_cartridge,false));
+ assert(bb_save_delete(7) && bb_save_deleted(true));
+ assert(safe_verify("game.state7",wrong_cartridge,sizeof(wrong_cartridge)));
+ assert(!bb_save_can_load(7,NULL));
+ /* A cut between state and sidecar rotations can leave the right companions
+  * under a different suffix and newer metadata under the primary names. */
+ assert(!rename("older-picture","game.state5.thm.tmp"));
+ assert(!rename("older-date","game.state5.time.tmp"));
+ uint32_t stamp[2];
+ f=fopen("game.state5.time.tmp","rb");
+ assert(f && fread(stamp,1,sizeof(stamp),f)==sizeof(stamp) && !fclose(f));
+ assert(bb_save_delete(5) && bb_save_deleted(true));
+ card(5,true,240,500);
+ assert(safe_verify("game.state5.time",stamp,sizeof(stamp)));
+ assert(bb_save_state(5,false) && position==6);
  assert(bb_save_end(false));
  puts("Save slot postcards: pictures beside states, stale pictures hidden, Continue card, toss to backups PASS");
  return 0;

@@ -7,6 +7,7 @@
 #include "game_palette.h"
 #include "gba_settings.h"
 game_palette_t g_game_palette;
+input_contact_t input_contact(void) {return (input_contact_t){0};}
 void ui_play_draw(ui_play_controls *p) {p->draws++;}
 static void poll(ui_play_controls *p,int x,int y,bool held,bool down)
 {ui_play_poll(p,(input_contact_t){x,y,held,down});}

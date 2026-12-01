@@ -1,0 +1,58 @@
+{
+  "license": "MIT, Copyright (c) 2019 Julian Smolka; LICENSE is fetched alongside ROMs",
+  "base": "https://raw.githubusercontent.com/jsmolka/gba-tests/a7113b67e63f83a9b321696ddd7042ccfad6c881/",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "b59a9ed235d76752c977f04116bc72155a14af48176bdbf50d7e5c29fca35aa7"
+    },
+    {
+      "path": "README.md",
+      "sha256": "488f50d9d9031c88cea4161fad69f6460209dd54d965645fa45cf5e972cc9062"
+    },
+    {
+      "path": "arm/arm.gba",
+      "sha256": "77ee88662552bdc885c1080c0172ff119d54db791bd73b21808cf1ff1fe5b40e"
+    },
+    {
+      "path": "thumb/thumb.gba",
+      "sha256": "b5cb2291df4ab314b31c598acd9bff2ccfa0b38efff29daadfe97422ce369b67"
+    },
+    {
+      "path": "bios/bios.gba",
+      "sha256": "9d7b369fa1aa661ff03692b3d79c6f644b623d72983d0fc890e6d87a0409a3c9"
+    },
+    {
+      "path": "memory/memory.gba",
+      "sha256": "21024fb6aae6343f5f0466dd54e3149de1fbeb23f78e7d85a015c983684d2f87"
+    },
+    {
+      "path": "ppu/hello.gba",
+      "sha256": "38aed48b67bc0f701e8aa222b0c3334bd306bd29888707bb7224d81f5576c264"
+    },
+    {
+      "path": "ppu/shades.gba",
+      "sha256": "127ce348f17e4d5fd8a0821a7af757eda6109c66c9f7b8f7d1e0fa31831b407d"
+    },
+    {
+      "path": "ppu/stripes.gba",
+      "sha256": "80d6cc05b5f289b9a2392621fc245270f08e9f0d77fd33982120cef240f5a504"
+    },
+    {
+      "path": "save/flash128.gba",
+      "sha256": "9ac50e51d3ce4209dbdf85e472e70c067d5827e9af1bb3e707f6bd9059d5f0c6"
+    },
+    {
+      "path": "save/flash64.gba",
+      "sha256": "7e2aa32e943aedde88bd750eadcdbf55152d3a1ec61385011b7f15cd85b07c02"
+    },
+    {
+      "path": "save/none.gba",
+      "sha256": "edb34ba6590d070c8a50cf0f3566b1e3cc679377b978224ff1b872d27f2b1630"
+    },
+    {
+      "path": "save/sram.gba",
+      "sha256": "a37ad99c31e3f805eb05a00e498b65bd78e6f43a0a139cd695bea1f88229af2c"
+    }
+  ]
+}

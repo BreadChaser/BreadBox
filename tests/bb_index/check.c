@@ -18,6 +18,8 @@ static int cleanup_done;
 static void cleanup_job(void *unused){(void)unused;assert(!pthread_equal(ui_thread,pthread_self()));__atomic_store_n(&cleanup_done,1,__ATOMIC_RELEASE);}
 static void noop_job(void *unused){(void)unused;}
 static int held,release_hold,order,low_done,cancel_seen,visible_done,checkpoint;
+/* CI's two gate slots can stretch large fixture scans past the old 10-second cap. */
+enum { EVENT_WAIT_POLLS=10000, SCAN_WAIT_POLLS=12000 };
 /* A slow card: while set, every clock read is 10 minutes after the last (linked with -Wl,--wrap=clock_gettime). The
  * scan has no deadline, so a check that "takes hours" still reads the whole card. */
 static int slow_card;
@@ -34,8 +36,7 @@ static void hold_job(void *unused){(void)unused;__atomic_store_n(&held,1,__ATOMI
 static void urgent_job(void *unused){(void)unused;assert(!order);order=1;}
 static void low_job(void *unused){(void)unused;assert(order==2);order=3;__atomic_store_n(&low_done,1,__ATOMIC_RELEASE);}
 static void cancellation_job(void *unused){(void)unused;assert(bb_index_cancelled());__atomic_store_n(&cancel_seen,1,__ATOMIC_RELEASE);}
-static void until(int *value){for(int i=0;i<1000 && !__atomic_load_n(value,__ATOMIC_ACQUIRE);i++)usleep(1000);assert(*value);}
-static double clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000.0+t.tv_nsec/1e6;}
+static void until(int *value){for(int i=0;i<EVENT_WAIT_POLLS && !__atomic_load_n(value,__ATOMIC_ACQUIRE);i++)usleep(1000);assert(*value);}
 /* The shutdown's own waits, counted on the calling (UI) thread instead of timed: a loaded host can stretch 45
  * sleeps of 1 ms past any tight wall-clock limit, but the bound is the number of them.
  * The device waits once in threadJoin for 45 ms (bb_index.c). Linked with -Wl,--wrap=usleep (run.sh). */
@@ -48,7 +49,7 @@ int __wrap_usleep(useconds_t us)
 }
 static void wait_done(void)
 {
-    for(int i=0;bb_index_busy() && i<1000;i++){bb_index_poll(true);usleep(10000);}
+    for(int i=0;bb_index_busy() && i<SCAN_WAIT_POLLS;i++){bb_index_poll(true);usleep(10000);}
     assert(!bb_index_busy());
 }
 #include "bb_system.h"
@@ -82,7 +83,38 @@ int main(int argc,char **argv)
     assert(bb_index_defer_low(deferred_read,&deferred_done));until(&deferred_done);
     assert(!bb_index_busy() && !bb_index_complete());
     bb_index_shutdown();deferred_done=0;
+    if(argc==2 && !strcmp(argv[1],"collection")) {
+        assert(!strcmp(bb_index_collection_root("roms"),"roms"));
+        bb_index_start("collection",false);wait_done();
+        assert(bb_index_complete() && bb_index_gba_count()==317 && bb_index_ps1_count()==320);
+        unsigned scans=bb_index_scans(), generation=bb_index_generation();
+        for(unsigned i=0;i<3;i++){
+            bb_index_start(bb_index_collection_root("roms"),false);
+            bb_index_poll(true);
+            assert(!bb_index_busy() && bb_index_scans()==scans && bb_index_generation()==generation);
+        }
+        bb_index_start("roms",false);wait_done();
+        assert(!strcmp(bb_index_collection_root("collection"),"roms"));
+        assert(bb_index_scans()==scans+1);
+        bb_index_shutdown();
+        puts("bb_index: 637 games, repeated Collection visits reuse the scan; explicit folder change rescans: PASS");
+        return 0;
+    }
+    if(argc==3 && !strcmp(argv[1],"stress-many")) {
+        unsigned loops=(unsigned)strtoul(argv[2],NULL,10);assert(loops);
+        for(unsigned i=0;i<loops;i++) {
+            bb_index_start("many",true);wait_done();
+            assert(bb_index_ps1_count()==8300 && bb_index_complete() && bb_index_status()==BB_INDEX_COMPLETE);
+        }
+        bb_index_shutdown();printf("bb_index: %u repeated 8,300-entry scans: PASS\n",loops);return 0;
+    }
     char p[512]; bb_entry entry;
+    if(argc==3 && !strcmp(argv[1],"list")) {   /* every GBA row a scan of argv[2] lists: path, key (tests/bb_index/hacks.py) */
+        bb_index_start(argv[2],false);wait_done();
+        const bb_system_t *gba=bb_system_by_id("gba");int n=bb_index_gba_count();
+        for(int i=0;i<n;i++){bb_entry e;assert(bb_index_get(gba,(unsigned)i,p,sizeof(p),&e));printf("%s\t%s\n",p,e.key);}
+        bb_index_shutdown();return 0;
+    }
     if(argc==3 && !strcmp(argv[1],"changes")) {
         bb_index_start("roms",false);wait_done();
         assert(bb_index_complete() && bb_index_gba_count()==atoi(argv[2]));
@@ -102,7 +134,7 @@ int main(int argc,char **argv)
     if (argc == 1) {
         assert(bb_index_discover(NULL,p,sizeof(p)) && !strcmp(p,"sdmc:/roms"));
         bb_index_start(p,false);
-        for(int i=0;!bb_index_gba_count() && bb_index_busy() && i<1000;i++)usleep(1000);
+        for(int i=0;!bb_index_gba_count() && bb_index_busy() && i<EVENT_WAIT_POLLS;i++)usleep(1000);
         assert(bb_index_gba_count()>0 && bb_index_busy()); /* first-run filling */
         wait_done();
         assert(bb_index_gba_count()==81 && bb_index_complete());
@@ -112,10 +144,21 @@ int main(int argc,char **argv)
     assert(bb_index_folder_hint("GB.C")==-1);
     assert(bb_index_discover("roms",p,sizeof(p)) && !strcmp(p,"roms"));
     bb_index_start("roms/",false);
+    if(argc>1 && !strcmp(argv[1],"stale")) {
+        for(int i=0;bb_index_busy() && i<EVENT_WAIT_POLLS;i++) {
+            assert(bb_index_gba_count()==0 && bb_index_ps1_count()==0);
+            usleep(1000);
+        }
+        wait_done();
+        assert(bb_index_gba_count()==0 && bb_index_ps1_count()==0);
+        bb_index_shutdown();
+        puts("bb_index: pre-size-limit collection cache was never published: ok");
+        return 0;
+    }
     if(argc>1 && !strcmp(argv[1],"cached")) {
         /* A separate process shows the persisted games before validating an
          * empty directory; removed files disappear after validation. */
-        for(int i=0;!bb_index_gba_count() && bb_index_busy() && i<1000;i++)usleep(1000);
+        for(int i=0;!bb_index_gba_count() && bb_index_busy() && i<EVENT_WAIT_POLLS;i++)usleep(1000);
         assert(bb_index_gba_count()==3 && bb_index_busy() && bb_index_complete());
         wait_done();assert(bb_index_gba_count()==0 && bb_index_ps1_count()==0);
         bb_index_shutdown();puts("bb_index: cached-first, background removals: ok");return 0;
@@ -124,7 +167,7 @@ int main(int argc,char **argv)
     assert(!strcmp(bb_index_root(),"roms"));
     assert(bb_index_complete() && bb_index_status()==BB_INDEX_COMPLETE);
     assert(bb_index_defer(deferred_read,&deferred_done));
-    for(int i=0;!__atomic_load_n(&deferred_done,__ATOMIC_ACQUIRE) && i<1000;i++)usleep(1000);
+    for(int i=0;!__atomic_load_n(&deferred_done,__ATOMIC_ACQUIRE) && i<EVENT_WAIT_POLLS;i++)usleep(1000);
     assert(deferred_done);
     if(argc==1) {
       assert(bb_index_defer(hold_job,NULL));until(&held);
@@ -133,14 +176,14 @@ int main(int argc,char **argv)
       held=release_hold=visible_done=0;order=1;assert(bb_index_defer_low(checkpoint_job,NULL));until(&held);
       assert(bb_index_defer_visible(visible_job,NULL));__atomic_store_n(&release_hold,1,__ATOMIC_RELEASE);until(&checkpoint);
       held=release_hold=0;assert(bb_index_defer(hold_job,NULL));until(&held);
-      assert(bb_index_defer(cancellation_job,NULL));double start=clock_ms();
+      assert(bb_index_defer(cancellation_job,NULL));
       __atomic_store_n(&counting,1,__ATOMIC_RELEASE);bb_index_shutdown();__atomic_store_n(&counting,0,__ATOMIC_RELEASE);
       /* a still-blocked syscall must not hold the UI join: it waits its 45 polls of 1 ms, no more, and returns
-       * with the worker still running; the wall-clock limit only catches a wait of a different kind */
-      assert(shutdown_polls==45 && shutdown_sleep_us==45000);assert(clock_ms()-start<1000);assert(!bb_index_shutdown_done());
+       * with the worker still running; counted calls prove the exact bound without a load-sensitive clock. */
+      assert(shutdown_polls==45 && shutdown_sleep_us==45000);assert(!bb_index_shutdown_done());
       bb_index_start("roms",false);__atomic_store_n(&release_hold,1,__ATOMIC_RELEASE);
       // Synchronous library progress services the reap without adapter polling.
-      for(int i=0;i<1000 && !bb_index_complete();i++){bb_index_service();usleep(1000);}
+      for(int i=0;i<EVENT_WAIT_POLLS && !bb_index_complete();i++){bb_index_service();usleep(1000);}
       wait_done();until(&cancel_seen);assert(bb_index_complete() && bb_index_gba_count()==3);
       puts("bb_index: visible-read priority, cancellation, bounded shutdown/restart: ok");
     }

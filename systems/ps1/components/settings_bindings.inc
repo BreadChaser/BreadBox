@@ -22,6 +22,15 @@ static void binding_bottom(void *ud)
 }
 static void binding_top(void *ud)
 {
- /* no tag: it repeated the row's name */
- (void)ud;bb_settings_child_top();
+ /* a tag only where the label does not say it all */
+ settings_ui_t *s=ud;
+ const char *desc=binding_desc(s);
+ /* a touch slot's description, else the page's own explanation: the one box, as long as that text is; the picture clears it */
+ const char *text=desc?desc:input_controls_help();
+ const int lines=ui_desc_lines_all(text);
+ ui_top_raise(bb_settings_child_tag_visible()?ui_desc_height(lines,UI_LOOK_ZERO):UI_LOOK_ZERO);
+ bb_settings_child_top();
+ ui_top_raise(UI_LOOK_ZERO);
+ if(!bb_settings_child_tag_visible())return;
+ ui_desc_t box={.text=text,.lines=lines};ui_desc_box(&box);
 }

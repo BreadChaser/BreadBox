@@ -17,6 +17,7 @@
 #include "ui_trace.h"
 #include "app_main.h"
 #include "bb_save.h"
+#include "cold_code.h"
 
 #define CH_MUSIC 1
 #define CH_SFX0  2
@@ -212,8 +213,20 @@ void sfx_now(int event)
 
 // The frame's one sound (see uisound.h). Explicit sounds replace the gate's default; the latest explicit wins.
 static int pending = -1;
+static bool turn_arm, turn_hold;
+static int arm_frames;   // a page turn is asked for (its own sound plays when it starts, and the press's waits) / has taken this press's sound
+void sfx_turn_arm(bool on) { turn_arm = on; arm_frames = on ? 3 : 0; }
+void sfx_page_turn(void)
+{
+	turn_arm = false;
+	pending = -1;
+	sfx_now(SFX_TAB);
+	turn_hold = true;
+}
+void sfx_new_frame(void) { turn_hold = false; if (turn_arm && --arm_frames <= 0) turn_arm = false; }   // a turn that never started (a page presented another way) must not keep the sounds waiting
 void sfx_play(int event)
 {
+ if (turn_hold && event != SFX_LAUNCH) return;
  ui_trace_request(event);
 	if (event == SFX_LAUNCH) {   // the game takes over right after: never deferred
 		pending = -1;
@@ -224,7 +237,7 @@ void sfx_play(int event)
 }
 void sfx_default(int event)
 {
-	if (pending < 0) {
+	if (pending < 0 && !turn_hold) {
   ui_trace_request(event);
 		pending = event;
  }
@@ -240,6 +253,7 @@ bool sfx_close_said(void)
 }
 void sfx_flush(void)
 {
+	if (turn_arm) return;   // the turn that comes starts with its own sound; if it never starts, turn_arm goes and the press's own plays at the next flush
 	int event = pending;
 	pending = -1;
 	if (event >= 0)
@@ -350,7 +364,7 @@ void music_reload_step(void)
 }
 void music_reload(void)
 {
-	music_reload_later(true);
+	music_reload_later(false);
 }
 
 // call once per UI frame: eases the music volume

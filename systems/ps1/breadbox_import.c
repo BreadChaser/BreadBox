@@ -291,11 +291,7 @@ static COLD bool inspect(const char *p,int type,file_info *info)
    * memory; the source and serialized trailer are never altered. */
   unsigned char *seal=n>=sizeof(state_trailer_t)?(void *)((char *)data+n-sizeof(state_trailer_t)):NULL;
   state_trailer_t snapshot;
-  const state_trailer_t *parsed=state_trailer(data,n,NULL);
-  if(parsed)snapshot=*parsed;
-  /* state_trailer returns shared static storage. A visible job may inspect
-   * another state while this CRC yields, so retain our own trailer. */
-  const state_trailer_t *meta=parsed?&snapshot:NULL;
+  const state_trailer_t *meta=state_trailer_read(data,n,NULL,&snapshot)?&snapshot:NULL;
   unsigned flags=meta?meta->flags:0;
   if(meta && (flags&STATE_SEALED)) {
    unsigned crc=sliced_crc(0,data,meta->data_len);
@@ -304,8 +300,8 @@ static COLD bool inspect(const char *p,int type,file_info *info)
   }
   if(ok){state_result_t result=state_check(data,n);ok=result==STATE_OK;if(!ok)log_printf("import: validate path=%s op=state_check result=%d bytes=%lu\n",p,result,(unsigned long)n);}
   if(meta)memcpy(seal+offsetof(state_trailer_t,flags),&flags,sizeof(flags));
-  const state_trailer_t *t=ok?state_trailer(data,n,NULL):NULL;
-  if(t)saved=t->saved;
+  state_trailer_t after;
+  if(ok && state_trailer_read(data,n,NULL,&after))saved=after.saved;
  }
  if(ok && type==CARD) {
   const unsigned char *c=data;ok=n==128*1024 && c[0]=='M' && c[1]=='C';
@@ -609,7 +605,7 @@ static COLD bool ring_copy(const char *root,const char *rel,const char *name,con
   * safety net even when ordinary ring retention later drops this entry. */
  hist_entry_t entries[HIST_CARD_PINS+HIST_CARD_DAYS+1];
  int n=history_list(group,type==CARD,entries,sizeof(entries)/sizeof(entries[0]));
- if(history_interrupted)return false;
+ if(n<0 || history_interrupted)return false;
  bool found=false;
  for(int j=0;j<n;j++)if(equal(from,entries[j].path)) {strcpy(out,entries[j].path);found=true;break;}
  if(resource_error || budget_cancelled)return false;
@@ -1427,7 +1423,7 @@ COLD void psx_import_read_continue(const char *source,const char *dest,psx_impor
 {
  memset(out,0,sizeof(*out));char line[1024],config[PATH_CAP];
  if(!path(config,source,"config.ini"))return;
- FILE *f=fopen(config,"r");
+ FILE *f=safe_text_open(config,1024*1024);   /* a bigger config is not read: no Continue is imported from it */
  while(f && fgets(line,sizeof(line),f)) {
   line[strcspn(line,"\r\n")]=0;char *v=strchr(line,'=');if(!v)continue;*v++=0;
   char *field=!strcmp(line,"last_game")?out->title:!strcmp(line,"last_game_save")?out->save:

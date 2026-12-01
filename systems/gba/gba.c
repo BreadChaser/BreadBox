@@ -25,6 +25,7 @@
 #include "bb_system.h"
 #include "../common/retro_host.h"
 #include "gba_upload.h"
+#include "gba_smc.h"
 #include "bb_save.h"
 #include "bb_pause.h"
 extern int gba_remote_cpuopt,gba_remote_journal,gba_remote_indexed,gba_remote_latch;
@@ -33,7 +34,6 @@ static bool indexed_ready,indexed_picture;
 extern void gpsp_gba_journal_config(unsigned,void*);
 extern void gpsp_gba_journal_read(u64*,unsigned*);
 static void *journal_atlas;
-extern void gpsp_gba_cpu_config(unsigned);
 extern int gba_remote_prof;
 #ifdef BBGBA_TIMING
 extern void gpsp_gba_timing_config(int);
@@ -57,6 +57,8 @@ extern void bb_gba_cheats_close(void);
 #include "gba_cart.h"
 #include "bb_index.h"
 #include "gba_timing.h"
+#include "gba_alternation.h"
+#include "gba_phase_host.h"
 #include "safefile.h"
 #include "history.h"
 #include "gba_saveid.h"
@@ -150,9 +152,9 @@ static bool skip_video;
  * LCD to merge them: Classic NES Series titles pick different NES lines and
  * columns each frame, others flicker sprites at 30 Hz. The 3DS LCD shows each
  * phase sharply and every skipped or late frame repeats one phase: flicker.
- * Like stereo's 30-pair cadence, mono then shows only one phase: every other
- * frame is run without video. Every 16 frames a probe renders two of them
- * (never shown) so the lock ends when the game stops alternating. */
+ * Mono and fast stereo show one phase and render hidden probes to check
+ * whether the game still alternates. The 30-pair cadence already holds
+ * one phase. */
 static bool probe_frame, phase_lock;
 static unsigned lock_hold, probe_count;
 /* frame-text.ld places it in padding, so no pinned function moves. */
@@ -169,20 +171,20 @@ static void gba_stereo_prepare(bool late) {
     if(!ui_wants_3d) {stereo_mode=stereo_phase=stereo_review=stereo_debt=0;gpsp_gba_stereo_admit(0);return;}
     /* Calibrate once before entering stereo. Never use mono probe pictures
      * after admission: both eyes must keep the same scene and disparity. */
-    if(mono_costs.count>=30 && !skipped_costs.count && !stereo_force) skip_video=true;
-    if(mono_costs.count>=30 && (!stereo_mode || !stereo_review)) {
+    if(mono_costs.count>=BB_STEREO_CALIBRATION && !skipped_costs.count && !stereo_force) skip_video=true;
+    if(BB_STEREO_REVIEW_DUE(mono_costs,stereo_mode,stereo_review)) {
         stereo_mono_cost=gba_cost_median(&mono_costs);
         stereo_present_cost=gba_cost_median(&present_costs);
         stereo_extra_cost=gba_cost_median(&extra_costs);
         u64 estimate=extra_costs.count?stereo_extra_cost:SYSCLOCK_ARM11*(g_new3ds?1:2)/1000;
-        u64 skipped=skipped_costs.count?gba_cost_median(&skipped_costs):stereo_mono_cost;
+        u64 skipped=BB_STEREO_SKIPPED_COST(skipped_costs,stereo_mono_cost);
         unsigned predicted=gba_stereo_mode(stereo_mono_cost,estimate,stereo_present_cost,skipped,
             (u64)(SYSCLOCK_ARM11/GBA_FPS),SYSCLOCK_ARM11/1000);
         stereo_mode=gba_stereo_latch(stereo_mode,predicted);
-        stereo_review=180;
+        stereo_review=BB_STEREO_REVIEW;
     }
-    if(stereo_review) --stereo_review;
-    if(stereo_force && mono_costs.count>=30) stereo_mode=60;
+    BB_STEREO_ADVANCE_REVIEW(stereo_review);
+    if(stereo_force && mono_costs.count>=BB_STEREO_CALIBRATION) stereo_mode=60;
     /* At 30, the intervening CPU/audio-only frame keeps BOTH previous eyes.
      * A late 60-picture frame is still stereo; sustained debt latches 30. */
     stereo_attempt=gba_stereo_draw(stereo_mode,&stereo_phase,late,stereo_force,&skip_video);
@@ -362,7 +364,7 @@ static bool host_rtc_set(const void *p,size_t n){if(n!=3*sizeof(u32))return fals
 static const bb_retro_ext extensions={.environment=environment,.rtc_size=host_rtc_size,.rtc_get=host_rtc_get,.rtc_set=host_rtc_set,.battery_generation=host_generation};
 static bb_retro_desc descriptor={.system=&bb_system_gba,.core=&bb_retro_gba,.ext=&extensions,
     .system_dir=APP_SD_ROOT "/bios",.save_dir=GBA_SAVES,.max_width=240,.max_height=160,
-    .fps_num=16777216,.fps_den=280896,.video_refresh=gba_picture_video,
+    .fps_num=16777216,.fps_den=280896,.video_refresh=gba_phase_video,
     .keys={[RETRO_DEVICE_ID_JOYPAD_A]=KEY_A,[RETRO_DEVICE_ID_JOYPAD_B]=KEY_B,
     [RETRO_DEVICE_ID_JOYPAD_START]=KEY_START,[RETRO_DEVICE_ID_JOYPAD_SELECT]=KEY_SELECT,
     [RETRO_DEVICE_ID_JOYPAD_L]=KEY_L,[RETRO_DEVICE_ID_JOYPAD_R]=KEY_R,
@@ -371,7 +373,7 @@ static bb_retro_desc descriptor={.system=&bb_system_gba,.core=&bb_retro_gba,.ext
 static void touch_prepare(void)
 {
  bb_controls_map(&bb_active_controls,descriptor.keys,&descriptor.turbo_a_key,&descriptor.turbo_b_key);
- gba_touch_begin(descriptor.keys,&descriptor.turbo_a_key,&descriptor.turbo_b_key,g_new3ds,
+ gba_touch_begin_from_input(descriptor.keys,&descriptor.turbo_a_key,&descriptor.turbo_b_key,g_new3ds,
   gba_speed_rewind_allowed() && bb_rewind_active());
  gba_touch_lit(gba_speed_ff());bottom_dirty=true;
 }
@@ -426,14 +428,14 @@ PSX3D_COLD static int save_damaged_ask(const bb_save_damage *d)
     const char *head="Game save problem",*empty="A  Start empty",*back="B  Back";
     if(dev_remote_game())return d->backup?BB_DAMAGE_RESTORE:BB_DAMAGE_BACK;
     if(d->foreign && !d->clock)return save_foreign_ask(d);
-    if(d->clock)return ui_confirm_choice("Game clock problem","The game's clock file is damaged. Start the clock over? "
+    if(d->clock)return ui_confirm_destructive("Game clock problem","The game's clock file is damaged. Start the clock over? "
         "The damaged file stays on the SD card as .bad.","A  Start over",back,false)?BB_DAMAGE_EMPTY:BB_DAMAGE_BACK;
     if(d->backup) {
         char when[40],msg[200];ui_format_when(when,sizeof(when),d->when);
         snprintf(msg,sizeof(msg),"This game's save is damaged. A copy from %s is in Backups.",when);
-        if(ui_confirm_choice(head,msg,"A  Restore","B  Other choices",false))return BB_DAMAGE_RESTORE;
+        if(ui_confirm_destructive(head,msg,"A  Restore","B  Other choices",false))return BB_DAMAGE_RESTORE;
     }
-    return ui_confirm_choice(head,d->backup?"Start with an empty save instead? The damaged file stays on the SD card as .bad.":
+    return ui_confirm_destructive(head,d->backup?"Start with an empty save instead? The damaged file stays on the SD card as .bad.":
         "This game's save is damaged and has no good backup. Start with an empty save? "
         "The damaged file stays on the SD card as .bad.",empty,back,false)?BB_DAMAGE_EMPTY:BB_DAMAGE_BACK;
 }
@@ -534,9 +536,7 @@ static bool prepare_progress(unsigned bytes, unsigned total)
 {
     if (!aptMainLoop()) return false;
     prepare_percent = total ? (unsigned)((u64)bytes * 100 / total) : 0;
-    // Preserve the source OUT picture through cartridge preparation. Sampling
-    // WAIT here would spend the game reveal on this temporary progress card.
-    if (!__atomic_load_n(&ui_resume_pending,__ATOMIC_ACQUIRE))
+    if (gspHasGpuRight())
         video_present_vsync(false, ui_menu_top, draw_prepare, NULL);
     return true;
 }
@@ -569,6 +569,15 @@ __attribute__((noinline)) static void gba_speed_test(unsigned f)
     if(test_mode==2 && f==480) {log_printf("gba: speedtest load9=%d\n",state_load(9));audio_pause(false);}
 }
 static unsigned pause_rows(void) {return gba_settings_solar_game?1:0;}   /* Sunlight: Boktai only */
+static inline __attribute__((always_inline)) void keep_frame_loop_position(void)
+{
+    /* Preserve the Old 3DS frame loop's cache position after launch code
+     * shrinks. Spell out each NOP so GCC accounts for the literal-pool distance. */
+    __asm__ volatile(
+        "nop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\t"
+        "nop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\t"
+        "nop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop");
+}
 /* One shown frame while the rewind hotkey is held: step back (about 6 times
  * a second of game time, shown at 20/s like PS1), then the frame runs muted. */
 __attribute__((noinline)) static void gba_rewind_frame(bool *hint,unsigned *shown)
@@ -606,15 +615,11 @@ int gba_run(const char *path)
     log_printf("gba: phase=prepare result=%d ms=%llu\n", cart, (unsigned long long)(osGetTime()-prepare_at));
     if(cart!=GBA_CART_OK) {snprintf(error_text,sizeof(error_text),"%s",gba_cart_error(cart));return start_failed();}
     unsigned char header[192];
-    if(!gba_cart_header(rom_path,header)) {snprintf(error_text,sizeof(error_text),"%s",gba_cart_error(GBA_CART_INVALID));return start_failed();}
-    FILE *rom=fopen(rom_path,"rb");
-    if(!rom) {snprintf(error_text,sizeof(error_text),"%s",gba_cart_error(GBA_CART_IO_ERROR));return start_failed();}
-    fseek(rom,0,SEEK_END);long rom_length=ftell(rom);fclose(rom);
-    rom_identity=crc32(0,header,sizeof(header));rom_bytes=rom_length;
     uint32_t content_crc;
-    if(!gba_saveid_resolve(rom_path,header,&content_crc,save_id)) {
+    if(!gba_saveid_resolve(rom_path,header,&content_crc,&rom_bytes,save_id)) {
         snprintf(error_text,sizeof(error_text),"Cartridge changed or is still being indexed. Rescan your collection and retry.");return start_failed();
     }
+    rom_identity=crc32(0,header,sizeof(header));
     snprintf(save_path,sizeof(save_path),GBA_SAVES "/%s.sav",save_id);
     snprintf(state_base,sizeof(state_base),GBA_STATES "/%s",save_id);
     if(!gba_saveid_migrate(path,save_id)) {
@@ -643,7 +648,7 @@ int gba_run(const char *path)
     if(!bb_retro_bind(&retro_host,&descriptor,&services))goto prepare_failed;
     retro_host.audit_audio=gba_remote_prof!=0;
     history_session_begin((gba_remote_cpuopt&4)!=0,save_id);
-    gpsp_gba_cpu_config(gba_remote_cpuopt);
+    gba_smc_config(gba_remote_cpuopt,header,content_crc);
     journal_atlas=gba_remote_journal==2?linearAlloc(6*2048*64*4):NULL;
     indexed_picture=false;indexed_ready=gba_remote_indexed && !gba_settings.core_color_correction && !gba_settings.core_frame_blend && gba_index_gpu_init(gba_remote_indexed);
     gpsp_gba_journal_config(journal_atlas?2:indexed_ready||gba_remote_journal==1?1:0,journal_atlas);
@@ -670,6 +675,7 @@ int gba_run(const char *path)
     if(loaded) {
         picture_memory=linearAlloc(BB_THUMB_BYTES);   /* NULL: saves without pictures */
         bb_save_config save_config={.system=&bb_system_gba,.key=save_id,.history_key=save_id,.battery_path=save_path,
+            .verified_owner=gba_saveid_session_owner(save_id),
             .state_base=state_base,.identity=rom_identity,.content_bytes=rom_bytes,
             .writer_core=g_new3ds?2:1,.notice=save_notice,.restored=state_restored,
             .picture=session_picture,.picture_buffer=picture_memory,.played=playlog_played};
@@ -755,6 +761,7 @@ int gba_run(const char *path)
     u64 paused_ticks=0, active_end=clock.next;
     boot_begin(loaded && battery_ok);
     if(went_back)goto stopped;
+    keep_frame_loop_position();
     while(loaded && battery_ok && bb_save_runnable() && aptMainLoop()) {
         if(dev_tick(true)) break;
         if(bb_save_failed()) {
@@ -842,7 +849,7 @@ int gba_run(const char *path)
         if(phase_lock && (frames&1)) {probe_frame=!skip_video && (probe_count++&7)<2;skip_video=true;}
         picture_ready=false;
         if(indexed_ready)gba_index_gpu_fence();
-        bb_retro_run_frame(&retro_host,held,skip_video);
+        gba_phase_run(&retro_host,held,skip_video);
         if(speed_icon>=0)gba_speed_capture();   /* not while stepping back */
         /* NULL/duplicate callbacks retain the complete previous LCD picture. */
         skip_video |= !picture_ready;
@@ -860,8 +867,7 @@ int gba_run(const char *path)
             stereo_blank+=(flags&1)!=0;stereo_bitmap+=(flags&2)!=0;
         }
         u64 after=svcGetSystemTick(), cost=after-before;
-        if(skip_video) gba_cost_add(&skipped_costs,cost);
-        else if(!stereo_attempt) gba_cost_add(&mono_costs,cost);
+        BB_STEREO_SAMPLE_RUN(mono_costs,skipped_costs,cost,skip_video,stereo_attempt);
         emu_ticks+=cost;if(cost>max_emu)max_emu=cost;
         u64 latch_wait=0;
         // Include the final clear present: the compositor clears its state inside it.
@@ -1005,38 +1011,6 @@ prepare_failed:
     
     return start_failed();
 }
-bool gba_continue_available(const char *path,unsigned *saved)
-{
-    char id[GBA_ID_LEN],file[PATH_LEN];
-    if(!gba_saveid_path(path,id))return false;
-    snprintf(file,sizeof(file),GBA_STATES "/%s.state10",id);
-    struct stat legacy;
-    if(stat(file,&legacy)) {
-        /* Read-only availability before first launch/adoption. Validate the
-         * legacy state's identity so another same-name game cannot offer it. */
-        const char *base=strrchr(path,'/');base=base?base+1:path;
-        char name[256];snprintf(name,sizeof(name),"%s",base);
-        char *dot=strrchr(name,'.');if(dot)*dot=0;
-        char owner[PATH_LEN],claimed[GBA_ID_LEN]={0};
-        snprintf(owner,sizeof(owner),GBA_SAVES "/%s.id",name);
-        FILE *claim=fopen(owner,"rb");
-        if(claim) {
-            size_t n=fread(claimed,1,sizeof(claimed)-1,claim);bool valid=!ferror(claim);fclose(claim);
-            if(n && claimed[n-1]=='\n')claimed[n-1]=0;
-            if(!valid || strcmp(claimed,id))return false;
-        } else if(errno!=ENOENT)return false;
-        snprintf(file,sizeof(file),GBA_STATES "/%s.state10",name);
-        unsigned char header[192];struct {char magic[8];u32 version,bytes,rom,rom_size,crc;} h;
-        FILE *f=fopen(file,"rb");
-        bool ok=f && fread(&h,1,sizeof(h),f)==sizeof(h);
-        if(f)fclose(f);
-        if(!ok || !gba_cart_header(path,header) || memcmp(h.magic,"BBGBAST1",8) ||
-           h.rom!=crc32(0,header,sizeof(header)))return false;
-    }
-    struct stat st;if(stat(file,&st))return false;
-    if(saved)*saved=gba_state_time(file);
-    return true;
-}
 /* RAM-only save service adapter. Failed restores also keep authoritative RAM. */
 size_t gba_session_state_size(void) {return core_held()?gpsp_retro_serialize_size():0;}
 bool gba_session_state_save(void *buf,size_t cap,size_t *len)
@@ -1093,24 +1067,7 @@ static void gba_track_alternation(const void *data, size_t pitch)
     static u32 last[20], before[20];
     static u8 streak[20] __asm__("streak.5");
     static unsigned last_frame, before_frame, checks;
-    bool consecutive=last_frame==frames-1 && before_frame==frames-2, evidence=false;
-    for(unsigned i=0;i<20;i++) {
-        const u32 *row=(const u32 *)((const u8 *)data+(4+i*8)*pitch);
-        u32 hashes=0;unsigned streaks=0;
-        for(unsigned half=0;half<2;half++) {
-            u32 hash=0;
-            for(unsigned x=0;x<60;x++) hash=(hash*31)^row[half*60+x];
-            unsigned shift=half*16, h=(hash^hash>>16)&0xffff, run=streak[i]>>(half*4)&15;
-            run=consecutive && h==(before[i]>>shift&0xffff) && h!=(last[i]>>shift&0xffff) ? (run<15?run+1:15) : 0;
-            evidence|=run>=(lock_hold?3u:4u);
-            hashes|=h<<shift;streaks|=run<<(half*4);
-        }
-        before[i]=last[i];last[i]=hashes;streak[i]=(u8)streaks;
-    }
-    before_frame=last_frame;last_frame=frames;
-    checks=consecutive?checks+1:0;
-    if(evidence) lock_hold=20;
-    else if(checks>=3 && lock_hold) lock_hold--;
+    GBA_PHASE_TRACK(data,pitch,frames,last,before,streak,last_frame,before_frame,checks,lock_hold);
 }
 
 #include "components/gba.inc"
@@ -1156,3 +1113,17 @@ const gba_picture_host gba_picture_bridge __attribute__((section(".gba_picture.c
  .last_video=&last_video,.nulls=&picture_null,.blank=&picture_blank,.repeat=&picture_repeat,
  .hash=&picture_hash,.lock_hold=&lock_hold,.drawn=&dev_drawn,.track=gba_track_alternation,.sample=boot_sample
 };
+
+/* The out-of-line stereo policy uses the established frame state. Assembler
+ * aliases leave GCC's local section anchors and the BSS layout intact. */
+#define GBA_PHASE_STATE(name) __asm__(".globl video_gba_" #name "\n.set video_gba_" #name "," #name)
+GBA_PHASE_STATE(frames);
+GBA_PHASE_STATE(lock_hold);
+GBA_PHASE_STATE(phase_lock);
+GBA_PHASE_STATE(probe_count);
+GBA_PHASE_STATE(probe_frame);
+GBA_PHASE_STATE(skip_video);
+GBA_PHASE_STATE(stereo_force);
+GBA_PHASE_STATE(stereo_mode);
+GBA_PHASE_STATE(stereo_phase);
+#undef GBA_PHASE_STATE

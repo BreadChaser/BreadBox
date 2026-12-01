@@ -16,7 +16,7 @@ if not files:raise SystemExit('shell-guard: empty scan')
 ids=sorted(p.name for p in (r/'systems').iterdir() if (p/('sys_'+p.name+'.c')).exists())
 lower='(?:'+'|'.join(map(re.escape,ids))+')'
 upper='(?:'+'|'.join(re.escape(x.upper()) for x in ids)+')'
-pat=re.compile(r'\b(?:bb_system_'+lower+r'|'+lower+r'_[a-zA-Z0-9_]*|'+upper+r'_[A-Z0-9_]*|emu_[a-zA-Z0-9_]*|bb_index_'+lower+r'[a-zA-Z0-9_]*|breadbox_'+lower+r'_[a-zA-Z0-9_]*|BB_SYSTEM_'+upper+r')\b|["\'](?:'+lower+'|'+upper+r')["\']|\.(?:gba|agb|zip|cue|chd|pbp|m3u|iso|img|mdf|bin)\b|covers/'+lower+r'|(?:saves|states|presets)/'+lower)
+pat=re.compile(r'\b(?:bb_system_'+lower+r'|'+lower+r'_[a-zA-Z0-9_]*|'+upper+r'_[A-Z0-9_]*|emu_[a-zA-Z0-9_]*|bb_index_'+lower+r'[a-zA-Z0-9_]*|breadbox_'+lower+r'_[a-zA-Z0-9_]*|BB_SYSTEM_'+upper+r')\b|["\'](?:'+lower+'|'+upper+r')["\']|\.(?:gba|agb|zip|cue|chd|pbp|m3u|iso|img|mdf|bin)\b|covers/'+lower+r'\b|(?:saves|states|presets)/'+lower+r'\b')
 
 def inventory():
  out={}

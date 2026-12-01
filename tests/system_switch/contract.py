@@ -11,7 +11,9 @@ if not re.search(r'emu_run_game\(.*?\bcards_end\(\);',run,re.S):errors.append('P
 gba=text('systems/gba/gba.c');tear=gba[gba.index('phase=teardown begin'):]
 if not tear.index('C3D_TexDelete(&texture)')<tear.index('gpsp_retro_unload_game()'):errors.append('GBA teardown: linear textures before the cartridge cache')
 main=text('app/ui/main.c')
-if not 0<=main.find('playlog_init();')<main.find('bb_index_start(g_cfg.games_dir'):errors.append('playlog tables must be made at start')
+startup=main[main.index('int main(int argc'):]
+if not 0<=startup.find('playlog_init();')<startup.find('start_library_index();'):
+ errors.append('playlog tables must be made before starting the library index')
 mk=text('build/3ds/Makefile')
 if not re.search(r'ifneq \(\$\(CORE_SYSTEMS\),\)\nLDFLAGS \+= -Wl,--wrap=retro_init,--wrap=retro_deinit\n(#.*\n)*LDFLAGS \+= -Wl,--wrap=malloc,--wrap=free,--wrap=calloc,--wrap=realloc',mk):errors.append('BreadBox link must route tiny blocks to the small pool')
 plat=text('platform/3ds/bb_platform.c')+text('platform/3ds/bb_menu_release.c')

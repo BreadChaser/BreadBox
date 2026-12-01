@@ -44,6 +44,19 @@ static int open_descriptors(void)
  DIR *d=opendir("/proc/self/fd");assert(d);int n=0;while(readdir(d))n++;closedir(d);return n;
 }
 static void mk(const char *p) {assert(!mkdir(p,0777));}
+/* Completed fault cases are independent; release their copied state files. */
+static void remove_case(const char *path)
+{
+ struct stat st;assert(!lstat(path,&st));
+ if(!S_ISDIR(st.st_mode)){assert(!unlink(path));return;}
+ DIR *d=opendir(path);assert(d);struct dirent *e;
+ while((e=readdir(d))) {
+  if(!strcmp(e->d_name,".") || !strcmp(e->d_name,".."))continue;
+  char child[2048];assert(snprintf(child,sizeof(child),"%s/%s",path,e->d_name)<(int)sizeof(child));
+  remove_case(child);
+ }
+ assert(!closedir(d));assert(!rmdir(path));
+}
 static void write_file(const char *p,const void *data,size_t n)
 {
  FILE *f=fopen(p,"wb");assert(f);assert(fwrite(data,1,n,f)==n);assert(!fclose(f));
@@ -181,6 +194,7 @@ int main(int argc,char **argv)
   r=psx_import_run(src,dst,NULL,NULL);assert(!r.failed && !r.copied && r.rejected==1);
   verify(sc,cc);
   char p[1024];at(p,dst,"states/Corrupt.sta");assert(access(p,F_OK));
+  remove_case(dst);
  }
  /* A later launch finds newly created and changed PSX3D data by content,
   * without FAT timestamps, while receipts preserve once-only publication. */
@@ -200,6 +214,7 @@ int main(int argc,char **argv)
   psx_import_result bad=psx_import_run(src,dst,NULL,NULL);assert(bad.failed);
   write_budget=-1;psx_import_result good=psx_import_run(src,dst,NULL,NULL);assert(!good.failed);verify(sc,cc);
   assert(tree_crc(src)==source_tree);
+  remove_case(dst);
  }
  /* Newer BreadBox wins; the imported state remains available in its ring. */
  strcpy(dst,"BreadBox-newer");setup(dst);void *newer=state(300);
@@ -290,6 +305,15 @@ int main(int argc,char **argv)
  psx_import_read_continue("Cursor-source","Cursor-dest",&resume);
  assert(resume.saved==200 && !strcmp(resume.rom,"Game.bin") && !strcmp(resume.title,"Exact Game"));
  assert(!unlink("Game.bin"));psx_import_read_continue("Cursor-source","Cursor-dest",&resume);assert(!resume.saved);
+ /* a config far bigger than any real one is not read: nothing is imported from it */
+ put("Cursor-source","config.ini",config,strlen(config));write_file("Game.bin","disc",4);
+ assert(!truncate("Cursor-source/config.ini",8<<20));
+ {FILE *io=fopen("/proc/self/io","r");char l[128];size_t before=0,after=0;while(io && fgets(l,sizeof(l),io))if(sscanf(l,"rchar: %zu",&before)==1)break;if(io)fclose(io);
+  psx_import_read_continue("Cursor-source","Cursor-dest",&resume);
+  io=fopen("/proc/self/io","r");while(io && fgets(l,sizeof(l),io))if(sscanf(l,"rchar: %zu",&after)==1)break;if(io)fclose(io);
+  assert(!resume.title[0] && !resume.saved && after-before<256*1024);}
+ assert(!unlink("Game.bin"));
+ put("Cursor-source","config.ini",config,strlen(config));
  /* An empty per-game INI means defaults; preserve it just like nonempty
   * settings. Cards/states still require their nonempty structural headers. */
  put("Cursor-source","games/Empty.ini","",0);

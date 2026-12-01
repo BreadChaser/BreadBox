@@ -1,9 +1,8 @@
-"""Reviewed per-function change manifest shared by check-pinned.py (gate "frontend") and
-check-system-pinned.py (gate "system"): tools/layout/accepted-changes.json.
+"""Reviewed per-function changes for the frontend, system and PS1 core gates.
 
 An intentional change to a pinned function is accepted only through an entry that records,
 for that one function: why, what evidence supports it, and the exact before/after
-(size + normalized code fingerprint, hotcode.fingerprint). The entry matches only that
+(size + code fingerprint). The entry matches only that
 pair: if the baseline function is not the recorded `base`, or the candidate drifts from
 the recorded `new`, or the function did not change at all, the gate fails. Page offsets
 stay pinned (the base page) unless the entry names `new_page_offset` with a `page_reason`.
@@ -12,7 +11,7 @@ import json, os, re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-GATES = ('frontend', 'system')
+GATES = ('frontend', 'system', 'core')
 
 
 def manifest_path():
@@ -55,6 +54,14 @@ def load(gate, errors):
             if not (isinstance(s, dict) and isinstance(s.get('size'), int) and s['size'] > 0
                     and isinstance(s.get('fingerprint'), str) and re.fullmatch(r'[0-9a-f]{64}', s['fingerprint'])):
                 errors.append(f'accepted-changes: {name}: "{side}" needs size and a sha256 fingerprint')
+        if 'new_literal_strings' in e:
+            strings = e['new_literal_strings']
+            size = e.get('new', {}).get('size', 0) if isinstance(e.get('new'), dict) else 0
+            if not (e['gate'] == 'frontend' and isinstance(size, int) and isinstance(strings, dict)
+                    and strings and all(re.fullmatch(r'0|[1-9][0-9]{0,6}', k) and int(k) % 4 == 0
+                                        and int(k) + 4 <= size and isinstance(v, str) and v.isascii()
+                                        and '\0' not in v for k, v in strings.items())):
+                errors.append(f'accepted-changes: {name}: expected frontend string literals at aligned new-body offsets')
         if 'new_page_offset' in e and not (isinstance(e['new_page_offset'], int) and 0 <= e['new_page_offset'] < 4096
                                            and e['new_page_offset'] % 4 == 0 and _text(e.get('page_reason'))):
             errors.append(f'accepted-changes: {name}: new_page_offset needs a 4-aligned page offset and a "page_reason"')

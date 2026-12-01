@@ -149,17 +149,18 @@ class Images:
             changed.append(offset)
         return refs, changed
 
-    def fingerprint(self, side, addr, size):
+    def fingerprint(self, side, addr, size, literal_tokens=None):
         """sha256 of the function's words with relocatable references normalized to
         symbol+offset (same normalization as words(); side is 'base' or 'new')."""
         image = self.a if side == 'base' else self.b
         elf = image.elf
         h = hashlib.sha256()
         h.update(struct.pack('<I', size))
+        literal_tokens = literal_tokens or {}
         for offset in range(0, size, 4):
             w = compare.word(elf, addr + offset)
-            token = None
-            if w is not None:
+            token = literal_tokens.get(offset)
+            if token is None and w is not None:
                 if (w >> 25) & 7 == 5:
                     t = image.locate(self.branch_target(w, addr + offset))
                     if t is not None:
@@ -168,6 +169,8 @@ class Images:
                     t = image.locate(w)
                     if t is not None:
                         token = ('p', t)
+            if isinstance(token, int):
+                w, token = token, None
             h.update(repr(token).encode() if token else struct.pack('<I', w or 0))
         return h.hexdigest()
 

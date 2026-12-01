@@ -38,6 +38,7 @@ bool input_remote_key(const char *name) { (void)name; return false; }
 bool devnet_import_active(void) { return false; }
 void devnet_import_reply(const char *path, const char *sha256) { (void)path; (void)sha256; }
 bool sw_ff;
+bool sw_framelog;
 typedef struct { unsigned emulated, elapsed_ms, presented, held, top, bottom; float run_ms, present_ms, audio_ms, misc_ms, pace_ms; float spu_ms, spu_wait_ms, pica_ms; float phase_ms[8], draw_fraction; unsigned skip_level, drawn, skipped; double picture_mean, picture_square; unsigned picture_intervals; } emu_frontend_sample;
 const emu_frontend_sample *emu_frontend_stats(void) { static emu_frontend_sample f; return &f; }
 bool sw_prof, sw_stats, sw_fs1, sw_fs3, sw_noskip, sw_nosputhread, sw_acap;
@@ -109,7 +110,7 @@ bool covers_stop_wait(void) {return true;}
 void covers_resume(void) {}
 bool covers_refresh(int game) { return game >= 0; }
 void covers_stats_reset(void) {}
-void covers_debug(char *out, size_t len) { snprintf(out, len, "{\"ok\":true}"); }
+void covers_debug(char *out, size_t len, bool scan) { (void)scan; snprintf(out, len, "{\"ok\":true}"); }
 bool covers_slow;
 unsigned covers_sd_ms;
 #include "../../../include/breadbox/clip.h"
@@ -128,10 +129,15 @@ const bb_system_t *const bb_systems[] = { &test_ps1 };
 const unsigned bb_system_count = 1;
 const bb_system_t *bb_session_system(void) { return &test_ps1; }
 size_t bb_mem_heap_largest(void) { return 1u << 20; }
+#ifdef BB_REMOTE_LAUNCH_MEMORY
+static bool launch_room_seen;
+bool bb_mem_launch_room(size_t *l, size_t *h) { *l = 10354688; *h = 8912896; return launch_room_seen; }
+#endif
 const bb_system_t *bb_system_for_path(const char *path) { (void)path; return &test_ps1; }
 void room_pace_diagnostic(void) {}
 #endif
 void ui_font_log(void) {}   /* the fonts are not loaded here (tests/text_baseline checks the log line) */
+#include "../../../app/services/app_version.c"
 #include "../../../app/ui/devcontrol.c"
 static char returned_to[256];   // the Library the dev remote opened (ui library select=)
 void breadbox_return_system(const bb_system_t *s, const char *path) { assert(s == &test_ps1); snprintf(returned_to, sizeof(returned_to), "%s", path); }
@@ -185,6 +191,35 @@ static void command(const char *s, bool playing)
 	response[0] = 0;
 	dev_tick(playing);
 }
+#ifdef BB_UI_FIXTURES
+bool ui_fixture_command(const char *command, const char *args)
+{
+	(void)command;
+	(void)args;
+	return false;
+}
+const char *ui_trace_json(void) { return "{}"; }
+
+static void check_wall_camera(void)
+{
+	command("ui-room-wall poster", false);
+	assert(strstr(response, "requires idle Home") && !dev_ui_pending());
+	command("ui-room-wall board", true);
+	assert(strstr(response, "requires idle Home") && !dev_ui_pending());
+	strcpy(wire, "ui-room-wall poster");
+	assert(!dev_tick_home(false));
+	assert(strstr(response, "requires idle Home") && !dev_ui_pending());
+	strcpy(wire, "ui-room-wall poster");
+	assert(!dev_tick_home(true));
+	assert(strstr(response, "\"ok\":true") && dev_ui_take() == DEV_UI_WALL_POSTER);
+	strcpy(wire, "ui-room-wall board");
+	assert(!dev_tick_home(true));
+	assert(strstr(response, "\"ok\":true") && dev_ui_take() == DEV_UI_WALL_BOARD);
+	command("ui-room-wall board", false);
+	assert(strstr(response, "requires idle Home") && !dev_ui_pending());
+}
+#endif
+
 static void sample(unsigned ms, float fps)
 {
 	mock_ms = ms;
@@ -192,6 +227,19 @@ static void sample(unsigned ms, float fps)
 	    .fps = fps, .target = 60, .emu = 10, .elapsed = 1000, .renderer = "", .audio = "audio off"};
 	dev_sample(&s, "pic gpu 1 none 0 cpu 0; lum 10", 10, 5, 1, 2);
 }
+#ifdef BB_REMOTE_RUN_FAILED_REPLY
+/* What main.c does after a run failed before its game started (start_game). */
+static void dev_game_failed(const char *why)
+{
+	size_t cap;
+	char *reply = dev_load_failed_reply(&cap);
+	if (reply) {
+		snprintf(reply, cap, "%s", why && why[0] ? why : "game failed to load");
+		dev_game_ended(false);
+	}
+}
+#endif
+
 int main(void)
 {
 	mkdir("sdmc:", 0777);
@@ -213,6 +261,9 @@ int main(void)
 	dev_remote = true;
 	dev_init();
 	assert(init_calls == 1);
+#ifdef BB_UI_FIXTURES
+	check_wall_camera();
+#endif
 	statsview_sample counters = {.elapsed = 1000,
 	 .renderer = "pica: ends: atlas 0; evictions by size 0 0 0 0; sync reasons cpu 0 tex 1; 12 batches 34 prims 56 tile decodes (7 evictions 8 invalidations) 9 uploads 10 syncs 11 readbacks"};
 	dev_sample(&counters, "", 100, 1, 2, 3);
@@ -249,6 +300,27 @@ int main(void)
 	fclose(f);
 	assert(strstr(buf, "test\t1\tok\t2\t0\t55.000000"));
 	assert(strstr(buf, "test\t2\tok\t1\t0\t30.000000"));
+	// a start the system refuses (saveid.c, a save owner record it cannot read): before loading, the load is
+	// answered with why; after loading, dev_game_started answers it and the first dev_tick leaves the game before
+	// a frame; the refusal never outlives its load
+	command("load sdmc:/roms/My Game/my_file.cue", false);
+	assert(dev_next_game(path, save, title));
+	dev_game_refused("couldn't read which game");
+	dev_game_ended(false);
+	assert(strstr(response, "false") && strstr(response, "couldn't read which game") && !command_loading);
+	command("load sdmc:/roms/My Game/my_file.cue", false);
+	assert(dev_next_game(path, save, title));
+	dev_game_refused("couldn't read which game");
+	dev_game_started(title, true);
+	assert(strstr(response, "false") && strstr(response, "couldn't read which game") && !command_loading);
+	assert(dev_tick(true));
+	dev_game_ended(true);
+	command("load sdmc:/roms/My Game/my_file.cue", false);
+	assert(dev_next_game(path, save, title));
+	dev_game_started(title, true);
+	assert(strstr(response, "true") && !dev_tick(true));
+	dev_game_ended(true);
+	dev_local_game();
 	command("load Missing_Game state=2", false);
 	assert(!dev_next_game(path, save, title));
 	assert(strstr(response, "false"));
@@ -273,12 +345,20 @@ int main(void)
 	assert(switches_set("rttcache=old") && (sw_gldbg & 524288));
 	assert(switches_set("rttcache=new") && !(sw_gldbg & 524288));
 	assert(!switches_set("rttcache=invalid"));
+	assert(!switches_set("autosavetest=5") && !sw_autosave_test);   /* a switch that writes saves: not in builds made without BB_AUTOSAVE_TEST */
 	assert(!switches_set("hack_spunearest=on"));
 	assert(!switches_set("hack_spunearest=off"));
 	assert(!switches_set("dyn_lookup=on") && !switches_set("dyn_nclip=on") && !switches_set("g1sync=off"));
 	command("set dyn_lookup=off", true);
 	assert(!switches_set("idleptr=on"));
 	assert(!switches_set("idledelay=on"));
+	assert(!sw_framelog);
+	command("set framelog", true);   /* the frame log goes on while a game runs: console sessions cannot restart the app to read switches.txt */
+	assert(sw_framelog && strstr(response, "true"));
+	command("set pageslow=0", true);   /* the page turn slowed 1 to 100 times: anything else is refused (the 3DS switch itself is in page_turn.c) */
+	assert(strstr(response, "false"));
+	command("set pageslow=101", true);
+	assert(strstr(response, "false"));
 	command("set pica_prims_fast", true);
 	assert(pica_prims == 7 && strstr(response, "true"));
 	command("set pica_prims_old", true);
@@ -382,6 +462,35 @@ int main(void)
 	clip_requested=3; sw_ff=sw_stats=true;
 	dev_local_game();
 	assert(!dev_remote_game() && sw_state==-1 && !sw_stats && !sw_opt[0][0] && clip_requested==-1 && !sw_ff);
+#ifdef BB_REMOTE_RUN_FAILED_REPLY
+	/* A remote load whose run failed before the game started is answered with the reason, and the remote takes the
+	 * next command (Game Boy builds). Without it the load stays unanswered and the remote stops. */
+	command("load sdmc:/roms/GB/Tetris.gb", false);
+	assert(dev_next_game(path, save, title) && command_loading);
+	dev_game_failed("Could not start the game\nCould not fit the cartridge in memory.");
+	assert(strstr(response, "false") && strstr(response, "Could not fit the cartridge in memory.") && !command_loading && !running);
+	command("load sdmc:/roms/GB/Tetris.gb", false);
+	assert(dev_next_game(path, save, title) && command_loading);   /* the remote takes the next load */
+	dev_game_started(title, true);
+	assert(strstr(response, "true") && !command_loading);
+	response[0] = 0;
+	dev_game_failed("ignored");   /* a run that started (and answered) is not answered twice */
+	assert(!response[0] && running);
+	dev_game_ended(true);
+	response[0] = 0;
+	dev_game_failed("ignored");   /* nothing waiting: nothing sent */
+	assert(!response[0]);
+	puts("dev remote: a load whose run failed before starting is answered with the reason; the remote stays open PASS");
+#endif
+#ifdef BB_REMOTE_LAUNCH_MEMORY
+	/* The status says what a launch gets once the menus let go, after the first launch has measured it. */
+	publish_status();
+	assert(!strstr(status, "launch_linear_largest"));
+	launch_room_seen = true;
+	publish_status();
+	assert(strstr(status, "\"launch_linear_largest\":10354688,\"launch_heap_largest\":8912896"));
+	puts("dev remote: status carries the launch's linear and heap room PASS");
+#endif
 	dev_shutdown();
 	puts("developer lifecycle, batch averaging, state validation and safe failures: PASS");
 }

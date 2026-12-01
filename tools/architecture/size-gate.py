@@ -21,7 +21,7 @@ import gatelib
 
 # One edit here when the top-level folders move (src/, third_party/).
 ROOTS = ('app', 'systems', 'platform', 'include', 'core/plugins/gpu_pica')   # first-party code
-VENDORED = ('systems/nes/core', 'gba-core', 'psx3d/vendor', 'core')           # never scanned (the rest of core/ is vendored)
+VENDORED = ('systems/gb/core', 'systems/nes/core', 'gba-core', 'psx3d/vendor', 'core')           # never scanned (the rest of core/ is vendored)
 EXTENSIONS = ('.c', '.cc', '.cpp', '.h', '.hpp', '.inc')
 EXCEPTIONS = 'size-exceptions.json'
 MAX_FILE, MAX_FUNC = 1500, 150

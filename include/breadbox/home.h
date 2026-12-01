@@ -12,7 +12,7 @@ typedef struct {
 enum { HOME_QUIT, HOME_AGAIN, HOME_LIBRARY, HOME_PLAY, HOME_FOLDERS };
 int home_run(bool have_games, char *path, size_t len, home_launch_t *out);
 
-void home_dawn(void);                // home.c: the first picture, drawn before the room exists (cold start)
+void home_dawn(void);                // home_presentation.c: the first picture, drawn before the room exists
 // Library with no games: 0 quit, 1 main menu, 2 folder browser, 3 look again
 int home_empty_library_run(void);
 

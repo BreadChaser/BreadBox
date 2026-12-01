@@ -16,6 +16,9 @@ extern const unsigned bb_system_count;
 unsigned bb_system_display_order(const bb_system_t **out,unsigned cap,bool with_games);
 const bb_system_t *bb_system_for_path(const char *path);
 const bb_system_t *bb_system_probe_path(const char *path, bb_entry *entry);
+/* A unique adapter that verifies its own Continue path, without touching the file. */
+const bb_system_t *bb_system_continue_adapter(const char *path);
+const bb_system_t *bb_system_by_extension(const char *path);   /* the unique system by extension; opens no file */
 const bb_system_t *bb_system_folder(const char *name);
 bool bb_system_extension(const bb_system_t *s,const char *path);
 bool bb_session_active(void);

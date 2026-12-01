@@ -34,7 +34,8 @@ def function(text, name):
 
 bad = []
 run_game = function(emu, 'run_game')
-start = run_game.index('\t{\n\t\tchar srm[PATH_LEN];')
+# from run_game's own owner decision (saveid_confirm with the core's serial) on: removing it fails the refusal cases
+start = run_game.index("\t{\n\t\t// another game's saves are never read or written (saveid.c)")
 end = run_game.index('\tif (clip_requested<0 && game_capabilities().rewind')
 launch = run_game[start:end]
 rest = run_game[end:]
@@ -51,11 +52,23 @@ if 'retro_run(' in launch or 'aptHook(' in launch:
     bad.append('run_game: the launch section runs the guest or hooks APT')
 if 'continue_prompt(prefix)' not in launch:
     bad.append('run_game: the Continue question moved out of the launch section')
+# a start refused after loading (saveid_confirm, dev_game_refused): the remote route has no question, so it ends at
+# the first dev_tick, which run_game's loop asks before it runs a frame; dev_game_started comes before the loop
+loop = run_game.find('while (initial_state_ok && aptMainLoop()) {')
+if loop < 0 or not re.match(r'\s*if \(dev_enabled\(\) && dev_tick\(true\)\) break;', run_game[loop + 43:]):
+    bad.append('run_game: the game loop no longer asks dev_tick before its first frame (a refused remote load would run)')
+if not 0 <= run_game.find('dev_game_started(') < loop:
+    bad.append('run_game: dev_game_started no longer comes before the game loop')
+if not 0 <= run_game.find('saveid_confirm(CdromId, game_name') < run_game.find('cards_begin(srm)'):
+    bad.append('run_game: the owner decision no longer comes before the memory cards')
+if not 0 <= run_game.find('saveid_begin(path, save_name, game_name, sizeof(game_name));') < run_game.find('retro_load_game('):
+    bad.append('run_game: the owner reading no longer comes before the core loads')
 
 code = r'''
 #define main legacy_cards_main
 #include "cards.c"
 #undef main
+#include "saveid.h"
 #include <signal.h>
 #include <errno.h>
 #define PSX3D_COLD_FN(x)
@@ -69,12 +82,23 @@ bool emu_continue_now;static bool core_initialized,gpu_right,quit_at_card,answer
 static int guest;   /* 0: writes its memory card before its first vblank; 1: stalls in its first frame */
 static int frames,hooks,notes,sessions,unloads,deinits,video_ends,card_ends,config_ends;
 static void make_path(char *out,size_t n,const char *dir,const char *ext){(void)dir;snprintf(out,n,"%s%s",game_name,ext);}
-static bool dev_remote_game(void){return false;}
+static int remote;static bool dev_remote_game(void){return remote;}
 /* the real card question (systems/ps1/card_question.c, Restore) for the combined cases; its dialog answers
  * from a script (1: A, 0: B); otherwise the stub's answer */
 bool real_cards_question(void);   /* card_question.c, included at the end (its headers redefine this file's paths) */
 static bool real_card;static int script[8],asked;
 bool ui_confirm_choice(const char *t,const char *m,const char *a,const char *b,bool g){(void)t;(void)m;(void)a;(void)b;(void)g;return script[asked++];}
+bool ui_confirm_destructive(const char *t,const char *m,const char *a,const char *b,bool g){return ui_confirm_choice(t,m,a,b,g);}
+static int dialogs;void ui_confirm_ok(const char *t,const char *m,bool g){(void)t;(void)m;(void)g;dialogs++;}
+/* the real saveid.c decides; devcontrol.c's refusal: dev_game_started ends a refused load and the loop's first
+ * dev_tick leaves (tests/app/dev), so its first dev_tick here is the refusal saveid.c told */
+static bool dev_refused;static bool dev_tick_first(void){return dev_refused;}
+void dev_game_refused(const char *w){(void)w;dev_refused=true;}
+void bb_continue_went_back(void){}
+static const char *owner_serial="SLUS00001";   /* the core's serial for the next launch */
+static char CdromId[16];
+static void config_game_begin(const char *g){(void)g;}
+static void options_mark_updated(void){}
 bool cards_question(void){return real_card?real_cards_question():!quit_at_card;}
 static void cheats_unload(void){}
 static void cheats_load(const char *g){(void)g;}
@@ -94,7 +118,7 @@ static void config_game_end(void){config_ends++;}
 static void audio_exit(void){}
 void retro_deinit(void){deinits++;}
 static void video_game_end(void){video_ends++;}
-void clip_close(void){}
+void clip_close(void){clip_replay_session=false;}   /* clip.c: a closed replay is no replay session */
 void retro_run(void)
 {
  frames++;
@@ -120,9 +144,11 @@ static void undo_set(int kind,int slot,const save_ref_t *r){(void)kind;(void)slo
 /* run_game from its launch section on: the section verbatim, then a model of the rest (APT hook, frames, the end) */
 static bool launch(const char *path,const char *save_name,const char *title)
 {
+	saveid_begin(path,save_name,game_name,sizeof(game_name));   /* run_game's first owner step (source-checked) */
+	snprintf(CdromId,sizeof CdromId,"%s",owner_serial);         /* the serial the core read */
 ''' + launch + r'''
 	hooks++;
-	for(int i=0;i<3;i++)retro_run();
+	for(int i=0;i<3;i++){if(dev_tick_first())break;retro_run();}
 	cards_finalize();cards_end();card_ends++;
 	return true;
 }
@@ -131,6 +157,31 @@ static bool same_file(const char *p,const unsigned char *want,size_t n)
 {
  unsigned char now[64];FILE *f=fopen(p,"rb");if(!f)return false;size_t k=fread(now,1,sizeof now,f);fclose(f);
  return k==n && !memcmp(now,want,n);
+}
+/* the base record and the cut-off record of the name this serial would get, written as fixtures */
+const char *owner_dir(void);   /* saveid.c's PSX3D_SAVE_DIR (this file renames it for the card code) */
+static char owner_base[512],owner_alias[512];
+static void owner_path(char *out,size_t n,const char *name){snprintf(out,n,"%s/%s",owner_dir(),name);}
+static void owner_mkdir(void)
+{
+ char p[512];snprintf(p,sizeof p,"%s",owner_dir());
+ for(char *c=p+1;*c;c++)if(*c=='/'){*c=0;mkdir(p,0700);*c='/';}
+ mkdir(p,0700);
+}
+static void owner_records(const char *base,const char *alias)
+{
+ owner_mkdir();snprintf(owner_base,sizeof owner_base,"%s",base);snprintf(owner_alias,sizeof owner_alias,"%s",alias);
+ char p[600];owner_path(p,sizeof p,"game.id");
+ FILE *f=fopen(p,"w");assert(f && fputs(base,f)>=0 && !fclose(f));
+ owner_path(p,sizeof p,"game [SLUS00002].id");
+ f=fopen(p,"w");assert(f && fputs(alias,f)>=0 && !fclose(f));
+}
+static bool owner_records_kept(void)
+{
+ static char got[512];bool same=true;
+ const char *names[]={"game.id","game [SLUS00002].id"},*want[]={owner_base,owner_alias};
+ for(int i=0;i<2;i++){char p[600];owner_path(p,sizeof p,names[i]);FILE *f=fopen(p,"r");size_t n=f?fread(got,1,sizeof got-1,f):0;if(f)fclose(f);got[n]=0;same&=f && !strcmp(got,want[i]);}
+ return same;
 }
 static void setup(const char *name)
 {
@@ -212,6 +263,27 @@ int main(int argc,char **argv)
  guest=0;gpu_right=true;setup("continue");answer_back=false;quit_at_card=false;
  launch("sdmc:/roms/game.cue",NULL,"Game");
  if(frames!=3 || hooks!=1 || notes!=1 || sessions!=1 || file_is("game.srm",card_old)){fprintf(stderr,"positive control: the harness did not see the frames\n");fails++;}
+ /* Astra's launch repros (launch-repro.py, replay-review.c): the real owner decision refuses after loading (a
+  * readable base record of another disc 1 serial, the name this serial would get cut off), the card only as a
+  * backup (a load would repair it). Manual, Home Continue, remote and a local replay (replay= in switches.txt, no
+  * developer mode): no frame, no card read, repaired or written, no Backups copy, no record written; the local
+  * routes and the replay say why */
+ for(int mode=0;mode<4;mode++){
+  gpu_right=true;guest=0;real_card=true;answer_back=false;quit_at_card=false;dialogs=0;remote=mode==2;dev_refused=false;
+  snprintf(name,sizeof name,"refused-%s",mode==0?"manual":mode==1?"home":mode==2?"remote":"replay");setup(name);
+  owner_records("# BreadBox: the game these saves belong to\nversion=1\nsize=0\nfirst=SLUS00001\nserial=SLUS00001\ndisc=roms/game.cue\n",
+   "# BreadBox: the game these saves belong to\nversion=1\n");
+  emu_continue_now=mode==1;clip_replay_session=mode==3;owner_serial="SLUS00002";
+  assert(!rename("game.srm","game.srm.bak"));
+  launch("sdmc:/roms/game.cue",NULL,"Game");
+  if(frames || dialogs!=(mode!=2) || !saveid_unreadable || dev_refused!=(mode==2 || dev_refused) || !access("game.srm",F_OK) ||
+     !file_is("game.srm.bak",card_old) || !access("hist",F_OK) || notes || sessions || clip_replay_session ||
+     !same_file("game.sta",cont,sizeof cont) || !same_file("config.ini",cfg,36) || !owner_records_kept()){
+   fprintf(stderr,"%s: frames %d dialogs %d refused %d card published %d history %d records kept %d\n",name,frames,dialogs,saveid_unreadable,
+    !access("game.srm",F_OK),!access("hist",F_OK),owner_records_kept());fails++;
+  }
+  remote=0;emu_continue_now=false;real_card=false;clip_replay_session=false;owner_serial="SLUS00001";dev_refused=false;
+ }
  if(fails)return 1;
  puts("PS1 Back / Close at Continue? and Quit at the card question: zero guest frames (a card-writing and a stalling guest), no APT hook, no session, no room note; card, Continue and config.ini byte-identical; no teardown without the GPU right; Continue plays (positive control); PS1 Start over with SD errors keeps the old spot; a damaged card restored from Backups then Back / Close / Continue / failed Start over (after a Quit at the card question): PASS");
  return 0;
@@ -226,11 +298,19 @@ with tempfile.TemporaryDirectory() as td:
     td = Path(td)
     src = td / 'ps1_back.c'
     src.write_text(code)
+    (td / 'library_stub.c').write_text('#include "library.h"\n#include "app_paths.h"\nconst char *owner_dir(void){return PSX3D_SAVE_DIR;}\nint library_count(void){return 0;}\nconst game_t *library_get(int i){(void)i;return 0;}\n')
     (td / 'sd').mkdir()
+    # the real owner code, built as it is in the app (no forced host header before its own feature macro)
+    owner = subprocess.run(['cc', '-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-format-truncation',
+                            '-fsanitize=address,undefined', '-DSAFEFILE_TEST', '-Itests/app/host', '-Isystems/ps1', '-Iapp/ui',
+                            '-Iinclude/breadbox', '-Iplatform/3ds', '-Icore/deps/libretro-common/include', '-c', 'systems/ps1/saveid.c', '-o', str(td / 'saveid.o')], cwd=root)
+    if owner.returncode:
+        sys.exit('ps1_back: saveid.c did not compile')
     r = subprocess.run(['cc', '-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-format-truncation',
                         '-fsanitize=address,undefined', '-DSAFEFILE_TEST', '-include', 'tests/app/save/host.h', '-Itests/app/save',
                         '-Itests/app/host', '-Isystems/ps1', '-Iapp/ui', '-Iinclude/breadbox', '-Iplatform/3ds', '-Icore/deps/libretro-common/include',
                         str(src), 'systems/ps1/cards.c', 'app/ui/bb_final.c', 'app/ui/safefile.c', 'app/ui/history.c',
+                        str(td / 'saveid.o'), str(td / 'library_stub.c'),
                         '-Wl,--wrap=stat,--wrap=fopen', '-o', str(td / 'ps1_back')], cwd=root)   # cards.c test: SD error hooks
     if r.returncode:
         sys.exit('ps1_back: the launch section did not compile')

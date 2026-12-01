@@ -35,14 +35,20 @@ struct dirent *__wrap_readdir(DIR *d)
 static unsigned char ram_a[128],ram_b[128],*ram=ram_a;
 static unsigned char position;
 static uint32_t rtc[3]={10,20,30};
-static bool partial,relocate,no_battery,lose_ram;
+static bool partial,relocate,no_battery,lose_ram,refuse,refuse_late;
 static unsigned restores;
+/* the system's refusal before a load flushes or touches anything (like GBA's BIOS check) */
+const char *bb_state_refusal(const bb_system_t *system,const void *core,size_t n,const char **brief)
+{(void)system;(void)core;(void)n;if(!refuse)return NULL;*brief="needs its BIOS";return "made with a BIOS file that is not here";}
 void log_printf(const char *fmt,...){(void)fmt;}
 static size_t size(void){return 16;}
 static bool save(void *p,size_t n,size_t *len){assert(n==16);memset(p,position,n);*len=n;return true;}
 static bb_state_result load(const void *p,size_t n,bool keep)
 {
- assert(n==16 && !keep);position=*(unsigned char *)p;
+ assert(n==16 && !keep);
+ /* the system's own refusal inside the load, before it changes anything (GBA's picture_restore) */
+ if(refuse_late){bb_save_refuse("refused inside the load: made with a BIOS file that is not here","needs its BIOS");return BB_STATE_OTHER;}
+ position=*(unsigned char *)p;
  if(relocate)ram=ram==ram_a?ram_b:ram_a;
  memset(ram,0x11,128);if(position==0xee)lose_ram=true;rtc[0]=1234;return partial?BB_STATE_PARTLY:BB_STATE_OK;
 }
@@ -66,9 +72,9 @@ static void block_tmp(bool on)   /* a non-empty directory where the write's temp
  if(on){assert(!mkdir("battery.sav.tmp",0700));FILE *f=fopen("battery.sav.tmp/x","w");assert(f);fclose(f);}
  else{assert(!unlink("battery.sav.tmp/x") && !rmdir("battery.sav.tmp"));}
 }
-static int asks,answer;static bool closing_now,close_in_ask;
-static bool closing(void){return closing_now;}
-static int fake_ask(void *ctx){(void)ctx;asks++;if(close_in_ask)closing_now=true;if(answer==BB_SAVE_RETRY && asks==1)block_tmp(false);return answer;}
+static int asks,answer;static bb_save_lifecycle lifecycle_now, lifecycle_in_ask;
+static bb_save_lifecycle lifecycle(void){return lifecycle_now;}
+static int fake_ask(void *ctx){(void)ctx;asks++;lifecycle_now=lifecycle_in_ask;if(answer==BB_SAVE_RETRY && asks==1)block_tmp(false);return answer;}
 static void slow_job(void *arg){(void)arg;usleep(150000);FILE *f=fopen("barrier.txt","w");assert(f);fputs("done",f);fclose(f);}
 static void disk(unsigned value)
 {
@@ -120,13 +126,14 @@ int main(int argc,char **argv)
  assert(bb_save_state(BB_SLOT_UNDO,false) && position==13);
  assert(bb_save_state(9,false) && position==9);position=1;
  { /* the pause card's slot scan: one pass over the folder, the same answer as a stat per slot,
-    * other games' files and half-written ones not counted (GBA pause ~1 s on the Old: N9) */
-  const char *decoys[]={"game.state3.tmp","gamex.state4","other.state5","game.state","game.state6x","game.state123",
+    * other games' files ignored. A corrupt manual slot remains visible for
+    * overwrite or delete. An incomplete temporary Continue is not offered. */
+  const char *decoys[]={"game.state3.tmp","game.state10.tmp","gamex.state4","other.state5","game.state","game.state6x","game.state123",
    "game.state01","game.state00"};
   for(unsigned i=0;i<sizeof(decoys)/sizeof(*decoys);i++){FILE *f=fopen(decoys[i],"wb");assert(f);fclose(f);}
   uint32_t one_by_one=0;
   for(unsigned slot=0;slot<=BB_SLOT_LAST;slot++)if(bb_save_exists(slot))one_by_one|=1u<<slot;
-  assert(one_by_one==(1u<<0|1u<<9|1u<<BB_SLOT_QUICK|1u<<BB_SLOT_UNDO));
+  assert(one_by_one==(1u<<0|1u<<3|1u<<9|1u<<BB_SLOT_QUICK|1u<<BB_SLOT_UNDO));
   assert(bb_save_slots_present()==one_by_one);
   /* an SD read error part way through the folder: never a partial answer (it would call postcard 0
    * free and X would write over it), the stat per slot instead; at the first entry and later ones */
@@ -227,30 +234,42 @@ int main(int argc,char **argv)
  begin();block_tmp(true);bb_later(slow_job,NULL);
  assert(bb_save_state_end(10,true));memset(ram,0x44,128);assert(bb_save_end(false));
  assert(!bb_save_final_failed());
- asks=0;answer=BB_SAVE_RETRY;closing_now=close_in_ask=false;
- assert(bb_save_resolve(true,closing,fake_ask,NULL));   /* settled, failure seen, asked, retried (unblocked) */
+ asks=0;answer=BB_SAVE_RETRY;lifecycle_now=lifecycle_in_ask=BB_SAVE_READY;
+ assert(bb_save_resolve(true,lifecycle,fake_ask,NULL,bb_save_final_retry)==BB_SAVE_READY);   /* settled, failure seen, asked, retried (unblocked) */
  assert(asks==1 && !bb_save_final_failed());disk(0x44);
  /* N2, closed by the system: no question, one more try (it works now), then stop */
  begin();block_tmp(true);
  assert(bb_save_state_end(10,true));memset(ram,0x55,128);assert(bb_save_end(false));
  bb_save_settle();assert(bb_save_final_failed());block_tmp(false);
- asks=0;closing_now=true;
- assert(!bb_save_resolve(true,closing,fake_ask,NULL) && asks==0 && !bb_save_final_failed());disk(0x55);
+ asks=0;lifecycle_now=BB_SAVE_TERMINATING;
+ assert(bb_save_resolve(true,lifecycle,fake_ask,NULL,bb_save_final_retry)==BB_SAVE_TERMINATING && asks==0 && !bb_save_final_failed());disk(0x55);
  /* N3: HOME > Close inside the dialog: the caller is told to stop (false), the data got its try */
  begin();block_tmp(true);
  assert(bb_save_state_end(10,true));memset(ram,0x66,128);assert(bb_save_end(false));
  bb_save_settle();assert(bb_save_final_failed());
- asks=0;closing_now=false;close_in_ask=true;answer=BB_SAVE_LATER;
- assert(!bb_save_resolve(true,closing,fake_ask,NULL) && asks==1);
- assert(!bb_save_final_failed());disk(0x55);            /* still refused: let go only because the system closed */
- block_tmp(false);closing_now=close_in_ask=false;
+ asks=0;lifecycle_now=BB_SAVE_READY;lifecycle_in_ask=BB_SAVE_TERMINATING;answer=BB_SAVE_LATER;
+ assert(bb_save_resolve(true,lifecycle,fake_ask,NULL,bb_save_final_retry)==BB_SAVE_TERMINATING && asks==1);
+ assert(bb_save_final_failed());disk(0x55);            /* still refused: never reported as a player discard */
+ block_tmp(false);assert(bb_save_final_retry());disk(0x66);
+ lifecycle_now=lifecycle_in_ask=BB_SAVE_READY;
+
+ /* A canceled question cannot discard the pending battery while APT can resume. */
+ begin();block_tmp(true);
+ assert(bb_save_state_end(10,true));memset(ram,0x69,128);assert(bb_save_end(false));
+ asks=0;answer=BB_SAVE_LOSE;lifecycle_in_ask=BB_SAVE_SUSPENDED;
+ assert(bb_save_resolve(true,lifecycle,fake_ask,NULL,bb_save_final_retry)==BB_SAVE_SUSPENDED);
+ assert(asks==1 && bb_save_final_failed());disk(0x66);
+ memset(ram,0x99,128);block_tmp(false);
+ lifecycle_now=lifecycle_in_ask=BB_SAVE_READY;answer=BB_SAVE_RETRY;
+ assert(bb_save_resolve(false,lifecycle,fake_ask,NULL,bb_save_final_retry)==BB_SAVE_READY);
+ assert(asks==2 && !bb_save_final_failed());disk(0x69);
  /* the menu's look: "Later" keeps it, a later answer writes it */
  begin();block_tmp(true);
  assert(bb_save_state_end(10,true));memset(ram,0x77,128);assert(bb_save_end(false));
  asks=0;answer=BB_SAVE_LATER;
- assert(bb_save_resolve(true,closing,fake_ask,NULL) && asks==1 && bb_save_final_failed());
+ assert(bb_save_resolve(true,lifecycle,fake_ask,NULL,bb_save_final_retry)==BB_SAVE_READY && asks==1 && bb_save_final_failed());
  block_tmp(false);answer=BB_SAVE_RETRY;asks=1;   /* asks==1: fake_ask does not unblock again */
- assert(bb_save_resolve(false,closing,fake_ask,NULL) && !bb_save_final_failed());disk(0x77);
+ assert(bb_save_resolve(false,lifecycle,fake_ask,NULL,bb_save_final_retry)==BB_SAVE_READY && !bb_save_final_failed());disk(0x77);
  puts("Service: legacy bytes, writer drain, battery authority/relocation/partial failure, history refusal, corruption fallback, Continue/restart, optional RAM/RTC, suspend barrier, failed final battery kept + retry / let go, start race / exit settle / close in dialog (round 11) PASS");
  return 0;
 }

@@ -20,6 +20,10 @@ extern int pthread_timedjoin_np(pthread_t,void **,const struct timespec *); /* g
 /* Like libctru: 0 joined, nonzero timed out (the thread keeps running). */
 static inline int threadJoin(Thread t,uint64_t n)
 {
+#ifdef SAVE_JOIN_PROBE
+ extern void save_join_probe(void);   /* a test's event: this thread is about to wait for the later thread */
+ save_join_probe();
+#endif
  if(n==U64_MAX){pthread_join(t->id,NULL);return 0;}
  struct timespec at;clock_gettime(CLOCK_REALTIME,&at);at.tv_sec+=(time_t)(n/1000000000ULL);at.tv_nsec+=(long)(n%1000000000ULL);
  if(at.tv_nsec>=1000000000L){at.tv_sec++;at.tv_nsec-=1000000000L;}

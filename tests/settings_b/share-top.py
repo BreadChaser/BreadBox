@@ -8,5 +8,6 @@ def function(name):
  while depth:
   depth+=(s[end]=='{')-(s[end]=='}');end+=1
  return s[m.start():end]
+print('#include "app_version.h"')
 print(function('share_tag').replace('share_tag','share_test_tag'))
 print(function('draw_top').replace('draw_top(void','share_test_top(void').replace('share_tag','share_test_tag'))

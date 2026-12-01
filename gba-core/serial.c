@@ -64,11 +64,15 @@ static u32 get_serial_mode(u16 siocnt, u16 rcnt) {
   }
 }
 
+#if defined(__GNUC__)
+__attribute__((noinline, cold, section(".psx3d_cold.text.gba_serial")))
+#endif
 uint16_t serial_mul_siocnt() {
   // Calculate parent/child, ID and some other fields.
   uint16_t ret = 0x8 |                          // All GBAs ready.
                  (netplay_client_id << 4) |     // Device ID
-                 (netplay_client_id ? 0x4 : 0); // Parent/Child.
+                 ((netplay_client_id || serial_mode == SERIAL_MODE_DISABLED) ? 0x4 : 0);
+  // An unattached unit reports child status rather than claiming the clock.
   // Bit 6 is zero (no error)
   return ret;
 }

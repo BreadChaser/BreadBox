@@ -204,7 +204,7 @@ void icons_preload(void)
 
 void icons_release(void)
 {
-	video_gpu_idle();
+	// The launch drain has retired the last frame.
 	free_pics();
 	if (glyph_tex.data) C3D_TexDelete(&glyph_tex);
 	memset(&glyph_tex, 0, sizeof(glyph_tex));

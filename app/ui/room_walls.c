@@ -143,10 +143,10 @@ void room_walls_release(void)
 
 // Finds the waiting tickets' cover ids: rows of the library index (the cheap per-row read, no catalog
 // rebuild), for at most budget ticks a frame, resumed next frame; one walk for all tickets. Games not in
-// the library are looked for again when the index changes.
+// the library are looked for again when the index changes (its generation or its counts).
 static void look_step(u64 budget)
 {
-	unsigned gen = bb_index_generation();
+	unsigned gen = room_board_library_key(bb_index_generation(), bb_index_counts_key());   // before the walk reads it
 	if (!W.look.on) {
 		bool want = false;
 		for (int k = 0; k < W.nwait; k++) {

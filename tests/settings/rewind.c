@@ -40,6 +40,7 @@ static void *count_malloc(size_t n) { allocated++;return malloc(n); }
 static void *count_calloc(size_t n,size_t s) { allocated++;return calloc(n,s); }
 #define malloc count_malloc
 #define calloc count_calloc
+void cheats_game_reset(void){}
 #include "../../systems/ps1/rewind.c"
 #undef malloc
 #undef calloc

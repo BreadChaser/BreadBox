@@ -3,6 +3,7 @@
  * no 3DS headers (tests/app/covers/match.py). */
 #ifndef BB_COVERS_MATCH_H
 #define BB_COVERS_MATCH_H
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "app_paths.h"
@@ -11,6 +12,12 @@
 
 void covers_thumb_name(const char *key, char *out, size_t len);
 void covers_url_escape(const char *in, char *out, size_t len);
+#ifdef BB_COVER_MULTIDB
+// A system's cover_db may name several thumbnail databases separated by '|'
+// (Game Boy and Game Boy Color share one system). Index past the last: false.
+unsigned covers_database_count(const char *list);
+bool covers_database(const char *list, unsigned index, char *out, size_t len);
+#endif
 void covers_cache_path(const char *key, const char *ext, char *out, size_t len);
 // FNV-1a of the key; inline in every caller, as before the split
 static inline uint64_t covers_name_hash(const char *s)

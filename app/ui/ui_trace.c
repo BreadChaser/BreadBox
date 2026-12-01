@@ -5,11 +5,14 @@
 #include <string.h>
 #include "cold_code.h"
 #include "ui_trace_card.h"
+#include "ui_card_slide.h"
+#include "look_theme.h"
 #include "ui.h"
 #include <math.h>
 static struct {
  char screen[96],label[128],value[160],buttons[768],targets[1024];
  int count,focus,top,nb,nt,first,visible;uint32_t rows,sounds,requests;
+ bool card;
 } trace_state __attribute__((section(".bss.ui_trace")));
 static char json[6144] __attribute__((section(".bss.ui_trace")));
 static PSX3D_COLD uint32_t trace_hash(uint32_t h,const char *s)
@@ -28,6 +31,7 @@ PSX3D_COLD void ui_trace_begin(const char *screen,int count,int focus,int top)
 {
  snprintf(trace_state.screen,sizeof(trace_state.screen),"%s",screen?screen:"");
  trace_state.first=0;trace_state.visible=count;trace_state.count=count;trace_state.focus=focus;trace_state.top=top;trace_state.rows=2166136261u;
+ trace_state.card=false;
  trace_state.label[0]=trace_state.value[0]=trace_state.buttons[0]=trace_state.targets[0]=0;trace_state.nb=trace_state.nt=0;
 }
 PSX3D_COLD void ui_trace_row(int i,const char *label,const char *value,int heading)
@@ -56,7 +60,7 @@ PSX3D_COLD void ui_trace_request(int event)
 PSX3D_COLD const char *ui_trace_json(void)
 {
  char screen[576],label[768],value[960];trace_quote(screen,sizeof(screen),trace_state.screen);trace_quote(label,sizeof(label),trace_state.label);trace_quote(value,sizeof(value),trace_state.value);
- snprintf(json,sizeof(json),"{\"screen\":\"%s\",\"count\":%d,\"focus\":%d,\"top\":%d,\"label\":\"%s\",\"value\":\"%s\",\"rows\":%u,\"sounds\":%u,\"requests\":%u,\"viewport\":[%d,%d],\"buttons\":[%s],\"targets\":[%s]}",screen,trace_state.count,trace_state.focus,trace_state.top,label,value,(unsigned)trace_state.rows,(unsigned)trace_state.sounds,(unsigned)trace_state.requests,trace_state.first,trace_state.visible,trace_state.buttons,trace_state.targets);
+ snprintf(json,sizeof(json),"{\"screen\":\"%s\",\"count\":%d,\"focus\":%d,\"top\":%d,\"label\":\"%s\",\"value\":\"%s\",\"rows\":%u,\"sounds\":%u,\"requests\":%u,\"viewport\":[%d,%d],\"buttons\":[%s],\"targets\":[%s]%s}",screen,trace_state.count,trace_state.focus,trace_state.top,label,value,(unsigned)trace_state.rows,(unsigned)trace_state.sounds,(unsigned)trace_state.requests,trace_state.first,trace_state.visible,trace_state.buttons,trace_state.targets,trace_state.card?",\"card\":true":"");
  return json;
 }
 #endif
@@ -65,10 +69,14 @@ PSX3D_COLD const char *ui_trace_json(void)
 PSX3D_COLD void ui_trace_browser(const flist_t *list,int entries,int focus,const char *(*label)(int,void *),const char *(*value)(int,void *))
 {
  ui_trace_begin("Folders",entries+1,focus,(int)roundf(list->scroll_target));
+ trace_state.card=true;
  for(int i=0;i<=entries;i++) {
   ui_trace_row(i,label(i,NULL),value(i,NULL),0);
-  int y=UI_LIST_TOP+(int)roundf((i-list->scroll)*UI_LIST_ROW);
-  if(y>=UI_LIST_TOP && y+UI_LIST_ROW<=BAR_TOP)ui_trace_target(i,0,y,320,UI_LIST_ROW);
+  bool room=theme_is_room();
+  int top=room?UI_ROOM_CARD_ROWS_Y:UI_LIST_TOP, height=room?UI_CARD_ROW:UI_LIST_ROW;
+  int y=top+(int)roundf((i-list->scroll)*height);
+  if(y>=(room?0:top) && y+height<=BAR_TOP)
+   ui_trace_target(i,room?UI_CARD_X:0,y,room?UI_CARD_W:UI_BOTTOM_SCREEN_WIDTH,height);
  }
 }
 PSX3D_COLD void ui_trace_choices(const char *title,const ui_button_t *tabs,int count,int focus)
@@ -78,12 +86,19 @@ PSX3D_COLD void ui_trace_tab(const ui_button_t *b,int index,float x,float w)
  if(b->key)ui_trace_button(b->key,b->label,(int)x,BAR_TOP,(int)w,UI_SCREEN_HEIGHT-BAR_TOP);
  else ui_trace_target(index,(int)x,BAR_TOP,(int)w,UI_SCREEN_HEIGHT-BAR_TOP);
 }
-PSX3D_COLD void ui_trace_card(const flist_t *f,int n,int sel,void (*row)(int,void *,ui_card_row_t *),void *ud,const ui_card_t *card)
+PSX3D_COLD void ui_trace_card(const flist_t *f,int n,int sel,void (*row)(int,void *,ui_card_row_t *),
+                             void *ud,const ui_card_t *card,float scroll,bool room)
 {
  ui_trace_begin(card->title?card->title:card->eyebrow,n,sel,(int)roundf(f->scroll_target));
+ trace_state.card=true;
  for(int i=0;i<n;i++){ui_card_row_t r={0};row(i,ud,&r);ui_trace_row(i,r.label,r.value,r.heading);}
- for(int i=(int)roundf(f->scroll);i<n && i<(int)roundf(f->scroll)+UI_CARD_ROWS;i++)
-  ui_trace_target(i,UI_CARD_X,UI_CARD_ROWS_Y+(i-(int)roundf(f->scroll))*UI_CARD_ROW,UI_CARD_W,UI_CARD_ROW);
+ int first=(int)roundf(scroll), last=first+UI_CARD_ROWS-1, origin=UI_CARD_ROWS_Y;
+ if(room) {
+  ui_room_card_visible(scroll,n,&first,&last);
+  origin=UI_ROOM_CARD_ROWS_Y;
+ } else scroll=first;
+ for(int i=first;i<n && i<=last;i++)
+  ui_trace_target(i,UI_CARD_X,origin+(int)roundf((i-scroll)*UI_CARD_ROW),UI_CARD_W,UI_CARD_ROW);
 }
 #endif
 

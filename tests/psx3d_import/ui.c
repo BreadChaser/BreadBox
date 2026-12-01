@@ -18,29 +18,75 @@ void bb_update_menu_tick(void){menu_turns++;}
 static u64 fake_tick=100;
 static u64 svcGetSystemTick(void){return fake_tick;}
 #include "../../app/ui/breadbox_import_ui.c"
-static pthread_t ui,thread;
-static bool launched,available=true,idle=true,close_worker,game_live;
+static pthread_t ui,worker_thread;
+static bool available=true,idle=true,close_worker,game_live;
 static unsigned open_failures,memory_wait_logs,memory_ready_logs,memory_deferred_logs;
 static unsigned runs,notices,failures,recoveries,steps,applies,commits,continued;
 static u32 latest;
 static unsigned hold_transfer,entered_transfer,copied_n=42;
-static void (*fn)(void *),(*queued_fn)(void *);static void *arg,*queued_arg;
-static bool queued;
 static bool cleanup_refused,restart_available;
 static unsigned cleanup_wait_logs;
 bool bb_index_defer_cleanup(void (*f)(void *),void *a){return !cleanup_refused && bb_index_defer_low(f,a);}
-static void *run(void *p){(void)p;usleep(1000);fn(arg);return NULL;}
+/* The index worker, modelled like app/ui/bb_index.c: ONE worker runs queued jobs one at a time, first in first out, and any
+ * thread may enqueue (up to 16, as there). To keep the test's pacing of one slice per tick without any clock, a job runs
+ * only when pump() releases it, and pump() returns when every job released by it has finished: jobs enqueued before the
+ * pump (by the UI, or by the worker's previous slice) run in it, and what a running slice enqueues waits for the next pump.
+ * pump_start() releases without waiting, for the one case that needs the worker blocked inside a slice while the UI acts.
+ * The old stub started a thread on every UI enqueue after a 1 ms sleep and asserted that the previous thread was already
+ * joined: on a loaded host a UI poll that came after a finished slice but before the next pump failed it (the real queue
+ * accepts that enqueue), and "the callback has not run yet" held only while the sleep outlasted the UI thread. */
+typedef struct {void (*fn)(void *);void *arg;} queued_job;
+static queued_job jobs_q[16];
+static unsigned jobs_n,released;                 /* released: the first `released` entries may run */
+static bool worker_busy,worker_quit,worker_running;
+static pthread_mutex_t qm=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t qwake=PTHREAD_COND_INITIALIZER,qidle=PTHREAD_COND_INITIALIZER;
+static void *worker_main(void *p)
+{
+ (void)p;pthread_mutex_lock(&qm);
+ for(;;){
+  if(!released){if(worker_quit)break;pthread_cond_wait(&qwake,&qm);continue;}
+  queued_job job=jobs_q[0];memmove(jobs_q,jobs_q+1,(jobs_n-1)*sizeof(*jobs_q));jobs_n--;released--;worker_busy=true;
+  pthread_mutex_unlock(&qm);job.fn(job.arg);pthread_mutex_lock(&qm);
+  worker_busy=false;pthread_cond_broadcast(&qidle);
+ }
+ pthread_mutex_unlock(&qm);return NULL;
+}
+static bool pending(void){pthread_mutex_lock(&qm);bool v=worker_busy||jobs_n;pthread_mutex_unlock(&qm);return v;}
+static void pump_start(void)
+{
+ pthread_mutex_lock(&qm);
+ while(worker_busy || released)pthread_cond_wait(&qidle,&qm);   /* the slice before this one is complete */
+ released=jobs_n;pthread_cond_broadcast(&qwake);pthread_mutex_unlock(&qm);
+}
+static void pump(void)
+{
+ pump_start();
+ pthread_mutex_lock(&qm);while(worker_busy || released)pthread_cond_wait(&qidle,&qm);pthread_mutex_unlock(&qm);
+}
+static void stop_worker(void)
+{
+ pthread_mutex_lock(&qm);worker_quit=true;pthread_cond_broadcast(&qwake);pthread_mutex_unlock(&qm);
+ if(worker_running)assert(!pthread_join(worker_thread,NULL));
+ worker_running=false;
+}
 bool bb_index_background_start(void){if(restart_available)available=true;return available;}
 bool bb_index_defer_low(void (*f)(void *),void *a)
 {
  if(!available)return false;
- if(!pthread_equal(ui,pthread_self())){assert(!queued);queued_fn=f;queued_arg=a;queued=true;return true;}
- assert(!launched);fn=f;arg=a;launched=true;assert(!pthread_create(&thread,NULL,run,NULL));return true;
+ pthread_mutex_lock(&qm);
+ if(jobs_n>=16){pthread_mutex_unlock(&qm);return false;}
+ jobs_q[jobs_n++]=(queued_job){f,a};
+ bool start=!worker_running;worker_running=true;
+ pthread_mutex_unlock(&qm);
+ if(start)assert(!pthread_create(&worker_thread,NULL,worker_main,NULL));
+ return true;
 }
 bool bb_index_cancelled(void){return close_worker;}
 bool bb_save_background_idle(void){return idle;}
 bool bb_session_active(void){return game_live;}
 void log_printf(const char *s,...){if(strstr(s,"retirement waiting"))cleanup_wait_logs++;if(strstr(s,"waiting for validation memory"))memory_wait_logs++;if(strstr(s,"validation memory available"))memory_ready_logs++;if(strstr(s,"deferred until next launch"))memory_deferred_logs++;}
+bool ui_postcard_failure_draw(void){return false;}
 void ui_notice(const char *s,int frames){assert(*s && frames>0);notices++;}
 bool psx_import_recover(const char *s){(void)s;assert(pthread_equal(ui,pthread_self()));recoveries++;return true;}
 struct psx_import_cursor {unsigned step,task_ticks;};
@@ -69,13 +115,8 @@ void home_note_game(const char *p,const char *s,const char *t,const char *a){(vo
 void psx_import_read_continue(const char *s,const char *d,psx_import_continue *r){(void)s;(void)d;memset(r,0,sizeof(*r));r->saved=100;strcpy(r->rom,"Game.bin");strcpy(r->state,"Exact Game (USA)");}
 void psx_import_cursor_continue(const psx_import_cursor *c,psx_import_continue *r){(void)c;psx_import_read_continue(NULL,NULL,r);}
 bool psx_import_continue_ready(const char *s,const char *d,const char *n,unsigned *t){(void)s;(void)d;(void)n;(void)t;return false;}
-static void pump(void)
-{
- if(launched){assert(!pthread_join(thread,NULL));launched=false;}
- if(queued){queued=false;fn=queued_fn;arg=queued_arg;launched=true;assert(!pthread_create(&thread,NULL,run,NULL));}
-}
 static void tick(void){pump();fake_tick+=SYSCLOCK_ARM11;breadbox_import_poll();}
-static void drain(void){for(unsigned i=0;i<100 && (job || launched || queued);i++)tick();assert(!job && !launched && !queued);}
+static void drain(void){for(unsigned i=0;i<100 && (job || pending());i++)tick();assert(!job && !pending());}
 /* The settings file copied at the first start counts (one cheat + settings: 2),
  * once; Import again says saves only */
 static void settings_count(void)
@@ -97,7 +138,7 @@ int main(void)
  idle=true;
  assert(bb_writers_try_exclusive());breadbox_import_poll();assert(!job);
  bb_writers_release_exclusive();
- available=false;breadbox_import_poll();assert(job && !launched);
+ available=false;breadbox_import_poll();assert(job && !pending());
  assert(bb_writers_busy() && !bb_writers_try_exclusive());
  available=true;breadbox_import_poll();assert(job && !runs); // room can draw before callback
  {unsigned kinds;assert(!breadbox_import_settled(&kinds));}   /* the welcome waits for it */
@@ -113,7 +154,7 @@ int main(void)
  breadbox_import_start(false);breadbox_import_shutdown();assert(!job && !started && bb_writers_busy());
  tick();assert(!bb_writers_busy()); // queued callback owns reservation after HOME close
  breadbox_import_resume();breadbox_import_start(true);drain();assert(finished);
- __atomic_store_n(&hold_transfer,1,__ATOMIC_RELEASE);breadbox_import_start(false);
+ __atomic_store_n(&hold_transfer,1,__ATOMIC_RELEASE);breadbox_import_start(false);pump_start();   /* the worker blocks inside the slice while the UI closes */
  for(int i=0;i<1000 && !__atomic_load_n(&entered_transfer,__ATOMIC_ACQUIRE);i++)usleep(1000);
  assert(entered_transfer);breadbox_import_shutdown();assert(!job && bb_writers_busy() && !bb_writers_try_exclusive());
  __atomic_store_n(&hold_transfer,0,__ATOMIC_RELEASE);tick();drain();assert(!bb_writers_busy());
@@ -159,9 +200,10 @@ int main(void)
  for(unsigned i=0;i<3;i++)assert(!breadbox_import_pause());
  assert(cleanup_wait_logs==waits+1); // occupied slot is retained, reported once
  cleanup_refused=false;available=false;restart_available=true;
- assert(!breadbox_import_pause() && !pending_cleanup && launched);
+ assert(!breadbox_import_pause() && !pending_cleanup && pending());
  drain();assert(!breadbox_import_busy() && !bb_writers_busy());
  restart_available=false;
+ stop_worker();
  puts("Automatic import: startup recovery, bounded LOW lane, UI metadata, once/return, queue retry, manual waiting, pause and HOME-close: PASS");
 }
 

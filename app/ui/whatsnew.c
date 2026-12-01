@@ -6,9 +6,6 @@
 #include "app_paths.h"
 #include "cold_code.h"
 #include "whatsnew.h"
-#include "whatsnew_text.h"
-
-static bool pending;
 
 static PSX3D_COLD bool earlier_data(void)
 {
@@ -24,14 +21,7 @@ static PSX3D_COLD bool earlier_data(void)
  return false;
 }
 
-PSX3D_COLD void bb_whatsnew_boot(bool had_config)
-{
- pending=bb_whatsnew_changed(had_config || earlier_data(),config_seen_version,BB_CHANGELOG_VERSION,BB_CHANGELOG_TEXT);
- if(!strcmp(config_seen_version,BB_CHANGELOG_VERSION))return;
- char before[BB_SEEN_VERSION_CAP];memcpy(before,config_seen_version,sizeof(before));
- snprintf(config_seen_version,sizeof(config_seen_version),"%s",BB_CHANGELOG_VERSION);
- config_save();
- if(!config_last_save_ok()){memcpy(config_seen_version,before,sizeof(before));pending=false;}
-}
-
-PSX3D_COLD bool bb_whatsnew_take(void){bool due=pending;pending=false;return due;}
+/* The decision itself lives in whatsnew_seen.c: this object sits in a fixed linker hole. */
+PSX3D_COLD void bb_whatsnew_boot(bool had_config){bb_whatsnew_seen_boot(had_config || earlier_data());}
+BB_MENU_CODE bool bb_whatsnew_due(void){return bb_whatsnew_seen_take(false);}
+PSX3D_COLD bool bb_whatsnew_take(void){return bb_whatsnew_seen_take(true);}

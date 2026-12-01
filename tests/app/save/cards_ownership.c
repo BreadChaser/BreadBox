@@ -41,7 +41,7 @@ int main(void)
  assert(!mkdir("header-restore",0700) && !chdir("header-restore"));history_set_root("hist");
  unsigned char *image=malloc(CARD+64);assert(image);for(unsigned i=0;i<64;i++)image[i]=i%251;
  pattern(image+64,1);put("card2.mcd",image,CARD+64);pattern(image+64,2);put("card2-restore.mcd",image,CARD+64);free(image);
- char header_path[]="card2.mcd";__wrap_LoadMcd(2,header_path);pattern(Mcd2Data,3);
+ char header_path[]="card2.mcd";__wrap_LoadMcd(2,header_path);cards_begin("game.srm");pattern(Mcd2Data,3);   /* read once the owner is decided */
  hist_entry_t entry={0};strcpy(entry.ext,".mcd");strcpy(entry.path,"card2-restore.mcd");assert(cards_put_back(&entry));
  verify("card2.mcd",2,64);hist_entry_t pinned[8];int count=history_list("card2",true,pinned,8);bool found=false;
  for(int i=0;i<count;i++)if(pinned[i].kind==HIST_CARD_PIN){verify(pinned[i].path,3,64);found=true;}

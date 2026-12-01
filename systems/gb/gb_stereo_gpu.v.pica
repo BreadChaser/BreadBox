@@ -1,0 +1,25 @@
+; Each sampler can point at a different source column in the same scanline.
+.fvec projection[4], shifts
+.constf constants(0.0, 1.0, 0.00390625, -0.00390625)
+.out outpos position
+.out uv0 texcoord0
+.out uv1 texcoord1
+.out uv2 texcoord2
+.alias pos v0
+.proc main
+ dp4 r0.x, projection[0], pos
+ dp4 r0.y, projection[1], pos
+ dp4 r0.z, projection[2], pos
+ dp4 r0.w, projection[3], pos
+ mov outpos, r0
+ mul r1.x, constants.z, pos.x
+ mul r1.y, constants.w, pos.y
+ add r1.y, constants.y, r1.y
+ add uv0.x, shifts.x, r1.x
+ add uv1.x, shifts.y, r1.x
+ add uv2.x, shifts.z, r1.x
+ mov uv0.y, r1.y
+ mov uv1.y, r1.y
+ mov uv2.y, r1.y
+ end
+.end

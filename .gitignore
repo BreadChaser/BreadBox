@@ -43,8 +43,18 @@ __pycache__/
 *-REPORT.md
 REVIEW*.md
 *.log
+*.err
 
 # Ledger of trunk-gate runs (tools/build/trunk-gate.sh)
 /.trunk-gate.jsonl
 
 /build/3ds/generated/
+
+# Crash and core dumps from local runs
+/qemu_dump_*
+/*.core
+/core.[0-9]*
+/vgcore.*
+/.layout-gate.jsonl
+/.trunk-pending.jsonl
+assets/romfs/cores/

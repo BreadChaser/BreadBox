@@ -1,13 +1,18 @@
 // Adapted from citro3d 1.7.1 (zlib license in ../vendor/citro3d/LICENSE).
 // Two command-list regions allow CPU recording while the previous frame runs.
 #include "c3d_abi.h"
+#include "cold_code.h"
 #include <string.h>
 #include "app_log.h"
 #include "platform_video.h"
+#include "video_close.h"
+#include "renderqueue_usage.h"
 #include "ps1_hooks.h"
 #include <c3d/base.h>
 #include <c3d/renderqueue.h>
 #include <stdlib.h>
+
+Result video_gpu_flush_linear(const void *data, u32 size);
 
 static C3D_RenderTarget *firstTarget, *lastTarget;
 static C3D_RenderTarget *linkedTarget[3];
@@ -280,12 +285,12 @@ bool C3D_FrameDrawOn(C3D_RenderTarget* target)
 
 // citro3d updates its usage only at a split; the renderer checks it after
 // every batch, so report the words recorded so far in this bank instead.
+_Static_assert(VIDEO_CMDBUF_BYTES / 4 == (1u << 18), "check the command bank scale");
 float __real_C3D_GetCmdBufUsage(void);
 float __wrap_C3D_GetCmdBufUsage(void)
 {
-	C3D_Context* ctx = C3Di_GetContext();
 	if (!inFrame) return __real_C3D_GetCmdBufUsage();
-	return 1.0f - (float)(gpuCmdBufSize - gpuCmdBufOffset) / ctx->cmdBufSize;
+	return renderqueue_usage(gpuCmdBufSize - gpuCmdBufOffset, extraQueue.entries != NULL);
 }
 
 static void splitFrame(u8 flags)
@@ -338,7 +343,7 @@ void C3D_FrameEnd(u8 flags)
 	{
 		extern u32 __ctru_linear_heap;
 		extern u32 __ctru_linear_heap_size;
-		GSPGPU_FlushDataCache((void*)__ctru_linear_heap, __ctru_linear_heap_size);
+		video_gpu_flush_linear((void*)__ctru_linear_heap, __ctru_linear_heap_size);
 	}
 
 	int i;
@@ -589,3 +594,57 @@ bool video_gpu_poll_idle(void)
 {
  return !inFrame && C3Di_WaitAndClearQueue(0);
 }
+
+/* APT can close while the CPU is recording the frame. The final dispatch check also covers
+ * an early split inside FrameEnd. Never mark a discarded queue as having a live reader. */
+void __real_gxCmdQueueRun(gxCmdQueue_s *queue);
+BB_MENU_CODE void __wrap_gxCmdQueueRun(gxCmdQueue_s *queue)
+{
+ /* The SDK synchronous transfer APIs still wait for their specific interrupt.
+  * The runner uses recorded frames for its GPU work. */
+ if(inSafeTransfer || video_gpu_accepting()){
+  __real_gxCmdQueueRun(queue);
+  return;
+ }
+ gxCmdQueueClear(queue);
+ pendingQueue = NULL;
+ needSwapTop = needSwapBot = measureGpuTime = inSafeTransfer = false;
+}
+
+BB_MENU_CODE void video_gpu_discard_frame(void)
+{
+ if(!inFrame)
+  return;
+ GPUCMD_SetBuffer(NULL, 0, 0);
+ gxCmdQueueClear(buildQueue);
+ for(unsigned i = 0; i < 3; ++i)
+  if(linkedTarget[i])
+   linkedTarget[i]->used = false;
+ inFrame = false;
+}
+
+BB_MENU_CODE bool video_gpu_wait_readers(void)
+{
+ if(C3Di_WaitAndClearQueue(0))
+  return true;
+ if(!gspHasGpuRight())
+  return false;
+ /* Wait only for notification of an existing batch. Rights can be revoked while
+  * the application closes, so memory must stay allocated if completion is unknown. */
+ u64 start = svcGetSystemTick();
+ LightEvent_WaitTimeout(&queueDone, 80000000);
+ pendingWaitTicks += svcGetSystemTick() - start;
+ return C3Di_WaitAndClearQueue(0);
+}
+
+BB_MENU_CODE bool video_gpu_retire(void)
+{
+ if(!video_gpu_accepting())
+  video_gpu_discard_frame();
+ return !inFrame && video_gpu_wait_readers();
+}
+
+#ifdef BB_UI_FIXTURES
+/* Test builds only: whether a frame is open (a system checks it before every render-target change). */
+bool video_gpu_frame_open(void) { return inFrame; }
+#endif

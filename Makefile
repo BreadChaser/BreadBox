@@ -12,7 +12,7 @@ include apps/breadbox.mk
 .DEFAULT_GOAL := all
 
 # Builds the PCSX-ReARMed core as a static library, then the BreadBox app.
-.PHONY: all core app cia cxi clean sdk-check host-tests title-version-check source-epoch-check
+.PHONY: all core app cia cxi clean sdk-check host-tests title-version-check print-title-version source-epoch-check
 
 all: app
 
@@ -48,6 +48,8 @@ EXTERN_SYMS := psx3d_depth_get psx3d_depth_frame psx3d_overlay_get psx3d_ov_seq 
 EXTERN_SYMS += CdromExeHash psx3d_widescreen_hook psx3d_widescreen_state_hook psx3d_patch_clear
 EXTERN_SYMS += Mcd1Data Mcd2Data psx3d_clip_prepare padAnalogMode padToggleAnalog
 EXTERN_SYMS += SaveFuncs LoadMcd Config
+# state_ext.c reads and puts back what the core's save state leaves out (existing data, nothing moves)
+EXTERN_SYMS += psxRegs rcnts McdFlag McdDisable
 EXTERN_SYMS += cdra_read_thread pcsxr_native_thread
 ifeq ($(BB_DISC_TIMING),1)
 EXTERN_SYMS += cdt_enabled cdt_reader cdt_reads
@@ -57,7 +59,8 @@ endif
 # app/ui/bb_disc.c). Keep bindings identical across APP switches without moving core code.
 EXTERN_SYMS += chd_open_file chd_close chd_read chd_get_header rfopen rfclose
 # core-internal calls that go to PSX3D (the core's code stays as it is)
-WRAP_SYMS := LoadMcd
+WRAP_SYMS := LoadMcd Apply_Hacks_Cdrom
+EXTERN_SYMS += Apply_Hacks_Cdrom __real_Apply_Hacks_Cdrom
 EXTERN_SYMS += psx3d_idle_skip psx3d_idle_pointer psx3d_idle_delay
 EXTERN_SYMS += psx3d_spu_worker_ticks psx3d_spu_worker_items psx3d_skip pica_display_changed
 # Real 3D (systems/ps1/gpustereo.c): the frontend takes over two core hooks
@@ -104,40 +107,87 @@ endif
 
 app: changelog-header title-version-check core
 	@python3 tools/presets/check.py
+	@python3 tools/build/core-loadable.py clean $(SYSTEMS)
 	$(MAKE) -C build/3ds
 
 .PHONY: changelog-header
 changelog-header:
-	python3 tools/build/changelog.py CHANGELOG.md $(APP_VERSION_HEADER) build/3ds/generated/whatsnew_text.h
+	python3 tools/build/changelog.py CHANGELOG.md $(APP_VERSION_HEADER) build/3ds/generated/whatsnew_text.h \
+		--asset assets/romfs/gfx/whatsnew.txt
 
 # Installable CIA. Needs makerom (Project_CTR) and bannertool on PATH,
 # or MAKEROM=/path/to/makerom BANNERTOOL=/path/to/bannertool.
 MAKEROM    ?= makerom
 BANNERTOOL ?= bannertool
-# Preserve released title versions; reject any semantic-field carry/alias.
-# VERSION=N is an explicit private test counter, still checked as uint16 and
-# verified against the packed TMD (stock makerom corrupts values such as 5136).
-VERSION ?= $(shell python3 tools/build/title-version.py encode $(APP_VERSION_HEADER))
+# Title numbers follow tools/build/title-version.py. Only `make release` packages the release number of
+# BB_VERSION, computed inside its own recipe: no variable, goal or environment reaches it. Every other CIA
+# (cia, cxi, cia-development, breadbox) needs VERSION=N, a test number: any number above the last published
+# release that is not a release number (title-version.py check-test, next-test). Test numbers are for test
+# consoles only: a console on one is not offered the releases below it. The number is verified against the
+# packed TMD (stock makerom corrupts values such as 5136).
+ifneq ($(filter command line environment,$(origin TITLE_VERSION)),)
+$(error TITLE_VERSION is derived: give a test number with VERSION=N, or use make release)
+endif
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifneq ($(VERSION),)
+$(error make release takes no VERSION: it packages the release number of BB_VERSION)
+endif
+ifneq ($(filter-out release,$(MAKECMDGOALS)),)
+$(error make release runs alone)
+endif
+endif
+ifneq ($(filter cia cxi cia-development breadbox,$(MAKECMDGOALS)),)
+ifeq ($(VERSION),)
+$(error A test CIA needs VERSION=N, a test number (tools/build/title-version.py next-test); a release CIA comes from make release)
+endif
+ifneq ($(shell python3 tools/build/title-version.py check-test '$(VERSION)' >/dev/null 2>&1 && echo ok),ok)
+$(error VERSION=$(VERSION) is not a test number (tools/build/title-version.py check-test))
+endif
+endif
+override TITLE_VERSION := $(VERSION)
+
+# The title number a test CIA would carry (tests/title_version/check.py).
+print-title-version:
+	@echo $(TITLE_VERSION)
 
 title-version-check:
 	@python3 tools/build/title-version.py header --check
 	@python3 tools/build/title-version.py check $(APP_VERSION_HEADER) '$(VERSION)'
 
-cia: app
-	@python3 tools/build/update-release-check.py build/3ds/$(APP_OUTPUT).elf --private $(if $(UPDATE_DEVELOPMENT_PACKAGE),--development-package)
+# $(1): the title number; $(2): how it is checked (check-test, or check-release HEADER); $(3): the release
+# ELF's own version check (the shown version must encode to $(1)), or `true` for a test build. The checks and
+# makerom run as ONE shell command (`check && makerom`), so no goal, variable, environment or `make -i` can
+# package an unchecked number. Nothing here can be overridden. The CXI is the executable container
+# inside the CIA; the CIA carries a randomized ticket, so two CIAs of one build differ while two CXIs of one
+# commit are byte-identical (docs/building.md).
+override define package_cia
 	$(BANNERTOOL) makebanner -i $(APP_META)/banner.png -a $(APP_META)/banner.wav -o build/3ds/$(APP_BUILD)/banner.bnr
 	$(BANNERTOOL) makesmdh -s "$(APP_OUTPUT)" -l "$(APP_DESCRIPTION)" -p "BreadChaser" \
 		-i $(APP_META)/icon.png -o build/3ds/$(APP_BUILD)/icon.icn
 	python3 tools/art/smdh24.py build/3ds/$(APP_BUILD)/icon.icn $(APP_META)/icon24.png
-	$(MAKEROM) -f cia -o build/3ds/$(APP_OUTPUT).cia -elf build/3ds/$(APP_OUTPUT).elf -rsf $(APP_META)/app.rsf \
-		-icon build/3ds/$(APP_BUILD)/icon.icn -banner build/3ds/$(APP_BUILD)/banner.bnr -target t -ver $(VERSION)
-	@python3 tools/build/title-version.py verify-cia build/3ds/$(APP_OUTPUT).cia '$(VERSION)' --title-id '$(APP_TITLE_ID)'
+	python3 tools/build/title-version.py $(2) "$(1)" && $(3) \
+		&& python3 tools/build/core-loadable.py verify build/3ds/$(APP_OUTPUT).elf $(SYSTEMS) \
+		&& $(MAKEROM) -f cia -o build/3ds/$(APP_OUTPUT).cia -elf build/3ds/$(APP_OUTPUT).elf -rsf $(APP_META)/app.rsf \
+		-icon build/3ds/$(APP_BUILD)/icon.icn -banner build/3ds/$(APP_BUILD)/banner.bnr -target t -ver $(1) \
+		&& python3 tools/build/title-version.py verify-cia build/3ds/$(APP_OUTPUT).cia "$(1)" --title-id '$(APP_TITLE_ID)'
+endef
+override define package_cxi
+	python3 tools/build/title-version.py $(2) "$(1)" && $(3) \
+		&& python3 tools/build/core-loadable.py verify build/3ds/$(APP_OUTPUT).elf $(SYSTEMS) \
+		&& $(MAKEROM) -f cxi -o build/3ds/$(APP_OUTPUT).cxi -elf build/3ds/$(APP_OUTPUT).elf -rsf $(APP_META)/app.rsf \
+		-icon build/3ds/$(APP_BUILD)/icon.icn -banner build/3ds/$(APP_BUILD)/banner.bnr -target t -ver $(1)
+endef
+override RELEASE_ELF_CHECK = python3 tools/build/update-release-check.py build/3ds/$(APP_OUTPUT).elf --title-version
+override RELEASE_NUMBER = $$(python3 tools/build/title-version.py encode $(APP_VERSION_HEADER))
 
-# The executable container inside the CIA. The CIA carries a randomized ticket, so two
-# CIAs of one build differ; two CXIs of one commit are byte-identical (docs/building.md).
+cia: app
+	@python3 tools/build/title-version.py check-test "$(TITLE_VERSION)"
+	@python3 tools/build/update-release-check.py build/3ds/$(APP_OUTPUT).elf --private $(if $(UPDATE_DEVELOPMENT_PACKAGE),--development-package)
+	$(call package_cia,$(TITLE_VERSION),check-test,true)
+
 cxi: cia
-	$(MAKEROM) -f cxi -o build/3ds/$(APP_OUTPUT).cxi -elf build/3ds/$(APP_OUTPUT).elf -rsf $(APP_META)/app.rsf \
-		-icon build/3ds/$(APP_BUILD)/icon.icn -banner build/3ds/$(APP_BUILD)/banner.bnr -target t -ver $(VERSION)
+	@python3 tools/build/title-version.py check-test "$(TITLE_VERSION)"
+	$(call package_cxi,$(TITLE_VERSION),check-test,true)
 
 clean:
 	$(MAKE) -C core -f Makefile.libretro platform=ctr CTR_GPU=pica EXTRA_EXTERN_SYMS="$(EXTERN_SYMS)" clean
@@ -153,5 +203,10 @@ breadbox: cia
 .PHONY: cia-development release
 cia-development:
 	$(MAKE) cia UPDATE_DEVELOPMENT_PACKAGE=1
-release: cia
-	@python3 tools/build/update-release-check.py build/3ds/$(APP_OUTPUT).elf
+# The release CIA and CXI: exactly the version's release number, computed in this recipe (CI builds it).
+release: app
+	@python3 tools/build/title-version.py check-release $(APP_VERSION_HEADER) "$(RELEASE_NUMBER)"
+	@python3 tools/build/update-release-check.py build/3ds/$(APP_OUTPUT).elf --private
+	$(call package_cia,$(RELEASE_NUMBER),check-release $(APP_VERSION_HEADER),$(RELEASE_ELF_CHECK) "$(RELEASE_NUMBER)")
+	$(call package_cxi,$(RELEASE_NUMBER),check-release $(APP_VERSION_HEADER),$(RELEASE_ELF_CHECK) "$(RELEASE_NUMBER)")
+

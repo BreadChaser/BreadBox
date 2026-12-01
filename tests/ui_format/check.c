@@ -122,15 +122,6 @@ int main(void)
 	// F04: the shelf's L/R hint shows the two button glyphs and a plain verb, never "Page"
 	assert(!strncmp(UI_HINT_LR_JUMP, UI_GLYPH_L, 3) && strstr(UI_HINT_LR_JUMP, UI_GLYPH_R) && strstr(UI_HINT_LR_JUMP, "Jump 5 games"));
 	assert(!strstr(UI_HINT_LR_JUMP, "Page") && !strstr(UI_HINT_LR_TURN, "L/R"));
-	// F05: cheat names that repeat a long start fold it, so the part that differs shows
-	{
-		const char *a = "Infinite Lives \"N. Sanity Beach\" Stage", *b = "Infinite Lives \"Jungle Rollers\" Stage";
-		size_t n = ui_shared_words(b, a, UI_FOLD_MIN);
-		assert(n == strlen("Infinite Lives ") && !strncmp(b + n, "\"Jungle", 7));
-		assert(!ui_shared_words("Infinite Health", "Infinite Ammo", UI_FOLD_MIN));   // "Infinite " is too short to fold
-		assert(!ui_shared_words("Max Health", "Max Health", UI_FOLD_MIN) && !ui_shared_words(a, NULL, 1));
-		assert(ui_shared_words("Gives Crash 99 Wumpa Fruit \"Boulders\" Stage", "Gives Crash 99 Wumpa Fruit \"Upstream\" Stage", UI_FOLD_MIN) == 27);
-	}
 	// F15: one spelling for a key combo on every screen
 	{
 		char k[32];

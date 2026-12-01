@@ -233,6 +233,41 @@ arm_update_gba_builder(thumb, thumb, straight)
 arm_update_gba_builder(idle_arm, arm, add)
 arm_update_gba_builder(idle_thumb, thumb, add)
 
+.pushsection .gba_fire.text,"ax",%progbits
+defsymbl(arm_update_gba_firered_thumb)
+  @ The taken edge has already charged the current lap. Preserve the native
+  @ registers and flags while checking whether further laps can be skipped.
+  @ A direct entry to the branch must execute a lap before skipping if it
+  @ lacks the zero result and NZCV produced by the poll's final CMP.
+  save_flags()
+  cmp reg_x0, #0
+  andeq r0, reg_flags, #0xf0000000
+  cmpeq r0, #0x60000000
+  bne .Lfire_current_cycle
+  stmdb sp!, {reg_x0, lr}
+  mvn r0, reg_cycles
+  mov r1, reg_x1
+  mov r2, reg_x2
+  mov r3, reg_x3
+  bl firered_idle_cycles
+  ldmia sp!, {reg_x0, lr}
+  mvn reg_cycles, r0
+.Lfire_current_cycle:
+  cmp reg_cycles, #0
+  bpl 3f
+  restore_flags()
+  add pc, lr, #4
+3:
+  restore_flags()
+  b arm_update_gba_firered_due
+.size arm_update_gba_firered_thumb, .-arm_update_gba_firered_thumb
+
+#define return_due() return_add()
+#define load_pc_due() load_pc_add()
+#define cycles_due() cycles_straight()
+arm_update_gba_builder(firered_due, thumb, due)
+.popsection
+
 
 @ Cheat hooks for master function
 @ This is called whenever PC == cheats-master-function
@@ -391,7 +426,7 @@ defsymbl(arm_indirect_branch_arm)
   save_flags()
 lookup_arm_flags_saved:
   @ One slot per aligned IWRAM word, published only after translation succeeds.
-  @ RAM flush clears the entire table before any generated code resumes.
+  @ Invalidation clears affected slots before any generated code resumes.
   mov r1, r0, lsr #24
   cmp r1, #3
   bne 2f
@@ -679,6 +714,43 @@ return_to_main:
   msr cpsr_f, r4                                                           ;\
   pop {r3, r4}
 
+/* Compare only the bytes that this store will change. */
+#define smc_test_8() movs r2, r2, lsl #24
+#define smc_test_16() movs r2, r2, lsl #16
+#define smc_test_32() cmp r2, #0
+
+#ifdef BREADBOX_ARENA
+/* smc_test_N moved the written bits to the high end of r2. */
+#define smc_diff_8() mov r2, r2, lsr #24
+#define smc_diff_16() mov r2, r2, lsr #16
+#define smc_diff_32()
+#define smc_write_changed(region, regoff, width, str_op)                     ;\
+  push {r2, r3}                                                             ;\
+  add r2, reg_base, #(regoff)                                                ;\
+  str_op r1, [r0, r2]                                                       ;\
+  pop {r2, r3}                                                              ;\
+  smc_diff_##width()                                                        ;\
+  and r1, r0, #3                                                            ;\
+  mov r1, r1, lsl #3                                                        ;\
+  mov r1, r2, lsl r1                                                        ;\
+  bic r0, r0, #3                                                            ;\
+  orr r0, r0, #((region) << 24)
+#else
+#define smc_write_changed(region, regoff, width, str_op)                     ;\
+  add r2, reg_base, #(regoff)                                                ;\
+  str_op r1, [r0, r2]
+#endif
+
+#define smc_tagged_store(region, bank, regoff, width, str_op, load_op)               ;\
+smc_store_##region##_u##width:                                                ;\
+  add r2, reg_base, #(regoff)                                                 ;\
+  load_op r2, [r0, r2]                                                        ;\
+  eor r2, r2, r1                                                             ;\
+  smc_test_##width()                                                         ;\
+  beq smc_store_resume                                                       ;\
+  smc_write_changed(bank, regoff, width, str_op)                              ;\
+  b smc_store_burst
+
 #define execute_store_builder(store_type, str_op, str_op16, load_op)         ;\
                                                                              ;\
 ext_store_u##store_type:                                                     ;\
@@ -704,27 +776,27 @@ ext_io_store_u##store_type:                                                  ;\
                                                                              ;\
 ext_store_iwram_u##store_type:                                               ;\
   save_flags()                                                               ;\
-  mask_addr_##store_type(15)              /* Mask to mirror memory (+align)*/;\
-  add r2, reg_base, #(IWRAM_OFF+0x8000)   /* r2 = iwram base               */;\
-  str_op r1, [r0, r2]                     /* store data                    */;\
-  sub r2, r2, #0x8000                     /* r2 = iwram smc base           */;\
-  load_op r1, [r0, r2]                    /* r1 = SMC sentinel             */;\
-  cmp r1, #0                              /* Check value, should be zero   */;\
-  bne 3f                                  /* if so perform smc write       */;\
+  mask_addr_##store_type(15)                                                 ;\
+  add r2, reg_base, #(IWRAM_OFF)                                             ;\
+  load_op r2, [r0, r2]                                                       ;\
+  cmp r2, #0                                                                 ;\
+  bne smc_store_iwram_u##store_type                                          ;\
+  add r2, reg_base, #(IWRAM_OFF+0x8000)                                      ;\
+  str_op r1, [r0, r2]                                                        ;\
   restore_flags()                                                            ;\
-  add pc, lr, #4                          /* return                        */;\
+  add pc, lr, #4                                                             ;\
                                                                              ;\
 ext_store_ewram_u##store_type:                                               ;\
   save_flags()                                                               ;\
-  mask_addr_##store_type(18)              /* Mask to mirror memory (+align)*/;\
-  add r2, reg_base, #EWRAM_OFF            /* r2 = ewram base               */;\
-  str_op r1, [r0, r2]                     /* store data                    */;\
-  add r2, r2, #0x40000                    /* r2 = ewram smc base           */;\
-  load_op r1, [r0, r2]                    /* r1 = SMC sentinel             */;\
-  cmp r1, #0                              /* Check value, should be zero   */;\
-  bne 3f                                  /* if so perform smc write       */;\
+  mask_addr_##store_type(18)                                                 ;\
+  add r2, reg_base, #(EWRAM_OFF+0x40000)                                     ;\
+  load_op r2, [r0, r2]                                                       ;\
+  cmp r2, #0                                                                 ;\
+  bne smc_store_ewram_u##store_type                                          ;\
+  add r2, reg_base, #(EWRAM_OFF)                                             ;\
+  str_op r1, [r0, r2]                                                        ;\
   restore_flags()                                                            ;\
-  add pc, lr, #4                          /* return                        */;\
+  add pc, lr, #4                                                             ;\
                                                                              ;\
 ext_store_vram_u##store_type:                                                ;\
   save_flags()                                                               ;\
@@ -747,11 +819,6 @@ ext_store_oam_ram_u##store_type:                                             ;\
   journal_mark(gba_journal_oam, #3)                                            ;\
   add pc, lr, #4                          /* return                        */;\
                                                                              ;\
-3: /* Flush RAM cache and "resume" execution via re-compile */               ;\
-  ldr r0, [lr]                            /* load PC                       */;\
-  str r0, [reg_base, #REG_PC]             /* write out PC                  */;\
-  call_c_function(flush_translation_cache_ram)                               ;\
-  b resume_pc                             /* continue execution            */;\
 
 @ for ignored areas, just return
 ext_store_ignore:
@@ -773,12 +840,256 @@ ext_store_ignore:
   .word ext_store_ignore                  /* 0x0B: gamepak: ignore         */;\
   .word ext_store_ignore                  /* 0x0C: gamepak: ignore         */;\
   .word ext_store_u##store_type           /* 0x0D: EEPROM                  */;\
-  .word ext_store_u##store_type           /* 0x0E: backup                  */;\
+  .word ext_store_backup_u##store_type    /* 0x0E: backup                  */;\
   .word ext_store_ignore                  /* 0x0F: ignore                  */;\
 
 execute_store_builder(8,  strb, strh, ldrb)
 execute_store_builder(16, strh, strh, ldrh)
 execute_store_builder(32, str,  str,  ldr )
+
+/* Tagged writes are rare in ordinary games. Keep the comparison stubs
+ * outside the existing store table and cold save-dialog layout. */
+.pushsection .gba_smc.text,"ax",%progbits
+.align 2
+smc_store_resume:
+  @ Use the same guest block boundary as the changed-write path.
+  ldr r0, [lr]
+  str r0, [reg_base, #REG_PC]
+  ldr r2, =gba_smc_unchanged
+  ldr r2, [r2]
+  cmp r2, #0
+  bne resume_pc
+  call_c_function(flush_translation_cache_ram)
+  b resume_pc
+
+/* A store changed translated RAM code. The interpreter runs on (it reads
+ * code from memory) until the burst of code writes ends; execute_ram_burst
+ * then drops the stale translations once and translated code resumes. */
+smc_store_burst:
+  ldr r2, [lr]
+  str r2, [reg_base, #REG_PC]
+  @ Outside a storm, invalidate the changed code and resume at the next PC.
+  call_c_function(smc_code_change)
+  cmp r0, #0
+  beq resume_pc
+  ldr r0, [reg_base, #REG_CPSR]
+  tst r0, #0x20
+  bne 1f
+  store_registers_arm()
+  b 2f
+1:
+  store_registers_thumb()
+2:
+  collapse_flags(r0)
+  mvn r0, reg_cycles
+  bl execute_ram_burst
+  cmp r0, #0
+  blt return_to_main
+  bic reg_cycles, r0, #0xF0000000
+  mvn reg_cycles, reg_cycles
+  b lookup_pc
+
+#ifdef BREADBOX_ARENA
+.ltorg
+.popsection
+.pushsection .gba_range.text,"ax",%progbits
+.align 2
+#endif
+smc_tagged_store(iwram, 3, IWRAM_OFF+0x8000, 8, strb, ldrb)
+smc_tagged_store(iwram, 3, IWRAM_OFF+0x8000, 16, strh, ldrh)
+smc_tagged_store(iwram, 3, IWRAM_OFF+0x8000, 32, str, ldr)
+smc_tagged_store(ewram, 2, EWRAM_OFF, 8, strb, ldrb)
+smc_tagged_store(ewram, 2, EWRAM_OFF, 16, strh, ldrh)
+smc_tagged_store(ewram, 2, EWRAM_OFF, 32, str, ldr)
+
+#ifdef BREADBOX_ARENA
+/* Earlier words of an STM or PUSH store exactly as trunk did, without a tag
+ * test. The final word decides once for the whole transfer: when no word can
+ * hold translated code (all tags lie within [code_min, code_max + 4) of the
+ * region and a transfer spans at most 64 bytes ending at the final word),
+ * it stores like trunk. Otherwise smc_stm_scan queues the tagged earlier
+ * words (their old contents are gone, so every tagged half counts as
+ * changed) and the queued path below commits them. r9 is scratch here. */
+#define stm_span_store(nbits, minsym, maxsym, dataoff, slow)                 ;\
+  push {r3}                                                                 ;\
+  mov r2, r0, lsl #(32 - (nbits))                                           ;\
+  mov r2, r2, lsr #(32 - (nbits))                                           ;\
+  ldr r3, =maxsym                                                           ;\
+  ldr r3, [r3]                                                              ;\
+  add r3, r3, #64                                                           ;\
+  cmp r2, r3                                                                ;\
+  bhs 1f                                                                    ;\
+  ldr r3, =minsym                                                           ;\
+  ldr r3, [r3]                                                              ;\
+  cmp r2, #60                                                               ;\
+  blo 2f                                                                    ;\
+  add r2, r2, #4                                                            ;\
+  cmp r2, r3                                                                ;\
+  sub r2, r2, #4                                                            ;\
+  bhi 2f                                                                    ;\
+1:                                                                          ;\
+  add r3, reg_base, #(dataoff)                                              ;\
+  str r1, [r2, r3]                                                          ;\
+  pop {r3}                                                                  ;\
+  restore_flags()                                                           ;\
+  add pc, lr, #4                                                            ;\
+2:                                                                          ;\
+  pop {r3}                                                                  ;\
+  b slow
+
+/* r0 = pending count after queueing the tagged earlier words. */
+#define stm_scan()                                                           ;\
+  push {r0, r1}                                                             ;\
+  call_c_function(smc_stm_scan)                                             ;\
+  mov r2, r0                                                                ;\
+  pop {r0, r1}                                                              ;\
+  cmp r2, #0
+
+/* Dispatch the wrapped store without disturbing guest flags. */
+#if __ARM_ARCH >= 6
+#define stm_address_region() usat r2, #4, r0, asr #24
+#else
+#define stm_address_region() mov r2, r0, lsr #24; cmp r2, #16; mvnhs r2, #0
+#endif
+#define stm_store_table(row)                                                 ;\
+  stm_address_region()                                                       ;\
+  add r2, r2, #((STORE_TBL_OFF + 68*(row) + 4) >> 2)
+
+defsymbl(arm_store_stm_finish)
+  save_flags()
+  mov r2, r0, lsr #24
+  cmp r2, #3
+  beq 3f
+  cmp r2, #2
+  beq 4f
+  @ Outside RAM: an earlier word may still be in RAM just below, or have
+  @ started a DMA that wrote code (smc_io_store_u32_safe).
+  mov r2, r0, lsl #8
+  cmp r2, #(64 << 8)
+  blo 8f
+  ldr r2, =gba_smc_stm_count
+  ldr r2, [r2]
+  cmp r2, #0
+  bne 9f
+7:
+  stm_store_table(2)
+  restore_flags()
+  ldr pc, [reg_base, r2, lsl #2]
+3:
+  stm_span_store(15, iwram_code_min, iwram_code_max, IWRAM_OFF+0x8000, 8f)
+4:
+  stm_span_store(18, ewram_code_min, ewram_code_max, EWRAM_OFF, 8f)
+8:
+  stm_scan()
+  beq 7b
+9:
+  mov r2, lr
+  call_c_function(smc_stm_last)
+  cmp r0, #0x200
+  beq 2f
+  cmp r0, #0x100
+  beq resume_pc
+  cmp r0, #0
+  bne write_epilogue
+  restore_flags()
+  add pc, lr, #4
+2:
+  mov r0, #0
+  mov r1, #0
+  b smc_store_burst
+.size arm_store_stm_finish, .-arm_store_stm_finish
+
+/* Thumb PUSH with LR: trunk stored every word unchecked and continued in the
+ * caller. Off the fast path, queue the tagged words (the LR word exactly) and
+ * commit them without introducing a storm boundary. */
+defsymbl(arm_store_stm_push_lr)
+  save_flags()
+  mov r2, r0, lsr #24
+  cmp r2, #3
+  beq 3f
+  cmp r2, #2
+  bne 8f
+  stm_span_store(18, ewram_code_min, ewram_code_max, EWRAM_OFF, 8f)
+3:
+  stm_span_store(15, iwram_code_min, iwram_code_max, IWRAM_OFF+0x8000, 8f)
+8:
+  @ The LR word itself may hit code or start a DMA: always check it.
+  stm_scan()
+  mov r2, lr
+  call_c_function(smc_stm_push_lr)
+  cmp r0, #0
+  bne resume_pc
+  restore_flags()
+  add pc, lr, #4
+.size arm_store_stm_push_lr, .-arm_store_stm_push_lr
+
+.ltorg
+.popsection
+.pushsection .gba_range.hooks,"ax",%progbits
+.align 2
+/* Any count above the 16 queue entries (ram_ranges.h) resets the RAM cache. */
+#define STM_QUEUE_OVERFLOW 17
+/* Earlier STM words to I/O: a DMA started there can write translated code.
+ * Queue an overflow so the final word resets the RAM cache and resumes by
+ * lookup, as write_epilogue does after a single store. */
+defsymbl(smc_io_store_u32_safe)
+  save_flags()
+  call_c_function(write_memory32)
+  tst r0, #CPU_ALERT_SMC
+  ldrne r2, =gba_smc_stm_count
+  movne r0, #STM_QUEUE_OVERFLOW
+  strne r0, [r2]
+  restore_flags()
+  bx lr
+.size smc_io_store_u32_safe, .-smc_io_store_u32_safe
+#endif
+.ltorg
+.popsection
+
+.pushsection .gba_smc.bss,"aw",%nobits
+.align 2
+.global gba_smc_unchanged
+.type gba_smc_unchanged,%object
+gba_smc_unchanged:
+  .space 4
+.size gba_smc_unchanged,4
+/* Set while execute_ram_burst interprets (cpu.cc); outside core BSS. */
+.global gba_smc_burst
+.type gba_smc_burst,%object
+gba_smc_burst:
+  .space 4
+.size gba_smc_burst,4
+/* Code-write storm bookkeeping (cpu.cc smc_code_change): writes the burst
+ * interpreter saw, the frame counted, its writes, the previous frame's. */
+.global gba_smc_storm
+.type gba_smc_storm,%object
+gba_smc_storm:
+  .space 20
+.size gba_smc_storm,20
+.popsection
+
+/* Preserve the original address on the eight-bit cartridge save bus.
+ * Keeping these rare entries in the cold section leaves ordinary stubs fixed. */
+.set ext_store_backup_u8, ext_store_u8
+.pushsection .psx3d_cold.text.gba_backup,"ax",%progbits
+.align 2
+ext_store_backup_u16:
+  save_flags()
+  ldr r2, [lr]
+  str r2, [reg_base, #REG_PC]
+  extract_u16(r1, r1)
+  call_c_function(write_memory16)
+  restore_flags()
+  add pc, lr, #4
+ext_store_backup_u32:
+  save_flags()
+  ldr r2, [lr]
+  str r2, [reg_base, #REG_PC]
+  call_c_function(write_memory32)
+  restore_flags()
+  add pc, lr, #4
+.ltorg
+.popsection
 
 @ Palette writes are special since they are converted on the fly for speed
 
@@ -844,6 +1155,7 @@ ext_store_palette_u32:
 
 @ This is a store that is executed in a strm case (so no SMC checks in-between)
 
+ext_store_backup_u32_safe:
 ext_store_u32_safe:
 ext_io_store_u32_safe:
   save_flags()
@@ -892,7 +1204,11 @@ write_epilogue:
   mov r2, r0                              @ r2 is stored across C calls
   tst r2, #CPU_ALERT_SMC                  @ check for SMC code
   beq 1f
+#ifdef BREADBOX_ARENA
+  call_c_function(smc_dma_flush)          @ Retire DMA-written RAM ranges if bit is set
+#else
   call_c_function(flush_translation_cache_ram)   @ Flush RAM if bit is set
+#endif
 
 1:
   tst r2, #CPU_ALERT_IRQ                  @ check for IRQs

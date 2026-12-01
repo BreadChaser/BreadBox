@@ -1,6 +1,7 @@
 #include "gba_touch.h"
 #include "gba_settings.h"
 #include "game_palette.h"
+#include "cold_code.h"
 #include <stddef.h>
 static ui_play_controls panel;
 static bool contact_pending=true;
@@ -79,4 +80,11 @@ unsigned gba_touch_dispatch(input_contact_t contact)
  if(panel.stats){events|=GBA_TOUCH_STATS_EVENT;panel.stats=false;}
  if(panel.dirty){events|=GBA_TOUCH_DIRTY_EVENT;panel.dirty=false;}
  gba_touch_pending=contact.held;return events;
+}
+
+BB_MENU_CODE void gba_touch_begin_from_input(uint32_t keys[16],uint32_t *ta,uint32_t *tb,bool newer,bool rewind)
+{
+ gba_touch_begin(keys,ta,tb,newer,rewind);
+ /* The menu already sampled the release. Accept a new tap on the first game poll. */
+ panel.blocked=input_contact().held;
 }

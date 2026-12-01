@@ -209,6 +209,19 @@ static void continue_discovery(void)
  leave();
 }
 
+static void current_continue_probe(void)
+{
+ enter();begin();position=7;assert(bb_save_state(BB_SLOT_CONTINUE,true));assert(bb_save_end(false));
+ begin();
+ fault=(typeof(fault)){.armed=true,.name="game.state10",.error=EIO,.on=ON_OPEN};
+ assert(!bb_save_can_load(BB_SLOT_CONTINUE,NULL));
+ fault.armed=false;
+ position=9;
+ assert(bb_save_checkpoint(true) && bb_save_end(true));bb_save_settle();
+ begin();position=0;assert(bb_save_state(BB_SLOT_CONTINUE,false) && position==7);assert(bb_save_end(false));
+ leave();
+}
+
 int main(int argc,char **argv)
 {
  assert(argc==2 && !chdir(argv[1]));
@@ -219,6 +232,7 @@ int main(int argc,char **argv)
  clock_backup();
  final_backup();
  continue_discovery();
+ current_continue_probe();
  puts("SD read errors (battery/backup/sole tmp/clock/Continue; stat/open/read; EIO/EACCES; then full/close/rename): never an empty start, no question, no backup deleted unread, Continue asked and kept: PASS");
  return 0;
 }

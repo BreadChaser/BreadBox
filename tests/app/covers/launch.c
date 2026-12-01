@@ -2,20 +2,31 @@
 #define COVERS_FAKE_TIME
 #define COVERS_LOG_CAPTURE
 #include "sdk.h"
+#include "video_close.h"
 #include "bb_registry.h"
-static u64 now, settle_at, event_at;
-static int held, event, releases, core_entries, game_frames;
+#include "gba_saveid.h"
+static u64 now, settle_at, event_at, index_until, gpu_until, clock_limit;
+static int held, event, releases, core_entries, game_frames, identifications;
+static bool identify_ok=true;
+static bool index_complete=true;
+extern void gba_capture_launch(const char *);
 static char wait_log[4096];
-static void log_printf(const char *fmt,...)
+void log_printf(const char *fmt,...)
 {va_list ap;va_start(ap,fmt);vsnprintf(wait_log+strlen(wait_log),sizeof(wait_log)-strlen(wait_log),fmt,ap);va_end(ap);}
-static bool import_live, update_live;
+static bool import_live, update_live, index_stopping, writer_blocked;
+static unsigned index_restarts, import_resumes;
 u64 osGetTime(void) {return now;}
-#include "../../../app/ui/covers.c"
-#include "../../../app/ui/covers_wait.c"
-#include "../../../app/ui/covers_match.c"
-#include "../../../app/services/covers_fetch.c"
+#include "implementation.h"
+#include <pthread.h>
+#undef BB_VERSION
+#undef PSX3D_DIR
+#include "../../../include/breadbox/app_config.h"
+#include "bb_save.h"
+#include "bb_final.h"
+psx3d_config g_cfg;
 bool breadbox_import_pause(void){return !import_live;}
-void breadbox_import_resume(void){}
+void breadbox_import_resume(void){import_resumes++;}
+bool breadbox_import_busy(void){return import_live;}
 bool bb_update_installing(void){return false;}
 bool bb_update_committed(void){return false;}
 bool bb_update_net_busy(void){return update_live;}
@@ -23,6 +34,7 @@ bool bb_update_net_stop(void){return !update_live;}
 static void svcSleepThread(long long ns)
 {
  now+=ns/1000000;
+ assert(!clock_limit || now<=clock_limit);
  if(settle_at && now>=settle_at){import_live=update_live=false;covers_busy_workers=0;}
  if(event_at && now>=event_at){
   event_at=0;
@@ -31,37 +43,76 @@ static void svcSleepThread(long long ns)
   case 2:closing=true;break;
   case 3:gpu_right=false;break;
   case 4:home_rejected=true;break;
-  case 5:on_apt(APTHOOK_ONSLEEP,NULL);break;
+  case 5:gpu_right=false;break;
   }
  }
 }
 static bool cart_cover(int index,bb_cover_item *out){(void)index;(void)out;return false;}
-static void shell_release(void){assert(!held || settle_at);releases++;}
+static bool hold_library;   /* the PS1 library's mid-scan cover hold, dropped by its release_menu */
+static void shell_release(void){assert(!held || settle_at);releases++;if(hold_library)covers_library_end_launch();}
 static bb_run_result run_core(const bb_launch *l,char *error,size_t cap)
-{(void)l;(void)error;(void)cap;game_frames++;return BB_RUN_QUIT;}
+{
+ (void)error;(void)cap;
+ assert(index_stopping);
+ gba_legacy_game game;
+ if(index_complete){
+  assert(gba_legacy_library(l->path,0,&game)==1 && !strcmp(game.path,"test.gba"));
+  assert(gba_legacy_library(l->path,1,&game)==0);
+ } else assert(gba_legacy_library(l->path,0,&game)==-1);
+ if(hold_library)assert(covers_paused && !import_resumes && !library_changes);   /* covers stay asleep in the game */
+ game_frames++;
+ return BB_RUN_QUIT;
+}
+static bool identify(const char *path,const bb_entry *e,bb_content_id *id,char *error,size_t cap)
+{
+ (void)path;(void)e;(void)id;
+ assert(!writer_blocked && index_stopping);
+ identifications++;
+ if(!identify_ok)snprintf(error,cap,"Game unreadable.");
+ return identify_ok;
+}
 static const char *const extensions[]={"gba",NULL};
-static const bb_shell_ops shell={.release_menu=shell_release};
-const bb_system_t bb_system_gba={.abi=BB_SYSTEM_ABI,.id="gba",.extensions=extensions,.models=BB_MODEL_ALL,.run=run_core,.shell=&shell,.cover_item=cart_cover};
+static const bb_shell_ops shell={.release_menu=shell_release,.capture_launch=gba_capture_launch};
+const bb_system_t bb_system_gba={.abi=BB_SYSTEM_ABI,.id="gba",.extensions=extensions,.models=BB_MODEL_ALL,.identify=identify,.run=run_core,.shell=&shell,.cover_item=cart_cover,.logo_url="https://example.invalid/logo.png"};
 const bb_system_t *const bb_systems[]={&bb_system_gba};
 const unsigned bb_system_count=1;
 const bb_system_t *bb_system_by_id(const char *id){(void)id;return &bb_system_gba;}
-bool bb_index_get(const bb_system_t *s,int i,char *p,size_t cap,bb_entry *e){(void)s;(void)i;(void)p;(void)cap;(void)e;return false;}
+bool bb_index_complete(void){return !index_stopping && index_complete;}
+bb_index_status_t bb_index_status(void){return bb_index_complete()?BB_INDEX_COMPLETE:BB_INDEX_IDLE;}
+unsigned bb_index_generation(void){return 1;}
+int bb_index_count(const bb_system_t *s){return s==&bb_system_gba && bb_index_complete();}
+bool bb_index_get(const bb_system_t *s,int i,char *p,size_t cap,bb_entry *e)
+{
+ if(!bb_index_count(s) || i!=0)return false;
+ assert(snprintf(p,cap,"test.gba")<(int)cap);
+ if(e){strcpy(e->title,"Test");strcpy(e->key,"gba-TEST-00000000");}
+ return true;
+}
 int bb_platform_count(const bb_system_t *s){(void)s;return 0;}
 bool bb_platform_budget(const bb_system_t *s){(void)s;return true;}
 bool bb_platform_claim(const bb_system_t *s){(void)s;core_entries++;return true;}
 void bb_platform_drop(void){}
-void bb_platform_restore_menu(void){}
+void bb_platform_restore_menu(void){index_stopping=false;}
 #define RELEASE(name) void name(void){releases++;}
-RELEASE(bb_save_settle)
 RELEASE(bb_last_picture_release)
-RELEASE(bb_index_shutdown)
-RELEASE(video_gpu_idle)
+void bb_index_stop_request(void)
+{
+ assert(!import_live && !update_live && !covers_busy_workers);
+ index_stopping=true;
+}
+bool bb_index_shutdown_done(void){assert(index_stopping);return now>=index_until;}
+void bb_index_start(const char *root,bool refresh)
+{(void)root;(void)refresh;assert(index_stopping);index_restarts++;index_stopping=false;}
+bool video_gpu_poll_idle(void){assert(gpu_right);return now>=gpu_until;}
 RELEASE(music_unload)
 RELEASE(icons_release)
 static int menu_fonts,menu_notes;
 void libui_release_menu(void){menu_fonts++;releases++;}
 void bb_whatsnew_exit(void){menu_notes++;releases++;}
 RELEASE(shelf_release)
+RELEASE(shelf_scene_grain_release)
+RELEASE(statsview_release)
+RELEASE(ui_mark_release)
 RELEASE(room_scene_release)
 RELEASE(room_hands_release)
 RELEASE(room_scene_tv_maps_release)
@@ -70,16 +121,61 @@ void bb_mem_probe(const char *s,const bb_system_t *sys){(void)s;(void)sys;}
 void room_pace_return_start(void){}
 /* Actual menu, prepared core and adapter entries are compiled from their translation units. */
 #define APP_NAME "BreadBox"
-enum {BB_SAVES_START,BB_SAVES_GO,BB_SAVES_CLOSE=-1};
+#include "../../../include/breadbox/bb_platform.h"
 int bb_remote_slot,bb_remote_stereo;
-static int bb_platform_saves(int moment){(void)moment;return BB_SAVES_GO;}
+static unsigned save_questions;
+static bool discard_save,queue_during_question;
+static void queue_dialog_writer(void);
+static u64 answer_delay;
+void playlog_flush(void){assert(0);}
+static unsigned config_saves;
+void config_save(void){config_saves++;}   /* the launch asks for any unwritten settings first */
+void ui_confirm_ok(const char *title,const char *body,bool game)
+{(void)title;(void)body;(void)game;assert(0);}
+bool ui_confirm_choice(const char *title,const char *body,const char *yes,const char *no,bool game);
+bool ui_confirm_destructive(const char *t,const char *m,const char *a,const char *b,bool g){return ui_confirm_choice(t,m,a,b,g);}
+bool ui_confirm_choice(const char *title,const char *body,const char *yes,const char *no,bool game)
+{
+ (void)body;
+ assert(gpu_right && !game);
+ if(++save_questions==1){
+  assert(!strcmp(title,"Not saved") && !strcmp(yes,"A  Try again") && !strcmp(no,"B  Start anyway"));
+  now+=answer_delay;
+  return false;
+ }
+ assert(save_questions==2 && !strcmp(title,"Lose the progress?"));
+ if(queue_during_question)queue_dialog_writer();
+ return discard_save;
+}
+bool ui_confirm_notice(const char *title,const char *body,const char *yes,const char *no,bool game)
+{assert(no);return ui_confirm_choice(title,body,yes,no,game);}
+void ui_postcard_failure_sync(bool closing){(void)closing;}
+#include "../../../platform/3ds/bb_platform_saves.c"
+static bool aptIsActive(void){return gpu_right;}
+static bool aptShouldJumpToHome(void){return false;}
+#define launch_error wait_error
+#include "../../../platform/3ds/bb_launch_wait.c"
+#undef launch_error
+
+bool __real_bb_save_settle_timeout(uint64_t timeout);
+bool __wrap_bb_save_settle_timeout(uint64_t timeout)
+{
+ assert(!writer_blocked || timeout==0);
+ return __real_bb_save_settle_timeout(timeout);
+}
 bool dev_remote_game(void){return false;}
 void dev_game_ended(bool ok){(void)ok;}
-static void breadbox_return_system(const bb_system_t *sys,const char *path){(void)sys;(void)path;}
-static bool bb_continue_went_back_take(void){return true;}
+/* saveid.c: the owner decision before the core opens (readable here) */
+void dev_game_refused(const char *why){(void)why;}
+static const char saveid_refusal_title[]="Could not start the game",saveid_refusal_text[]="(the refusal)";
+static bool saveid_preflight(const char *p,const char *b){(void)p;(void)b;return true;}
+static int plays;static bool went_back=true;
+static void breadbox_played_system(const bb_system_t *sys,const char *path){(void)sys;(void)path;plays++;}
+static bool bb_continue_went_back_take(void){return went_back;}
 static bool bb_pause_last_picture(const char *path){(void)path;return false;}
 static void bb_last_picture_from_screen(const char *path){(void)path;}
 static void room_walls_game_ended(const bb_system_t *sys,const char *p,const char *t){(void)sys;(void)p;(void)t;}
+
 static char launch_error[384];
 static int sw_state;
 const bb_system_t *bb_session_system(void);
@@ -90,10 +186,198 @@ static const char *emu_load_error(void){return "test disc failure";}
 static void cards_end(void){}
 #define ADAPTER
 #define bb_session_system() (&bb_system_gba)
+#include "page_turn.h"
 #include "launch-entry.inc"
 #undef bb_session_system
-bool ps1_adapter_attempt(char *error,size_t cap)
-{bb_launch l={.path="test.cue",.slot=-1};return run(&l,error,cap)!=BB_RUN_FAILED;}
+static void ps1_adapter_attempt(void)
+{
+ bb_launch l={.path="test.cue",.slot=-1};
+ char error[384];
+ assert(run(&l,error,sizeof(error))==BB_RUN_QUIT);
+}
+
+static pthread_mutex_t writer_lock=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t writer_changed=PTHREAD_COND_INITIALIZER;
+static bool writer_entered;
+static void stalled_save(void *arg)
+{
+ pthread_mutex_lock(&writer_lock);
+ writer_entered=true;
+ pthread_cond_signal(&writer_changed);
+ while(writer_blocked)pthread_cond_wait(&writer_changed,&writer_lock);
+ pthread_mutex_unlock(&writer_lock);
+ assert(bb_final_write(*(int *)arg));
+}
+static int dialog_ticket;
+static void queue_dialog_writer(void)
+{
+ char *data=malloc(4);assert(data);memcpy(data,"late",4);
+ safe_format_t format={.size=4};
+ dialog_ticket=bb_final_take("dialog-writer.sav",&format,data,0,0);
+ assert(dialog_ticket>=0);
+ writer_blocked=true;
+ bb_later(stalled_save,&dialog_ticket);
+}
+
+static void finish_test_writer(void)
+{
+ pthread_mutex_lock(&writer_lock);
+ writer_blocked=false;
+ pthread_cond_signal(&writer_changed);
+ pthread_mutex_unlock(&writer_lock);
+ bb_save_settle();
+}
+
+static void writer_deadline(void)
+{
+ char *data=malloc(5);assert(data);memcpy(data,"owned",5);
+ safe_format_t format={.size=5};
+ int ticket=bb_final_take("pending.sav",&format,data,0,0);
+ assert(ticket>=0);
+ writer_blocked=true;
+ bb_later(stalled_save,&ticket);
+ pthread_mutex_lock(&writer_lock);
+ while(!writer_entered)pthread_cond_wait(&writer_changed,&writer_lock);
+ pthread_mutex_unlock(&writer_lock);
+
+ /* Covers consume most of the same launch deadline. The real writer stays
+  * blocked until the controller returns, keeping both its thread and bytes. */
+ now=0;settle_at=60000;covers_busy_workers=1;
+ releases=core_entries=game_frames=identifications=0;
+ assert(!start_game("test.gba",NULL,NULL,false));
+ assert(now==COVERS_STOP_DEADLINE_MS && !releases && !core_entries && !game_frames && !identifications);
+ assert(!bb_session_active() && bb_final_status("pending.sav",NULL)==BB_FINAL_QUEUED);
+ assert(strstr(launch_error,"Still saving") && strstr(launch_error,"Try again in a moment."));
+ assert(access("pending.sav",F_OK)!=0);
+
+ finish_test_writer();
+ FILE *f=fopen("pending.sav","rb");char bytes[5];
+ assert(f && fread(bytes,1,5,f)==5 && !memcmp(bytes,"owned",5));
+ fclose(f);
+ now=settle_at=0;
+ assert(start_game("test.gba",NULL,NULL,false));
+ assert(plays==0);   /* Back at the Continue question, and every failed start before it: no play recorded */
+ went_back=false;
+ assert(now==0 && core_entries==1 && game_frames==1 && identifications==1 && releases>0);
+}
+
+static void launch_save_answers(void)
+{
+ int initial_plays=plays;
+ const char *path="failed-launch.sav";
+ char *data=malloc(4);assert(data);memcpy(data,"kept",4);
+ safe_format_t format={.size=4};
+ int ticket=bb_final_take(path,&format,data,0,0);assert(ticket>=0);
+ bb_final_defer_failed(ticket);
+
+ now=settle_at=0;
+ save_questions=0;discard_save=false;answer_delay=0;
+ releases=core_entries=game_frames=0;
+ assert(!start_game("test.gba",NULL,NULL,false));
+ assert(plays==initial_plays);
+ assert(save_questions==2 && now==0 && strstr(launch_error,"Start canceled"));
+ assert(!releases && !core_entries && bb_final_status(path,NULL)==BB_FINAL_FAILED);
+
+ /* Background work still shares its budget. Only time on the questions is
+  * excluded, so more than 65 seconds reading the first one cannot time out. */
+ save_questions=0;discard_save=true;answer_delay=70000;
+ settle_at=60000;covers_busy_workers=1;
+ index_until=133000;
+ assert(start_game("test.gba",NULL,NULL,false));
+ assert(plays==initial_plays+1);went_back=true;   /* a game that ran is recorded once */
+ assert(now==133000 && save_questions==2 && releases && core_entries==1 && game_frames==1);
+ assert(!bb_save_final_failed() && access(path,F_OK)!=0);
+ index_until=0;
+ /* A frame of the question can also enqueue new work. An explicit discard
+  * must wait for that owner up to the existing deadline, with no second ask. */
+ data=malloc(4);assert(data);memcpy(data,"kept",4);
+ ticket=bb_final_take(path,&format,data,0,0);assert(ticket>=0);
+ bb_final_defer_failed(ticket);
+ now=settle_at=answer_delay=0;
+ queue_during_question=true;save_questions=0;
+ releases=core_entries=game_frames=0;
+ assert(!start_game("test.gba",NULL,NULL,false));
+ assert(save_questions==2 && now==COVERS_STOP_DEADLINE_MS && !releases && !core_entries);
+ assert(bb_final_status(path,NULL)==BB_FINAL_FAILED);
+ assert(bb_final_status("dialog-writer.sav",NULL)==BB_FINAL_QUEUED);
+ finish_test_writer();
+ assert(bb_final_status("dialog-writer.sav",NULL)==BB_FINAL_WRITTEN);
+ bb_save_final_discard();
+ puts("Start anyway asks once, Back keeps the save, and slow answers do not consume the launch deadline PASS");
+}
+
+/* A logo decode in flight is busy work: the launch drain must not call it drained, and the result is published
+ * before the drain can finish (covers_release_logos then frees it; nothing decoded rides through the game). */
+uint32_t *__real_covers_mark_decode(const char *file, int max, int *ow, int *oh);
+static int logo_decodes;
+static bool logo_before_thumbs;
+uint32_t *__wrap_covers_mark_decode(const char *file, int max, int *ow, int *oh)
+{
+ (void)file;(void)max;
+ logo_decodes++;
+ if(logo_before_thumbs) {   /* after a game the logo on the card comes before the second-long small covers read */
+  assert(!covers_thumbs_loaded && !covers_thumbs_loading && covers_busy_workers==1);
+  __atomic_store_n(&covers_lanes[0].stop,true,__ATOMIC_RELEASE);
+  *ow=*oh=4;return calloc(16,4);
+ }
+ assert(covers_busy_workers==1 && covers_stop_pending() && covers_paused);   /* a launch now waits for it */
+ __atomic_store_n(&covers_lanes[0].stop,true,__ATOMIC_RELEASE);
+ *ow=*oh=4;return calloc(16,4);
+}
+static void logo_work_is_busy(void)
+{
+ covers_paused=true;covers_busy_workers=0;import_live=update_live=false;
+ covers_logos[0]=(covers_logo_state){.have=true,.checked=true,.wanted=true};
+ cover_lane *lane=&covers_lanes[0];
+ lane_work work;
+ covers_lock();
+ lane_claim(lane,&work);
+ LightLock_Unlock(&covers_list_lock);
+ assert(work.logo<0 && !logo_decodes && !covers_busy_workers);
+
+ bool thumbs_loaded=covers_thumbs_loaded, own_pngs_ok=covers_own_pngs_ok;
+ covers_thumbs_loaded=covers_own_pngs_ok=true;
+ covers_paused=false;
+ covers_worker_main(NULL);
+ __atomic_store_n(&lane->stop,false,__ATOMIC_RELEASE);
+ covers_thumbs_loaded=thumbs_loaded;
+ covers_own_pngs_ok=own_pngs_ok;
+ assert(logo_decodes==1 && covers_logos[0].px && covers_busy_workers==0 && !covers_logos[0].loading);
+ assert(!covers_stop_pending());   /* drained only after the logo was published */
+ assert(!covers_logo_due(&bb_system_gba));   /* decoded: nothing to wait for */
+ covers_release_logos();   /* the request stays: after the game the logo is read before the small covers */
+ assert(!covers_logos[0].px && covers_logos[0].wanted && covers_logos[0].have && covers_logos[0].checked);
+ covers_thumbs_loaded=false;
+ logo_decodes=0;logo_before_thumbs=true;
+ bool own=covers_own_pngs_ok;covers_own_pngs_ok=true;covers_paused=false;
+ covers_worker_main(NULL);
+ __atomic_store_n(&lane->stop,false,__ATOMIC_RELEASE);
+ covers_own_pngs_ok=own;logo_before_thumbs=false;
+ assert(logo_decodes==1 && covers_logos[0].px && !covers_thumbs_loaded && !covers_busy_workers);
+ covers_thumbs_loaded=thumbs_loaded;
+ covers_release_logos();
+ assert(covers_logo_due(&bb_system_gba));   /* freed by the launch, its file still on the card: a return waits */
+ covers_logos[0].have=false;
+ assert(!covers_logo_due(&bb_system_gba));   /* no file: only a download could bring it, a return never waits */
+ covers_logos[0].checked=false;
+ assert(covers_logo_due(&bb_system_gba));   /* not looked for yet */
+ covers_logos[0]=(covers_logo_state){0};
+}
+
+/* The PS1 library's release_menu ends its mid-scan cover hold at a launch: the cover workers and the importer
+ * stay paused through the game (covers_library_end would resume them, which the Old 3DS caught as a 1.6 MiB
+ * thumbnail load and the 4.25 MiB importer running during play). */
+static void launch_drops_library_hold(void)
+{
+ covers_resume();
+ assert(!covers_paused && covers_library_try_begin() && library_changes==1);
+ now=settle_at=0;covers_busy_workers=0;import_live=update_live=false;import_resumes=0;hold_library=true;
+ assert(start_game("test.gba",NULL,NULL,false));
+ hold_library=false;
+ assert(!library_changes && covers_paused && !import_resumes);
+ covers_resume();   /* the menu's return resumes them as usual */
+ assert(!covers_paused && import_resumes==1);
+}
 
 int main(void)
 {
@@ -102,45 +386,102 @@ int main(void)
   now=0;releases=core_entries=game_frames=0;wait_log[0]=0;
   import_live=held==1;update_live=held==2;covers_busy_workers=held==3;
   if(held==4)LightLock_Lock(&covers_list_lock);
-  if(held==5)LightLock_Lock(&covers_net_lock);
+  if(held==5)LightLock_Lock(&covers_lanes[0].lock);
   covers_slots[0].pixels=malloc(4);u8 *pixels=covers_slots[0].pixels;
-  assert(!start_game("test.gba",NULL,NULL));
+  assert(!start_game("test.gba",NULL,NULL,false));
   assert(now==COVERS_STOP_DEADLINE_MS && !releases && !core_entries);
-  assert(!bb_session_active() && covers_slots[0].pixels==pixels && covers_wait_error() && !game_frames);
+  assert(!bb_session_active() && covers_slots[0].pixels==pixels && bb_launch_wait_error() && !game_frames);
   static const char *const named[]={"", "importer", "update network", "cover loader", "cover list", "cover network"};
   assert(strstr(wait_log,named[held]) && strstr(launch_error,"Try again"));
-  now=0;
-  /* Enter a prepared session without releasing the fixture's live objects. */
-  extern bool ps1_adapter_attempt(char *,size_t);
-  assert(!ps1_adapter_attempt(launch_error,sizeof(launch_error)));
-  assert(now==COVERS_STOP_DEADLINE_MS && !game_frames && !releases && strstr(launch_error,"Try again"));
   assert(!covers_library_begin() && !library_changes && covers_slots[0].pixels==pixels);
   if(held==4)LightLock_Unlock(&covers_list_lock);
-  if(held==5)LightLock_Unlock(&covers_net_lock);
+  if(held==5)LightLock_Unlock(&covers_lanes[0].lock);
   free(pixels);covers_slots[0].pixels=NULL;
  }
  held=0;
  for(event=1;event<=5;event++){
   now=0;releases=core_entries=0;import_live=false;update_live=false;covers_busy_workers=1;
   event_at=30;closing=false;gpu_right=true;settle_at=event>=4?100:0;
-  assert(!start_game("test.gba",NULL,NULL));
+  assert(!start_game("test.gba",NULL,NULL,false));
   assert(!releases && !core_entries && now<COVERS_STOP_DEADLINE_MS);
-  if(event==4)assert(home_jumps>0 && !home_pending);
+  if(event==4){assert(home_pending);covers_busy_workers=0;assert(covers_home_frame() && home_jumps>0);}
   closing=false;gpu_right=true;home_pending=false;
  }
  covers_busy_workers=0;gpu_right=false;closing=true;now=0;
  assert(covers_stop_wait_apt() && now==0); /* APT already owns the GPU. */
- gpu_right=true;closing=false;event=5;event_at=30;settle_at=0;now=0;covers_busy_workers=1;
- assert(!start_game("test.gba",NULL,NULL) && now==COVERS_STOP_DEADLINE_MS);
+ /* A forced suspend or sleep waits past its deadline for all cover work, even with another blocker. */
+ for (int blocker = 0; blocker < 3; blocker++) {
+  covers_busy_workers=1;settle_at=COVERS_STOP_DEADLINE_MS+5000;now=0;gpu_right=true;closing=false;
+  import_live=blocker==1;update_live=blocker==2;
+  on_apt(blocker==2 ? APTHOOK_ONSLEEP : APTHOOK_ONSUSPEND,NULL);
+  assert(now==settle_at && !covers_busy_workers && covers_paused);
+  on_apt(blocker==2 ? APTHOOK_ONWAKEUP : APTHOOK_ONRESTORE,NULL);
+ }
+ /* The importer on its own still has the deadline. */
+ import_live=true;settle_at=COVERS_STOP_DEADLINE_MS+5000;now=0;
+ assert(!covers_stop_wait_apt() && now==COVERS_STOP_DEADLINE_MS);
+ import_live=false;settle_at=0;covers_busy_workers=0;covers_paused=false;now=0;
+
+ /* Exit is bounded without APT/GPU ownership and must leave a stalled worker paused.
+  * The clock limit fails immediately if a regression keeps polling past the deadline. */
+ covers_busy_workers=1;
+ clock_limit=COVERS_STOP_DEADLINE_MS;
+ gpu_right=false;closing=true;
+ assert(!covers_stop_wait_exit() && now==clock_limit && covers_busy_workers==1 && covers_paused);
+ covers_busy_workers=0;now=clock_limit=0;
+ gpu_right=true;closing=false;
+ covers_resume();
+
+ /* Launch can release the menu while a publication has a held pause. Ending it keeps
+  * both the cover lane and the importer paused until the menu explicitly resumes. */
+ assert(covers_library_try_begin());
+ unsigned resumes=import_resumes;
+ covers_release_gpu();
+ covers_library_end();
+ assert(covers_paused && import_resumes==resumes);
+ covers_resume();
+ assert(!covers_paused && import_resumes==resumes+1);
+
+ gpu_right=false;closing=true;
+ gpu_right=true;closing=false;
  for(held=1;held<=3;held++){
   event=0;settle_at=12000;now=0;core_entries=releases=0;
   import_live=held==1;update_live=held==2;covers_busy_workers=held==3;
   game_frames=0;
-  assert(start_game("test.gba",NULL,NULL));
-  assert(now==12000 && core_entries==1 && game_frames==1 && releases>0 && !covers_wait_error());
-  now=0;import_live=held==1;update_live=held==2;covers_busy_workers=held==3;
-  assert(ps1_adapter_attempt(launch_error,sizeof(launch_error)) && now==12000 && game_frames==2);
+  assert(start_game("test.gba",NULL,NULL,false));
+  assert(now==12000 && core_entries==1 && game_frames==1 && releases>0 && !bb_launch_wait_error());
  }
- assert(menu_fonts==3 && menu_notes==3);
- puts("launch deadlines, locked resources, B/HOME/sleep/close, and slow successful drains PASS");
+ assert(menu_fonts==3 && menu_notes==3 && config_saves>=3);   /* every launch first asks for unwritten settings */
+ /* The index can run a deferred job after covers have retired. It must
+  * stop within the same deadline, or leave the menu reachable and retryable. */
+ held=0;now=0;index_until=66000;settle_at=60000;covers_busy_workers=1;
+ releases=core_entries=0;
+ assert(!start_game("test.gba",NULL,NULL,false));
+ assert(now==COVERS_STOP_DEADLINE_MS && index_restarts==1 && !releases && !core_entries);
+ assert(strstr(launch_error,"collection"));
+ index_until=0;now=0;settle_at=0;gpu_until=COVERS_STOP_DEADLINE_MS+10;
+ assert(!start_game("test.gba",NULL,NULL,false));
+ assert(now==COVERS_STOP_DEADLINE_MS && index_restarts==2 && !releases && !core_entries);
+ assert(strstr(launch_error,"graphics"));
+ gpu_until=0;
+ writer_deadline();
+ identify_ok=false;now=releases=core_entries=0;
+ assert(!start_game("test.gba",NULL,NULL,false));
+ assert(!releases && !core_entries && index_restarts==3 && !covers_paused);
+ gba_legacy_game game;
+ assert(gba_legacy_library("test.gba",0,&game)==1 && !strcmp(game.path,"test.gba"));
+ identify_ok=true;
+ /* emu_run_game still makes its pinned call, but the adapter marks it
+  * prepared, so it cannot take another wait budget or dispatch APT. */
+ now=0;covers_busy_workers=1;settle_at=0;
+ ps1_adapter_attempt();
+ assert(now==0 && game_frames==2);
+ covers_busy_workers=0;
+ index_complete=false;
+ assert(start_game("test.gba",NULL,NULL,false));
+ index_complete=true;
+ launch_save_answers();
+ logo_work_is_busy();
+ launch_drops_library_hold();
+ puts("Launch uses one deadline for covers, a stalled real save writer and index; retries keep ownership; logo work is busy work; a library hold ends paused PASS");
 }

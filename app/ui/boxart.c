@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "boxart.h"
+#include "cold_code.h"
 #include "safefile.h"
 
 // ---------------------------------------------------------------- serials
@@ -493,8 +494,11 @@ int boxart_candidates(const char *names_path, const char *idx_path, const char *
 
 typedef struct { char *key; uint64_t ms; } miss_t;
 typedef struct { char *key; long size, mtime; } user_t;
+typedef struct { char *name; uint32_t a, b; } stat_t;
 static miss_t *misses;
 static int nmiss, cap_miss;
+static stat_t *stats;      // small named pairs (how often each thumbnail source had the picture)
+static int nstats;
 static user_t *users;      // covers made from the player's own picture
 static int nusers, cap_users;
 static bool dirty;
@@ -551,11 +555,15 @@ void boxart_misses_free(void)
 		free(misses[i].key);
 	for (int i = 0; i < nusers; i++)
 		free(users[i].key);
+	for (int i = 0; i < nstats; i++)
+		free(stats[i].name);
 	free(misses);
 	free(users);
+	free(stats);
 	misses = NULL;
 	users = NULL;
-	nmiss = cap_miss = nusers = cap_users = 0;
+	stats = NULL;
+	nmiss = cap_miss = nusers = cap_users = nstats = 0;
 	dirty = false;
 }
 
@@ -585,6 +593,12 @@ void boxart_misses_load(const char *path, const char *stamp)
 				ms = ms * 10 + (uint64_t)(*end++ - '0');
 			if (end > line + 2 && *end == ' ' && end[1])
 				push_miss(end + 1, ms);
+		} else if (line[0] == 'S' && line[1] == ' ') {   // "S <a> <b> <name>": kept across versions
+			long a = strtol(line + 2, &end, 10);
+			char *e2;
+			long b = strtol(end, &e2, 10);
+			if (e2 > end && *e2 == ' ' && e2[1] && a >= 0 && b >= 0)
+				boxart_stat_set(e2 + 1, (uint32_t)a, (uint32_t)b);
 		} else if (line[0] == 'U' && line[1] == ' ') {
 			long size = strtol(line + 2, &end, 10);
 			char *e2;
@@ -595,6 +609,40 @@ void boxart_misses_load(const char *path, const char *stamp)
 	}
 	fclose(f);
 	dirty = !same;
+}
+
+bool boxart_stat_get(const char *name, uint32_t *a, uint32_t *b)
+{
+	for (int i = 0; i < nstats; i++)
+		if (!strcmp(stats[i].name, name)) {
+			*a = stats[i].a;
+			*b = stats[i].b;
+			return true;
+		}
+	return false;
+}
+
+BB_MENU_CODE void boxart_stat_set(const char *name, uint32_t a, uint32_t b)
+{
+	for (int i = 0; i < nstats; i++)
+		if (!strcmp(stats[i].name, name)) {
+			if (stats[i].a != a || stats[i].b != b)
+				dirty = true;
+			stats[i].a = a;
+			stats[i].b = b;
+			return;
+		}
+	char *k = strdup(name);
+	if (!k)
+		return;
+	stat_t *n = realloc(stats, (nstats + 1) * sizeof(*n));
+	if (!n) {
+		free(k);
+		return;
+	}
+	stats = n;
+	stats[nstats++] = (stat_t){ k, a, b };
+	dirty = true;
 }
 
 bool boxart_miss_known(const char *key, uint64_t now_ms)
@@ -609,6 +657,17 @@ void boxart_miss_add(const char *key, uint64_t now_ms)
 {
 	if (push_miss(key, now_ms))
 		dirty = true;
+}
+
+void boxart_miss_remove(const char *key)
+{
+	for (int i = 0; i < nmiss; i++)
+		if (!strcmp(misses[i].key, key)) {
+			free(misses[i].key);
+			misses[i] = misses[--nmiss];
+			dirty = true;
+			return;
+		}
 }
 
 void boxart_misses_clear(void)
@@ -663,6 +722,8 @@ bool boxart_misses_save(const char *path, const char *stamp)
 		fprintf(f, "M %llu %s\n", (unsigned long long)misses[i].ms, misses[i].key);
 	for (int i = 0; i < nusers; i++)
 		fprintf(f, "U %ld %ld %s\n", users[i].size, users[i].mtime, users[i].key);
+	for (int i = 0; i < nstats; i++)
+		fprintf(f, "S %lu %lu %s\n", (unsigned long)stats[i].a, (unsigned long)stats[i].b, stats[i].name);
 	bool ok = safe_finish(f, path, true);
 	if (ok)
 		dirty = false;

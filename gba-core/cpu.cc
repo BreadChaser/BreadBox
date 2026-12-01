@@ -892,9 +892,31 @@ const u32 spsr_masks[4] = { 0x00000000, 0x000000EF, 0xF0000000, 0xF00000EF };
   }                                                                           \
 }                                                                             \
 
+#include "backup_bus.h"
+
+#ifdef GBA_RAM_BURST
+/* Nonzero while execute_ram_burst interprets (arm_stub.S, outside core BSS). */
+extern "C" u32 gba_smc_burst;
+/* [0] a burst store changed translated code, [1] frame, [2] its code
+ * changes, [3] the previous frame's, [4] a burst store wrote translated code
+ * (arm_stub.S .gba_smc.bss). */
+extern "C" u32 gba_smc_storm[5];
+extern "C" bool smc_burst_changed(void);
+/* The interpreter's stores: in a burst they first note whether they change
+ * translated code (smc_burst_changed). One call per store as before, so no
+ * store site grows. */
+extern "C" cpu_alert_type smc_write8(u32 address, u32 value);
+extern "C" cpu_alert_type smc_write16(u32 address, u32 value);
+extern "C" cpu_alert_type smc_write32(u32 address, u32 value);
+#define interpreter_write(size) smc_write##size
+#else
+#define interpreter_write(size) write_memory##size
+#endif
+
+
 #define fast_write_memory(size, type, address, value)                         \
 {                                                                             \
-  u32 _address = (address) & ~(aligned_address_mask##size & 0x03);            \
+  u32 _address = backup_store_address((address), aligned_address_mask##size & 0x03);            \
   if(_address < 0x10000000)                                                   \
   {                                                                           \
     u8 region = _address >> 24;                                               \
@@ -902,7 +924,7 @@ const u32 spsr_masks[4] = { 0x00000000, 0x000000EF, 0xF0000000, 0xF00000EF };
     STATS_MEMORY_ACCESS(write, type, region);                                 \
   }                                                                           \
                                                                               \
-  cpu_alert |= write_memory##size(_address, value);                           \
+  cpu_alert |= interpreter_write(size)(_address, value);                      \
 }                                                                             \
 
 #define load_aligned32(address, dest)                                         \
@@ -946,7 +968,7 @@ const u32 spsr_masks[4] = { 0x00000000, 0x000000EF, 0xF0000000, 0xF00000EF };
     cycles_remaining -= ws_cyc_seq[region][1];                                \
     STATS_MEMORY_ACCESS(write, u32, region);                                  \
   }                                                                           \
-  cpu_alert |= write_memory32(_address, value);                               \
+  cpu_alert |= interpreter_write(32)(_address, value);                        \
 }                                                                             \
 
 #define load_memory_u8(address, dest)                                         \
@@ -1500,8 +1522,17 @@ u8 vram[1024 * 96];
 u16 io_registers[512];
 #endif
 
+/* Instructions without a write to translated RAM code that end a burst. */
+#define RAM_BURST_QUIET 64
+
 static u32 execute_arm_internal(u32 cycles, bool vram_only)
 {
+#ifdef GBA_RAM_BURST
+  const bool burst = gba_smc_burst != 0;
+#else
+  const bool burst = false;
+#endif
+  unsigned quiet = 0;
   u32 opcode;
   u32 vram_prefetch_pc = ~0u, vram_prefetch[2] = {0, 0};
   u32 condition;
@@ -1542,6 +1573,27 @@ arm_loop:
        collapse_flags();
        if (vram_only && (reg[REG_PC] >> 24) != 0x06)
           return cycles_remaining > 0 ? (u32)cycles_remaining : update_gba(cycles_remaining);
+       if (burst) {
+          /* A PC native dispatch bridges (open bus, I/O, VRAM, palette, OAM,
+           * save chips, above 0x0DFFFFFF) ends the burst before its fetch:
+           * native dispatch then handles it as without a burst. */
+          const u32 region = reg[REG_PC] >> 24;
+          if (region == 0x01 || (region >= 0x04 && region <= 0x07) || region >= 0x0E)
+             return cycles_remaining > 0 ? (u32)cycles_remaining : update_gba(cycles_remaining);
+          /* Writes that change translated RAM code restart the count (a
+           * store of the bytes already there changes nothing, as natively). */
+          bool changed = false;
+          if (vram_interpreter_smc) {
+             vram_interpreter_smc = false;
+#ifdef GBA_RAM_BURST
+             changed = smc_burst_changed();
+#endif
+          }
+          if (changed)
+             quiet = 0;
+          else if (++quiet > RAM_BURST_QUIET)
+             return cycles_remaining > 0 ? (u32)cycles_remaining : update_gba(cycles_remaining);
+       }
 
        /* Process cheats if we are about to execute the cheat hook */
        if (reg[REG_PC] == cheat_master_hook)
@@ -3143,6 +3195,27 @@ thumb_loop:
        collapse_flags();
        if (vram_only && (reg[REG_PC] >> 24) != 0x06)
           return cycles_remaining > 0 ? (u32)cycles_remaining : update_gba(cycles_remaining);
+       if (burst) {
+          /* A PC native dispatch bridges (open bus, I/O, VRAM, palette, OAM,
+           * save chips, above 0x0DFFFFFF) ends the burst before its fetch:
+           * native dispatch then handles it as without a burst. */
+          const u32 region = reg[REG_PC] >> 24;
+          if (region == 0x01 || (region >= 0x04 && region <= 0x07) || region >= 0x0E)
+             return cycles_remaining > 0 ? (u32)cycles_remaining : update_gba(cycles_remaining);
+          /* Writes that change translated RAM code restart the count (a
+           * store of the bytes already there changes nothing, as natively). */
+          bool changed = false;
+          if (vram_interpreter_smc) {
+             vram_interpreter_smc = false;
+#ifdef GBA_RAM_BURST
+             changed = smc_burst_changed();
+#endif
+          }
+          if (changed)
+             quiet = 0;
+          else if (++quiet > RAM_BURST_QUIET)
+             return cycles_remaining > 0 ? (u32)cycles_remaining : update_gba(cycles_remaining);
+       }
 
        /* Process cheats if we are about to execute the cheat hook */
        if (reg[REG_PC] == cheat_master_hook)
@@ -3661,6 +3734,147 @@ u32 function_cc execute_arm_vram(u32 cycles)
   vram_interpreter_active = false;
   return result;
 }
+
+#ifdef GBA_RAM_BURST
+#ifdef _3DS
+#define SMC_TEXT __attribute__((section(".gba_smc.text"), noinline))
+#else
+#define SMC_TEXT __attribute__((noinline))
+#endif
+/* Code writes per frame from which a game's writes come in storms (hacks' HQ
+ * sound mixers rewrite their loop 19-92 times a frame; Mario Golf and Golden
+ * Sun patch theirs at most 7 times): only then does a write start a burst. */
+#define RAM_BURST_STORM 12
+/* One change to translated RAM code, counted in the frame it happened in. */
+static SMC_TEXT void smc_storm_count(u32 frame)
+{
+  u32 *s = gba_smc_storm;
+  if (frame != s[1]) {
+    s[3] = frame == s[1] + 1 ? s[2] : 0;
+    s[2] = 0;
+    s[1] = frame;
+  }
+  s[2]++;
+}
+/* Keep the current tags for the burst interpreter. Outside a storm, retire
+ * the changed ranges (or the whole cache in non-arena builds) before resuming. */
+extern "C" SMC_TEXT u32 function_cc smc_code_change(
+#ifdef GBA_RAM_RANGES
+  u32 address, u32 changed
+#else
+  void
+#endif
+)
+{
+  u32 *s = gba_smc_storm;
+  smc_storm_count(frame_counter);
+  if (s[2] >= RAM_BURST_STORM || s[3] >= RAM_BURST_STORM)
+    return 1;
+#ifdef GBA_RAM_RANGES
+  smc_invalidate_range(address, changed);
+#else
+  flush_translation_cache_ram();
+#endif
+  return 0;
+}
+
+/* Before a burst store: whether it writes translated code (the same tag test
+ * as vram_interpreter_mark_write) and whether it changes those bytes. Natively
+ * a store of the bytes already there is no code change (arm_stub.S
+ * smc_tagged_store); smc_burst_changed applies the same rule to each store of
+ * an instruction (every word of an STM). */
+static SMC_TEXT void smc_burst_note(u32 address, u32 bytes, u32 value)
+{
+  u32 *s = gba_smc_storm;
+  u8 *data, *tags;
+  address &= ~(bytes - 1);   /* as the store: a wide store ignores the low bits */
+  if ((address >> 24) == 2) { data = ewram + (address & 0x3FFFF); tags = data + 0x40000; }
+  else if ((address >> 24) == 3) { tags = iwram + (address & 0x7FFF); data = tags + 0x8000; }
+  else return;
+  for (u32 i = 0; i < bytes; i++)
+    if (tags[i]) {
+      s[4] = 1;
+      if (memcmp(data, &value, bytes)) s[0] = 1;   /* little-endian guest and host */
+      return;
+    }
+}
+extern "C" SMC_TEXT cpu_alert_type smc_write8(u32 address, u32 value)
+{
+  if (gba_smc_burst) smc_burst_note(address, 1, value);
+  return write_memory8(address, value);
+}
+extern "C" SMC_TEXT cpu_alert_type smc_write16(u32 address, u32 value)
+{
+  if (gba_smc_burst) smc_burst_note(address, 2, value);
+  return write_memory16(address, value);
+}
+extern "C" SMC_TEXT cpu_alert_type smc_write32(u32 address, u32 value)
+{
+  if (gba_smc_burst) smc_burst_note(address, 4, value);
+  return write_memory32(address, value);
+}
+/* After an instruction that wrote translated RAM code: whether it changed it
+ * (counted then). A write no store noted (DMA) counts as a change. */
+static SMC_TEXT bool smc_burst_counted(u32 frame)
+{
+  u32 *s = gba_smc_storm;
+  bool changed = s[0] || !s[4];
+  s[0] = s[4] = 0;
+  if (changed) smc_storm_count(frame);
+  return changed;
+}
+extern "C" SMC_TEXT bool smc_burst_changed(void)
+{
+  return smc_burst_counted(frame_counter);
+}
+/* The burst returned (a completed frame, a quiet stretch, an unmapped PC):
+ * an instruction whose code write the loop had not counted yet (its counting
+ * runs before the next instruction) is counted now, in the frame it ran in:
+ * the one before a frame that has just completed. Its code change itself is
+ * handled either way: the burst ends by dropping every RAM translation. */
+static SMC_TEXT void smc_burst_end(u32 result)
+{
+  if (vram_interpreter_smc)
+    smc_burst_counted(frame_counter - (completed_frame(result) ? 1 : 0));
+  vram_interpreter_smc = false;
+}
+
+/* The history lives as long as the translation caches: dropping them all (a
+ * reset, a new game, a state load or rewind, cheats, an option change:
+ * init_dynarec_caches, flush_dynarec_caches) starts a new one. The counts are
+ * rebuilt from the writes that follow, never saved in a state (the format is
+ * unchanged). Below RAM_BURST_STORM, each changed store invalidates code
+ * at the store boundary. */
+extern "C" SMC_TEXT void smc_storm_clear(void)
+{
+  memset(gba_smc_storm, 0, sizeof(gba_smc_storm));
+}
+
+/* A store changed translated RAM code (REG_PC: the next instruction). Self-
+ * rewriting loops (sound mixers patching their unrolled loop) write many
+ * words in a row; interpreting until the writes stop and dropping the
+ * translations once replaces a full flush and retranslation per write. */
+u32 function_cc execute_ram_burst(u32 cycles)
+{
+  vram_interpreter_active = true;
+  vram_interpreter_smc = false;
+  gba_smc_storm[0] = gba_smc_storm[4] = 0;
+  gba_smc_burst = 1;
+  u32 result;
+  if ((s32)cycles <= 0) {
+    result = update_gba(cycles);
+    if (!completed_frame(result))
+      result = execute_arm_internal(cycles_to_run(result), false);
+  } else {
+    result = execute_arm_internal(cycles, false);
+  }
+  gba_smc_burst = 0;
+  vram_interpreter_active = false;
+  smc_burst_end(result);
+  flush_translation_cache_ram();
+  return result;
+}
+#endif
 
 void init_cpu(void)
 {

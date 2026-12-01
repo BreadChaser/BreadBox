@@ -1,3 +1,4 @@
+#include "app_version.h"
 #include "ui_trace_views.h"
 #include "ht_trace.h"
 #include "ui_motion.h"
@@ -14,6 +15,8 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "theme.h"
+#include "page_turn.h"
+#include "page_present_alias.h"
 #include "icons.h"
 #include "ui_format.h"
 #include "app_paths.h"
@@ -54,6 +57,7 @@
 #include "cold_code.h"
 #include "place_cards.h"
 #include "home_model.h"
+#include "ui_words.h"
 #include "list_look.h"
 #include "home_presentation.h"
 #include "playlog.h"
@@ -61,7 +65,6 @@ int breadbox_systems_run(char *path, size_t len);
 
 // the one card when the room cannot load (home_run): no main menu without it
 #define HOME_ROOM_MISSING_TEXT "Its room file is missing or there is not enough memory. Start BreadBox again; if this keeps happening, reinstall it."
-
 
 typedef struct { int id; } tile_t;
 
@@ -111,7 +114,6 @@ static void pick_covers(void)
 	}
 }
 
-
 static const char *cont_title(void)
 {
  if(cont_ok && continue_title[0])return continue_title;
@@ -133,7 +135,6 @@ static void cont_capture_prefix(char *out, size_t cap)
 // The game the main menu would continue: its auto-save, picture and a path
 // that still exists (the disc may have moved; then the library's copy).
 #include "home_continue.inc"
-
 
 // Play together arrives with multiplayer (v0.6): until then the tile is not
 // shown; the remaining home places stay available.
@@ -190,13 +191,14 @@ static int tile_of(int place)
 	return -1;
 }
 
-// the next shown place that way (a place without its tile is skipped)
-static int room_move(int place, int dir)
+static BB_MENU_CODE void room_vertical(int step)
 {
-	int q = room_nav(place, dir);
-	for (int n = 0; q >= 0 && tile_of(q) < 0 && n < ROOM_PLACES; n++)
-		q = room_nav(q, dir);
-	return q >= 0 && tile_of(q) >= 0 ? q : -1;
+ const bb_home_place *current = bb_home_place_at(room.focus);
+ int action = room_quit_on ? E_QUIT : current ? current->action : -1;
+ const bb_home_place *next = bb_home_step(action, step, have_games && cont_ok);
+ room_quit_on = next->action == E_QUIT;
+ room.focus = room_quit_on ? ROOM_SHARE : next->place;
+ sel_id = room_quit_on ? E_SHARE : next->action;
 }
 
 // The places in the bottom bar's order (Settings before Share); left / right
@@ -210,6 +212,17 @@ static int room_tabs(int *place)
 {
  return bb_home_room_places(place,ROOM_PLACES,have_games && cont_ok);
 }
+static BB_MENU_CODE int room_pos(int place, bool quit)
+{
+ int t[ROOM_PLACES],n=room_tabs(t),i=0;
+ while(i<n&&t[i]!=place)i++;   /* the page's place in the bar, left to right (the place ids are not in bar order); the Quit tab is the last */
+ return quit?n:i;
+}
+static BB_MENU_CODE void room_moved(int was)
+{
+ int now=room_pos(room.focus,room_quit_on);   /* the player moved to another page: it turns in toward the right, back toward the left, with its own sound */
+ if(now!=was && !ui_page_navigate(now>was?PAGE_HOME_NEXT:PAGE_HOME_PREV))room_sfx("focus");
+}
 static void layout(void)
 {
  ntiles=0;
@@ -221,27 +234,29 @@ static void layout(void)
 }
 
 // At a place that stays in the room: its actions (B back to the room on the left, A on the right).
-static const ui_button_t room_at_tv[] = { { KEY_B, "Room", UI_ICON_BACK, false }, { KEY_A, "Continue", UI_ICON_PLAY, false } };
-static const ui_button_t room_at_cushions[] = { { KEY_B, "Room", UI_ICON_BACK, false }, { KEY_DLEFT, "Host", UI_ICON_PADS, false },
+static ui_button_t room_at_tv[] = { { KEY_B, NULL, UI_ICON_BACK, false }, { KEY_A, "Continue", UI_ICON_PLAY, false } };
+static ui_button_t room_at_cushions[] = { { KEY_B, NULL, UI_ICON_BACK, false }, { KEY_DLEFT, "Host", UI_ICON_PADS, false },
 	{ KEY_DRIGHT, "Join", UI_ICON_PADS, false }, { KEY_A, "Start", UI_ICON_OPEN, false } };
-static const ui_button_t room_at_wall[] = { { KEY_B, "Room", UI_ICON_BACK, false } };
+static ui_button_t room_at_wall[] = { { KEY_B, NULL, UI_ICON_BACK, false } };
 static const ui_button_t *room_actions(int *n)
 {
 	int place = room.mode == ROOM_GO || room.mode == ROOM_AT ? room.place : -1;
-	if (place >= ROOM_PLACES) { *n = 1; return room_at_wall; }
-	if (place == ROOM_CONTINUE) { *n = 2; return room_at_tv; }
-	if (place == ROOM_TOGETHER) { *n = HOME_PLAY_TOGETHER ? 4 : 1; return HOME_PLAY_TOGETHER ? room_at_cushions : room_at_wall; }   // coming soon: only B
-	*n = 0;
-	return NULL;
+	ui_button_t *actions = NULL;
+	if (place == ROOM_CONTINUE) { *n = 2; actions = room_at_tv; }
+	else if (place == ROOM_TOGETHER && HOME_PLAY_TOGETHER) { *n = 4; actions = room_at_cushions; }
+	else if (place == ROOM_TOGETHER || place >= ROOM_PLACES) { *n = 1; actions = room_at_wall; }
+	else *n = 0;
+	if (actions) actions[0].label = theme_is_room() ? UI_ROOM_TITLE : UI_HOME_TITLE;
+	return actions;
 }
 
 // The TV is where Continue lives: it shows where you left off (the Continue
 // save's picture, else the last game's picture taken at quit), else that game's
 // cover, else snow. Baked into a texture once, when it changes.
 static int room_tv_cover = -1;   // the cover the TV waits for (covers load in the background)
-static int cover_of(const char *path)
+static int cover_of(const char *path, const bb_system_t *s)   // s: found by the Continue worker
 {
-	const bb_system_t *s = path && path[0] ? bb_system_for_path(path) : NULL;
+	if (!path || !path[0]) s = NULL;
 	if (!s) return -1;
 	int n = bb_system_library_count(s);
 	for (int row = 0; row < n; row++) {
@@ -284,7 +299,7 @@ static void room_tv(void)
         if(continue_card)card_tex_ok=room_scene_picture_upload(&card_tex,continue_card);
         return;
     }
-	room_tv_cover = cont_ok ? cover_of(cont_path) : -1;
+	room_tv_cover = cont_ok ? cover_of(cont_path, continue_system) : -1;
 	room_scene_tv(NULL);   // snow, until the cover has loaded (room_tv_poll)
 }
 
@@ -372,7 +387,7 @@ static PSX3D_COLD bb_home_picture home_list_picture(void)
  for(int i=0;i<npicks;i++)picture.cover[i]=picks[i];
  return picture;
 }
-/* The list looks' home: the D-pad moves between the tiles as they stand; A on Continue or Collection opens it
+/* The list looks' home: the D-pad moves focus; A on Continue or Collection opens it
    at once (nothing to glide to). Returns that action, or -1 with the keys the room's controls still take. */
 static PSX3D_COLD int home_list_input(u32 *keys)
 {
@@ -394,7 +409,7 @@ static PSX3D_COLD int home_list_input(u32 *keys)
   bb_home_picture picture=home_list_picture();
   int action=list_look_home_move(&picture,d);
   const bb_home_place *place=bb_home_find(action);
-  if(place){room_quit_on=action==E_QUIT;if(!room_quit_on){room.focus=place->place;sel_id=action;}room_sfx("focus");}
+  if(place){room_quit_on=action==E_QUIT;if(!room_quit_on){room.focus=place->place;sel_id=action;}room_sfx("focus");k=ui_moved(k);}   /* a step with A: the move only */
  }
  *keys=k&~(pads[0]|pads[1]|pads[2]|pads[3]|KEY_L|KEY_R);   /* PSX3D's main menu: no shoulder buttons */
  if((k&KEY_A) && !room_quit_on && (room.focus==ROOM_CONTINUE || room.focus==ROOM_LIBRARY))
@@ -408,31 +423,33 @@ static int room_input(u32 k)
  if(!theme_is_room() && room.mode==ROOM_HOME){int action=home_list_input(&k);if(action>=0)return action;}
 
 	static const u32 pads[4] = { KEY_DUP | KEY_CPAD_UP, KEY_DDOWN | KEY_CPAD_DOWN, KEY_DLEFT | KEY_CPAD_LEFT, KEY_DRIGHT | KEY_CPAD_RIGHT };
-	static const int dirs[4] = { ROOM_UP, ROOM_DOWN, ROOM_LEFT, ROOM_RIGHT };
 	if (room.mode == ROOM_HOME) {
 		int focus = room.focus;
+		const int was = room_pos(room.focus, room_quit_on); const bool was_quit = room_quit_on;
 		// left / right: the bar's order, every place a stop (Share too), Quit the last; the ends stop there.
 		// The poster and the corkboard (room_walls.h) are seen from the room, not visited: nothing there
 		// opens (deep UI test F02/F18), so the D-pad never takes the camera to them.
+		if (k & KEY_X) { room_quit_on = false; room.focus = ROOM_SETTINGS; return E_SETTINGS; }
+		if (k & (KEY_DUP | KEY_DDOWN)) {
+			room_vertical(k & KEY_DUP ? -1 : 1);
+			room_moved(was);
+			return -1;
+		}
 		if (room_quit_on) {   // the bar's last tab, Quit: A asks, any other way back to Share, a tap on the bar
 			if (k & KEY_A) return E_QUIT;
 			if (k & (pads[3] | KEY_R)) return -1;   // the last stop
-			if (k & (pads[0] | pads[1] | pads[2] | KEY_L)) {
+			if (k & (pads[2] | KEY_L)) {
 				room_quit_on = false;
-				room_sfx("focus");
+				room_moved(was);
 				return -1;
 			}
-			if (k & KEY_X) room_quit_on = false;
-			else if (!(k & KEY_TOUCH)) return -1;
+			if (!(k & KEY_TOUCH)) return -1;
 		}
 		if (room_next(focus, 1) == -1 && (k & (pads[3] | KEY_R))) {   // past the last place (Share): the Quit tab
 			room_quit_on = true;
-			room_sfx("focus");
+			room_moved(was);
 			return -1;
 		}
-		for (int d = 0; d < 2; d++)   // up / down: the room's map (the cushions, the table in front)
-			if ((k & pads[d]) && room_move(focus, dirs[d]) >= 0)
-				focus = room_move(focus, dirs[d]);
 		if ((k & pads[2]) && room_next(focus, -1) >= 0) focus = room_next(focus, -1);
 		if ((k & pads[3]) && room_next(focus, 1) >= 0) focus = room_next(focus, 1);
 		if ((k & KEY_L) && room_next(focus, -1) >= 0) focus = room_next(focus, -1);
@@ -441,39 +458,47 @@ static int room_input(u32 k)
 		if (hit == ntabs) {   // the Quit tab: tapped once it is the focus, tapped again it asks
 			if (room_quit_on) return E_QUIT;
 			room_quit_on = true;
-			room_sfx("focus");
+			room_moved(was);
 			return -1;
 		}
 		if (hit >= 0) {   // a tab: that place; tapped again, go there
 			room_quit_on = false;
-			if (tabs[hit] == focus) k |= KEY_A;
+			if (tabs[hit] == focus && !was_quit) k |= KEY_A;   // tapped again, go there; from the Quit tab the first tap only goes back
 			focus = tabs[hit];
 		}
-		if (tile_of(focus) < 0)
+		const bool asked = focus != room.focus || was_quit != room_quit_on;   // the player's move; a place the library took away (no Continue now) moves the focus silently
+		if (tile_of(focus) < 0) {
 			focus = place_of(tiles[0].id);
-		if (focus != room.focus) {
-			room.focus = focus;
-			if (!(k & KEY_A)) room_sfx("focus");
+			if (!asked) ui_page_navigate(PAGE_HOME_REFRESH);
 		}
+		if (focus != room.focus) {
+			k = ui_moved(k);   // a step or a tap on another place, with A: the move only
+			room.focus = focus;
+		}
+		if (asked) room_moved(was);   // the page turns: in toward the right, back toward the left
 		if (place_of(sel_id) != focus)
 			sel_id = tiles[tile_of(focus)].id;
-		if (k & KEY_X) room.focus = ROOM_SETTINGS;
-		if (k & (KEY_A | KEY_X)) {
+		if (k & KEY_A) {
 			if (room.focus == ROOM_SHARE) return E_SHARE;   // Share owns the continuous entry and B reversal
 			if (room.focus == ROOM_SETTINGS) return E_SETTINGS;   // Settings owns entry, B reversal and the return glide
 			home_view_go(&room, room.focus);
-			room_sfx("glide");
+			if (room.focus == ROOM_LIBRARY) return E_LIBRARY;   // the Collection renders while the camera is still arriving
+			if (!ui_page_navigate(PAGE_HOME_PLACE)) room_sfx("glide");
 		}
 		return -1;
 	}
-	if (room.mode != ROOM_AT)   // gliding
+	if (room.mode == ROOM_GO && room.place != ROOM_LIBRARY && (k & KEY_B)) {
+		home_view_back(&room);
+		if (!ui_page_navigate(PAGE_PLACE_HOME)) room_sfx("back");
 		return -1;
+	}
+	if (room.mode != ROOM_AT) return -1;
 	int nact;
 	const ui_button_t *act = room_actions(&nact);
 	if (act) k = ui_bar_input(act, nact, k);
 	if (k & KEY_B) {
 		home_view_back(&room);
-		room_sfx("back");
+		if (room.place == ROOM_LIBRARY || !ui_page_navigate(PAGE_PLACE_HOME)) room_sfx("back");
 		return -1;
 	}
 	switch (room.place) {
@@ -485,16 +510,21 @@ static int room_input(u32 k)
 		if ((k & (KEY_DRIGHT | KEY_CPAD_RIGHT)) && sel_id != E_JOIN) { sel_id = E_JOIN; room_sfx("focus"); }
 		return (k & KEY_A) ? sel_id : -1;
 	case ROOM_LIBRARY:
-		return E_LIBRARY;
+		return -1;
 	case ROOM_SHARE:
 		return E_SHARE;
+#ifdef BB_UI_FIXTURES
+	case ROOM_POSTER:
+	case ROOM_BOARD:
+		return -1;
+#endif
 	}
 	return E_SETTINGS;
 }
 
 // Borrow this exact room, not a second camera or scene instance.
 static void share_room_enter(void *ud) { home_view_go(ud, ROOM_SHARE); room_sfx("glide"); }
-static void share_room_leave(void *ud) { home_view_back(ud); room_sfx("back"); }
+static void share_room_leave(void *ud) { home_view_back(ud); if (!ui_page_turns()) room_sfx("back"); }
 static bool share_room_settled(void *ud)
 {
  room_view *v = ud;
@@ -516,43 +546,9 @@ static void room_to_library(void)
 	room_return = ROOM_LIBRARY;
 }
 
-
-
-// ---------------------------------------------------------------- shapes
-
-
-
-
-
-
-
-// "No games yet": a dashed card with a question mark.
-
-// One library cover (or a plain card with the initial until its art is in).
-
-// Five covers fanned out, the middle one in front.
-
-// ---------------------------------------------------------------- top screen
-
-void home_slow_banner(void); /* shared presentation */
-
-/* the empty library's one sentence: where games go (the games folder, "/roms" before one is chosen) */
-
-
 static bool no_title;
 static void draw_top(void *ud); /* rendered by the shared home component */
-
-// ---------------------------------------------------------------- bottom screen
-
-
-// The Library tile: three random covers fanned, the front one undimmed.
-
-
-// Play together: a frame with its name, Host and Join as buttons inside it.
-
-
 static void draw_bottom(void *ud); /* rendered by the shared home component */
-
 
 // behind Settings: the picture without its title (Settings' help panel goes there)
 static void settings_top(void *ud)
@@ -566,8 +562,7 @@ static void settings_top(void *ud)
 
 // Settings borrows this room and camera through Share's neutral destination API.
 static void settings_room_enter(void *ud){home_view_go(ud,ROOM_SETTINGS);room_sfx("glide");}
-static void settings_room_leave(void *ud){home_view_back(ud);room_sfx("back");}
-static bool settings_room_settled(void *ud){room_view *v=ud;return v->mode==ROOM_AT || v->mode==ROOM_HOME;}
+static void settings_room_leave(void *ud){home_view_back(ud);if(!ui_page_turns())room_sfx("back");}
 static void settings_room_tick(void *ud,float dt)
 {
  room_view *v=ud;
@@ -583,19 +578,6 @@ static void room_plain(bool on)
 }
 // the room's own frames (not the dialogs over it): the Old 3DS draws them in 3D (video.c)
 static void room_eyes(bool on) { ui_room_eyes = on && theme_is_room(); }
-
-// The app's first picture (main.c, right after the screens work): the lamp's glow in the dark,
-// until the room is loaded and fades up from the same picture.
-static void dawn_top(void *ud) { (void)ud; shelf_scene_dawn(true); }
-static void dawn_bottom(void *ud) { (void)ud; shelf_scene_dawn(false); }
-void home_dawn(void)
-{
-	for (int i = 0; i < 2; i++) {   // both frame buffers
-		ui_begin();
-		video_present_vsync(false, dawn_top, dawn_bottom, NULL);
-	}
-	boot_mark("first picture");
-}
 
 static void present_with(void (*bottom)(void *))
 {
@@ -632,22 +614,21 @@ static u64 quit_tick;
 static bool welcome_live;   // home_run's room is up (bb_welcome_open uses it)
 static PSX3D_COLD void leave(void)
 {
-	welcome_live = false; bb_whatsnew_room(DEV_UI_NONE, false, NULL);
+	ui_page_turn_release(); welcome_live = false; bb_whatsnew_room(DEV_UI_NONE, false, NULL);
 	shelf_preload_end(false); // gameplay/Library/lifecycle takes over a pending pause
 	room_pace_priority(false);   // back to the menus' usual priority (before a game too)
 	aptSetHomeAllowed(true);
 	music_play(false);
 	ui_wants_3d = false;
-	if (cont_tex_ok)
+	if (cont_tex_ok && gspHasGpuRight())
 		C3D_TexDelete(&cont_tex);
 	cont_tex_ok = false;
-	if (card_tex_ok)
+	if (card_tex_ok && gspHasGpuRight())
 		C3D_TexDelete(&card_tex);
 	card_tex_ok = false;
 	room_tv_key[0] = 0;   // the next start makes the TV (and the card's picture) again
 }
 
-// as the library does before a game: no network during it, music faded out
 static void launch_leave(void)
 {
     // Source actions (Continue, shelf launch or multiplayer) finish OUT before
@@ -668,6 +649,7 @@ static void coming_soon(const char *what)
 {
 	static const ui_button_t back = { KEY_B, "Back", 0, false };
 	while (aptMainLoop()) {
+ if(!gspHasGpuRight()){svcSleepThread(10000000LL);continue;}
  HT("loop");
 		if (dev_tick(false) || dev_ui_pending())
 			return;
@@ -705,7 +687,7 @@ static PSX3D_COLD void home_publications(bool first_frame)
             HT("cont publish done");layout();pick_covers();HT("layout done");
             // the Continue postcard: the game in its own shape, its system on the stamp
             cont_band=continue_picture?bb_picture_band(continue_pixels):0;
-            const bb_system_t *cont_system=cont_ok?bb_system_for_path(cont_path):NULL;
+            const bb_system_t *cont_system=cont_ok?continue_system:NULL;   // found by the Continue worker
             cont_stamp=cont_system?cont_system->short_name:NULL;
             u64 tv0=svcGetSystemTick();
             if(!continue_same || !room_tv_key[0] || (!card_tex_ok && !cont_tex_ok)) { room_tv_key[0]=0; room_tv(); }
@@ -758,28 +740,36 @@ static PSX3D_COLD int home_action(int act,char *path,size_t len,home_launch_t *o
 			snprintf(out->title, sizeof(out->title), "%s", title);
 			out->resume = true;
 			room_return = ROOM_LIBRARY;   // after the game: the library, then back into the room from there
+			shelf_continue_visit();
+			ui_swap_launch_cover();
 			launch_leave();
 			return HOME_PLAY;
         }
 		case E_LIBRARY:
+			shelf_new_visit();
 			room_pose wall;
 			if (!theme_is_room() || shelf_wall_pose(&wall)) {   // continue with the same library controller
-				int r = shelf_run(path, len);
+				const ui_destination entry = { .userdata = &room, .tick = settings_room_tick,
+					.settled = share_room_settled, .draw_top = share_room_top };
+				if (!ui_page_navigate(PAGE_COLLECTION_OPEN)) room_sfx("glide");
+				int r = shelf_run_destination(path, len, theme_is_room() ? &entry : NULL);
 				ui_wants_3d = theme_is_room() && video_room_3d();
 				if (r == 1) {
 					room_return = ROOM_LIBRARY;   // after the game: its shelf, then the room
 					launch_leave();
 					return HOME_PLAY;
 				}
-				if (r == 4) {   // B on the wall: glide home from where the camera is
+				if (r == 4 || (r == 0 && !aptShouldClose())) {   // B or Start: glide home from where the camera is
 					if (shelf_wall_pose(&wall)) room_view_set_library(&room, &wall);
-					home_view_back(&room);
+					home_view_back(&room);   /* the main menu's card turns back in */
 					log_printf("room: library returned, gliding home\n");
 					music_play(true);
 					covers_resume();
 					return HOME_KEEP;
 				}
+				bool settings_folders = ui_page_turn_pending(PAGE_SETTINGS_FOLDERS);
 				leave();
+				if (settings_folders) ui_page_navigate(PAGE_SETTINGS_FOLDERS);
 				return r == 2 ? HOME_FOLDERS : r == 0 && aptShouldClose() ? HOME_QUIT : HOME_AGAIN;   // Start closes the shelf: back in the room (only the system closing leaves)
 			}
 			room_loading = true;   // building the shelves blocks: leave the cue on screen first
@@ -788,6 +778,7 @@ static PSX3D_COLD int home_action(int act,char *path,size_t len,home_launch_t *o
 			room_loading = false;
 			room_to_library();
 			leave();
+			ui_page_navigate(have_games ? PAGE_COLLECTION_OPEN : PAGE_EMPTY_OPEN);
 			return HOME_LIBRARY;
 		case E_HOST:
 		case E_JOIN:
@@ -814,7 +805,7 @@ static PSX3D_COLD int home_action(int act,char *path,size_t len,home_launch_t *o
 		}
 			return HOME_KEEP;
 		case E_QUIT:   // the room's Quit: asked first, then the way Start used to close the app
-			if (ui_confirm_pick("Quit BreadBox?", "BreadBox closes and takes you back to the HOME Menu. Your games and saves stay as they are.", "Quit", "Cancel")) {
+			if (ui_confirm_pick_exit("Quit BreadBox?", "BreadBox closes and takes you back to the HOME Menu. Your games and saves stay as they are.", "Quit", "Cancel")) {
 				quit_tick=svcGetSystemTick();
                 ui_swap_hold();
                 return HOME_KEEP;
@@ -824,12 +815,14 @@ static PSX3D_COLD int home_action(int act,char *path,size_t len,home_launch_t *o
 		case E_SETTINGS: {
 			room_plain(true);   // the room (and your hands) behind Settings
 			ui_destination scene={.userdata=&room,.enter=settings_room_enter,.leave=settings_room_leave,
-				.tick=settings_room_tick,.settled=settings_room_settled,.draw_top=settings_room_top};
+				.tick=settings_room_tick,.settled=share_room_settled,.draw_top=settings_room_top};
 			bb_settings_room_run(&scene);
 			room_plain(false);
 			if (!aptMainLoop()) { leave(); return HOME_QUIT; }   // HOME > Close inside Settings or About / Credits: nothing more to draw
-			if (settings_ui_take_folders()) {   // Settings > Games folder
+			if (settings_ui_take_folders()) {   // Settings or Welcome > Games folder
+				bool from_welcome = ui_page_turn_pending(PAGE_WELCOME_FOLDERS);
 				leave();
+				ui_page_navigate(from_welcome ? PAGE_WELCOME_FOLDERS : PAGE_SETTINGS_FOLDERS);
 				return HOME_FOLDERS;
 			}
 			// Reset all settings keeps the last game; the library may have changed
@@ -885,15 +878,28 @@ int home_run(bool games, char *path, size_t len, home_launch_t *out)
         if(bb_update_tick())return HOME_QUIT;
         if(bb_update_installing() || bb_update_committed()){bb_update_install_frame();continue;}
 		HT("preload/dev begin");
+#ifdef BB_UI_FIXTURES
+        bool wall_camera_ready = theme_is_room() && room_intro >= 1 && room.mode == ROOM_HOME &&
+                                 !quit_tick && welcome_resume < 0 && !bb_welcome_due() && swap_act < 0;
+        if (dev_tick_home(wall_camera_ready)) {
+#else
         if (dev_tick(false)) {
+#endif
 			leave();
 			return HOME_AGAIN;
 		}
 		HT("dev done");
-        int screen = dev_ui_take(); bb_whatsnew_room(screen, room_intro >= 1 && room.mode == ROOM_HOME && !quit_tick && !room_quit_on && !bb_welcome_due(), present_with);
+        int screen = dev_ui_take();
+#ifdef BB_UI_FIXTURES
+        if (screen == DEV_UI_WALL_POSTER || screen == DEV_UI_WALL_BOARD) {
+            room_quit_on = false;
+            home_view_go(&room, screen == DEV_UI_WALL_POSTER ? ROOM_POSTER : ROOM_BOARD);
+        }
+#endif
+        bb_whatsnew_room(screen, room_intro >= 1 && room.mode == ROOM_HOME && !quit_tick && !room_quit_on && !bb_welcome_due(), present_with);
 
 		if (screen == DEV_UI_LIBRARY) { leave(); return HOME_LIBRARY; }
-		if (screen == DEV_UI_WELCOME && bb_welcome_open()) { leave(); return HOME_FOLDERS; }
+		if (screen == DEV_UI_WELCOME && bb_welcome_open()) { leave(); ui_page_navigate(PAGE_WELCOME_FOLDERS); return HOME_FOLDERS; }
 		input_poll(); HT("input");
         if(quit_tick) {
             float u=(float)(svcGetSystemTick()-quit_tick)/SYSCLOCK_ARM11/sw_quitturn;
@@ -906,7 +912,7 @@ int home_run(bool games, char *path, size_t len, home_launch_t *out)
 
 		if (covers_home_frame()) continue;   // HOME: held back while the covers use the network (as in the Library)
 		if (welcome_ready()) {
-			int w = welcome_run(welcome_resume >= 0 ? welcome_resume : 0); if (w == WELCOME_FOLDERS) { leave(); return HOME_FOLDERS; }
+			int w = welcome_run(welcome_resume >= 0 ? welcome_resume : 0, false); if (w == WELCOME_FOLDERS) { leave(); ui_page_navigate(PAGE_WELCOME_FOLDERS); return HOME_FOLDERS; }
 			if (w == WELCOME_CLOSED) { leave(); return aptMainLoop() ? HOME_AGAIN : HOME_QUIT; }
 			continue;
 		}
@@ -923,8 +929,9 @@ int home_run(bool games, char *path, size_t len, home_launch_t *out)
         if(action_result==HOME_KEEP)continue;
         if(action_result>=0)return action_result;
 
-		if (bb_platform_saves(BB_SAVES_MENU) == BB_SAVES_CLOSE)   // closed inside its dialog: no more drawing
-			break;
+		int saves = bb_platform_saves(BB_SAVES_MENU);
+		if (saves == BB_SAVES_CLOSE) break;
+		if (saves == BB_SAVES_SUSPENDED) continue;
 		music_update(); HT("music");
 		const float dt = 1.0f / 60.0f * (float)video_ui_steps();   // 2 frames long on the Old's 30 fps room
 		clock_s += dt;
@@ -975,8 +982,8 @@ int home_run(bool games, char *path, size_t len, home_launch_t *out)
 // A game started here: the main menu continues it next time.
 void home_note_game(const char *path, const char *save_name, const char *title, const char *state_name)
 {
-	// A game launched from the library arrives without a title ("" = the name from the path): the room's
-	// Last played and Continue then name it as the library does, not nothing
+	if (bb_save_stopped()) return; // stopped at its Continue point: never ran, the Room keeps its last game
+	// A library launch has no title ("" = from the path): Last played and Continue name it as the library does
 	char derived[sizeof(g_cfg.last_game)];
 	if ((!title || !title[0]) && state_name && state_name[0]) {
 		ui_clean_title(state_name, derived, sizeof(derived));
@@ -1028,7 +1035,7 @@ static void place_rows(shelf_card *c, int place)
 		place_text = lines;
 		if (empty) c->hint = home_empty_help(false);   // where games go: the one sentence the empty library says everywhere
 	} else if (place == ROOM_SETTINGS) {
-		place_settings(&place_text, BB_VERSION, bb_update_glance(), theme()->name);   // Theme is on Settings > Customize
+		place_settings(&place_text, bb_app_version(), bb_update_glance(), theme()->name);   // Theme is on Settings > Customize
 	} else if (place == ROOM_QUIT_PLACE) {
 		char clean[PATH_LEN];
 		ui_clean_title(cont_title(), clean, sizeof(clean));

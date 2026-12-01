@@ -39,8 +39,16 @@ bool switches_set(const char *word)
 		sw_fs1 = sw_fs3 = false;
 		word = sw_noskip ? "o:frameskip_type=disabled" : "o:frameskip_type=auto";
 	}
-	const char *integer_keys[] = {"state=", "clock=", "cdra=", "gldbg=", "vramdump=", "autosavetest="};
-	const long limits[] = {9, 100, 1024, 0x7fffffff, 1000000, 3600};
+	const char *integer_keys[] = {"state=", "clock=", "cdra=", "gldbg=", "vramdump=",
+#ifdef BB_AUTOSAVE_TEST
+	                              "autosavetest="
+#endif
+	};
+	const long limits[] = {9, 100, 1024, 0x7fffffff, 1000000,
+#ifdef BB_AUTOSAVE_TEST
+	                       3600
+#endif
+	};
 	for (unsigned i = 0; i < sizeof(limits) / sizeof(*limits); i++) {
 		size_t n = strlen(integer_keys[i]);
 		if (!strncmp(word, integer_keys[i], n)) {
@@ -82,7 +90,11 @@ bool switches_set(const char *word)
 	static const char *flags[] = {"prof",         "stats",     "fs1",         "fs3",  "noskip",
 	                              "nogputhread",  "gputhread", "nosputhread", "acap", "renderer=gpu", "state0",    "gpuasync",
 	                              "nogpuasync",   "gpuflush",  "nogpuflush",  "aa", "rtt=old", "rtt=new", "rtt=auto", "rttcache=old", "rttcache=new", "ff=on", "ff=off", "submitstate=old", "submitstate=new", "submitclip=old", "submitclip=new", "submittex=old", "submittex=new", "pmuclass=on", "pmuclass=off", "pmurender=on", "pmurender=off", "pica_prims_old", "pica_prims_fast", "pica_prims_copy", "pica_prims_clip", "pica_prims_round", "skipgate=old", "skipgate=new", "texmask=old", "texmask=new", "texmemo=old", "texmemo=new", "idle=on", "idle=off", "stcap=main", "stcap=gpu", "stcap=auto", };
-	static const char *prefix[] = {"slider=", "stereo=", "state=", "autosavetest=", "gldbg=", "vramdump=", "pmu=", "cdra=", "clock="};
+	static const char *prefix[] = {"slider=", "stereo=", "state=",
+#ifdef BB_AUTOSAVE_TEST
+	                               "autosavetest=",   // writes saves (numbered slot 9) on a timer: only in builds made for it, never in a release
+#endif
+	                               "gldbg=", "vramdump=", "pmu=", "cdra=", "clock="};
 	bool known = false;
 	for (unsigned k = 0; k < sizeof(flags) / sizeof(*flags); k++)
 		if (!strcmp(word, flags[k]))

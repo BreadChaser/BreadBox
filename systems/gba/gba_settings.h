@@ -17,13 +17,14 @@ extern void (*gba_settings_changed)(void);
 extern bool gba_settings_solar_game;   /* the running game has a solar sensor (Boktai) */
 const char *gba_setting_label(int row, void *ud);
 void gba_settings_load(void);
-void gba_settings_save(void);
+bool gba_settings_save(void);
+const char *gba_settings_problem(void);
 void gba_settings_for_identity(const char *path, const char *identity);
 void gba_settings_for_game(const char *path);
 void gba_settings_clear(int row);
 const char *gba_settings_source(int row);
 bool gba_settings_overridden(int field);
-void gba_settings_set(int row, int dir);
+bool gba_settings_set(int row, int dir);
 /* Visible rows of the GBA settings lists (system page and in-game). */
 int gba_setting_rows(void);
 int gba_setting_field(int row);

@@ -36,6 +36,17 @@ void bb_pause_restore(void);
 #include "ui_pause.h"
 enum { BB_PAUSE_RESUME, BB_PAUSE_UNDO, BB_PAUSE_SAVE, BB_PAUSE_LOAD, BB_PAUSE_SETTINGS, BB_PAUSE_CONTROLS, BB_PAUSE_CHEATS,
  BB_PAUSE_SYSTEM, BB_PAUSE_RESET, BB_PAUSE_QUIT, BB_PAUSE_KINDS };
+/* A press that closes the card (A on Resume or Quit, B) belongs to the row it was pressed on, and A pressed
+ * while a hand-over fades in or out is dropped, never replayed onto the row selected when the fade ends. Until the
+ * close finishes no input moves the selection or acts: bb_pause_closing pins *row and keeps only the
+ * remote's exit; call it instead of the card's input. bb_pause_swap_keys is ui_swap_keys plus the
+ * pin; bb_pause_rows_open clears it when a card opens. */
+bool bb_pause_closing(int *row, u32 *keys);
+u32 bb_pause_swap_keys(int row, u32 keys, u32 swaps);
+void bb_pause_rows_open(void);
+/* The same for a card whose selection lives in *row (the PlayStation card). */
+void bb_pause_card_open(int *row);
+u32 bb_pause_card_swap_keys(u32 keys, u32 swaps);
 const char *bb_pause_row_name(int kind);
 unsigned char bb_pause_row_icon(int kind);
 /* The postcards as the card shows them: the first free card (-1 all used), how many are used, the card just

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real TCP transport/client integration; only loopback sockets are used."""
 import importlib.util
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -58,6 +60,31 @@ class Protocol(unittest.TestCase):
         self.assertEqual(self.client.request('status')['game'], 'Crash')
         with self.assertRaisesRegex(ControlError, 'unauthorized'):
             Client('127.0.0.1', 'wrong', self.port, 5).request('status')
+
+    def test_status_during_slow_listing(self):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            folder = Path('sdmc:/large')
+            folder.mkdir()
+            for n in range(637):
+                (folder / f'cartridge-{n:03}.gba').touch()
+            started, release = Path('listing-started'), Path('listing-release')
+            # Stall one SD metadata lookup without stalling either socket.
+            listing = pool.submit(Client('127.0.0.1', 'test-token', self.port, 10).request,
+                                  'ls sdmc:/large')
+            try:
+                end = time.monotonic() + 3
+                while not started.exists() and time.monotonic() < end:
+                    time.sleep(.01)
+                self.assertTrue(started.exists())
+                self.assertFalse(listing.done())
+                fast = Client('127.0.0.1', 'test-token', self.port, 1)
+                self.assertEqual(fast.request('status')['game'], 'Crash')
+                self.assertFalse(listing.done())
+            finally:
+                release.touch()
+            response = listing.result(timeout=5)
+            self.assertFalse(response['truncated'])
+            self.assertEqual(len(response['entries']), 637)
 
     def test_history_json_and_missing_counter(self):
         history = self.client.request('stats')['history']
@@ -185,10 +212,24 @@ class Protocol(unittest.TestCase):
                     c.put(d / 'cfg', target)
             with self.assertRaisesRegex(ControlError, 'usage: put'):
                 c.request('put sdmc:/3ds/PSX3D/config.ini 4294967296')
+            # rmdir: empty folders only, same path rules as rm; rm still refuses folders.
+            c.request('mkdir sdmc:/roms/bb-rmdir-test/inner')
+            c.put(d / 'cfg', 'sdmc:/roms/bb-rmdir-test/inner/f.bin')
+            for refused in ('rmdir sdmc:/roms/bb-rmdir-test', 'rmdir sdmc:/roms/bb-rmdir-test/inner',
+                            'rm sdmc:/roms/bb-rmdir-test/inner', 'rmdir sdmc:/roms/bb-rmdir-test/inner/f.bin',
+                            'rmdir sdmc:/roms/nothing', 'rmdir sdmc:/roms/../luma', 'rmdir sdmc:/luma/dumps/arm11',
+                            'rmdir sdmc:/Nintendo 3DS', 'rmdir sdmc:/'):
+                with self.assertRaises(ControlError, msg=refused):
+                    c.request(refused)
+            self.assertEqual([e['name'] for e in c.request('ls sdmc:/roms/bb-rmdir-test/inner')['entries']], ['f.bin'])
+            c.request('rm sdmc:/roms/bb-rmdir-test/inner/f.bin')
+            c.request('rmdir sdmc:/roms/bb-rmdir-test/inner')
+            c.request('rmdir sdmc:/roms/bb-rmdir-test')
+            self.assertNotIn('bb-rmdir-test', [e['name'] for e in c.request('ls sdmc:/roms')['entries']])
             # Busy: a running game or batch refuses every file command.
             c.request('busy on')
             try:
-                for command in ('ls sdmc:/', 'logs', 'crashes', 'states Silent_Hill', 'get sdmc:/roms/big.bin'):
+                for command in ('ls sdmc:/', 'rmdir sdmc:/roms/x', 'logs', 'crashes', 'states Silent_Hill', 'get sdmc:/roms/big.bin'):
                     with self.assertRaisesRegex(ControlError, 'busy'):
                         c.request(command)
             finally:

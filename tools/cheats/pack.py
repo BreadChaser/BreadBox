@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""Pack the libretro-database cheat lists into one indexed file per system (romfs:/cheats/<system>.bbc).
+
+  python3 -I tools/cheats/pack.py <libretro-database checkout> <output directory>
+
+Systems: ps1 (key = file name), gba and gb (Game Boy and Color): key = CRC-32 of the whole ROM (big endian), taken from the
+no-intro list of retail dumps, so a ROM hack or a modified file never gets a list made for the original.
+Format (little endian), read by app/ui/bb_cheatdb.c (version 3):
+  header 32 bytes: "BBCH", version 3, key length, record count, index offset, data offset, file size, header CRC-32
+  record: key (key length bytes) + offset of the game's table in the data + entry count (2 x u32)
+  game table: CRC-32 of the rest, block count, then per block: offset of its compressed text in the data, compressed
+    size, text size, text CRC-32, number of the block's first entry (5 x u32)
+  block: zlib of about 4 KiB of lines "<type>\t<description>\t<code>\n" (whole entries), so a row can be read without
+    inflating a whole game: the app keeps a small index and two or three blocks in memory, never the list.
+Types: p PlayStation, c GBA CodeBreaker, g Game Boy GameShark (RAM write), n Game Genie.
+Left out (the core cannot run them, so a list of them would only be switches that do nothing): GBA codes in a
+format gpSP cannot run (encrypted seeds, eight plus eight digits) and Game Boy GameShark types other than 01.
+Also left out: an empty code, or a code that still needs a typed value ("?", "XX").
+"""
+import html
+import os
+import re
+import struct
+import sys
+import zlib
+
+GBA_CODE_MAX = 1023   # gpSP refuses a longer code ("Cheats are too big")
+HEX = re.compile(r'^[0-9A-Fa-f]+$')
+DEVICES = re.compile(r'\s*\((Code Breaker|CodeBreaker|GameShark|Game Genie|Xploder|Game Buster|Action Replay|'
+                     r'GB Compatible|SGB Enhanced|diff|DuckStation)\)', re.I)
+REGIONS = {'usa', 'europe', 'japan', 'world', 'germany', 'france', 'spain', 'italy', 'australia', 'korea', 'china',
+           'asia', 'brazil', 'canada', 'netherlands', 'sweden', 'denmark', 'norway', 'russia', 'taiwan', 'unknown',
+           'finland', 'hong kong', 'scandinavia', 'poland', 'portugal', 'greece', 'mexico'}
+NOT_RETAIL = re.compile(r'\((Beta|Proto|Demo|Sample|Kiosk|Possible|Unl|Pirate)', re.I)
+
+
+def norm(text):
+    return re.sub(r'[^a-z0-9]', '', text.lower())
+
+
+def split_name(name):
+    """-> (title, regions set or None, text of all parentheses)"""
+    title = re.split(r'\s+\(', name, maxsplit=1)[0]
+    groups = re.findall(r'\(([^()]*)\)', name)
+    regions = None
+    if groups:
+        parts = [p.strip().lower() for p in groups[0].split(',')]
+        if parts and all(p in REGIONS for p in parts):
+            regions = set(parts)
+    return title, regions, groups
+
+
+def read_text(path):
+    with open(path, 'rb') as f:
+        raw = f.read()
+    try:
+        return raw.decode('utf-8')
+    except UnicodeDecodeError:
+        return raw.decode('latin-1')
+
+
+def cht_entries(text):
+    desc, code = {}, {}
+    for m in re.finditer(r'^cheat(\d+)_desc\s*=\s*"(.*)"\s*$', text, re.M):
+        desc[int(m.group(1))] = m.group(2)
+    for m in re.finditer(r'^cheat(\d+)_code\s*=\s*"(.*)"\s*$', text, re.M):
+        code[int(m.group(1))] = m.group(2)
+    return [(re.sub(r'\s+', ' ', desc[i]).strip(), code[i].strip()) for i in sorted(desc) if i in code]
+
+
+def gba_words(code):
+    """The words of a CodeBreaker code as gpSP reads them ("AAAAAAAA VVVV" pairs, any non-hex text between), or None."""
+    text = re.sub(r'[^0-9A-Fa-f]', ' ', code)
+    words = re.findall(r'[0-9A-Fa-f]+', text)
+    out = []
+    i = 0
+    while i < len(words):
+        if len(words[i]) == 12:
+            out.append((int(words[i][:8], 16), int(words[i][8:], 16)))
+            i += 1
+        elif len(words[i]) == 8 and i + 1 < len(words) and len(words[i + 1]) == 4:
+            out.append((int(words[i], 16), int(words[i + 1], 16)))
+            i += 2
+        else:
+            return None
+    return out or None
+
+
+def gba_parse(code):
+    """gba-core/cheats.c cheat_parse, step for step (and systems/gba/gba_cheat_code.c, the same port in C): every character that is
+    not a hex digit is a space, and a word is sscanf("%08x %04hx") at a position that moves on by exactly 13, then over spaces.
+    -> [(address, value)] or None when the core would not take the whole code."""
+    if len(code) >= 1024:
+        return None
+    buf = ''.join(c if c in '0123456789abcdefABCDEF' else ' ' for c in code)
+    pos, words = 0, []
+    while pos < len(buf):
+        p = pos
+        while p < len(buf) and buf[p] == ' ':
+            p += 1
+        m = re.match(r'[0-9A-Fa-f]{1,8}', buf[p:])
+        if not m:
+            break
+        p += len(m.group(0))
+        x = int(m.group(0), 16)
+        while p < len(buf) and buf[p] == ' ':
+            p += 1
+        m2 = re.match(r'[0-9A-Fa-f]{1,4}', buf[p:])
+        if not m2:
+            break
+        words.append((x, int(m2.group(0), 16)))
+        pos += 13
+        while pos < len(buf) and buf[pos] == ' ':
+            pos += 1
+        if len(words) >= 64:
+            break
+    return words if words and pos >= len(buf) else None
+
+
+GBA_SIZES = {2: 0x40000, 3: 0x8000, 4: 0x400, 5: 0x400, 6: 0x18000, 7: 0x400, 14: 0x10000}
+GBA_COND = (7, 10, 11, 12, 13, 15)
+
+
+def _gba_fits(addr, extra, nbytes):
+    size = GBA_SIZES.get((addr >> 24) & 15, 0)
+    off = (addr & 0xFFFFFF) + extra
+    return bool(size) and (addr & 0xFFFFFF) < size and off + nbytes <= size
+
+
+def gba_code_ok(code):
+    """What the app runs (systems/gba/gba_cheat_code.c, the same rules and test vectors): plain CodeBreaker that gpSP takes whole
+    and executes inside the memory it names, with no encryption seed or master-hook word anywhere (the core scans every word),
+    no slide or super code behind a check (a false check skips one word, not the payload), and button checks only as
+    D0000020 with one of the ten buttons."""
+    words = gba_parse(code)
+    if not words:
+        return False
+    n = len(words)
+    i = 0
+    while i < n:
+        addr, val = words[i]
+        op, a = addr >> 28, addr & 0x0FFFFFFF
+        if op == 9:
+            return False
+        if op in (0, 1):
+            i += 1
+            continue
+        if op == 13:
+            if addr != 0xD0000020 or not val or val > 0x3FF or val & (val - 1):
+                return False
+            i += 1
+            continue
+        if op in (4, 5):
+            if i and (words[i - 1][0] >> 28) in GBA_COND:
+                return False
+            if not GBA_SIZES.get((a >> 24) & 15):
+                return False
+            if op == 4:
+                if i + 1 >= n or (words[i + 1][0] >> 28) in (1, 9):
+                    return False
+                count, step = words[i + 1][0] & 0xFFFF, words[i + 1][1]
+                if not count or count > 0x400 or not _gba_fits(a, (count - 1) * step, 2):
+                    return False
+                i += 2
+            else:
+                nbytes = val * 2
+                need = (nbytes + 5) // 6
+                if not val or i + need > n - 1 or not _gba_fits(a, 0, nbytes):
+                    return False
+                if any((words[i + k][0] >> 28) in (1, 9) for k in range(1, need + 1)):
+                    return False
+                i += need + 1
+            continue
+        if op in GBA_COND:
+            if not 2 <= ((a >> 24) & 15) <= 14:
+                return False
+            i += 1
+            continue
+        if op not in (2, 3, 6, 8, 14):
+            return False
+        width = 1 if op == 3 else (4 if op == 14 and a & 1 else 2)
+        base = a & ~1 if op == 14 else a
+        if not _gba_fits(base, 0, width):
+            return False
+        i += 1
+    return True
+
+
+def classify_gba(code):
+    """-> (type, normalized code) or None to drop"""
+    found = _classify_gba(code)
+    return found if found and len(found[1]) <= GBA_CODE_MAX else None
+
+
+def _classify_gba(code):
+    if not code or '?' in code:
+        return None
+    tokens = [t for t in re.split(r'[+;\s]+', code) if t]
+    if not tokens or len(code) > GBA_CODE_MAX:
+        return None
+    if any(re.search(r'[Xx]', t) for t in tokens):
+        return None
+    if not all(HEX.match(t) for t in tokens):
+        return None
+    flat = ''.join(tokens)
+    if all(len(t) == 12 for t in tokens) or (all(len(t) == 8 for t in tokens[0::2]) and all(len(t) == 4 for t in tokens[1::2])
+                                              and len(tokens) % 2 == 0):
+        words = [flat[i:i + 12] for i in range(0, len(flat), 12)] if all(len(t) == 12 for t in tokens) else \
+            [tokens[i] + tokens[i + 1] for i in range(0, len(tokens), 2)]
+        norm = '+'.join(w[:8] + ' ' + w[8:] for w in words)
+        return ('c' if gba_code_ok(norm) else 'e'), norm
+    return 'e', '+'.join(t.upper() for t in tokens)   # 8+8 GameShark / Action Replay (usually encrypted)
+
+
+def classify_gb(code):
+    if not code or '?' in code:
+        return None
+    tokens = [t for t in re.split(r'[+;\s]+', code) if t]
+    if not tokens or any(re.search(r'[Xx]', t) and not re.match(r'^[0-9A-Fa-f]{3}-', t) for t in tokens):
+        return None
+    kinds = set()
+    out = []
+    for t in tokens:
+        if re.match(r'^[0-9A-Fa-f]{3}-[0-9A-Fa-f]{3}(-[0-9A-Fa-f]{3})?$', t):
+            if int(t[6], 16) < 8:   # the complemented address nibble: ROM is 0000..7FFF; Gambatte masks, mGBA ignores: not a code
+                kinds.add('b')
+            else:
+                kinds.add('n')
+            out.append(t.upper())
+        elif re.match(r'^[0-9A-Fa-f]{8}$', t):
+            kinds.add('g' if t[:2] == '01' else 'b')
+            out.append(t.upper())
+        else:
+            kinds.add('b')
+            out.append(t.upper())
+    if kinds == {'n'}:
+        return 'n', '+'.join(out)
+    if kinds == {'g'}:
+        return 'g', '+'.join(out)
+    return 'b', '+'.join(out)   # mixed or unknown: not applied as a whole
+
+
+def parse_dat(path):
+    """-> list of (name, serial, crc int)"""
+    text = read_text(path)
+    games = []
+    for g in re.finditer(r'^game \((.*?)^\)', text, re.M | re.S):
+        body = g.group(1)
+        nm = re.search(r'^\s*(?:name|comment) "(.*?)"', body, re.M)
+        sr = re.search(r'serial "(.*?)"', body)
+        cr = re.search(r'crc ([0-9A-Fa-f]{8})', body)
+        if nm and cr:
+            games.append((nm.group(1), sr.group(1) if sr else '', int(cr.group(1), 16)))
+    return games
+
+
+def match_keys(file_name, games_by_title):
+    """The DAT entries (name, serial, crc) a cheat file belongs to: same title, a region both name."""
+    base = DEVICES.sub('', file_name[:-4])
+    title, regions, _ = split_name(base)
+    found = games_by_title.get(norm(title), [])
+    out = []
+    for name, serial, crc in found:
+        if NOT_RETAIL.search(name) and norm(name) != norm(base):
+            continue
+        _, gregions, _ = split_name(name)
+        if norm(name) == norm(base) or regions is None or gregions is None or 'world' in regions or 'world' in gregions \
+                or (regions & gregions):
+            out.append((name, serial, crc))
+    if regions is None and len({(s or str(c)) for _, s, c in out}) > 1 and not any(norm(n) == norm(base) for n, _, _ in out):
+        return []   # an unmarked region with several candidates: do not guess
+    return out
+
+
+def merge(lists):
+    """Entries of several files for one game: the same code once, the longer description kept."""
+    order, by_code = [], {}
+    for kind, desc, code in lists:
+        k = code.upper()
+        if k in by_code:
+            if len(desc) > len(by_code[k][1]):
+                by_code[k] = (kind, desc, code)
+            continue
+        by_code[k] = (kind, desc, code)
+        order.append(k)
+    return [by_code[k] for k in order]
+
+
+def clean_name(desc):
+    """Upstream descriptions carry HTML entities ("&amp;") and double-encoded UTF-8 ("PokÃ\x83Â©mon"): both are repaired."""
+    desc = html.unescape(desc)
+    for _ in range(4):
+        for codec in ('latin-1', 'cp1252'):
+            try:
+                fixed = desc.encode(codec).decode('utf-8')
+            except (UnicodeEncodeError, UnicodeDecodeError):
+                continue
+            if fixed != desc and '\ufffd' not in fixed:
+                desc = fixed
+                break
+        else:
+            break
+    return desc
+
+
+def load_name_fixes():
+    """tools/cheats/name-fixes.tsv: system <TAB> list key (file name / ROM CRC in hex) <TAB> old name <TAB> new name <TAB> why.
+    A fix is added only after the cheat was run and its effect was seen not to match its name (see the file)."""
+    fixes = {}
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'name-fixes.tsv')
+    if os.path.exists(path):
+        for line in open(path, encoding='utf-8'):
+            if line.strip() and not line.startswith('#'):
+                system, key, old, new = line.rstrip('\n').split('\t')[:4]
+                fixes[(system, key, old)] = new
+    return fixes
+
+
+BLOCK_TARGET = 4096   # a block ends once its text reaches this (an entry is never split)
+
+
+def build_blocks(entries):
+    """-> [(compressed, text size, text CRC-32, first entry)] for one game's entries"""
+    blocks, text, first = [], bytearray(), 0
+    for i, (k, d, c) in enumerate(entries):
+        if len(d.encode('utf-8')) > 255:
+            raise ValueError('description over 255 bytes: ' + d[:40])
+        text += ('%s\t%s\t%s\n' % (k, d.replace('\t', ' '), c)).encode('utf-8')
+        if len(text) >= BLOCK_TARGET or i == len(entries) - 1:
+            blocks.append((zlib.compress(bytes(text), 9), len(text), zlib.crc32(bytes(text)) & 0xFFFFFFFF, first))
+            text, first = bytearray(), i + 1
+    return blocks
+
+
+STATS = {'blocks': 0, 'max_block_text': 0, 'max_blocks': 0}
+
+
+def write_db(path, keylen, records, system=''):
+    """records: list of (key bytes of keylen, entries). Equal entry lists share their blocks and table."""
+    records.sort(key=lambda r: r[0])
+    fixes = load_name_fixes()
+    def fixed(key, d):
+        return fixes.get((system, key.decode('utf-8') if system == 'ps1' else key.hex(), clean_name(d)), clean_name(d))
+    records = [(key, [(k, fixed(key, d), c) for k, d, c in entries if fixed(key, d) != '-']) for key, entries in records]   # "-" = left out
+    records = [r for r in records if r[1]]   # a game whose every entry was left out has no list
+    count = len(records)
+    index_off = 32
+    data_off = index_off + count * (keylen + 8)
+    data, seen, index = bytearray(), {}, bytearray()
+    for key, entries in records:
+        sig = tuple(entries)
+        if sig not in seen:
+            table = bytearray()
+            blocks = build_blocks(entries)
+            for comp, size, crc, first in blocks:
+                table += struct.pack('<5I', len(data), len(comp), size, crc, first)
+                data += comp
+                STATS['max_block_text'] = max(STATS['max_block_text'], size)
+            STATS['blocks'] += len(blocks)
+            STATS['max_blocks'] = max(STATS['max_blocks'], len(blocks))
+            body = struct.pack('<I', len(blocks)) + bytes(table)
+            seen[sig] = len(data)
+            data += struct.pack('<I', zlib.crc32(body) & 0xFFFFFFFF) + body
+        index += key.ljust(keylen, b'\0') + struct.pack('<2I', seen[sig], len(entries))
+    total = data_off + len(data)
+    head = struct.pack('<4s6I', b'BBCH', 3, keylen, count, index_off, data_off, total)
+    head += struct.pack('<I', zlib.crc32(head) & 0xFFFFFFFF)
+    with open(path, 'wb') as f:
+        f.write(head + index + data)
+    return total
+
+
+def pack_ps1(root, out):
+    folder = os.path.join(root, 'cht', 'Sony - PlayStation')
+    records, longest, biggest, kept = [], 0, (0, ), 0
+    for f in sorted(os.listdir(folder)):
+        if not f.endswith('.cht'):
+            continue
+        entries, seen = [], set()
+        for desc, code in cht_entries(read_text(os.path.join(folder, f))):
+            if not code or '?' in code or not desc or (desc, code) in seen:
+                continue
+            seen.add((desc, code))
+            entries.append(('p', desc, code))
+        if not entries:
+            continue
+        kept += len(entries)
+        biggest = max(biggest, (len(entries), f))
+        name = f[:-4].encode('utf-8')
+        longest = max(longest, len(name))
+        records.append((name, entries))
+    keylen = (longest + 1 + 3) // 4 * 4
+    size = write_db(os.path.join(out, 'ps1.bbc'), keylen, records, 'ps1')
+    return 'ps1: %d files, %d entries (none cut; the longest list: %d entries, %s), %d bytes' % (len(records), kept, biggest[0], biggest[1], size)
+
+
+def pack_nintendo(root, out, systems, outname, classify, key_of):
+    """One file for the systems named (Game Boy and Game Boy Color share one: their ROM CRC-32s never collide)."""
+    per_key, unmatched, matched_files, files_total = {}, [], 0, 0
+    for system in systems:
+        folder = os.path.join(root, 'cht', 'Nintendo - ' + system)
+        games = parse_dat(os.path.join(root, 'metadat', 'no-intro', 'Nintendo - %s.dat' % system))
+        by_title = {}
+        for name, serial, crc in games:
+            by_title.setdefault(norm(split_name(name)[0]), []).append((name, serial, crc))
+        for f in sorted(os.listdir(folder)):
+            if not f.endswith('.cht'):
+                continue
+            files_total += 1
+            found = match_keys(f, by_title)
+            entries = []
+            listed = cht_entries(read_text(os.path.join(folder, f)))
+            # A CodeBreaker file with an encryption seed (an entry that is one 9xxxxxxx word, "(M) Must Be On") holds only ciphertext after
+            # it: gpSP cannot decrypt, and read as plain it is garbage that writes anywhere. The whole file is left out.
+            seeded = classify is classify_gba and any(len(w) == 1 and (w[0][0] >> 28) == 9 for _, code in listed
+                                                      for w in [gba_words(code) or [(0, 0), (0, 0)]])
+            for desc, code in listed:
+                c = classify(code)
+                if c and desc:
+                    entries.append(('e' if seeded and c[0] == 'c' else c[0], desc, c[1]))
+            if not found:
+                unmatched.append(f)
+                continue
+            matched_files += 1
+            for name, serial, crc in found:
+                key = struct.pack('>I', crc)
+                per_key.setdefault(key, []).extend(entries)
+    records, kept, left_out = [], 0, 0
+    for key, lists in per_key.items():
+        runnable = [e for e in lists if e[0] in 'cgn']
+        left_out += len(lists) - len(runnable)
+        merged = merge(runnable)
+        if merged:
+            records.append((key, merged))
+            kept += len(merged)
+    size = write_db(os.path.join(out, outname), 4, records, outname[:-4])
+    return '%s: %d of %d cheat files matched a known game, %d keys, %d entries (%d the core cannot run left out), %d bytes' % (
+        outname, matched_files, files_total, len(records), kept, left_out, size)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    root, out = sys.argv[1], sys.argv[2]
+    os.makedirs(out, exist_ok=True)
+    print(pack_ps1(root, out))
+    print(pack_nintendo(root, out, ['Game Boy Advance'], 'gba.bbc', classify_gba, 'crc'))
+    print(pack_nintendo(root, out, ['Game Boy', 'Game Boy Color'], 'gb.bbc', classify_gb, 'crc'))
+    print('blocks: %(blocks)d, the largest block text %(max_block_text)d bytes, the most blocks in one game %(max_blocks)d' % STATS)
+
+
+if __name__ == '__main__':
+    main()

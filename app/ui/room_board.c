@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 #include "room_walls.h"
+#include "cold_code.h"
 
 // ---------------------------------------------------------------- the cards
 
@@ -310,6 +311,11 @@ bool room_wall_of(const room_file *f, const char *name, room_wall *w)
 	memset(w, 0, sizeof(*w));
 	if (!p || p[3] <= 0 || p[4] <= 0 || (p[5] != 1 && p[5] != -1)) return false;
 	memcpy(w->plane, p, sizeof(w->plane));
+	// How far the layers on this wall stand off its plane is the room file's call (the anchor's numbers after the
+	// plane; the bake checks them against the 16-bit depth buffer with the rest of the room: tools/room/lamplight/
+	// depth.py). A file without them gets distances a depth step apart at the glide's distance.
+	static const uint8_t apart[3] = { 11, 22, 33 };
+	for (int i = 0; i < 3; i++) w->layer[i] = p[6 + i] >= 1 && p[6 + i] <= 255 ? (uint8_t)(p[6 + i] + .5f) : apart[i];
 	const float at[3] = { p[0] + p[5] * 150, p[1], p[2] }, toward[3] = { p[5], 0, 0 };
 	room_probe_light(f, at, toward, w->light);
 	w->unit = room_light_unit(f);
@@ -359,7 +365,7 @@ static int quad(const room_wall *w, const float st[4][2], float off, float u0, f
 int room_poster_mesh(const room_wall *w, float u1, float v1, room_vertex *out)
 {
 	const float st[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
-	return quad(w, st, 2, 0, 0, u1, v1, 128, out);
+	return quad(w, st, w->layer[0], 0, 0, u1, v1, 128, out);
 }
 
 static uint32_t hash(const room_card *c)
@@ -422,14 +428,19 @@ int room_board_mesh(const room_wall *w, const room_board *b, room_vertex *out, i
 		bool ticket = c->kind == ROOM_CARD_PLAYED;
 		float cu = (float)(c->spot % 4 * ROOM_BOARD_CELL), cv = (float)(c->spot / 4 * ROOM_BOARD_CELL);
 		corners(w, p.s, p.t, p.w, p.h, p.angle, 7, -9, st);   // its shadow, down and to the right
-		n += quad(w, st, 2, U + 18, V + 2, U + 30, V + 14, 128, out + n);
+		n += quad(w, st, w->layer[0], U + 18, V + 2, U + 30, V + 14, 128, out + n);
 		corners(w, p.s, p.t, p.w, p.h, p.angle, 0, 0, st);
 		// half a texel in from the cell's edges: the bilinear filter never reaches the next cell
-		n += quad(w, st, 3, cu + .5f, cv + .5f, cu + (ticket ? ROOM_TICKET_W : ROOM_POSTCARD_W) - .5f, cv + (ticket ? ROOM_TICKET_H : ROOM_POSTCARD_H) - .5f, CARD_SHADE, out + n);
+		n += quad(w, st, w->layer[1], cu + .5f, cv + .5f, cu + (ticket ? ROOM_TICKET_W : ROOM_POSTCARD_W) - .5f, cv + (ticket ? ROOM_TICKET_H : ROOM_POSTCARD_H) - .5f, CARD_SHADE, out + n);
 		// the pin near the top edge's middle
 		float c0 = cosf(p.angle), s0 = sinf(p.angle), py = p.h / 2 - 5;
 		corners(w, p.s, p.t, 13, 13, p.angle, -py * s0, py * c0, st);
-		n += quad(w, st, 5, U + 32 + 8 * p.pin + 1, V + 1, U + 32 + 8 * p.pin + 7, V + 7, 128, out + n);
+		n += quad(w, st, w->layer[2], U + 32 + 8 * p.pin + 1, V + 1, U + 32 + 8 * p.pin + 7, V + 7, 128, out + n);
 	}
 	return n;
+}
+
+BB_MENU_CODE unsigned room_board_library_key(unsigned generation, uint32_t counts_key)
+{
+	return generation * 2654435761u ^ counts_key;
 }

@@ -38,9 +38,3 @@ PSX3D_COLD int look_bar_cells(const ui_button_t *buttons,const int *order,int co
  for(int i=UI_LOOK_ZERO;i<count;i++){x[i]=at;w[i]=need[i]+extra;at+=w[i];}
  return count;
 }
-PSX3D_COLD void look_notice(const char *text,u32 ink)
-{
- C2D_DrawRectSolid(UI_LOOK_ZERO,UI_LOOK_NOTICE_Y,UI_CARD_Z_NOTICE_LINE,UI_BOTTOM_SCREEN_WIDTH,UI_LOOK_NOTICE_H,theme()->card_top);
- ui_text_ex(NULL,UI_LOOK_TILE_INSET,UI_LOOK_NOTICE_Y+(UI_LOOK_NOTICE_H-UI_LOOK_TEXT_EM*UI_TEXT_FLOOR)/UI_LOOK_TWO,UI_TEXT_FLOOR,ink,UI_TEXT_ALIGN_LEFT,
-  ui_fit(text,UI_TEXT_FLOOR,UI_BOTTOM_SCREEN_WIDTH-UI_LOOK_TILE_INSET*UI_LOOK_TWO));
-}

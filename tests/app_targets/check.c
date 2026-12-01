@@ -1,4 +1,5 @@
 // Exercise the real backup writer with BreadBox's root, without an SDK.
+#include "safefile.h"
 #include "app_policy.h"
 #include "history.h"
 #include <assert.h>
@@ -12,6 +13,10 @@ int main(void)
 	mkdir("sdmc:", 0700); mkdir("sdmc:/3ds", 0700);
 	mkdir("sdmc:/3ds/PSX3D", 0700); mkdir("sdmc:/3ds/BreadBox", 0700);
 	assert(APP_TITLE_ID == 0x000400000B0B0B00ULL);
+	// start-up grows the stream table once (all opened at the same time, all closed again)
+	assert(safe_reserve_streams() == SAFE_STREAMS_RESERVED);
+	FILE *again = fmemopen((char[1]){0}, 1, "r");
+	assert(again && !fclose(again));
 	assert(!strcmp(APP_SD_ROOT, "sdmc:/3ds/BreadBox"));
 	// The frozen PSX3D folder is only ever read (import), never written.
 	const char *other = "sdmc:/3ds/PSX3D/backups";

@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>PlayStation and Game Boy Advance games on the Nintendo 3DS, in one app.</b></p>
+<p align="center"><b>PlayStation, Game Boy Advance and Game Boy / Color games on the Nintendo 3DS, in one app.</b></p>
 
 <p align="center">
   <a href="https://github.com/BreadChaser/BreadBox/releases/latest"><img src="https://raw.githubusercontent.com/BreadChaser/BreadBox/badges/release.svg" alt="Latest release"></a>
@@ -36,8 +36,8 @@
   </tr>
 </table>
 
-BreadBox plays PlayStation and Game Boy Advance games on every 3DS and 2DS. Its
-main menu is a small 3D room: walk to the bookcase for your games, to the TV to
+BreadBox plays PlayStation, Game Boy Advance and Game Boy / Color games on every 3DS
+and 2DS. Its main menu is a small 3D room: walk to the bookcase for your games, to the TV to
 pick up where you left off, or to the oscilloscope for Settings. It finds your games on
 the SD card by itself, needs no BIOS files, and keeps itself up to date over
 Wi-Fi. BreadBox is the successor to [PSX3D](https://github.com/BreadChaser/PSX3D)
@@ -46,30 +46,32 @@ and brings your PSX3D saves over on first start.
 All screenshots were taken on real consoles.
 
 > [!NOTE]
-> BreadBox 0.9.4 is a public beta. Most games play well, but demanding
+> BreadBox 0.9.5 is a public beta. Most games play well, but demanding
 > PlayStation games run slower on the Old 3DS, and some games have drawing
 > problems. See [Performance](#performance) and [Known issues](#known-issues).
 
 ## Features
 
-**Two systems in one app**
+**Three systems in one app**
 - PlayStation, drawn by the 3DS graphics chip, with tested settings for many games applied automatically
 - Game Boy Advance, with battery saves, real-time clock games and the solar sensor in the Boktai games
-- Built-in BIOS for both systems: BIOS files are optional
-- Fast forward in every game, and rewind on New 3DS
-- 3D: Game Boy Advance games get layered depth with the 3D slider; on New 3DS, PlayStation games can sit behind the screen or use the experimental Real 3D
+- Game Boy and Game Boy Color, with battery saves, real-time clock games and palettes for original Game Boy games
+- No BIOS files needed: PlayStation and Game Boy Advance have one built in, and a real one is used if you add it
+- Fast forward in every game; rewind on New 3DS, and in Game Boy / Color games on every 3DS
+- 3D: Game Boy, Game Boy Color and Game Boy Advance games get layered depth with the 3D slider; on New 3DS, PlayStation games can sit behind the screen or use the experimental Real 3D
 - Widescreen for PlayStation games with a tested fix
-- Cheats for both systems
+- Cheats for every system
 
 **A room instead of a menu**
 - The room is the main menu, in a Day or a Night style
 - Your Collection is a bookcase with one shelf per system; take a game out to see its box
-- Box art downloads by itself for both systems
+- Box art downloads by itself for every system
 - A short welcome tour on first start shows you around and finds your games
 
 **Keeps your progress safe**
 - **Continue**: your place is saved when you pause, quit or the 3DS sleeps, and shows up as a postcard in the room; PlayStation games also save it every few minutes
 - Twelve postcards per game for your own save states, each with a picture of the moment
+- A deleted postcard can be brought back with Undo
 - Automatic saves and memory cards keep backups you can put back
 - A save from another emulator is asked about before it is used, and the original is kept
 
@@ -77,6 +79,7 @@ All screenshots were taken on real consoles.
 - Updates itself over Wi-Fi: Ask first, Automatic or Off
 - Copies your memory cards, postcards, settings, cheats and BIOS files from PSX3D
 - Share BreadBox with a friend: the coffee table shows a QR code for FBI
+- Tap the pencil in a page's corner to draw on it
 
 ## Install
 
@@ -108,6 +111,7 @@ for new games at every start, and downloads box art by itself.
 |---|---|
 | PlayStation | `.cue/.bin`, `.chd`, `.pbp`, `.img`, `.mdf`, `.m3u` |
 | Game Boy Advance | `.gba`, or a `.zip` with one game inside |
+| Game Boy / Game Boy Color | `.gb`, `.gbc` |
 
 `.iso` images are untested. The `.img` and `.mdf` checks cover raw, single-track
 images; other layouts are untested. Switching discs in `.pbp` and `.m3u` files is
@@ -134,7 +138,7 @@ More in the guides: [games, BIOS, box art and your files](docs/getting-started.m
 | Game Boy Advance | D-pad or Circle Pad | D-pad |
 | Game Boy Advance | X, or tap the touch screen | Pause menu |
 | In a game | SELECT + R | Fast forward on / off |
-| In a game | Hold SELECT + L | Rewind (New 3DS) |
+| In a game | Hold SELECT + L | Rewind (New 3DS; Game Boy / Color on every 3DS) |
 
 Buttons can be changed per system in **Settings → Systems**, and the fast
 forward and rewind shortcuts in **Settings → Customize**. The Old 3DS shows L2
@@ -164,7 +168,7 @@ Every measured game, the scenes and the method: [docs/performance.md](docs/perfo
 - Demanding games run below full speed on the Old 3DS.
 - Real 3D (New 3DS) and some PlayStation picture effects have drawing problems.
 - A few Game Boy Advance games don't play: games that need the link cable, a
-  motion sensor or other extra cartridge hardware, and games over 32 MB. See the
+  motion sensor or other extra cartridge hardware, and 64 MB GBA Video carts. See the
   [compatibility list](docs/compatibility.md#game-boy-advance).
 - Game Boy Advance has no touch-screen buttons in this version, so the touch
   screen stays dark while you play. Tap it to pause.
@@ -192,13 +196,13 @@ and attach `log.txt` if you can.
 ## FAQ
 
 **Old 3DS or New 3DS?**
-Both are supported. The New 3DS has a faster processor, adds rewind for both
-systems, and adds 3D for PlayStation games. The Old 3DS runs most Game Boy
+Both are supported. The New 3DS has a faster processor, adds rewind for PlayStation
+and Game Boy Advance games, and adds 3D for PlayStation games. The Old 3DS runs most Game Boy
 Advance games and many PlayStation games at full speed; demanding PlayStation
 3D games are slower there. See [Performance](#performance).
 
 **Do I need a BIOS?**
-No. Both systems have one built in. A real one is used automatically if you add it.
+No. Every system starts without one. A real PlayStation or Game Boy Advance BIOS is used automatically if you add it.
 
 **Can I keep PSX3D?**
 Yes. BreadBox is a separate app with its own folder. It copies PSX3D's saves
@@ -221,7 +225,7 @@ bannertool, at the versions pinned in the repository. Full steps are in
 git clone https://github.com/BreadChaser/BreadBox.git
 cd BreadBox
 make            # build/3ds/BreadBox.3dsx
-make cia        # installable CIA (needs bannertool and a fixed makerom)
+make release    # installable CIA (needs bannertool and a fixed makerom)
 make host-tests
 ```
 
@@ -243,7 +247,8 @@ Developer documentation is indexed in [docs/dev/](docs/dev/README.md).
   [artwork, fonts and cheat sources](tools/art/CREDITS.md)
 
 The full list is in [CREDITS](CREDITS). The PlayStation emulator lives in
-`core/`; Game Boy Advance has its own emulator and renderer in `gba-core/`.
+`core/`, Game Boy Advance has its own emulator and renderer in `gba-core/`, and
+the Game Boy / Color emulator is in `systems/gb/core/`.
 
 BreadBox is licensed under the [GPL-2.0-or-later](LICENSE). Keep LICENSE,
 CREDITS and the core and dependency notices when you share sources or binaries.

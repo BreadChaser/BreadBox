@@ -22,6 +22,7 @@
 #include "clip.h"
 #include "history.h"
 #include "disc_thread.h"
+#include "saveid.h"
 
 // What a memory card file is (safefile.h): its exact size and the header the
 // core looks at first ...
@@ -56,7 +57,7 @@ static bool card_deep_ok(const void *data, size_t size)
 
 static safe_format_t card_format(size_t size)
 {
-	return (safe_format_t){ size, card_prefix(size)?0:2, card_prefix(size)?NULL:card_head_ok, card_deep_ok, NULL, NULL };
+	return (safe_format_t){ size, card_prefix(size)?0:2, card_prefix(size)?NULL:card_head_ok, card_deep_ok, NULL, {NULL} };
 }
 
 // backups: <dir>/<group><ext> keeps its copies under <group>
@@ -268,7 +269,7 @@ static struct {
 	u8 *data;
 	u8 *shadow;         // what the SD card holds
  u8 *image;size_t prefix; /* header-bearing cards: reserved complete file, header retained */
-	bool on, dirty, locked;
+	bool on, dirty, locked, pending;   /* pending: named by the core, read once the owner is decided */
 	card_trouble_t trouble;
 	u64 retry_at;
 	card_hist_t hist;
@@ -312,6 +313,27 @@ static card_load_t core_card_load(typeof(core_card[0]) *c, const char *label)
 	return r;
 }
 
+/* cards_begin ran: the save owner is decided (saveid.c), so a card the core names from then on (a disc
+ * change) is read at once; before it, while the core loads, it only waits (core_card_open) */
+static bool cards_open;
+
+static void core_card_open(int i)
+{
+	typeof(core_card[0]) *c = &core_card[i];
+	c->pending = false;
+	card_load_t r = core_card_load(c, i ? "memory card 2" : "memory card 1");
+	size_t bytes = CORE_CARD_SIZE + c->prefix;
+	c->trouble = trouble_of(r);
+	c->locked = c->trouble != CARD_TROUBLE_NONE;
+	c->dirty = r == CARD_UNSAVED;
+	c->shadow = c->prefix && !c->image?NULL:malloc(bytes);
+	if (c->shadow)
+		memcpy(c->shadow,c->image?c->image:c->data,bytes);
+	else { c->locked = true; c->trouble = CARD_TROUBLE_MEMORY; }
+	if (safe_name(c->path, NULL) == SAFE_NAME_PRESENT && !c->locked)
+		card_session_copy(&c->hist,c->image?c->image:c->data,bytes);
+}
+
 void __wrap_LoadMcd(int mcd, char *str)
 {
 	typeof(core_card[0]) *c = mcd == 1 || mcd == 2 ? &core_card[mcd - 1] : NULL;
@@ -326,20 +348,13 @@ void __wrap_LoadMcd(int mcd, char *str)
 	snprintf(c->path, sizeof(c->path), "%s", str);
 	c->data = (u8 *)(mcd == 1 ? Mcd1Data : Mcd2Data);   // the core's empty card until loaded
 	card_hist_init(&c->hist, c->path);
-	card_load_t r = core_card_load(c, mcd == 1 ? "memory card 1" : "memory card 2");
-	size_t bytes = CORE_CARD_SIZE + c->prefix;
-	c->trouble = trouble_of(r);
-	c->locked = c->trouble != CARD_TROUBLE_NONE;
-	c->dirty = r == CARD_UNSAVED;
-	c->shadow = c->prefix && !c->image?NULL:malloc(bytes);
-	if (c->shadow)
-		memcpy(c->shadow,c->image?c->image:c->data,bytes);
-	else { c->locked = true; c->trouble = CARD_TROUBLE_MEMORY; }
-	if (safe_name(c->path, NULL) == SAFE_NAME_PRESENT && !c->locked)
-		card_session_copy(&c->hist,c->image?c->image:c->data,bytes);
 	c->on = true;
+	if (cards_open)
+		core_card_open(mcd - 1);
+	else
+		c->pending = c->locked = true;   // nothing is written to it before it is read (cards_begin)
 	str[0] = 0;               // the core's Config.McdN: memory only from now on
-	__real_LoadMcd(mcd, str); // still marks the card as inserted and new
+	__real_LoadMcd(mcd, str); // still marks the card as inserted and new (an empty name leaves its data alone)
 }
 
 // write the core's cards that changed (now: also right after a failed write);
@@ -378,7 +393,23 @@ void cards_begin(const char *srm)
 	ps1_disc_thread_prepare();
 	snprintf(srm_path, sizeof(srm_path), "%s", srm);
 	card_hist_init(&srm_hist, srm_path);
+	cards_open = true;
+	if (saveid_unreadable) {
+		/* The start is refused (saveid_confirm, finding 02): no card is read, repaired, copied to Backups or
+		 * ever written while it ends */
+		free(srm_shadow);
+		srm_shadow = NULL;
+		srm_dirty = false;
+		srm_locked = true;
+		srm_trouble = CARD_TROUBLE_NONE;
+		for (int i = 0; i < 2; i++)
+			core_card[i].pending = false;
+		return;
+	}
 	srm_load();
+	for (int i = 0; i < 2; i++)
+		if (core_card[i].pending)
+			core_card_open(i);
 }
 
 card_trouble_t cards_trouble(char *label, size_t len)
@@ -552,6 +583,7 @@ card_write_result cards_finalize(void)
 
 void cards_end(void)
 {
+	cards_open = false;
 	free(srm_shadow);
 	srm_shadow = NULL;
 	srm_path[0] = 0;

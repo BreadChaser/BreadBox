@@ -1,0 +1,22 @@
+{
+  "commit": "e4318a5a388c55b9372ca4225ee9846fbd138df4",
+  "elf_sha256": "ef3c4e6d14fc20027b0975b02fe673ed617d67850a573f4e34b8f47d54f23fca",
+  "functions": {
+    "game_apt": {
+      "fingerprint": "35edb9db84dcf4993df422ff4d1f97fa3a15a218fc15560bdb82c0e79f2b74ba",
+      "regions": [
+        {
+          "address": 5053588,
+          "length": 8,
+          "sha256": "29ba7128b7d48325cfc1018afc03e1aa2e2ba5ac56101b6d6e6dd71cc9a9f57f",
+          "words": [
+            [
+              744,
+              0
+            ]
+          ]
+        }
+      ]
+    }
+  }
+}

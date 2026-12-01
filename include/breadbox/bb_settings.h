@@ -8,17 +8,20 @@ typedef enum { BB_SOURCE_NONE, BB_SOURCE_SYSTEM, BB_SOURCE_RECOMMENDED,
  BB_SOURCE_CHANGED, BB_SOURCE_ALL } bb_setting_source;
 typedef enum { BB_ROW_VALUE, BB_ROW_ACTION, BB_ROW_HEADING } bb_settings_kind;
 typedef enum { BB_RESET_SCOPE, BB_RESET_CONTROLS, BB_RESET_RECOMMENDED } bb_settings_reset;
+typedef enum { BB_RESET_NORMAL, BB_RESET_BLOCKED, BB_RESET_RECOVER } bb_settings_reset_mode;
 typedef struct {
  const char *path,*key,*title;
  bool game, running;
 } bb_settings_context;
 typedef struct {
  int id;
- const char *section,*label,*value,*help,*notice;
+ const char *section,*label,*value,*notice;
  bb_settings_kind kind;
  bb_setting_source source;
  bool system_changed,can_clear;
- const char *short_help; /* optional complete sentence for the two-line hang tag */
+ bool no_description;   /* said on purpose: a description would only repeat the label */
+ const char *desc_key;    /* key of the setting's description in the text table (bb_text.h); the value's own line is found by the value */
+ const char *tag_note;    /* optional one short line under the tag's rule: what applies to this row alone */
  bool advanced; /* the system's Advanced page (speed, compatibility, troubleshooting), not its main list */
 } bb_settings_row;
 typedef struct bb_settings_ops {
@@ -31,6 +34,8 @@ typedef struct bb_settings_ops {
  void (*close)(void);
  /* Optional: an action requests that the caller resume its paused game. */
  bool (*resume_requested)(void);
+ /* Optional: a scope can require recovery or be unsafe to reset. */
+ bb_settings_reset_mode (*reset_mode)(void);
 } bb_settings_ops;
 struct bb_system;
 /* Caller retains context strings and backdrop userdata for this blocking menu. */
@@ -41,6 +46,10 @@ const char *bb_settings_source_name(bb_setting_source);
 int bb_settings_hotkey_get(int slot);
 const char *bb_settings_hotkey_exception(int slot);
 void bb_settings_hotkey_cycle(int slot,int direction);
+#ifdef BB_RETRO_SPEED
+void bb_settings_hotkey_cycle_filtered(int slot,int direction,
+ bool (*clashes)(void *, unsigned),void *context);
+#endif
 void bb_settings_hotkey_default(int slot);
 #include "ui_destination.h"
 void bb_settings_room_run(const ui_destination *scene);

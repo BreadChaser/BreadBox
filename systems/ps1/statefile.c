@@ -20,12 +20,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __3DS__
+#include <3ds/svc.h>
+#else
+#include <sched.h>
+#endif
 #include "../../core/libpcsxcore/psxcommon.h"
 #include "../../core/libpcsxcore/r3000a.h"
 #include "../../core/libpcsxcore/gpu.h"
 #include "../../core/include/psemu_plugin_defs.h"
 #include "statefile.h"
 #include "ps1_pad.h"
+#include "state_ext.h"
+#include "cold_code.h"
 
 bool __real_retro_serialize(void *data, size_t size);
 bool __real_retro_unserialize(const void *data, size_t size);
@@ -56,6 +63,7 @@ bool __real_retro_unserialize(const void *data, size_t size);
 #define MISC_DISC_AT (MISC_AT + 8 * sizeof(u32))   // int CdromFrontendId
 
 state_result_t state_last_result;
+BB_LATE_BSS const state_ext_hooks_t *state_ext_hooks;
 size_t state_tail_measured;
 unsigned state_reason;
 void (*state_disc_query)(char *name, size_t len, unsigned *index, unsigned *count);
@@ -74,7 +82,7 @@ struct stream {
 static size_t stream_len;      // the buffer given to retro_(un)serialize
 static bool stream_refused;    // the last stream refused an access
 
-static void *s_open(const char *name, const char *mode)
+BB_MENU_CODE static void *s_open(const char *name, const char *mode)
 {
 	if (!name || !mode)
 		return NULL;
@@ -88,7 +96,7 @@ static void *s_open(const char *name, const char *mode)
 	return s;
 }
 
-static int s_read(void *file, void *buf, u32 len)
+BB_MENU_CODE static int s_read(void *file, void *buf, u32 len)
 {
 	struct stream *s = file;
 	if (!s || !buf)
@@ -98,15 +106,19 @@ static int s_read(void *file, void *buf, u32 len)
 		return -1;
 	}
 	memcpy(buf, s->buf + s->pos, len);
+	if (state_ext_hooks)
+		state_ext_hooks->read(buf, s->buf + s->pos, len);
 	s->pos += len;
 	return len;
 }
 
-static int s_write(void *file, const void *buf, u32 len)
+BB_MENU_CODE static int s_write(void *file, const void *buf, u32 len)
 {
 	struct stream *s = file;
 	if (!s || !buf)
 		return -1;
+	if (s->write && state_ext_hooks)
+		state_ext_hooks->writing(buf, len);
 	if (s->refused || !s->write || len > s->len - s->pos) {
 		s->refused = true;
 		return -1;
@@ -139,18 +151,33 @@ static long s_seek(void *file, long offs, int whence)
 // ---------------------------------------------------------------- checksum
 
 static u32 crc_table[4][256];
+static int crc_state;   // 0: uninit, 1: initing, 2: ready
 
 static void crc_init(void)
 {
-	for (u32 i = 0; i < 256; i++) {
-		u32 c = i;
-		for (int k = 0; k < 8; k++)
-			c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
-		crc_table[0][i] = c;
+	if (__atomic_load_n(&crc_state, __ATOMIC_ACQUIRE) == 2)
+		return;
+	int expected = 0;
+	if (__atomic_compare_exchange_n(&crc_state, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+		for (u32 i = 0; i < 256; i++) {
+			u32 c = i;
+			for (int k = 0; k < 8; k++)
+				c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
+			crc_table[0][i] = c;
+		}
+		for (u32 i = 0; i < 256; i++)
+			for (int t = 1; t < 4; t++)
+				crc_table[t][i] = (crc_table[t - 1][i] >> 8) ^ crc_table[0][crc_table[t - 1][i] & 0xff];
+		__atomic_store_n(&crc_state, 2, __ATOMIC_RELEASE);
+	} else {
+		while (__atomic_load_n(&crc_state, __ATOMIC_ACQUIRE) != 2) {
+#ifdef __3DS__
+			svcSleepThread(100000LL);
+#else
+			sched_yield();
+#endif
+		}
 	}
-	for (u32 i = 0; i < 256; i++)
-		for (int t = 1; t < 4; t++)
-			crc_table[t][i] = (crc_table[t - 1][i] >> 8) ^ crc_table[0][crc_table[t - 1][i] & 0xff];
 }
 
 // standard CRC-32 (zlib's), four bytes a step; start with crc 0
@@ -158,7 +185,7 @@ unsigned state_crc32(const void *data, size_t len, unsigned crc)
 {
 	const u8 *p = data;
 	u32 c = ~crc;
-	if (!crc_table[0][1])
+	if (__atomic_load_n(&crc_state, __ATOMIC_ACQUIRE) != 2)
 		crc_init();
 	for (; len && ((uintptr_t)p & 3); len--)
 		c = crc_table[0][(c ^ *p++) & 0xff] ^ (c >> 8);
@@ -178,7 +205,8 @@ unsigned state_crc32(const void *data, size_t len, unsigned crc)
 
 static size_t tail_expected(void)
 {
-	return state_tail_measured ? state_tail_measured : STATE_TAIL;
+	size_t measured = __atomic_load_n(&state_tail_measured, __ATOMIC_ACQUIRE);
+	return measured ? measured : STATE_TAIL;
 }
 
 // A state BreadBox just wrote (no RetroArch header): the layout it measured,
@@ -203,7 +231,7 @@ static void finish_own(struct stream *s)
 		if (tail != tail_expected())
 			log_printf("state: layout after the SPU block is %u bytes, not %u: update STATE_TAIL\n",
 				(unsigned)tail, (unsigned)tail_expected());
-		state_tail_measured = tail;
+		__atomic_store_n(&state_tail_measured, tail, __ATOMIC_RELEASE);
 	}
 	state_trailer_t t;
 	if (s->pos + sizeof(t) > s->len)
@@ -223,21 +251,22 @@ static void finish_own(struct stream *s)
 	memcpy(s->buf + s->len - sizeof(t), &t, sizeof(t));
 }
 
-const state_trailer_t *state_trailer(const void *data, size_t size, bool *crc_ok)
+bool state_trailer_read(const void *data, size_t size, bool *crc_ok, state_trailer_t *out)
 {
-	static state_trailer_t t;
+	state_trailer_t t;
 	if (crc_ok)
 		*crc_ok = false;
 	if (!data || size < sizeof(t))
-		return NULL;
+		return false;
 	memcpy(&t, (const char *)data + size - sizeof(t), sizeof(t));
 	if (memcmp(t.magic, TRAILER_MAGIC, sizeof(t.magic)) || t.version != 1 ||
 	    t.data_len > size - sizeof(t) || t.disc[sizeof(t.disc) - 1])
-		return NULL;
+		return false;
 	if (crc_ok)
 		*crc_ok = !(t.flags & STATE_SEALED) ||
 			state_crc32(&t, offsetof(state_trailer_t, crc), state_crc32(data, t.data_len, 0)) == t.crc;
-	return &t;
+	*out = t;
+	return true;
 }
 
 bool state_file_info(const char *path, unsigned *reason, unsigned *saved, unsigned *id)
@@ -257,32 +286,38 @@ bool state_file_info(const char *path, unsigned *reason, unsigned *saved, unsign
 bool state_seal(void *data, size_t size)
 {
 	state_trailer_t t;
-	if (!state_trailer(data, size, NULL))
+	if (!state_trailer_read(data, size, NULL, &t))
 		return false;
-	memcpy(&t, (char *)data + size - sizeof(t), sizeof(t));
 	t.flags |= STATE_SEALED;
 	t.crc = state_crc32(&t, offsetof(state_trailer_t, crc), state_crc32(data, t.data_len, 0));
 	memcpy((char *)data + size - sizeof(t), &t, sizeof(t));
 	return true;
 }
 
-static void s_close(void *file)
+BB_MENU_CODE static void s_close(void *file)
 {
 	struct stream *s = file;
 	if (!s)
 		return;
 	stream_refused = s->refused;
+	if (s->write && state_ext_hooks)
+		state_ext_hooks->saved();
 	if (s->write && !s->refused) {   // no stale bytes in the unused space
+		if (state_ext_hooks)   // what the core leaves out (state_ext.h), before the trailer
+			s->pos += state_ext_hooks->write(s->buf + s->pos,
+				s->len - s->pos > sizeof(state_trailer_t) ? s->len - s->pos - sizeof(state_trailer_t) : 0);
 		memset(s->buf + s->pos, 0, s->len - s->pos);
 		finish_own(s);
 	}
 	free(s);
 }
 
-void state_stream_install(void)
+BB_MENU_CODE void state_stream_install(void)
 {
 	SaveFuncs = (struct PcsxSaveFuncs){ s_open, s_read, s_write, s_seek, s_close };
 	crc_init();
+	if (state_ext_install)   // absent from host tests of the stream alone
+		state_ext_install();
 }
 
 // After the SPU block: the other components' records (tail_expected() bytes
@@ -339,7 +374,8 @@ state_result_t state_check(const void *data, size_t size)
 	bool crc_ok;
 	if (!p || size < 16 + STATE_HEAD)
 		return STATE_NOT_A_STATE;
-	const state_trailer_t *t = state_trailer(p, size, &crc_ok);
+	state_trailer_t trailer;
+	const state_trailer_t *t = state_trailer_read(p, size, &crc_ok, &trailer) ? &trailer : NULL;
 	if (!strncmp(p, "RASTATE", 7)) {   // a RetroArch header, the state follows
 		p += 16;
 		size -= 16;
@@ -359,7 +395,7 @@ state_result_t state_check(const void *data, size_t size)
 	return check_tail(p, size, SPU_SIZE_AT + sizeof(spu) + spu);
 }
 
-bool __wrap_retro_serialize(void *data, size_t size)
+BB_MENU_CODE static bool write_state(void *data, size_t size)
 {
 	if (!data)
 		return false;
@@ -367,6 +403,11 @@ bool __wrap_retro_serialize(void *data, size_t size)
 	stream_refused = true;   // stays set if the stream is never opened
 	bool ok = __real_retro_serialize(data, size);
 	return ok && !stream_refused;
+}
+
+BB_MENU_CODE bool __wrap_retro_serialize(void *data, size_t size)
+{
+	return state_ext_hooks ? state_ext_hooks->transfer(write_state, data, size) : write_state(data, size);
 }
 
 // The state's disc, as an index into the current game's disc list: the core
@@ -377,7 +418,8 @@ bool __wrap_retro_serialize(void *data, size_t size)
 // -1: put nothing back; -2: the disc is not in the list.
 static int disc_fix(char *p, size_t size, int *old)
 {
-	const state_trailer_t *t = state_trailer(p, size, NULL);
+	state_trailer_t trailer;
+	const state_trailer_t *t = state_trailer_read(p, size, NULL, &trailer) ? &trailer : NULL;
 	u32 magic;
 	int now;
 	if (!strncmp(p, "RASTATE", 7)) {
@@ -401,7 +443,7 @@ static int disc_fix(char *p, size_t size, int *old)
 	return 0;
 }
 
-bool __wrap_retro_unserialize(const void *data, size_t size)
+BB_MENU_CODE static bool read_state(void *data, size_t size)
 {
 	state_last_result = state_check(data, size);
 	if (state_last_result != STATE_OK)
@@ -429,6 +471,19 @@ bool __wrap_retro_unserialize(const void *data, size_t size)
 		state_last_result = STATE_PARTLY;
 		return false;
 	}
+	if (state_ext_hooks) {
+		state_trailer_t trailer;
+		bool have_trailer = state_trailer_read(data, size, NULL, &trailer);
+		// the record is found from the start of the core's state, after any RetroArch header
+		const char *core_state = (const char *)data + (strncmp(data, "RASTATE", 7) ? 0 : 16);
+		state_ext_hooks->loaded(core_state, have_trailer ? trailer.data_len : 0);
+	}
 	ps1_pad_settle();   // the state brought its own pad (ps1_pad.h)
 	return true;
+}
+
+
+BB_MENU_CODE bool __wrap_retro_unserialize(const void *data, size_t size)
+{
+	return state_ext_hooks ? state_ext_hooks->transfer(read_state, (void *)data, size) : read_state((void *)data, size);
 }

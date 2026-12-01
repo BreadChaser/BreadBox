@@ -151,7 +151,7 @@ bool gba_load_state(const void* src)
      palette_ram_converted[i] = convert_palette(eswap16(palette_ram[i]));
   }
 
-  video_reload_counters();
+  video_reload_counters();   // also rebuilds the wait-state tables from the restored WAITCNT
 
   // Reset most of the frame state and dynarec state
 #ifdef HAVE_DYNAREC

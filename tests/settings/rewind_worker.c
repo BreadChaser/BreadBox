@@ -107,6 +107,7 @@ static void *test_malloc(size_t n)
 	return malloc(n);
 }
 #define malloc test_malloc
+void cheats_game_reset(void){}
 #include "../../systems/ps1/rewind.c"
 #undef malloc
 

@@ -15,5 +15,6 @@ int bb_home_count(bool have_continue);
 const bb_home_place *bb_home_at(int row, bool have_continue);
 const bb_home_place *bb_home_find(int action);
 const bb_home_place *bb_home_place_at(int place);
+const bb_home_place *bb_home_step(int action, int step, bool have_continue);
 int bb_home_neighbor(int place, int step, bool have_continue);
 int bb_home_room_places(int *places, int capacity, bool have_continue);

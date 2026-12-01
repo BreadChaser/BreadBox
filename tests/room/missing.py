@@ -14,7 +14,7 @@ assert 'room_on' not in home and 'shelf_theme_active' not in home, 'a room-less 
 # After a game main.c opens the Library (bb_platform_restore_menu ignores a failed room load); without its room
 # the Library leaves before anything else (4), main goes home (at_home), and home_run shows the card. tests/shelf runs it.
 shelf = (root / 'app/ui/shelf.c').read_text()
-body = shelf[shelf.index('int shelf_run(char *path, size_t cap)\n{'):]
+body = shelf[shelf.index('int shelf_run_destination(char *path, size_t cap, const ui_destination *entry)\n{'):]
 first = [l.strip() for l in body.split('\n')[2:] if l.strip() and not l.strip().startswith('//')][0]
 assert first == 'if (!shelf_scene_in_room()) return 4;', 'shelf_run must leave first when the room is missing: ' + first
 scene = (root / 'app/ui/shelf_scene.c').read_text()

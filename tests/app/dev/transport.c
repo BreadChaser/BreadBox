@@ -93,9 +93,14 @@ Thread threadCreate(void (*entry)(void *), void *arg, size_t stack, int priority
 }
 int threadJoin(Thread t, u64 ns)
 {
-	(void)ns;
-	pthread_join(t->id, NULL);
-	return 0;
+	if (!ns) return pthread_tryjoin_np(t->id, NULL);
+	if (ns == UINT64_MAX) return pthread_join(t->id, NULL);
+	struct timespec deadline;
+	clock_gettime(CLOCK_REALTIME, &deadline);
+	deadline.tv_nsec += ns;
+	deadline.tv_sec += deadline.tv_nsec / 1000000000;
+	deadline.tv_nsec %= 1000000000;
+	return pthread_timedjoin_np(t->id, NULL, &deadline);
 }
 void threadFree(Thread t)
 {
@@ -172,6 +177,14 @@ bool dev_update(const char *args, char *out, size_t n)
 }
 int archive_getmtime(const char *name, u64 *mtime)
 {
+	if (!strncmp(name, "sdmc:/large/", sizeof("sdmc:/large/") - 1)
+	    && access("listing-release", F_OK)) {
+		FILE *started = fopen("listing-started", "w");
+		if (started) fclose(started);
+		u64 deadline = osGetTime() + 10000;
+		while (access("listing-release", F_OK) && osGetTime() < deadline)
+			svcSleepThread(1000000);
+	}
 	struct stat st;
 	if (stat(name, &st))
 		return -1;

@@ -7,6 +7,6 @@ enum { GBA_COLOR_ORIGINAL, GBA_COLOR_CORRECTED, GBA_COLOR_SOFT, GBA_COLOR_BRIGHT
 extern const char *const gba_color_names[GBA_COLOR_COUNT];
 const char *gba_color_name(int color);
 void gba_color_table(uint16_t table[65536], int color);
-/* Color lookup replaces the copy inside the texture upload: no extra image pass. */
+/* A null table copies the original colors. Lookups and Morton layout share one pass. */
 void gba_color_upload(uint16_t *out, const void *pixels, size_t pitch, const uint16_t table[65536]);
 #endif

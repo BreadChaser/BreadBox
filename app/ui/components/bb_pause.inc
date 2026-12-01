@@ -56,12 +56,13 @@ static void draw_paused_top(void *unused)
     float box[4];
     if(config.system->picture_box)config.system->picture_box(box);
     bb_pause_present_top(menu_title,config.system->picture_box?box:NULL,game_in_glass,&slots_now);
+    if(pause_point==BB_PAUSE_POINT_FAILED)ui_notice_bar("Continue not saved",UI_NOTICE_FADE);
 }
 
 static void draw_pause(void *unused)
 {
     (void)unused;
-    bb_pause_present_card(&menu_list,pause_count(),menu_row,card_row,NULL,menu_title,svcGetSystemTick()<notice_until?notice:NULL,pause_bar,PAUSE_BAR);
+    bb_pause_present_card(&menu_list,pause_count(),menu_row,card_row,NULL,menu_title,pause_notice(),pause_bar,PAUSE_BAR);
 }
 
 static void draw_confirm(void *ud) {
@@ -114,11 +115,25 @@ static void draw_continue(void *over_failed) {
         config.system?config.system->short_name:NULL,false,*(const bool *)over_failed);
 }
 
+static void setting_card_row(int row,void *ud,ui_card_row_t *out)
+{
+ out->label=setting_label(row,ud);
+ out->value=setting_value(row,ud);
+ out->arrows=true;
+}
+
 static void draw_settings(void *unused)
 {
  (void)unused;
- C2D_DrawRectSolid(0,0,UI_Z_BACKDROP,UI_BOTTOM_SCREEN_WIDTH,UI_SCREEN_HEIGHT,theme()->surface);
- ui_list_context("Settings",config.system->setting_source?config.system->setting_source(setting_row):ui_fit(menu_title,UI_FONT_META,150));
- ui_list_draw(&settings_list,config.system->nsettings,setting_row,setting_label,setting_value,NULL,theme()->accent[setting_row&3],NULL);
+ const int shown_row=setting_row_at(setting_row);
+ const char *source=config.system->setting_source && (unsigned)shown_row<config.system->nsettings?config.system->setting_source((unsigned)shown_row):NULL;
+ if(theme_is_room()) {
+  const ui_card_t card={.title="Settings",.eyebrow_right=source};
+  ui_card_draw(&settings_list,settings_shown(),setting_row,setting_card_row,NULL,&card);
+ } else {
+  C2D_DrawRectSolid(0,0,UI_Z_BACKDROP,UI_BOTTOM_SCREEN_WIDTH,UI_SCREEN_HEIGHT,theme()->surface);
+  ui_list_context("Settings",source?source:ui_fit(menu_title,UI_FONT_META,150));
+  ui_list_draw(&settings_list,settings_shown(),setting_row,setting_label,setting_value,NULL,theme()->accent[setting_row&3],NULL);
+ }
  ui_bar_draw(settings_bar,4);
 }

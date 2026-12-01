@@ -54,6 +54,10 @@ unsigned bb_index_scans(void);
 /* Changes only when a snapshot is replaced, never for append/completion. */
 unsigned bb_index_generation(void);
 const char *bb_index_root(void);
+/* The active or queued root for a passive Collection visit. The configured
+ * folder is the fallback before any scan has been requested. UI thread only. */
+const char *bb_index_collection_root(const char *fallback);
+void bb_index_stop_request(void); /* signal only; completion is polled below */
 void bb_index_shutdown(void);
 /* Nonblocking completion/reap, after shutdown; caller owns index lifecycle. */
 bool bb_index_shutdown_done(void);

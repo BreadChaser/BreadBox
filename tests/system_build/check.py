@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Fail-closed linker generation and section isolation contract."""
 import importlib.util
+import json
+import runpy
 from pathlib import Path
 root = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('linker', root/'tools/build/system-linker.py')
@@ -15,6 +17,8 @@ for anchor in ('video.o(.text .text.*)', '__psx3d_frontend_text_end = .;', '*(.r
         try: m.generate(changed, libs)
         except ValueError: pass
         else: raise AssertionError(f'template drift accepted: {anchor}')
+# the system cores' constants start at their measured page offset, right before their rule
+assert '. = . + ((0x9b0 - .) & 0xfff);\n\t\t*(.sys.*.rodata .sys.*.rodata.*)' in out
 assert '\n .gba.text ' not in out
 assert '.sys.exec.gba ndrc_bss (INFO)' in out
 assert 'unregistered system BSS overlay' in out
@@ -26,6 +30,151 @@ lone = m.generate(s, libs, ('ps1', 'nes'), ())  # a blob system without a JIT
 assert 'jit-size.ld' not in lone and '.sys.exec.nes ndrc_bss (INFO)' in lone
 print('system linker section placement + missing/duplicate anchors: PASS')
 
+assert '__bb_gb_data_start' not in out and 'sysdata' not in out  # only opted-in cores get a data bracket
+reset = m.generate(s, libs, ('gba', 'gb', 'ps1'), ('gba', 'gb'), ('gb',))
+assert reset.count('__bb_gb_data_start = .;') == 1 and '__bb_gba_data_start' not in reset
+assert reset.index('*(.sys.*.data .sys.*.data.*)') < reset.index('*(.sysdata.gb .sysdata.gb.*)') < reset.index('__bb_gb_data_end')
+print('opted-in cores get a bracketed, reset data section; others keep their layout: PASS')
+
 assert 'gba.o(.text .text.*)' in out
 assert 'gba.o(.text .text.*)' not in lone
 print('system-owned frame pins follow selected systems: PASS')
+
+cold_order = (
+    'ui.o(.psx3d_cold.text .psx3d_cold.text.*)',
+    '. = . + ((0xf4c - .) & 0xfff);',
+    'gba.o(.psx3d_cold.text .psx3d_cold.text.*)',
+    '*(EXCLUDE_FILE (*gamecfg.o *app_version.o *whatsnew_seen.o *pcsx_rearmed_libretro_ctr.a:* *gba_core_blob.o) .psx3d_cold.text EXCLUDE_FILE (*pcsx_rearmed_libretro_ctr.a:* *gba_core_blob.o) .psx3d_cold.text.*)',
+    '*pcsx_rearmed_libretro_ctr.a:(.psx3d_cold.text .psx3d_cold.text.*)',
+    '*gba_core_blob.o(.psx3d_cold.text .psx3d_cold.text.*)',
+    '. = . + ((0x6d8 - .) & 0xfff);',
+    '*(.pica_atlas_victim.text)',
+    '*app_version.o(.psx3d_cold.text .psx3d_cold.text.*)',
+    '*whatsnew_seen.o(.psx3d_cold.text .psx3d_cold.text.*)',
+    'gamecfg.o(.psx3d_cold.text .psx3d_cold.text.*)',
+)
+positions = [out.index(part) for part in cold_order]
+assert positions == sorted(positions)
+assert all(out.count(part) == 1 for part in cold_order)
+assert cold_order[0] not in lone
+print('GBA save dialogs, PlayStation atlas pin and settings keep their cold section order: PASS')
+
+# Fixed layout windows: each growing block of the shipping profile ends at its recorded address.
+windows = json.loads((root/'tools/layout/data-pins.json').read_text())['windows']
+fixed = m.fix_windows(out, windows)
+for name, end in windows.items():
+    assert fixed.count(f'__bb_window_{name}_used = ABSOLUTE(.)') == 1, name
+    assert f'"fixed layout window {name} (' in fixed and f'ends at {end}' in fixed, name
+for name in ('frontend', 'render', 'cold', 'sysconst'):  # page-offset pins became the same absolute address
+    assert f'. = ABSOLUTE({windows[name]});' in fixed, name
+assert f'. = MAX(ABSOLUTE(.), ABSOLUTE({windows["text"]}));\n' in fixed
+# The frontend's cold code ends where the cores' cold code is pinned (a shrink or growth before it never moves it).
+assert f'\t\t. = ABSOLUTE({windows["cold"]});\n\t\t*pcsx_rearmed_libretro_ctr.a:(.psx3d_cold.text .psx3d_cold.text.*)\n\t\t*gba_core_blob.o(' in fixed
+assert fixed.index('KEEP( *(.fini) )') < fixed.index('__bb_window_text_used') < fixed.index('RODATA section')
+assert fixed.index('__exidx_end = .;') < fixed.index('.rodata.window_end') < fixed.index('=========== DATA section')
+assert fixed.index('__bss_start__ = .;') < fixed.index('.data.window_end') < fixed.index('\t.bss ALIGN(0x1000)')
+# The zeroed-state pad sits before the TLS block, so __tls_start/__tls_end stay at the window end when the
+# frontend's zeroed state shrinks (an accepted record names __tls_end at track_handle_of's address).
+assert (fixed.index('*(COMMON)') < fixed.index('__bb_window_bss_used = ABSOLUTE(.) + __bb_window_tls_span;')
+        < fixed.index('. = MAX(ABSOLUTE(.), ABSOLUTE(0x1244b2c) - __bb_window_tls_span);')
+        < fixed.index('__tls_start = .;') < fixed.index('__tls_end = .;')
+        < fixed.index('ASSERT(ABSOLUTE(__tls_end) == 0x1244b2c ||') < fixed.index('.pica_rtt_bss'))
+for broken in ({**windows, 'frontend': '0x446ea0'}, {k: v for k, v in windows.items() if k != 'cold'}):
+    try: m.fix_windows(out, broken)
+    except ValueError: pass
+    else: raise AssertionError(f'wrong fixed windows accepted: {broken}')
+try: m.fix_windows(out.replace('*pcsx_rearmed_libretro_ctr.a:(.psx3d_cold.text .psx3d_cold.text.*)', ''), windows)
+except ValueError: pass
+else: raise AssertionError('fixed window anchor drift accepted')
+print('fixed layout windows at their recorded addresses; wrong offsets, missing windows and drift refused: PASS')
+
+menu = runpy.run_path(str(root/'tools/build/menu-layout.py'))
+# The fixed windows keep every alignment slot the packer had: a window that was a page-offset pin is still a
+# slot at the same place, and a segment end is none. The probe opens the windows so that it links when one is full.
+before, after = menu['padding_slots'](out), menu['padding_slots'](fixed)
+kinds = lambda slots: {kind: [k for k, *_ in slots].count(kind) for kind in ('text', 'rodata', 'data')}
+# The cold window adds one text slot. The fixed clip block splits its former
+# gap into the space before and after the block.
+assert ('\t\t. = ABSOLUTE(0x2a7ecc);\n\t\t*(.pica_clip.text)\n'
+        '\t\t. = ABSOLUTE(0x2a8318);\n\t\tgpustereo.o(') in fixed
+assert kinds(after) == {**kinds(before), 'text': kinds(before)['text'] + 2} and len(after) > 100
+listed = menu['windows'](fixed)
+assert [(name, kind) for name, _, kind, _ in listed] == [
+    ('frontend', 'text'), ('render', 'text'), ('cold', 'text'), ('text', 'text'), ('sysconst', 'rodata'),
+    ('rodata', 'rodata'), ('data', 'data'), ('bss', 'bss')]
+assert {name: limit + (4 if name in ('rodata', 'data') else 0) for name, limit, *_ in listed} == {
+    name: int(end, 16) for name, end in windows.items()}
+probe = menu['open_windows'](menu['probe_script'](fixed, after))
+# The probe keeps marked code allocated (outside every segment), so what it calls stays in the probe link as in the
+# final one; an INFO section let --gc-sections drop it and the final link outgrew the measured windows.
+assert '.bb_menu_probe ALIGN(0x1000) (NOLOAD) : { *(.bb_menu.*) } :NONE' in probe and '(INFO) : { *(.bb_menu' not in probe
+assert 'fixed layout window' not in probe and '. = ABSOLUTE(0x446ea8);' not in probe
+assert '. = MAX(ABSOLUTE(.), ABSOLUTE(0x446ea8));\n\t\t__bb_menu_limit_' in probe
+assert menu['open_windows'](fixed).count('. = MAX(ABSOLUTE(.), ABSOLUTE(') == len(windows)
+print('fixed windows keep the packer slots; the probe links past a full window PASS')
+
+# A BB_MENU_OBJECT file: code, constants (strings without SHF_MERGE) and initialized data become menu inputs,
+# zeroed variables the late zeroed block; menu inputs, debug and other sections stay as they are.
+renames = menu['menu_renames'](['.text', '.text.draw', '.psx3d_cold.text', '.psx3d_cold.text.dialog', '.rodata.str1.4', '.rodata', '.data.count', '.bss.state',
+                                '.bss', '.bb_menu.text.3', '.bb_late.bss', '.debug_info', '.ARM.exidx.text.draw',
+                                '.bb_menu_object', '.init_array'])
+assert renames == [
+    '--rename-section=.text=.bb_menu.text.text,alloc,load,readonly,code,contents',
+    '--rename-section=.text.draw=.bb_menu.text.draw,alloc,load,readonly,code,contents',
+    '--rename-section=.psx3d_cold.text=.bb_menu.text.cold.psx3d_cold.text,alloc,load,readonly,code,contents',
+    '--rename-section=.psx3d_cold.text.dialog=.bb_menu.text.cold.dialog,alloc,load,readonly,code,contents',
+    '--rename-section=.rodata.str1.4=.bb_menu.rodata.str1.4,alloc,load,readonly,data,contents',
+    '--rename-section=.rodata=.bb_menu.rodata.rodata,alloc,load,readonly,data,contents',
+    '--rename-section=.data.count=.bb_menu.data.count,alloc,load,data,contents',
+    '--rename-section=.bss.state=.bb_late.bss', '--rename-section=.bss=.bb_late.bss'], renames
+assert menu['INPUT'].fullmatch('.bb_menu.rodata.str1.4') and menu['INPUT'].fullmatch('.bb_menu.text.12')
+assert not menu['INPUT'].fullmatch('.bb_menu_object')
+assert menu['menu_renames'](['.rodata.str1.4', '.rodata.table', '.bb_menu_object_text_const']) == [
+    '--rename-section=.rodata.str1.4=.bb_menu.text.rodata.str1.4,alloc,load,readonly,data,contents',
+    '--rename-section=.rodata.table=.bb_menu.text.rodata.table,alloc,load,readonly,data,contents']
+print('menu objects: sections renamed into menu inputs and late zeroed state, strings unmerged: PASS')
+
+# The overflow report reads the probe map: one-line and two-line input entries, archive members by file name.
+import tempfile
+with tempfile.TemporaryDirectory() as scratch:
+    sample = Path(scratch) / 'probe.map'
+    sample.write_text(' .text.draw     0x00446000      0x120 ui_draw.o\n'
+                      ' .text.a_very_long_section_name_that_wraps\n'
+                      '                0x00446120       0x40 /x/libc.a(lib_a-memcpy.o)\n'
+                      ' .text.gone     0x00000000       0x10 dropped.o\n')
+    assert list(menu['map_inputs'](sample)) == [
+        (0x446000, 0x120, '.text.draw', 'ui_draw.o'),
+        (0x446120, 0x40, '.text.a_very_long_section_name_that_wraps', 'libc.a')]
+print('overflow report map reading: PASS')
+late = m.fix_windows(out, windows, 0x1246000)
+assert late.count('ASSERT(__bss_end__ <= 0x1246000 || __bb_window_bss_used > 0x1244b2c, "late zeroed state') == 1 and '__bss_end__ = .;\n\tASSERT(' in late
+print('late zeroed state checked against the pinned end of the image: PASS')
+
+# Hot code: the GTE routines' slot, a catch-all that refuses unplaced hot sections, and the hot-pin check itself.
+# (The GTE slot itself is proven by the build: check-data-pins.py pins every routine in it.)
+assert 'ASSERT(SIZEOF(.bb_hot_unplaced) == 0' in out and '*(.bb_hot.*)' in out
+assert '. = MAX(., __psx3d_core_rodata_start + 0x9d0);\n\t\t__bb_hot_gte_table_start' in out
+assert menu['PADDING'].search('\t\t. = MAX(., __psx3d_core_rodata_start + 0x9d0);')   # the table's slot stays packable
+pins_spec = importlib.util.spec_from_file_location('pins', root/'tools/layout/check-data-pins.py')
+import sys
+sys.path.insert(0, str(root/'tools/layout'))
+pins_mod = importlib.util.module_from_spec(pins_spec); pins_spec.loader.exec_module(pins_mod)
+hot = {'gte': {'start': '0x100', 'end': '0x140', 'definitions': {'a': ['0x100', '0x20'], 'b': ['0x120', '0x20']}}}
+image = {'linker': {'__bb_hot_gte_start': 0x100, '__bb_hot_gte_end': 0x140}}
+assert not list(pins_mod.check_hot(image, hot, [(0x100, 0x20, 'a'), (0x120, 0x20, 'b'), (0x200, 4, 'cold')]))
+assert 'not pinned' in next(pins_mod.check_hot(image, hot, [(0x100, 0x20, 'a'), (0x120, 0x10, 'b'), (0x130, 0x10, 'new')]))
+assert 'moved' in next(pins_mod.check_hot({'linker': {'__bb_hot_gte_start': 0x104, '__bb_hot_gte_end': 0x144}}, hot, []))
+assert 'moved' in next(pins_mod.check_hot({'linker': {}}, hot, []))
+print('hot code: pinned GTE slot, unplaced hot sections refused, hot blocks checked definition by definition: PASS')
+
+# The test-hook step: skipped with one line without BB_TEST_HOOKS; a named directory must hold patches.
+import os, subprocess as _sp, tempfile as _tf
+_env = {k: v for k, v in os.environ.items() if k != 'BB_TEST_HOOKS'}
+_r = _sp.run(['bash', str(root/'tools/build/hooks-link.sh')], env=_env, capture_output=True, text=True)
+assert _r.returncode == 0 and _r.stdout.count('\n') == 1 and _r.stdout.startswith('hooks-link: skipped'), _r
+with _tf.TemporaryDirectory() as _d:
+    for _dir in (_d, _d + '/missing'):
+        _r = _sp.run(['bash', str(root/'tools/build/hooks-link.sh')], env=dict(_env, BB_TEST_HOOKS=_dir),
+                     capture_output=True, text=True)
+        assert _r.returncode == 2 and 'hooks-link:' in _r.stderr, _r
+print('test-hook link: skipped with one line without patches, refused for an empty or missing directory: PASS')

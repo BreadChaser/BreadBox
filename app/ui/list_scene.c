@@ -11,6 +11,7 @@
 #include "scene_batch.h"
 #include "cold_code.h"
 #include "list_scene_palms.h"
+#include "scene.h"
 
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 // The picture's own colours (artwork, not UI roles): they stay with the scene in every later theme change.
@@ -272,7 +273,7 @@ static PSX3D_COLD void palms(void) {
 static PSX3D_COLD bool prepare(void) {
     if (ws)
         return true;
-    if (refused)
+    if (refused || !scene_menu_may_build("look scene"))
         return false;
     ws = calloc(1, sizeof(*ws));
     if (!ws) {
@@ -326,7 +327,7 @@ PSX3D_COLD void list_scene_release(void) {
     refused = false;   // the next menu visit tries again
     if (!ws)
         return;
-    video_gpu_idle();
+    video_gpu_wait_previous();
     C3D_TexDelete(&ws->radial);
     if (ws->palms_ok) C3D_TexDelete(&ws->palms);
     free(ws);

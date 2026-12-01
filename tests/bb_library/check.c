@@ -83,8 +83,11 @@ const theme_t *theme(void) {static theme_t t;return &t;}
 void C2D_DrawRectSolid(float x,float y,float z,float w,float h,u32 c) {(void)x;(void)y;(void)z;(void)w;(void)h;(void)c;}
 static unsigned cover_changes;
 bool covers_library_begin(void) { assert(!cover_changes); cover_changes++; return true; }
-bool covers_library_try_begin(void) { covers_library_begin(); return true; }
+static bool refuse_try;   // a cover lane is still inside a job: the drain is not complete
+bool covers_library_try_begin(void) { if(refuse_try)return false; covers_library_begin(); return true; }
 void covers_library_end(void) { assert(cover_changes==1); cover_changes--; }
+static unsigned launch_ends;   /* a launch ends the hold with the covers left paused */
+void covers_library_end_launch(void) { assert(cover_changes==1); cover_changes--; launch_ends++; }
 
 int bb_later_state(bb_later_file *r) {return r->state;}
 static bool hold_cache;
@@ -179,6 +182,10 @@ static void put(const char *root, const char *rel, const char *text)
 
 #define CHECK(c) do {if(!(c)) {fprintf(stderr,"FAIL %d: %s\n",__LINE__,#c);return 1;}}while(0)
 int main(void) {
+ /* "reserved": the shell's boot reservation first (production); without it, the growing list (its fallback) */
+ bool reserved=getenv("BB_LIBRARY_RESERVED")!=NULL;
+ if(reserved)ps1_library_reserve();
+ game_t *const boot_rows=visible_games;CHECK(!reserved || (boot_rows && visible_capacity==MAX_GAMES && visible_fixed));
  char tmp[4096];CHECK(test_mkdtemp(tmp, sizeof(tmp), "bb-library"));CHECK(!chdir(tmp));
  mkdirs(PSX3D_DIR);
  const char *root="sdmc:/roms";
@@ -228,6 +235,29 @@ int main(void) {
  while(library_index_busy()) {library_poll_index();}
  CHECK(library_count()==1);
  CHECK(library_load(root,true));CHECK(library_count()==1);
+ // A game launch in the middle of a build (the launch drained the index: no job runs): the builder's game
+ // table, scan lists and candidate reads are freed, the covers hold ends, the shelf's rows stay, and the
+ // build starts again afterwards.
+ npaths=3;gen++;for(int i=0;i<400 && library_index_busy();i++)library_poll_index();
+ for(int i=0;i<400 && !library_poll_index() && library_index_busy();i++){}
+ int expect=library_count();CHECK(expect>=1 && !cover_changes);   /* the same files built without a launch */
+ npaths=1;gen++;for(int i=0;i<400 && (library_index_busy() || library_count()!=1);i++)library_poll_index();
+ CHECK(library_count()==1);
+ npaths=3;gen++;hold_cache=true;
+ for(int i=0;i<200 && !(ps1_phase && ps1_library_games);i++){
+  library_poll_index();
+  if(cache_job && !(ps1_phase && ps1_library_games)){void (*fn)(void *)=cache_job;cache_job=NULL;fn(cache_arg);}
+ }
+ CHECK(ps1_phase && ps1_library_games && cover_changes==1);
+ if(cache_job){void (*fn)(void *)=cache_job;cache_job=NULL;fn(cache_arg);}   /* the launch drain runs what is queued */
+ hold_cache=false;
+ ps1_library_release_menu();
+ CHECK(!ps1_library_games && !ps1_library_cands && !ps1_phase && !cover_changes && launch_ends==1 && library_count()<=expect);
+ ps1_library_release_menu();CHECK(!cover_changes);   /* twice is harmless */
+ for(int i=0;i<400 && library_index_busy();i++)library_poll_index();
+ CHECK(!library_index_busy() && library_count()==expect && !cover_changes);
+ npaths=1;gen++;for(int i=0;i<400 && (library_index_busy() || library_count()!=1);i++)library_poll_index();
+ CHECK(library_count()==1);
  // A cancelled batched disc job retains public rows and retries all candidates.
  npaths=6;gen++;hold_cache=true;CHECK(!library_poll_index());CHECK(cache_job);
  cache_job(cache_arg);cache_job=NULL;
@@ -254,7 +284,13 @@ int main(void) {
  CHECK(probe_reads-previous_probes==4); // only newly appended files, no reread of CUE/prefix
  int settled_probes=probe_reads,settled_reads=path_reads;
  busy=false;
+ // Retiring the published builder reallocates the rows and frees their group strings, so it waits for the covers' drain
+ // like every other publication: while a lane is still inside a job nothing is retired, and it is asked again.
+ refuse_try=true;
+ for(int i=0;i<5;i++){CHECK(!library_poll_index());CHECK(ps1_library_games==builder && !cover_changes && !ps1_library_final());}
+ refuse_try=false;
  CHECK(!library_poll_index()); // settlement saves the visible rows directly
+ CHECK(!cover_changes);
  for(int i=0;i<200 && library_index_busy();i++)library_poll_index();
  CHECK(!library_index_busy() && library_count()==3);
  CHECK(probe_reads==settled_probes && path_reads<=settled_reads+npaths && ps1_noted==0); // settle cache without another pass
@@ -295,7 +331,7 @@ int main(void) {
  CHECK(!library_index_busy() && library_count()==3);
  npaths=0;gen++;ps1_force=true;
  for(int i=0;i<200 && library_index_busy();i++)library_poll_index();
- CHECK(!library_index_busy() && library_count()==0 && !visible_games);
+ CHECK(!library_index_busy() && library_count()==0 && (reserved ? visible_games==boot_rows : !visible_games));   /* the boot block stays */
  // A GBA-only folder is loaded through both the enum and compatibility APIs.
  CHECK(library_load_result(root,false)==LIBRARY_LOADED);CHECK(library_load(root,false));
  gba_total=0;
@@ -316,6 +352,9 @@ int main(void) {
  CHECK(library_load_result(root,false)==LIBRARY_CANCELLED && index_wait_slow);
  busy=false;cancel_at=0;
  library_free();ps1_library_scan_free();
+ /* every build, retirement and launch release published into the boot block: it never moved */
+ if(reserved){CHECK(visible_games==boot_rows && visible_capacity==MAX_GAMES);ps1_library_reserve();CHECK(visible_games==boot_rows);}
+ if(reserved)fputs("(rows reserved at boot) ",stdout);
  puts("Shared-index PS1 import, owner root, CUE track hiding, clean titles, discs, series, covers, cache invalidation: PASS");
  return 0;
 }

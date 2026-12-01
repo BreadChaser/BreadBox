@@ -1,0 +1,41 @@
+{
+ "back_wall": {
+  "day": {
+   "median": 1.0,
+   "p95": 7.33,
+   "pairs": 16096
+  },
+  "night": {
+   "median": 1.0,
+   "p95": 13.0,
+   "pairs": 16096
+  }
+ },
+ "charts": 111,
+ "density": 1.0,
+ "depth": {
+  "min_units": 2.0,
+  "pairs": 588,
+  "violations": 0
+ },
+ "inputs": "f690b1bd6b98e41d5a11b21f0c1978de2737dc61b8b64860a0325ce3fa10553c",
+ "open": 59659,
+ "room": "4d6cae9073013cfb83fa1c90ea0cdd2485d7efc9695df8262ff3e76a8af38a35",
+ "size": [
+  512,
+  256
+ ],
+ "topedge": {
+  "failed": 0,
+  "limits": {
+   "drop": 0.12,
+   "look": 30,
+   "run": 12,
+   "top_rows": 29,
+   "width": 0.45
+  },
+  "views": 114,
+  "widest": 0.422
+ },
+ "used": 77727
+}

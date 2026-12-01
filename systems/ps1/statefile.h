@@ -51,9 +51,10 @@ bool state_file_info(const char *path, unsigned *reason, unsigned *saved, unsign
 // Before a state goes to the SD card: add the checksum (the writer thread
 // can do this; ~0.1 s for 4.3 MB on an Old 3DS). false: no trailer (no room).
 bool state_seal(void *data, size_t size);
-// The trailer, if there is one and it is sound (NULL otherwise). *crc_ok:
-// sealed and the checksum matches, or not sealed at all.
-const state_trailer_t *state_trailer(const void *data, size_t size, bool *crc_ok);
+// The trailer into *out, if there is one and it is sound (false otherwise). *crc_ok: sealed and the
+// checksum matches, or not sealed at all. The caller's own storage: several threads read states at
+// once (a postcard board's reader, the auto-save writer, the importer, the menu).
+bool state_trailer_read(const void *data, size_t size, bool *crc_ok, state_trailer_t *out);
 // emu.c: the disc in the drive, for the trailer
 extern void (*state_disc_query)(char *name, size_t len, unsigned *index, unsigned *count);
 // emu.c: the index of that disc in this game's list; -1: not there; -2: can't tell

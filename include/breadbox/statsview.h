@@ -14,6 +14,7 @@ typedef struct {
 void statsview_context(int *fps,bool left,void (*save)(void));
 bool statsview_collecting(void);
 void statsview_begin(const char *title);
+void statsview_release(void);   /* game launch only: frees the overlay text, statsview_begin makes it again */
 void statsview_frame(void);
 unsigned statsview_emulated(void);
 void statsview_update(const statsview_sample *s);

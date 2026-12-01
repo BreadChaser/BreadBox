@@ -33,6 +33,18 @@ PSX3D_COLD void ui_mark_row(float x0, float x1, float line, int row, float progr
 	ui_mark_layout(x0, x1, line, row, progress, &host_marks[host_mark_n]);
 	host_mark_strength[host_mark_n++] = strength;
 }
+/* The cost note's stroke (desc_box.inc): recorded apart, so the selection tests keep their own count. */
+ui_mark_geo host_note_marks[4];
+float host_note_ink[4][3];
+int host_note_n;
+PSX3D_COLD void ui_mark_ink(float x0, float x1, float line, int row, float progress, float strength, float z, float ink_r, float ink_g, float ink_b)
+{
+	(void)z;
+	if (host_note_n >= 4 || strength <= 0 || theme_is_room() == false) return;
+	ui_mark_layout(x0, x1, line, row, progress, &host_note_marks[host_note_n]);
+	host_note_ink[host_note_n][0] = ink_r; host_note_ink[host_note_n][1] = ink_g; host_note_ink[host_note_n][2] = ink_b;
+	host_note_n++;
+}
 #else
 #include <3ds.h>
 #include <citro2d.h>
@@ -63,6 +75,16 @@ PSX3D_COLD static bool load(void)
 	return true;
 }
 
+/* A game start (bb_platform_release_menu): the texture goes with the rest of the menu's linear memory. It is made on
+ * first use, so it lands wherever the menu left a hole, and it used to stay there for good: 8 KiB in the middle of the
+ * free space once the menu was gone (Old 3DS mode, after the shelves were visited: largest free block 4864K instead of
+ * 7104K; PlayStation needs one 4 MB block). The next mark makes it again. */
+BB_MENU_CODE void ui_mark_release(void)
+{
+	if (tex_ok) C3D_TexDelete(&tex);
+	tex_ok = tex_failed = false;
+}
+
 static Tex3DS_SubTexture slice(int variant, float u0, float u1)
 {
 	const float w = UI_MARK_TEX_W, h = UI_MARK_TEX_H * UI_MARK_VARIANTS, y = variant * UI_MARK_TEX_H;
@@ -71,9 +93,8 @@ static Tex3DS_SubTexture slice(int variant, float u0, float u1)
 }
 
 u32 ui_mark_ticks;   // the last stroke's CPU time (dev switch framelog prints it)
-PSX3D_COLD void ui_mark_row(float x0, float x1, float line, int row, float progress, float strength, float z)
+PSX3D_COLD void ui_mark_ink(float x0, float x1, float line, int row, float progress, float strength, float z, float ink_r, float ink_g, float ink_b)
 {
-	if(list_mark(x0,x1,line,progress,strength,z))return;
 	u64 t0 = svcGetSystemTick();
 	if (strength <= 0 || !load()) return;
 	ui_mark_geo g;
@@ -81,7 +102,7 @@ PSX3D_COLD void ui_mark_row(float x0, float x1, float line, int row, float progr
 	if (!g.n) return;
 	if (strength > 1) strength = 1;
 	C2D_ImageTint tint;
-	C2D_PlainImageTint(&tint, C2D_Color32f(UI_MARK_INK_R * strength, UI_MARK_INK_G * strength, UI_MARK_INK_B * strength, 1), 1);
+	C2D_PlainImageTint(&tint, C2D_Color32f(ink_r * strength, ink_g * strength, ink_b * strength, 1), 1);
 	C2D_Flush();
 	C2D_SetTintMode(C2D_TintMult);   // L8 mask x ink: the amount each channel darkens
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ZERO, GPU_ONE_MINUS_SRC_COLOR, GPU_ZERO, GPU_ONE);
@@ -96,5 +117,10 @@ PSX3D_COLD void ui_mark_row(float x0, float x1, float line, int row, float progr
 	C2D_SetTintMode(C2D_TintSolid);
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 	ui_mark_ticks = (u32)(svcGetSystemTick() - t0);
+}
+PSX3D_COLD void ui_mark_row(float x0, float x1, float line, int row, float progress, float strength, float z)
+{
+	if(list_mark(x0,x1,line,progress,strength,z))return;
+	ui_mark_ink(x0, x1, line, row, progress, strength, z, UI_MARK_INK_R, UI_MARK_INK_G, UI_MARK_INK_B);
 }
 #endif

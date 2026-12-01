@@ -7,7 +7,9 @@ s=(r/'systems/gba/gba.c').read_text()
 a=s.index('static void gba_stereo_prepare(');b=s.index('static Tex3DS_SubTexture',a)
 with tempfile.TemporaryDirectory(prefix='gba-stereo-policy-') as tmp:
  p=Path(tmp)/'check.c'
- p.write_text('#include <assert.h>\n'+(r/'systems/gba/gba_timing.h').read_text().replace('#include "../common/retro_clock.h"',(r/'systems/common/retro_clock.h').read_text())+r"""
+ p.write_text(r"""
+#include <assert.h>
+#include "gba_timing.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -68,5 +70,5 @@ int main(void){
  puts("GBA real admission: late frames retain stereo; overload latches 30; off keeps skip decisions: PASS");
 }
 """)
- subprocess.run(['cc','-O2','-Wall','-Wno-unused-variable','-Wno-unused-function',str(p),'-o',tmp+'/check'],check=True)
+ subprocess.run(['cc','-O2','-Wall','-Wno-unused-variable','-Wno-unused-function','-I',str(r/'systems/gba'),str(p),'-o',tmp+'/check'],check=True)
  subprocess.run([tmp+'/check'],check=True)

@@ -2,11 +2,13 @@
 
 Run `python3 tests/system_conformance gba` (or `bash tests/system_conformance/run.sh gba`) or
 `BB_EXPERIMENTAL_NES=1 bash tests/system_conformance/run.sh nes`.
-No ids means every adapter, including the experimental NES proof. The host
-suite and CI run this command with NES enabled; no downloads or consoles.
+No ids means every adapter, including the experimental NES and GB/GBC adapters. The host
+suite and CI run this command; no downloads or consoles.
 Requires Python 3, C/C++ compilers, make, pthreads, zlib, libdl and sanitizers.
 The PS1 partial driver additionally requires ARM Linux GCC and qemu-arm
 (or qemu-arm-static) on PATH, as the existing core microtests do.
+The GB/GBC arena's ARM leg needs the same tools and fails without them
+(`BB_GB_ARM_ARENA=0` turns it off on a machine that lacks them; the build container has them).
 
 GBA uses the real gpSP **native interpreter**, its bundled open BIOS and an
 original generated CC0 cartridge (`make-gba.py`). NES uses the real QuickNES
@@ -21,7 +23,16 @@ and are deleted on success or failure. No commercial ROM or external BIOS is
 used. `BB_CONFORMANCE_BUILD=/absolute/private/path` retains a local debug build
 only; use a separate path per system and remove it yourself afterward.
 
-Both drivers execute the production `retro_host.c`, `bb_save.c`, `save_writer.c`,
+Game Boy and Game Boy Color drive Gambatte with two generated CC0 cartridges.
+The color cartridge exercises MBC3 clock persistence and preservation across
+state restoration. Run both with `bash tests/system_conformance/run.sh gb`.
+The GB suite also uses the generated bindings to run 50 cycles of arena
+clearing, C++ construction, play, state restore, and destruction in one
+sanitized process, a save-RAM write and a state round trip in the middle of
+each. `BB_GB_ARENA_ROMS=<one.gb>:<one.gbc>` runs the same cycles on real
+cartridges.
+
+The libretro drivers execute the production `retro_host.c`, `bb_save.c`, `save_writer.c`,
 `safefile.c`, `history.c` and `bb_session.c`. The writer uses the existing pthread SDK substitute.
 The device callbacks and clock are host substitutes; save operations are real.
 The test performs:
@@ -38,7 +49,8 @@ The test performs:
   no live host battery accessor or save queue;
   ASan/UBSan fail immediately and LSan checks process exit, including cores.
 - Production content identity/probe checks: GBA raw/ZIP/legacy-name identity
-  suites, and NES valid/invalid iNES headers plus real content identity.
+  suites, NES iNES header checks, and GB valid, truncated and invalid cartridge
+  headers with confirmed content identity.
 - Full real-adapter syntax compilation with SDK stubs, compiled production
   settings tables (unique keys, labels, types, model masks, choice labels and
   valid choice/toggle defaults), and all seven shared pause row labels.
@@ -77,3 +89,8 @@ images cannot become portable CI inputs. Completing PS1 requires an offline
 licensed PS-X EXE/CD fixture and a host platform bridge for the legacy shell,
 then its own battery/card and Continue test. A synthetic-core PS1 pass is not full
 system acceptance and must not be described as such.
+
+For Gambatte, the serializer includes the PPU tile endpoint even during
+VBlank. Restore normalizes that inactive field to 168 on these fixtures.
+The raw-byte test accounts for this one field and still checks every other byte
+and the full pixel and PCM replay.

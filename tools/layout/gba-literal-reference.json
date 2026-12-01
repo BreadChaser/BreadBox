@@ -1,0 +1,2375 @@
+{
+  "trunk": "ce83f85f9660f2b97628b12b106361f64c59061a",
+  "elf_sha256": "84e83c450c1ea74cc2241b46a861f56c76d8db07927595bc33ce22b5229729df",
+  "functions": {
+    "save_damaged_ask": {
+      "fingerprint": "2a7b41ae7e3803d5be8647ee57ddb86915a70f0357468096365c4016a4b77c2b",
+      "regions": [
+        {"address": 5002372, "length": 125, "sha256": "4af363687edd6823737cca767778472fd56ad4028f0e27eadd893acce0c7c4f1", "words": [[344, 0]]},
+        {"address": 5002500, "length": 8, "sha256": "52fbf5b292c581304d15ac3810614409f78490ca9c8b53f2c1cb2ba712e6ea02", "words": [[348, 0]]},
+        {"address": 5002792, "length": 15, "sha256": "4ce3c86ca2b7733cc82cd4ff05474bff5ff56bf8a65718cbf91ec4b9b1ae9383", "words": [[352, 0]]},
+        {"address": 5002772, "length": 18, "sha256": "dc5fcfdb9a7553b234e7ce27ab41f0d60e9ac0225c4c152714803cd9ca0d5252", "words": [[356, 0]]},
+        {"address": 5002508, "length": 14, "sha256": "b2c6eebd795cb71151485bacd5b360a3a95e4bf4714ea6f12b68818bee62fc86", "words": [[360, 0]]},
+        {"address": 5002524, "length": 103, "sha256": "82c2cc22292f4174684619e335d771c492fb6207deafe4da051a5e1c2725b23a", "words": [[364, 0]]},
+        {"address": 5002628, "length": 19, "sha256": "c3bcd6c8440a28e768354df8c1e35a8c8a99247186f2868856c1263908cad2f4", "words": [[368, 0]]},
+        {"address": 5002648, "length": 16, "sha256": "21396127035aa8a9fddd09d10a7092f45aab9cf8e2be0b03e7bda3ede643c184", "words": [[372, 0]]},
+        {"address": 5002664, "length": 16, "sha256": "f2a11b75c2365fbf270a2d6d2da830915776dcba56bc39a6f48a2a121e986c28", "words": [[376, 0]]},
+        {"address": 5002680, "length": 59, "sha256": "fe3c4f9b4154a1b9eaebf0bfce26b6399c8be05e173f8664ece75ebe7d916abf", "words": [[380, 0]]},
+        {"address": 5002740, "length": 17, "sha256": "7158f8b004ca3d8a5c9f82db3b60c23c0dcd5d756f496482c74891b171694883", "words": [[384, 0]]},
+        {"address": 5002760, "length": 11, "sha256": "e243fae61f607c772beab222b7c0ed085404b740565a215c1d43f624b7f045e8", "words": [[388, 0]]},
+        {"address": 5002288, "length": 81, "sha256": "c5c906735994322a36e3b8900f37cfe21bfbd0afc37326f23e68ed68bb775a8b", "words": [[392, 0]]}
+      ]
+    },
+    "gpsp_retro_init": {
+      "fingerprint": "de3a311dcedfb4d862ed607390ea180b1e247a7c8fc05afd831dabf3c402807c",
+      "regions": [
+        {
+          "address": 5159260,
+          "length": 78,
+          "sha256": "d37df3b47becd3880693a336f3908ef990160564abc503cbb70bbd5c9819e2a7",
+          "words": [
+            [
+              624,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159208,
+          "length": 51,
+          "sha256": "7074dd2d59b789ad553356363e45c2cfbe79b94de2bf9d165f96dff0e9dd7af6",
+          "words": [
+            [
+              628,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    "gpsp_retro_load_game": {
+      "fingerprint": "0f320e541ad97728e0f61d463715de599b7685f06b8fc61565466d18bd6531cc",
+      "regions": [
+        {
+          "address": 4998924,
+          "length": 8,
+          "sha256": "385f69b819fbfb244a7a7b0e14140fbdf93dd5d613189e530a7635af56bb2e56",
+          "words": [
+            [
+              1284,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159488,
+          "length": 12,
+          "sha256": "6c675538ae1fd40c9d15e20a1367a3f882914a8437dc730e0e24f4bb6f23d3f3",
+          "words": [
+            [
+              1288,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159476,
+          "length": 11,
+          "sha256": "2910dfa60d0af1080a03f43cd907f1691979f9e9891baf0552749a2c19251982",
+          "words": [
+            [
+              1292,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5087224,
+          "length": 2,
+          "sha256": "f6c6e57cc3dac1d6a2349701056ff5a3e48134efe4496a8c0f5cb9fc9e6dfc12",
+          "words": [
+            [
+              1296,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5157320,
+          "length": 2,
+          "sha256": "e61c21ca716b3b1aefb7d1198f83679c4ca4d596e5792275dd6203b49216237d",
+          "words": [
+            [
+              1300,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5035988,
+          "length": 7,
+          "sha256": "57e6e9c75e6d5d4e23fcce88160e8c101ed2939f160cddcef9eaf451f3aef5a5",
+          "words": [
+            [
+              1304,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159464,
+          "length": 9,
+          "sha256": "cc08acbc6261c144d347317bfa771b0f48ec0be617cffc0d0fce32d6e62ffd6f",
+          "words": [
+            [
+              1308,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159452,
+          "length": 11,
+          "sha256": "af3b61d0818f6654598b0af1a2571ff835743446bb980f7a9970706fde284372",
+          "words": [
+            [
+              1312,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4998916,
+          "length": 8,
+          "sha256": "4d10494a3e45b8e343b0e3cfbe3e16d3c0ff6c754ccc5e5770e27695211bb2e9",
+          "words": [
+            [
+              1316,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4998364,
+          "length": 6,
+          "sha256": "e637763d3a4a936dcdc70b597fd2d529653ef097d145ffae257a6a95de76b7e3",
+          "words": [
+            [
+              1320,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5094544,
+          "length": 2,
+          "sha256": "1f6f527973a21d4c7d6b16476ef4f57b433b130041ab9fe5100fb72c93066c9e",
+          "words": [
+            [
+              1324,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5035976,
+          "length": 2,
+          "sha256": "4f82d2d4702d95b60ed4e752df221c56b0fb2de94af5889d016578e6db8afb7a",
+          "words": [
+            [
+              1328,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159500,
+          "length": 13,
+          "sha256": "cc2891cda8d94fe6f32bb2a6f78f2b1376203af1a5815495f352e348ff71714a",
+          "words": [
+            [
+              1340,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159516,
+          "length": 25,
+          "sha256": "518648a50c97b9050bd278448c2c958ab6771ab4ede4fda6c36ebca12857d88d",
+          "words": [
+            [
+              1348,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159080,
+          "length": 12,
+          "sha256": "7d96594f80068df4cc0af01e0ae63782ef1242e5ffad62dd7b4e1c41d0e95403",
+          "words": [
+            [
+              1352,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159708,
+          "length": 30,
+          "sha256": "df485418392b582a6265f7412f22a67cfdd10088ae7bc64d5ca8f7e978772241",
+          "words": [
+            [
+              1388,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159796,
+          "length": 54,
+          "sha256": "0f58b43a7a64c2e38789cc9cd7630712bd5faca9a0a0fa51743b77a70726a02d",
+          "words": [
+            [
+              1400,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4913624,
+          "length": 80,
+          "sha256": "dd6068c329c256c1c7192323e80fd6568a010481e760d0a68ce741cfc5dcdebe",
+          "words": [
+            [
+              1408,
+              0
+            ]
+          ],
+          "pointers": [
+            [
+              8,
+              "gpsp_iwram",
+              [
+                "ndrc_bss",
+                4
+              ],
+              5807420
+            ],
+            [
+              48,
+              "gpsp_ewram",
+              [
+                "ndrc_bss",
+                163844
+              ],
+              5971260
+            ]
+          ]
+        },
+        {
+          "address": 5159660,
+          "length": 46,
+          "sha256": "6fa4acc4498b8cb73054f482f3e5c234d6e930ceaaba42932cfd50d91def7c11",
+          "words": [
+            [
+              1416,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159612,
+          "length": 48,
+          "sha256": "f080f82f4f3ba1f2f9d2f4e96eb1674db6ebb135b3dff3efe66d81eb72b977a8",
+          "words": [
+            [
+              1420,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5100868,
+          "length": 2,
+          "sha256": "075d3ddf5a3a826e13a92288e853bc4b2cb17fb05367ae865f401a4bb11f05ce",
+          "words": [
+            [
+              1424,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159544,
+          "length": 14,
+          "sha256": "f5c270b0ac8b016ea03aeafd6c731aa00063909157c39b7b6a64131b226fc0cd",
+          "words": [
+            [
+              1428,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159740,
+          "length": 54,
+          "sha256": "1011d8af6caa3b6dab09fb72f099c55a9f65a8c9627c2427fdb0f3f5e31fd9b9",
+          "words": [
+            [
+              1432,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5159560,
+          "length": 52,
+          "sha256": "d72889fa795c18580fdfa0861de2686e5dcbb1d4db7ae507b00090e950d8ecb9",
+          "words": [
+            [
+              1436,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    "gpsp_load_gamepak": {
+      "fingerprint": "630a0c9622cef8945578e421a93a50c9ef7f8f503ba5f85e3571414c08c02b83",
+      "regions": [
+        {
+          "address": 5142252,
+          "length": 84,
+          "sha256": "8fd188ed08b7e7e93f82348cbc437594551256a8117c6a9d1bdd2c9471e59928",
+          "words": [
+            [
+              2868,
+              0
+            ],
+            [
+              2936,
+              32
+            ],
+            [
+              2940,
+              44
+            ],
+            [
+              2944,
+              52
+            ],
+            [
+              2948,
+              64
+            ],
+            [
+              2952,
+              76
+            ]
+          ]
+        }
+      ]
+    },
+    "_ZL20execute_arm_internaljb": {
+      "fingerprint": "d0913606e0c896d0a904839bc1aca033615b6e712dc13524efd9e2fe8f928479",
+      "regions": [
+        {
+          "address": 4988016,
+          "length": 1824,
+          "sha256": "9f640ffcf866613be2c3c3bcb3229ce3040eaca2ac4bf990844ca6f4fa961836",
+          "words": [
+            [
+              4072,
+              0
+            ],
+            [
+              4096,
+              16
+            ],
+            [
+              4112,
+              528
+            ],
+            [
+              12324,
+              1040
+            ],
+            [
+              12328,
+              1048
+            ],
+            [
+              12332,
+              1056
+            ],
+            [
+              12336,
+              1064
+            ],
+            [
+              12340,
+              1072
+            ],
+            [
+              12344,
+              1080
+            ],
+            [
+              12348,
+              1088
+            ],
+            [
+              12352,
+              1096
+            ],
+            [
+              12356,
+              1104
+            ],
+            [
+              12360,
+              1112
+            ],
+            [
+              12364,
+              1120
+            ],
+            [
+              12368,
+              1128
+            ],
+            [
+              12372,
+              1136
+            ],
+            [
+              12376,
+              1144
+            ],
+            [
+              12380,
+              1152
+            ],
+            [
+              12384,
+              1160
+            ],
+            [
+              12388,
+              1168
+            ],
+            [
+              12392,
+              1176
+            ],
+            [
+              12396,
+              1184
+            ],
+            [
+              12400,
+              1192
+            ],
+            [
+              12404,
+              1200
+            ],
+            [
+              12408,
+              1208
+            ],
+            [
+              12412,
+              1216
+            ],
+            [
+              12416,
+              1224
+            ],
+            [
+              12420,
+              1232
+            ],
+            [
+              12424,
+              1240
+            ],
+            [
+              12428,
+              1248
+            ],
+            [
+              12432,
+              1256
+            ],
+            [
+              12436,
+              1264
+            ],
+            [
+              12440,
+              1272
+            ],
+            [
+              12444,
+              1280
+            ],
+            [
+              12448,
+              1288
+            ],
+            [
+              20644,
+              1296
+            ],
+            [
+              20648,
+              1312
+            ],
+            [
+              20652,
+              1328
+            ],
+            [
+              20656,
+              1344
+            ],
+            [
+              20660,
+              1360
+            ],
+            [
+              20664,
+              1376
+            ],
+            [
+              20668,
+              1392
+            ],
+            [
+              20672,
+              1408
+            ],
+            [
+              20676,
+              1424
+            ],
+            [
+              20680,
+              1440
+            ],
+            [
+              20684,
+              1456
+            ],
+            [
+              20688,
+              1472
+            ],
+            [
+              20692,
+              1488
+            ],
+            [
+              20696,
+              1504
+            ],
+            [
+              20700,
+              1520
+            ],
+            [
+              20704,
+              1536
+            ],
+            [
+              20708,
+              1552
+            ],
+            [
+              20712,
+              1568
+            ],
+            [
+              20716,
+              1584
+            ],
+            [
+              20728,
+              1600
+            ],
+            [
+              20732,
+              1616
+            ],
+            [
+              20736,
+              1632
+            ],
+            [
+              20740,
+              1648
+            ],
+            [
+              20744,
+              1664
+            ],
+            [
+              20748,
+              1680
+            ],
+            [
+              20752,
+              1696
+            ],
+            [
+              20756,
+              1712
+            ],
+            [
+              20760,
+              1728
+            ],
+            [
+              29008,
+              1744
+            ],
+            [
+              29012,
+              1752
+            ],
+            [
+              29016,
+              1760
+            ],
+            [
+              29020,
+              1768
+            ],
+            [
+              37172,
+              1776
+            ],
+            [
+              37176,
+              1784
+            ],
+            [
+              37180,
+              1792
+            ],
+            [
+              37184,
+              1800
+            ],
+            [
+              37188,
+              1808
+            ],
+            [
+              37192,
+              1816
+            ]
+          ]
+        }
+      ],
+      "scalars": [
+        {
+          "word": 16777214,
+          "legacy_symbol": [
+            "ndrc_bss",
+            7861474
+          ],
+          "offsets": [
+            4128,
+            12452,
+            20772,
+            28988
+          ]
+        },
+        {
+          "word": 8597762,
+          "legacy_symbol": [
+            "invalid_code",
+            781802
+          ],
+          "offsets": [
+            4796
+          ]
+        },
+        {
+          "word": 8401027,
+          "legacy_symbol": [
+            "invalid_code",
+            585067
+          ],
+          "offsets": [
+            28328,
+            29820,
+            29880,
+            29940,
+            30000,
+            30060,
+            30120,
+            30180,
+            30240
+          ]
+        },
+        {
+          "word": 16781313,
+          "legacy_symbol": [
+            "ndrc_bss",
+            7865573
+          ],
+          "offsets": [
+            29044,
+            63248,
+            71404
+          ]
+        },
+        {
+          "word": 16797701,
+          "legacy_symbol": [
+            "ndrc_bss",
+            7881961
+          ],
+          "offsets": [
+            63264,
+            71416,
+            96320,
+            104500,
+            112740
+          ]
+        }
+      ],
+      "trunk": "85a017021e6430d81a87d4a9a062ea4c4b38654d"
+    },
+    "gpsp_write_memory16": {
+      "fingerprint": "71f0763001abf0d9c5f10c624747d15cccad8a55b158f64b36502b2964e81f26",
+      "regions": [
+        {
+          "address": 4832183,
+          "length": 12,
+          "sha256": "cb2766014ff07b30d9f1c4e818ee65b67b247eb12a2404058455fddb86b776ae",
+          "words": [
+            [
+              660,
+              0
+            ]
+          ]
+        }
+      ],
+      "scalars": []
+    },
+    "gpsp_write_memory32": {
+      "fingerprint": "24370d325017cecd0f253013feb2c9057edc8b05de440ec5cb61f10766eee6cd",
+      "regions": [
+        {
+          "address": 4832335,
+          "length": 6,
+          "sha256": "f7eaf185e8f6cfeff13e45634d53d04c1b9926a30c47ed21c63fb02b84259bb3",
+          "words": [
+            [
+              880,
+              0
+            ]
+          ]
+        }
+      ],
+      "scalars": []
+    },
+    "gpsp_init_emitter": {
+      "fingerprint": "0289cf760099cc44fcf44e2e97980b26c4429157ea8859f7f909e269910a5ec6",
+      "regions": [
+        {
+          "address": 5172616,
+          "length": 17,
+          "sha256": "b1cf6e108acac67b76fca63644948da76b8e33e37095fa8b6d52fd1d7ee2fbb2",
+          "words": [
+            [
+              864,
+              0
+            ]
+          ]
+        }
+      ],
+      "scalars": []
+    },
+    "gpsp_retro_set_environment": {
+      "fingerprint": "d2945a66c76842b6764e38a5152771dfa11dad00756bb3b563ff63715cd9bdfa",
+      "regions": [
+        {
+          "address": 4831328,
+          "length": 16,
+          "sha256": "61cdaf85d6704eff1682b42d356ed18ae4ecf8895aae464784f74545e3fc94e4",
+          "words": [
+            [
+              1492,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4950972,
+          "length": 3,
+          "sha256": "ce98f4308d1706be616ec10aa0bdfea7d94f9e2964734234769e75b0222fab2f",
+          "words": [
+            [
+              1520,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4927068,
+          "length": 2,
+          "sha256": "d34e9cd20975de76f07459cd78e5f80eea529cccfc79996b3a9361478ad544f2",
+          "words": [
+            [
+              1524,
+              0
+            ]
+          ]
+        }
+      ],
+      "scalars": []
+    },
+    "gpsp_write_io_register16": {
+      "fingerprint": "dde7a04ab4ff782929b3f8dd32368907271d788be3ba4b57fd3147b399d7e89e",
+      "regions": [
+        {
+          "address": 4831780,
+          "length": 403,
+          "sha256": "71b722b56c44458207d73e170bef089dad8e7c505e8bab038df5115ef7993830",
+          "words": [
+            [
+              2664,
+              0
+            ],
+            [
+              2680,
+              272
+            ],
+            [
+              2692,
+              398
+            ]
+          ]
+        }
+      ],
+      "scalars": [
+        {
+          "word": 8388607,
+          "legacy_symbol": [
+            "invalid_code",
+            654567
+          ],
+          "offsets": [
+            2656
+          ]
+        },
+        {
+          "word": 8388352,
+          "legacy_symbol": [
+            "invalid_code",
+            654312
+          ],
+          "offsets": [
+            2688
+          ]
+        },
+        {
+          "word": 16776192,
+          "legacy_symbol": [
+            "ndrc_bss",
+            7942372
+          ],
+          "offsets": [
+            2700
+          ]
+        }
+      ]
+    },
+    "gba_run": {
+      "fingerprint": "e5671321e118071d93e7fab24bf80ae351d8340b8983d11100b1d3eb3db4c2bc",
+      "regions": [
+        {
+          "address": 4954320,
+          "length": 25,
+          "sha256": "c25d35dc253ecb5a7ea90b2c3cc199a9e2026381226b94d8442bd44b2b1947a6",
+          "words": [
+            [
+              2612,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966624,
+          "length": 29,
+          "sha256": "012bc80eeb8a05d759ddbd9bcdd50e78a23b889eeed0da778dccd721e71c5705",
+          "words": [
+            [
+              2616,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4955248,
+          "length": 26,
+          "sha256": "0dfb25a7980eda55de415ce32576c0b16961868be8e9d02764d7d51ba615f8c5",
+          "words": [
+            [
+              2620,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966656,
+          "length": 30,
+          "sha256": "e0e52ab38b8b6dbc34872664a9c2cacc553f6e2e40494c21e98513d25939f5b4",
+          "words": [
+            [
+              2624,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5046168,
+          "length": 3,
+          "sha256": "2f3a3f9b55f5df846abf81c7d13ff74998bdda8664df664173220675150020ff",
+          "words": [
+            [
+              2628,
+              0
+            ],
+            [
+              13148,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4827376,
+          "length": 32,
+          "sha256": "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925",
+          "words": [
+            [
+              2632,
+              0
+            ]
+          ],
+          "pointers": [
+            [
+              0,
+              "bb_system_gba",
+              [
+                "bb_system_gba",
+                0
+              ],
+              null
+            ],
+            [
+              4,
+              ".bss",
+              [
+                "menu_title",
+                0
+              ],
+              null
+            ],
+            [
+              8,
+              "draw_top",
+              [
+                "draw_top",
+                0
+              ],
+              23668
+            ],
+            [
+              12,
+              "session_pause",
+              [
+                "session_pause",
+                0
+              ],
+              24036
+            ],
+            [
+              16,
+              "session_rebase",
+              [
+                "session_rebase",
+                0
+              ],
+              23712
+            ],
+            [
+              20,
+              "session_reset",
+              [
+                "session_reset",
+                0
+              ],
+              26096
+            ],
+            [
+              24,
+              "settings_menu",
+              [
+                "settings_menu",
+                0
+              ],
+              24720
+            ],
+            [
+              28,
+              "pause_rows",
+              [
+                "pause_rows",
+                0
+              ],
+              23732
+            ]
+          ]
+        },
+        {
+          "address": 4966688,
+          "length": 38,
+          "sha256": "014b2c19403cb2ee7c59a798616d0ccdabeeafc00eea1459b9789448558c543d",
+          "words": [
+            [
+              2640,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966808,
+          "length": 36,
+          "sha256": "1caf93132d0cd0337099188b464dc39a5b5e3a27ce182a4ce49a1baf28b42c64",
+          "words": [
+            [
+              2648,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966844,
+          "length": 33,
+          "sha256": "02f01d16a59b98ea0e27d264357231870ffb2fa3b49c54b687aa8cf79f453929",
+          "words": [
+            [
+              2652,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4962512,
+          "length": 4,
+          "sha256": "73d073e7cbbda7f767e6e865b544d24defd38e13128b95f53141653f9e1457a6",
+          "words": [
+            [
+              2656,
+              0
+            ],
+            [
+              7912,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966932,
+          "length": 5,
+          "sha256": "3e9335dfe250095a71c3ca61a40f4eec9575e87b9ae95ddd61bdf3a2ccc90016",
+          "words": [
+            [
+              2664,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966940,
+          "length": 57,
+          "sha256": "b95fee5641184809c8f75f0dd0b708cbbbd7807b444ff5dfd67edae4e6889e63",
+          "words": [
+            [
+              2668,
+              0
+            ],
+            [
+              8056,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967000,
+          "length": 7,
+          "sha256": "37d9c830e637e2c7878943723f87aa2057db902a960353334ab23a57990e72ee",
+          "words": [
+            [
+              2672,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967116,
+          "length": 57,
+          "sha256": "9d76c6b706a6e76c22d32f5027bf13c040503b3d2134208a0e25dfd9823452fd",
+          "words": [
+            [
+              2712,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967176,
+          "length": 28,
+          "sha256": "f2abd9a3d150c6cdabc2d3aab42008722a167f88f92158b8a413525bf85ad5d6",
+          "words": [
+            [
+              2716,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967204,
+          "length": 27,
+          "sha256": "ca8cc2a053d77eabd3d39a82e3d7b944bca4123d0e09936ea09f09ef44439e82",
+          "words": [
+            [
+              2720,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967232,
+          "length": 31,
+          "sha256": "a15c46a758f931a510eca8e93a84c8bbdfb2773297bc69f6d0924323a0b05b8b",
+          "words": [
+            [
+              2724,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967264,
+          "length": 37,
+          "sha256": "98a3b7ba0c667169a9c793715dfd63b74001b1e5a7de4accfe982fbc5a930801",
+          "words": [
+            [
+              2728,
+              0
+            ],
+            [
+              11020,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967304,
+          "length": 59,
+          "sha256": "c6eefe7f9106c99e5642bfc138f88e1f59a755d0f572397b3d744a60abbe3576",
+          "words": [
+            [
+              2736,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4965048,
+          "length": 9,
+          "sha256": "2d679c8708b9026d8963d9ff4393847d19c7b045037c52b667787d659734109d",
+          "words": [
+            [
+              2744,
+              0
+            ],
+            [
+              11056,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4956392,
+          "length": 7,
+          "sha256": "40b0ebc7710ffe4f5301807a933d26801c9cb51c00b0b4208049ed9e7a69184e",
+          "words": [
+            [
+              2748,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967364,
+          "length": 22,
+          "sha256": "5c45bc4d684126f6102599cc1cfb59c0a481f3ee2e2359574d1527bc2a450967",
+          "words": [
+            [
+              2752,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966368,
+          "length": 12,
+          "sha256": "2046d09254f808828403603e1b10f2045dbc988967d275de8d264a68da8bc7a9",
+          "words": [
+            [
+              2760,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966356,
+          "length": 12,
+          "sha256": "88f10466fdd0386c54585b5633bcdcacec2b314114d1ca658ed079f98848b506",
+          "words": [
+            [
+              2764,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967388,
+          "length": 73,
+          "sha256": "b248ddd980e53732c4768951fdcd58efe58ad23def1ccecb385509a2238cd815",
+          "words": [
+            [
+              2772,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967464,
+          "length": 8,
+          "sha256": "3a106ea5c4fd35f6c333d0cb2a240aff63f0c0c7a36a1a28d23493a5d0879d02",
+          "words": [
+            [
+              2780,
+              0
+            ],
+            [
+              7976,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967660,
+          "length": 18,
+          "sha256": "77663a8eda7deaf8fac90ecd420686eb95d4b93b61806ed4fa71187bcb8b1125",
+          "words": [
+            [
+              2884,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967608,
+          "length": 51,
+          "sha256": "c292211da2080daf1830337757f87b8003e3891fca121aa6c226fa2d3da1cbd3",
+          "words": [
+            [
+              2896,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967832,
+          "length": 34,
+          "sha256": "6b90e64fc9009b233c720eff9c680f71bb50c293dd07b40449a7e32ce338a25a",
+          "words": [
+            [
+              6352,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968024,
+          "length": 15,
+          "sha256": "9b4b034356bf70e21289b7ac318a0d97226ef5eb7ed1913ae9f4cf6399ed3206",
+          "words": [
+            [
+              6368,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968040,
+          "length": 17,
+          "sha256": "246cc532dbd8e71d123acba7506c28ce9538efecc10db4f4f025bdd7a075f9b9",
+          "words": [
+            [
+              6372,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968116,
+          "length": 64,
+          "sha256": "1d5071973ac2b2d1d8ad51e75e31c16deae867b0a8bee1e65bdc5f8935af8384",
+          "words": [
+            [
+              6380,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968180,
+          "length": 145,
+          "sha256": "513f506147f1aca3f3e6cbd67411c84796e0a457545ac8754f1c9d3c01bb7bde",
+          "words": [
+            [
+              7872,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966540,
+          "length": 5,
+          "sha256": "3f4c9888d23510b78814526e5de25c33e677b3e5abb745b3fbae7c54b98f8a29",
+          "words": [
+            [
+              7880,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966548,
+          "length": 3,
+          "sha256": "210d181e850e98550166ae277df087f9d815a97aa992459f65c50780f0bdda1e",
+          "words": [
+            [
+              7884,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968328,
+          "length": 161,
+          "sha256": "f137e3ba8650c5a146f244f251d2c3cd2f00890ec1546c73fbf4a5805063ce32",
+          "words": [
+            [
+              7892,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968660,
+          "length": 66,
+          "sha256": "99447958bd6f6057eb23e3d4dc0ab0c562460694ba1362363a167f16a4fcbd01",
+          "words": [
+            [
+              7896,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966576,
+          "length": 22,
+          "sha256": "1bba1ea2f7a5d1ded30bcace626db1ba7ebea5af67f6fa02b19a8d7ce634c70c",
+          "words": [
+            [
+              7904,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966600,
+          "length": 22,
+          "sha256": "7c0cd31808f69d2d6d1ee7d3c61682552557a2f59fb790013d0041436f6d5e8b",
+          "words": [
+            [
+              7908,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967800,
+          "length": 32,
+          "sha256": "0d4285f494c94134904fa67f1f56decda38b4a7ad90b6f712f33c65565c3b4fe",
+          "words": [
+            [
+              7916,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967472,
+          "length": 7,
+          "sha256": "740a3cae94ec17872f436341d9053e81591c910bf8b6263602355172d85311e9",
+          "words": [
+            [
+              7984,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968728,
+          "length": 52,
+          "sha256": "b2bbe4697904c1e798e8c711dd32e57c50bc3fab2c9aec5317af462af13f49d5",
+          "words": [
+            [
+              8016,
+              0
+            ],
+            [
+              11008,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968832,
+          "length": 35,
+          "sha256": "d1c4efe65960f52ee8583ea210cea71d5c7c52d545b6bf8060981298976aa8a1",
+          "words": [
+            [
+              8020,
+              0
+            ],
+            [
+              11076,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968956,
+          "length": 30,
+          "sha256": "b0c58dfb808121421aae36bbe45be8aa201dd223a6eb129feafc954ebbbfbac7",
+          "words": [
+            [
+              8024,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968988,
+          "length": 29,
+          "sha256": "dc99d25ed348180f525c8c476be5cb25545cdf8f3fd7930698b55bf1868f63e8",
+          "words": [
+            [
+              8028,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4969020,
+          "length": 30,
+          "sha256": "a7a5a4f40ab38225ab795bad133016dd598a85196e1300f2c6d83428a41eea03",
+          "words": [
+            [
+              8036,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4969052,
+          "length": 29,
+          "sha256": "ead0e713e75b479b2b85fc61a54e47de6a4e4394b90406a844d42b9c698a452d",
+          "words": [
+            [
+              8044,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4969084,
+          "length": 9,
+          "sha256": "dbf3e1d3752bbf2b252adcdd18456ba2184eacc50564375e96d4e91b15d1b3d1",
+          "words": [
+            [
+              8048,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4969096,
+          "length": 6,
+          "sha256": "5215a0a41b89cc1e27c68a41a9f8cfc8d29f0a5e3f3ce0a17c07709fd6fa8c6c",
+          "words": [
+            [
+              8052,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4969104,
+          "length": 66,
+          "sha256": "e7cf37a5e2e3bebf6415683b730a30feb36c7f088daf6788b53e1f0672da7bec",
+          "words": [
+            [
+              10968,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4969172,
+          "length": 91,
+          "sha256": "62a925686fb691acac5d6672ffea85d9702bab6405cbe6b070cfd9b29c7c321e",
+          "words": [
+            [
+              10972,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968060,
+          "length": 53,
+          "sha256": "615a4bc7f86010e2ae851901ccbe2a9d5a02fadb786d76b238fb57d922f619e1",
+          "words": [
+            [
+              10980,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967868,
+          "length": 155,
+          "sha256": "833c8ccc11d453e9e291d59e7482afbf5aaca8bd178e54360f8605d7a5dd470f",
+          "words": [
+            [
+              10988,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968492,
+          "length": 165,
+          "sha256": "802929a281e603f34979e5703a37b9257644de2a67e0a18d20540b8a3e88386e",
+          "words": [
+            [
+              11000,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968868,
+          "length": 86,
+          "sha256": "841759c9ebba7135df52fc9152abc2d0223848d5839929dac6ce2c3a17036943",
+          "words": [
+            [
+              11004,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966552,
+          "length": 22,
+          "sha256": "2c5dc67bd5524bae69d025785d61f434e7d0cfde9fdce6186af7d790144af677",
+          "words": [
+            [
+              11060,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5115296,
+          "length": 3,
+          "sha256": "6e8de7c3cf93176d45fbfca3dc9f528289717dae8d30113258d82a9bb52d2c53",
+          "words": [
+            [
+              11068,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966348,
+          "length": 6,
+          "sha256": "a2b5f06a857a3faadfb9b7ddc6bc6e605d9d32e1d3548b94c9a96a6a883a4350",
+          "words": [
+            [
+              11072,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967680,
+          "length": 83,
+          "sha256": "ce1ff5f82a4b309b9159ec206dddba2332ed7094e34fc1986891f13b0c0719e8",
+          "words": [
+            [
+              11080,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967764,
+          "length": 34,
+          "sha256": "2deb7b91942fa1e552bdb0b1aab770fd0cf028c697a148f86e64983479b901cc",
+          "words": [
+            [
+              11084,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967072,
+          "length": 42,
+          "sha256": "5035cb2cffb2ce950264e0f189dcaba84803bdcc4eed10a00d3b35b3b1b0fe29",
+          "words": [
+            [
+              11088,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966460,
+          "length": 78,
+          "sha256": "f4c2387264dcd08fdf33107938875521f5248fda6d3c982301b315229fd11f6d",
+          "words": [
+            [
+              11104,
+              0
+            ],
+            [
+              13132,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967568,
+          "length": 38,
+          "sha256": "200851d1f7bc2d3f80f51af3da8190a43d1cd0ea636d93ca9200464cf0708003",
+          "words": [
+            [
+              11108,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967552,
+          "length": 13,
+          "sha256": "f192103e57db21c1e58ceacd49968681bf745b94620919cddaf54126dbf2d414",
+          "words": [
+            [
+              11112,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4968780,
+          "length": 52,
+          "sha256": "be156c2a3d24c2352298182070874821d665ff3c32e26a5d4da81579c56d8611",
+          "words": [
+            [
+              11124,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967516,
+          "length": 33,
+          "sha256": "aeadb83e50a9a30bd370c628e32318b6dc49e8e64995969968d62e38882c3ae8",
+          "words": [
+            [
+              13128,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966380,
+          "length": 79,
+          "sha256": "a6c7ab41baa348fb76e0de677a1903a607fe4d6c3c13f90d082ffd2c3cc785b7",
+          "words": [
+            [
+              13136,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967008,
+          "length": 39,
+          "sha256": "f91f9de785830f042e5cd66eb01d2a9cc675c91e8faeb5a4a2754272c5c85c71",
+          "words": [
+            [
+              13156,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966880,
+          "length": 51,
+          "sha256": "4c0ded8525ebfdc6bb277acb5e63a52bf601149499461238c895f2d72347b4a5",
+          "words": [
+            [
+              13160,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4966728,
+          "length": 79,
+          "sha256": "ed50649a2535dc03b641372cf7c3f1690063a202a5dc59ea25944a135cfb4054",
+          "words": [
+            [
+              13164,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967048,
+          "length": 22,
+          "sha256": "7c6686522f2b792c77f458ebf6e6425abf8051c8457f0856ae4798a98f1f156b",
+          "words": [
+            [
+              13168,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4967480,
+          "length": 36,
+          "sha256": "6410d729e1dc79f67ea709bb43e97eb32afecddead42a308f9c01a6fe4ee0bbf",
+          "words": [
+            [
+              13180,
+              0
+            ]
+          ]
+        }
+      ],
+      "scalars": [
+        {
+          "word": 16777472,
+          "legacy_symbol": [
+            "ndrc_bss",
+            7898596
+          ],
+          "offsets": [
+            2676,
+            13172
+          ]
+        },
+        {
+          "word": 4488919,
+          "legacy_symbol": [
+            "continue_declined",
+            127
+          ],
+          "offsets": [
+            2844
+          ]
+        },
+        {
+          "word": 17955672,
+          "legacy_symbol": [
+            "sortq",
+            8896
+          ],
+          "offsets": [
+            2848
+          ]
+        },
+        {
+          "word": 4488918,
+          "legacy_symbol": [
+            "continue_declined",
+            126
+          ],
+          "offsets": [
+            2860
+          ]
+        },
+        {
+          "word": 4488917,
+          "legacy_symbol": [
+            "continue_declined",
+            125
+          ],
+          "offsets": [
+            7940
+          ]
+        },
+        {
+          "word": 4622973,
+          "legacy_symbol": null,
+          "offsets": [
+            6348
+          ]
+        }
+      ]
+    },
+    "gpsp_write_siocnt": {
+      "fingerprint": "70324e3f179b871a7d58ecd9e4321c6106caf34a536aba7492068797d736c1d9",
+      "regions": [],
+      "scalars": [
+        {
+          "word": 171775098,
+          "legacy_symbol": null,
+          "offsets": [
+            628
+          ]
+        }
+      ]
+    },
+    "draw_prepare": {
+      "fingerprint": "f39f8b73344877233aa19a49280e598e983e55c11bddfb309fdf90b572c0e2a0",
+      "regions": [
+        {
+          "address": 4965004,
+          "length": 5,
+          "sha256": "d45d077a9aba7b3bad7aa095cece421b66943b0bc5eb485fe979d8c8f78e5e67",
+          "words": [
+            [
+              64,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4965012,
+          "length": 19,
+          "sha256": "a90f8c5251066bd47eb4db683b7ca9e33bc98f6605f127b9d425ad2fd453a3e5",
+          "words": [
+            [
+              68,
+              0
+            ]
+          ]
+        }
+      ],
+      "scalars": []
+    },
+    "gba_index_gpu_render": {
+      "fingerprint": "a7f610f77bc83b70a67037a11b9bc8676056208c3ea75ba4c79bbbc37255a46b",
+      "regions": [
+        {
+          "address": 4970444,
+          "length": 58,
+          "sha256": "840ad29c5c93c22a2118c577ebb20ad55ea06daaf0d357e25502bb1160e179c4",
+          "words": [
+            [
+              6436,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4970220,
+          "length": 34,
+          "sha256": "c93dcdff59adad8f919520e4de76e3389815dd361bcdb40db4ac5fcbadc2ed0f",
+          "words": [
+            [
+              6440,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4970256,
+          "length": 34,
+          "sha256": "841f30dec1198766532a583d2113251e34148be18f7ad8f96438d1a2832a3c8a",
+          "words": [
+            [
+              6444,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4953880,
+          "length": 3,
+          "sha256": "229b7c9a4f22005ef2af2aa0e5b226b59c93e9fe97ffd2a05019cb831eaa6121",
+          "words": [
+            [
+              6448,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4970292,
+          "length": 34,
+          "sha256": "2fab5db44f659564a29ae52a90f486b6486cc35aed5ba3d560fae252d274a542",
+          "words": [
+            [
+              6452,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4970328,
+          "length": 34,
+          "sha256": "e2f26fd3393854451a82b8ad9c7745744a3a9a82836eda9172c8b9c6920c1b11",
+          "words": [
+            [
+              6456,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4970364,
+          "length": 39,
+          "sha256": "ac467b1f92e57f91c73258bab5c12c8f07d88d5c03c04e6ec74ff7ad9afaacb9",
+          "words": [
+            [
+              6460,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4970404,
+          "length": 39,
+          "sha256": "80a77eedebd2231d577dd9d31d1abc1dcf2314164e59db8be3c7f11383512903",
+          "words": [
+            [
+              6464,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4828300,
+          "length": 12,
+          "sha256": "15ec7bf0b50732b49f8228e07d24365338f9e3ab994b00af08e5a3bffe55fd8b",
+          "words": [
+            [
+              6468,
+              0
+            ]
+          ],
+          "pointers": [
+            [
+              0,
+              ".rodata.frontend",
+              null,
+              null,
+              "sdmc:/3ds/BreadBox/index-error-frame.bin"
+            ],
+            [
+              4,
+              ".rodata.frontend",
+              null,
+              null,
+              "sdmc:/3ds/BreadBox/index-error-raw4.bin"
+            ],
+            [
+              8,
+              ".rodata.frontend",
+              null,
+              null,
+              "sdmc:/3ds/BreadBox/index-error-raw8.bin"
+            ]
+          ]
+        }
+      ],
+      "scalars": [
+        {
+          "word": 16777472,
+          "legacy_symbol": [
+            "ndrc_bss",
+            7898596
+          ],
+          "offsets": [
+            1432
+          ]
+        },
+        {
+          "word": 4390979,
+          "legacy_symbol": [
+            "playlog_today",
+            59
+          ],
+          "offsets": [
+            1452
+          ]
+        }
+      ]
+    },
+    "gpsp_update_scanline": {
+      "fingerprint": "396f3a56cd86f1b71ffc2a5f078c7fc6df71978c22b671a743dcdfa9abd31578",
+      "regions": [],
+      "scalars": [
+        {
+          "word": 8597764,
+          "legacy_symbol": [
+            "invalid_code",
+            855532
+          ],
+          "offsets": [
+            3960
+          ]
+        },
+        {
+          "word": 9253123,
+          "legacy_symbol": [
+            "ndrc_bss",
+            411111
+          ],
+          "offsets": [
+            4308
+          ]
+        },
+        {
+          "word": 8458510,
+          "legacy_symbol": [
+            "invalid_code",
+            716278
+          ],
+          "offsets": [
+            8556
+          ]
+        }
+      ]
+    },
+    "gpsp_block_lookup_address_arm": {
+      "fingerprint": "28e356e667e0bb23825c62c8f2d69f8ff33546728b478b9b81f40890b5240f09",
+      "regions": [
+        {
+          "address": 5172524,
+          "length": 18,
+          "sha256": "e572d50d9296aeeb2ea1b260831ed9a5961256600843e53fa9d20852536e2e5c",
+          "words": [
+            [
+              920,
+              0
+            ]
+          ]
+        }
+      ],
+      "trunk": "85a017021e6430d81a87d4a9a062ea4c4b38654d"
+    },
+    "gpsp_block_lookup_address_thumb": {
+      "fingerprint": "58b8824b70a702d7f1385f5ef2283f95f841d9fddb82ba8a05c7e05c77e7d6ae",
+      "regions": [
+        {
+          "address": 5172524,
+          "length": 18,
+          "sha256": "e572d50d9296aeeb2ea1b260831ed9a5961256600843e53fa9d20852536e2e5c",
+          "words": [
+            [
+              896,
+              0
+            ]
+          ]
+        }
+      ],
+      "trunk": "85a017021e6430d81a87d4a9a062ea4c4b38654d"
+    },
+    "gpsp_block_lookup_translate_arm": {
+      "fingerprint": "e8217a51b6ea38754f00739b8ba3ea88aade93768aba623c27a8d41d9dc73940",
+      "regions": [],
+      "scalars": [
+        {
+          "word": 8400899,
+          "legacy_symbol": [
+            "invalid_code",
+            584939
+          ],
+          "offsets": [
+            148
+          ]
+        }
+      ],
+      "trunk": "85a017021e6430d81a87d4a9a062ea4c4b38654d"
+    },
+    "gpsp_block_lookup_translate_thumb": {
+      "fingerprint": "1fe041350ecfb70470bf2be9d66d3404636177de7c384b3c6e840b2a54f6a5bf",
+      "regions": [],
+      "scalars": [
+        {
+          "word": 8400899,
+          "legacy_symbol": [
+            "invalid_code",
+            584939
+          ],
+          "offsets": [
+            148
+          ]
+        }
+      ],
+      "trunk": "85a017021e6430d81a87d4a9a062ea4c4b38654d"
+    },
+    "gpsp_translate_block_arm": {
+      "fingerprint": "4bce1498649ec07e462c320b9b81c0148d8b82e97724ac0ce560bba7bab35edc",
+      "regions": [
+        {
+          "address": 4985920,
+          "length": 512,
+          "sha256": "64a6fb5c7fc96eae86cc25819e76bd26e2b7fdd9f8775a1ca695959e193b9a9e",
+          "words": [
+            [
+              4120,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4986432,
+          "length": 48,
+          "sha256": "b45479dc6a2714ad7225e00d9c046024792d71c937d7e703404c504868ca4e62",
+          "words": [
+            [
+              36816,
+              0
+            ],
+            [
+              36844,
+              8
+            ],
+            [
+              44752,
+              16
+            ],
+            [
+              44820,
+              24
+            ],
+            [
+              44836,
+              32
+            ],
+            [
+              44840,
+              40
+            ]
+          ]
+        }
+      ],
+      "scalars": [
+        {
+          "word": 8598338,
+          "legacy_symbol": [
+            "invalid_code",
+            782378
+          ],
+          "offsets": [
+            3444,
+            3580
+          ]
+        },
+        {
+          "word": 16843009,
+          "legacy_symbol": [
+            "ndrc_bss",
+            7927269
+          ],
+          "offsets": [
+            4072
+          ]
+        }
+      ]
+    },
+    "gpsp_translate_block_thumb": {
+      "fingerprint": "b46ad541bd3d130bae7d9b6bb486b2f9e7bce38552fb3ba87bedba8088116dae",
+      "regions": [
+        {
+          "address": 4986480,
+          "length": 144,
+          "sha256": "69913c9b5cd86f98ab2117fb6ceb807cd7cc1c97e7da067cdfdc3ea4aa9b0e65",
+          "words": [
+            [
+              4152,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4986624,
+          "length": 144,
+          "sha256": "04ec6428f1af04fc42e85f7993efc2ba53cf9133ef1a84b32d8b169cc3db8b61",
+          "words": [
+            [
+              4156,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4986768,
+          "length": 512,
+          "sha256": "523452912d1cf596415973aecd7cd724571351f4e6c243ffbf401fbceff9ab3b",
+          "words": [
+            [
+              4204,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4987280,
+          "length": 40,
+          "sha256": "a5c483654e6f889df932e28910c73821dfa818cb7a96bc5934cb5d85b2fb731f",
+          "words": [
+            [
+              12588,
+              0
+            ],
+            [
+              12592,
+              8
+            ],
+            [
+              12596,
+              16
+            ],
+            [
+              12664,
+              24
+            ]
+          ]
+        }
+      ],
+      "scalars": [
+        {
+          "word": 8585228,
+          "legacy_symbol": [
+            "invalid_code",
+            769268
+          ],
+          "offsets": []
+        },
+        {
+          "word": 8589324,
+          "legacy_symbol": [
+            "invalid_code",
+            773364
+          ],
+          "offsets": []
+        },
+        {
+          "word": 8765440,
+          "legacy_symbol": [
+            "invalid_code",
+            949480
+          ],
+          "offsets": []
+        }
+      ]
+    },
+    "_ZL27render_scanline_conditionaljjPtj": {
+      "fingerprint": "4466f29fbf78b222d84ebc2fd19d19a4a9cabb308c877721c85ec26e8950623e",
+      "regions": [],
+      "scalars": [
+        {"word": 4390913, "legacy_symbol": null, "offsets": [220]},
+        {"word": 8458243, "legacy_symbol": null, "offsets": [244]}
+      ]
+    },
+    "_ZL21render_windowobj_passPtjj": {
+      "fingerprint": "e10701387a236eb089e566205c725de82906397842aae76dc82b733cf36c2458",
+      "regions": [],
+      "scalars": [
+        {"word": 4374533, "legacy_symbol": null, "offsets": [260]},
+        {"word": 8736770, "legacy_symbol": null, "offsets": [284]}
+      ]
+    },
+    "gpsp_gba_index_raster": {
+      "fingerprint": "50469b945cc41623d0cc7bc360d3be3c0eb330b62b99a839ca476bd9bfe88080",
+      "regions": [],
+      "scalars": [
+        {"word": 8466980, "legacy_symbol": null, "offsets": [1992]}
+      ]
+    },
+    "_ZL21render_bitmap_effectsjjPtj": {
+      "fingerprint": "e6e4e6e8731006941eda5ba9954796c42ed4db892acd6e7df7fde146a587200e",
+      "regions": [],
+      "scalars": [
+        {
+          "word": 9220096,
+          "legacy_symbol": null,
+          "offsets": [
+            288
+          ]
+        },
+        {
+          "word": 9121931,
+          "legacy_symbol": null,
+          "offsets": [
+            2016
+          ]
+        },
+        {
+          "word": 8597761,
+          "legacy_symbol": null,
+          "offsets": [
+            2028
+          ]
+        },
+        {
+          "word": 511,
+          "legacy_symbol": null,
+          "offsets": [
+            2136
+          ]
+        }
+      ]
+    }
+  },
+  "additional_source": {
+    "commit": "9ceaf9e33906fe1ecd1007bb3142d7c916bcde03",
+    "elf_sha256": "13ed3ad76633011c6964dafcbaf6481c481b7c69dcec105ec635b4be11aca569"
+  }
+}

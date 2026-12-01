@@ -1,44 +1,55 @@
-# BBR v3 — the Lamplight room (2026-11-06, the shipped format)
+# BBR v4 — the Lamplight room (2026-11-26, the shipped format)
 
 `assets/romfs/room/room.bbr`, built by `tools/room/lamplight/build.py`. The BBR1 layout below with these changes:
-no lightmap, no lightmap uv, light baked per vertex, **one colour stream per room style** (and optionally its own
-atlas). Little-endian, every table 4-byte aligned.
+**one lightmap per room style** and a lightmap uv per vertex (v3, whose light was baked per vertex, is gone: the app
+refuses it), one colour stream per room style (and optionally its own atlas). Little-endian, every table 4-byte aligned.
 
 | Offset | Size | What |
 |---|---|---|
-| 0 | 32 | header: `BBR1`, **version 3**, **flags = nStyle**, nTex, nPart, nAnchor, **stride 16**, nVert, nIdx, default style id |
-| 32 | 24 × nTex | texture table (as v1) |
+| 0 | 32 | header: `BBR1`, **version 4**, **flags = nStyle**, nTex, nPart, nAnchor, **stride 16**, nVert, nIdx, default style id |
+| 32 | 24 × nTex | texture table (as v1; format 4 = RGB8) |
 | … | 48 × nPart | part table (as v1) |
 | … | 56 × nAnchor | anchor table (as v1) |
-| … | 24 × nStyle | **style table**: `char id[8]; u32 colours, probes; u16 nProbe, atlas, range, pad` (offsets from the file start; atlas = texture index; range = the light range: 0 or 2 = 2.0, 4 = 4.0) |
+| … | 24 × nStyle | **style table**: `char id[8]; u32 colours, probes; u16 nProbe, atlas, range, light` (offsets from the file start; atlas, light = texture indices; range = the light range: 0 or 2 = 2.0, 4 = 4.0) |
 | … | 16 × nVert | vertices (below); colours are the first style's |
 | … | 2 × nIdx | u16 triangle list, padded to 4 |
+| … | 4 × nVert | **lightmap uv** `s16 lu, lv`: lightmap texels × 16, top-left origin (texel centres at .5) |
 | … | per style | its colour stream `u8 r, g, b, a` × nVert, then its probes 32 × nProbe (`f32 pos[3]; u8 cube[6][3]; u8 pad[2]`: light / range along +x −x +y −y +z −z) |
 | … | … | texture data (each padded to 4) |
 
 **Vertex (16 bytes):** `s16 x, y, z, w; s16 u, v; u8 r, g, b, a`. Meshes: w = palette slot, uv = atlas texels × 16
-(top-left origin), colour = baked light × tint, 128 = 1.0 (×2 overbright, PS1 style; a range-4 style: 255 / 4 = 1.0),
-a = 255. Sprites: w = size
-(mm), a = corner 0–3, colour additive (255 = 1.0) × the texture's colour.
+(top-left origin), a = 255. Sprites: w = size (mm), a = corner 0–3, colour additive (255 = 1.0) × the texture's colour.
+
+**Light (one path):** a room pixel is `albedo × vertex colour × lightmap × range`: colour byte 255 and lightmap
+byte 255 together are light `range`.
+- A *charted* surface (a flat face of at least 0.02 m²: walls, wainscot, rail, floor, rug, ceiling, furniture)
+  has light × the part's dim / range in the lightmap and its flat tint in the vertex colour (255 = 1.0).
+- A *vertex-lit* prop (curved or smooth-shaded, or smaller: cushions, the lamp, pots, leaves, mugs, knobs) has
+  its lightmap uv on the map's white block (texel 2, 2) and light × tint / range in the vertex colour.
+- The TV picture, the beams and the sprites are drawn with one texture, as before (their own draws).
 
 **Textures:** `atlas` (the first style's set) and one `atlas_<x>` per further texture set, 256 × 128 RGBA5551,
-nearest filtered (polygons are cut on their texture's repeat lines at build time: no wrap needed); `tv` 128 × 128,
-`shelf` 256 × 512 and `spines` 512 × 256 are runtime (no data).
+nearest filtered (polygons are cut on their texture's repeat lines at build time: no wrap needed), rows top first.
+`light` and one `light_<x>` per further style: the lightmap, **512 × 256 RGB8, linear filtered**, stored in the
+PICA's own layout (8 × 8 tiles in Morton order, bytes B G R, the first row in memory the top) so the app copies it.
+Charts (`lightmap.py`) are plane rectangles with texel centres on their edges and a 1-texel dilated gutter; texels
+no view can see (behind furniture, in the window's opening, outside a face) carry their nearest seen neighbour's
+light; the unused rest is black. `tv` 128 × 128, `shelf` 256 × 512 and `spines` 512 × 256 are runtime (no data).
 
 **Parts (draw order):** `static` (slot 0), `p_tv p_lib p_set p_tog p_share` (slots 1–5), `a_card` (slot 11, pivot =
-the card's centre): one draw, the room. `tv_screen` (the `tv` texture, slot 1, unlit). `glow`, `steam` (additive
-sprites).
+the card's centre): one draw, the room, with the lightmap. `tv_screen` (the `tv` texture, slot 1, unlit). `beams`
+(the sun's beams: world quads, added), `glow`, `steam`, `motes` (additive sprites).
 
 **Anchors:** `pose.<home continue library settings together share poster board>`, `focus.<place>`, `screen`, `scope`,
 `slabel`, `knob`, `card`, `mug`, `poster`, `board` (as v1), and `case` = x0 (first upright's centre), bay, bays, row
 gap, rows, top, depth, upright, board, **base** (the bottom row's floor, mm); `post` = the final pass's dither strength
 (0..1: 1 is the PS1's ±4), the share of empty cubbies with decor (0..1).
 
-**Styles:** at load the app makes one position/uv vertex buffer and, per style, a 4-byte colour array (the second
-vertex attribute buffer) and the style's atlas texture; switching a style only picks other ones. After load only the
-file's tables and the styles' probes are kept. The probe set (a few dozen points: in front of every cubby, over the
-wall pictures, where the hands work) lights what the app builds at runtime (the shelf's games and plates, the wall
-pictures, the hands).
+**Styles:** at load the app makes one position/uv vertex buffer, one lightmap-uv buffer and, per style, a 4-byte
+colour array, the style's atlas texture and its lightmap texture (linear memory, 393 KB each); switching a style
+only picks other ones (no file read). After load only the file's tables and the styles' probes are kept. The probe
+set (a few dozen points: in front of every cubby, over the wall pictures, where the hands work) lights what the app
+builds at runtime (the shelf's games and plates, the wall pictures, the hands).
 
 ## The library (the case and its runtime meshes)
 

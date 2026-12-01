@@ -4,8 +4,8 @@
 #include "bb_feature_ui.h"
 #include "app_main.h"
 #include "app_input.h"
-bool gba_saveid_copy(const char *a,const char *b){(void)a;(void)b;return true;}
 bool gba_saveid_path(const char *path,char id[GBA_ID_LEN]){(void)path;strcpy(id,"gbs-U3IE-01");return true;}
+bool gba_saveid_open(const char *path,char id[GBA_ID_LEN]){return gba_saveid_path(path,id);}
 bool gba_cart_header(const char *path,unsigned char head[192]){(void)path;memset(head,0,192);memcpy(head+0xac,"U3IE",4);return true;}
 bb_controls bb_active_controls;
 void bb_controls_device_open(bb_controls *c,const char *sys,const char *key,bool shoulders)
@@ -16,4 +16,5 @@ void bb_controls_device_open(bb_controls *c,const char *sys,const char *key,bool
 bool bb_controls_ui(bb_controls *c,bool game){(void)c;(void)game;return false;}
 const char *bb_cheats_keyboard(bb_cheats *c){(void)c;return NULL;}
 const bb_cheat_ops bb_gba_cheats={0};
+void bb_gba_cheats_open_for(bb_cheats *c,const char *k,void (*r)(void),void (*s)(unsigned,bool,const char *)){(void)c;(void)k;(void)r;(void)s;}
 #include "../../systems/gba/gba_settings_model.c"

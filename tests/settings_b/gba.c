@@ -1,4 +1,7 @@
+#define _GNU_SOURCE
 #define APP_BREADBOX
+#include "ui_style.h"
+#include "bb_text.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,9 +17,12 @@ game_palette_t g_game_palette;
 #include "gba_saveid.h"
 #include "bb_feature_ui.h"
 #include <assert.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#include "safefile.h"
 static int probes,hotkeys[2]={39,35},side;
 bool gba_touch_overridden(unsigned);   /* gba_settings.c (gba_touch.c declares it where it uses it) */
 bool g_new3ds;
@@ -28,8 +34,8 @@ void bb_settings_hotkey_default(int i){hotkeys[i]=i?35:39;}
 const char *input_hotkey_combo_name(int n){return n==35?"L + Select":"R + Select";}
 void input_hotkey_cycle(int i,int d){bb_settings_hotkey_cycle(i,d);}
 void config_save(void){}
-bool gba_saveid_copy(const char *a,const char *b){(void)a;(void)b;return true;}
 bool gba_saveid_path(const char *path,char id[GBA_ID_LEN]){strcpy(id,strstr(path,"boktai")?"gbs-U3IE-01":"gbs-AXVE-01");return true;}
+bool gba_saveid_open(const char *path,char id[GBA_ID_LEN]){return gba_saveid_path(path,id);}
 bool gba_cart_header(const char *path,unsigned char head[192]){probes++;memset(head,0,192);memcpy(head+0xac,strstr(path,"boktai")?"U3IE":"AXVE",4);return true;}
 bool ps1_touch_descriptor(unsigned i,bool n,control_descriptor_t *d){(void)i;(void)n;(void)d;return false;}
 bb_controls bb_active_controls;
@@ -38,25 +44,174 @@ bool bb_controls_ui(bb_controls *c,bool game){(void)c;(void)game;return false;}
 bool bb_cheats_ui(const bb_cheat_ops *c,bool game){(void)c;(void)game;return false;}
 const char *bb_cheats_keyboard(bb_cheats *c){(void)c;return NULL;}
 const bb_cheat_ops bb_gba_cheats={0};
+void bb_gba_cheats_open_for(bb_cheats *c,const char *k,void (*r)(void),void (*s)(unsigned,bool,const char *)){(void)c;(void)k;(void)r;(void)s;}
 #include "../../systems/gba/gba_settings_model.c"
 static int find(int id){for(unsigned i=0;i<rows();i++)if(fields[i]==id)return i;return -1;}
 static void sentinel(const char *path){FILE *f=fopen(path,"wb");assert(f);fputs("untouched",f);fclose(f);}
 static void kept(const char *path){char b[20]={0};FILE *f=fopen(path,"rb");assert(f);fread(b,1,19,f);fclose(f);assert(!strcmp(b,"untouched"));}
+
+static const char *fault_path;
+static const char *read_prefix="smoothing=1\n";
+static enum { OPEN_ERROR=1, READ_ERROR, WRITE_ERROR } fault;
+static const char *fail_publish;
+int __real_rename(const char *,const char *);
+int __wrap_rename(const char *from,const char *to)
+{
+ if(fail_publish && !strcmp(to,fail_publish)){
+  fail_publish=NULL;errno=EIO;return -1;
+ }
+ return __real_rename(from,to);
+}
+static ssize_t partial_read(void *cookie,char *out,size_t len)
+{
+ const char **left=cookie;
+ size_t n=strlen(*left);
+ if(n>len)n=len;
+ if(!n){errno=EIO;return -1;}
+ memcpy(out,*left,n);*left+=n;return n;
+}
+FILE *__real_fopen(const char *,const char *);
+FILE *__wrap_fopen(const char *name,const char *mode)
+{
+ if(fault_path && !strcmp(fault_path,name)){
+  if((fault==OPEN_ERROR && *mode=='r') || (fault==WRITE_ERROR && *mode=='w')){
+   fault_path=NULL;errno=EIO;return NULL;
+  }
+  if(fault==READ_ERROR && *mode=='r'){
+   static const char *left;
+   left=read_prefix;fault_path=NULL;
+   return fopencookie(&left,"r",(cookie_io_functions_t){.read=partial_read});
+  }
+ }
+ return __real_fopen(name,mode);
+}
+static void profile_faults(void)
+{
+ const char *path="sdmc:/3ds/BreadBox/config/gba-controls.ini";
+ FILE *f=fopen(path,"w");assert(f && fputs("a=2\nb=1\n",f)>=0 && !fclose(f));
+ bb_controls controls;
+ static const uint32_t keys[BB_CONTROL_BUTTONS];
+ read_prefix="a=2\n";
+ for(int i=OPEN_ERROR;i<=READ_ERROR;i++){
+  fault=i;fault_path=path;bb_controls_open(&controls,"gba",NULL,BB_OLD,keys,true);
+  assert(!fault_path && controls.profile.value[0]==1 && controls.profile.value[1]==2);
+  assert(!bb_profile_change(&controls.profile,0,1) && !bb_profile_clear(&controls.profile,1));
+ }
+ bb_controls_open(&controls,"gba",NULL,BB_OLD,keys,true);
+ assert(controls.profile.value[0]==2 && controls.profile.value[1]==1);
+ fault=WRITE_ERROR;fault_path="sdmc:/3ds/BreadBox/config/gba-controls.ini.tmp";
+ assert(!bb_profile_change(&controls.profile,0,1) && controls.profile.value[0]==2);
+ assert(!fault_path && bb_profile_change(&controls.profile,0,1));
+ bb_controls_open(&controls,"gba",NULL,BB_OLD,keys,true);
+ assert(controls.profile.value[0]==3 && controls.profile.value[1]==1);
+ assert(!remove(path));
+}
+static void scoped_faults(bool game)
+{
+ const char *path=game?"sdmc:/3ds/BreadBox/config/gbs-U3IE-01.ini":"sdmc:/3ds/BreadBox/config/gba.ini";
+ const char *original="smoothing=1\ncolor_correction=2\n";
+ FILE *f=fopen(path,"w");assert(f && fputs(original,f)>=0 && !fclose(f));
+ bb_settings_context c={.game=game,.path="boktai.gba"};
+ for(int i=OPEN_ERROR;i<=READ_ERROR;i++){
+  fault=i;fault_path=path;
+  assert(open_model(&c) && !fault_path);
+  assert(!gba_settings.smoothing);
+  bb_settings_row row;assert(read_row(find(GBA_SET_COLOR),&row));
+  change_row(GBA_SET_COLOR,1);
+  assert(row.notice && !strcmp(row.notice,"Settings unavailable"));
+  close_model();
+  char bytes[96]={0};f=fopen(path,"r");assert(f && fread(bytes,1,sizeof(bytes)-1,f)==strlen(original) && !fclose(f));
+  assert(!strcmp(bytes,original));
+ }
+ assert(open_model(&c) && gba_settings.smoothing && gba_settings.color_correction==2);
+ char tmp[128];snprintf(tmp,sizeof(tmp),"%s.tmp",path);
+ fault=WRITE_ERROR;fault_path=tmp;
+ change_row(GBA_SET_COLOR,1);
+ bb_settings_row row;assert(read_row(find(GBA_SET_COLOR),&row) && row.notice && !strcmp(row.notice,"Check the SD card. Retry"));
+ assert(!fault_path && gba_settings.color_correction==2);
+ change_row(GBA_SET_COLOR,1);close_model();
+ assert(open_model(&c) && gba_settings.color_correction==3 && gba_settings.smoothing);
+ close_model();assert(!remove(path));
+}
+static void interrupted_first_write(const char *path,const char *prefix,int cut)
+{
+ char tmp[160],bak[160];
+ snprintf(tmp,sizeof(tmp),"%s.tmp",path);snprintf(bak,sizeof(bak),"%s.bak",path);
+ assert(access(path,F_OK) && access(bak,F_OK));
+ FILE *f=safe_begin(path);assert(f);
+ if(cut>0)assert(fputs(prefix,f)>=0);
+ if(cut==2){
+  fail_publish=path;
+  assert(!safe_finish(f,path,true) && !fail_publish);
+ } else assert(!fclose(f));
+ assert(access(path,F_OK) && access(bak,F_OK) && !access(tmp,F_OK));
+}
+static void first_write_recovery(void)
+{
+ const char *paths[]={"sdmc:/3ds/BreadBox/config/gba.ini",
+  "sdmc:/3ds/BreadBox/config/gbs-U3IE-01.ini","sdmc:/3ds/BreadBox/config/gba-controls.ini"};
+ static const uint32_t keys[BB_CONTROL_BUTTONS];
+ for(unsigned scope=0;scope<3;scope++)for(int cut=0;cut<3;cut++){
+  const char *path=paths[scope];
+  interrupted_first_write(path,scope==2?(cut==1?"a=2\nb=":"a=2\nb=1\n"):
+    (cut==1?"smoothing=1\ncolor_correction=":"smoothing=1\ncolor_correction=2\n"),cut);
+  if(scope<2){
+   bb_settings_context c={.game=scope==1,.path="boktai.gba"};
+   assert(open_model(&c) && !gba_settings_problem() && !gba_settings.smoothing);
+   change_row(GBA_SET_COLOR,1);
+   close_model();assert(open_model(&c) && !gba_settings_problem());
+   assert(gba_settings.color_correction==1 && !gba_settings.smoothing);
+   close_model();
+  }else{
+   bb_controls c;bb_controls_open(&c,"gba",NULL,BB_OLD,keys,true);
+   assert(bb_profile_writable(&c.profile) && c.profile.value[0]==1);
+   assert(bb_profile_change(&c.profile,1,1));
+   bb_controls_open(&c,"gba",NULL,BB_OLD,keys,true);
+   assert(c.profile.value[0]==1 && c.profile.value[1]==3);
+  }
+  assert(!remove(path));
+ }
+}
+/* Button mappings: a game's choice shows as an exception only while it differs from the system's value */
+static void profile_marker(void)
+{
+ static const uint32_t keys[BB_CONTROL_BUTTONS];
+ bb_controls c;bb_controls_open(&c,"gba","marker-game",BB_OLD,keys,true);
+ const int start=c.profile.value[0];
+ assert(bb_profile_change(&c.profile,0,1) && (c.profile.overrides&1u) && c.profile.value[0]!=start);
+ for(int guard=0;c.profile.value[0]!=start && guard<32;guard++)assert(bb_profile_change(&c.profile,0,1));
+ assert(c.profile.value[0]==start && !(c.profile.overrides&1u));
+ bb_controls_open(&c,"gba","marker-game",BB_OLD,keys,true);assert(!(c.profile.overrides&1u));   /* nothing stored */
+}
 int main(void){
+ assert(bb_text_open());
  mkdir("sdmc:",0700);mkdir("sdmc:/3ds",0700);mkdir("sdmc:/3ds/BreadBox",0700);
  mkdir("sdmc:/3ds/BreadBox/config",0700);mkdir("sdmc:/3ds/BreadBox/saves",0700);
+ scoped_faults(false);scoped_faults(true);profile_faults();first_write_recovery();profile_marker();
+ puts("Scoped GBA Settings blocks writes and reports open/read errors, and rolls back a failed commit PASS");
  const char *other="sdmc:/3ds/BreadBox/config/other.ini",*save="sdmc:/3ds/BreadBox/saves/kept.sav";sentinel(other);sentinel(save);
  for(int model=0;model<2;model++){
   g_new3ds=model;bb_settings_context c={0};assert(open_model(&c));assert(find(GBA_SET_SOLAR)<0);assert(find(GBA_SET_STEREO)<0);assert((find(GBA_SET_REWIND)>=0)==(bool)model);
   change_row(GBA_SET_COLOR,1);change_row(100,1);hotkeys[0]=9;side=1;
   reset_model(BB_RESET_SCOPE);assert(gba_settings.color_correction==GBA_SETTINGS_DEFAULT.color_correction);assert(hotkeys[0]==9&&side==1);close_model();
+  /* a game value equal to a changed system value is no exception either (per-game equal to per-system) */
+  {bb_settings_context sys={0};assert(open_model(&sys));change_row(GBA_SET_COLOR,1);close_model();
+   bb_settings_context game={.game=true,.path="boktai.gba",.title="Boktai"};assert(open_model(&game));
+   int cr=find(GBA_SET_COLOR);bb_settings_row w;assert(read_row(cr,&w)&&w.source==BB_SOURCE_SYSTEM);
+   change_row(GBA_SET_COLOR,1);assert(read_row(cr,&w)&&w.source==BB_SOURCE_CHANGED);
+   for(int n=0;n<3;n++)change_row(GBA_SET_COLOR,1);
+   assert(read_row(cr,&w)&&w.source==BB_SOURCE_SYSTEM && !gba_settings_overridden(GBA_SET_COLOR));
+   close_model();assert(open_model(&sys));reset_model(BB_RESET_SCOPE);close_model();}
   c=(bb_settings_context){.game=true,.path="boktai.gba",.title="Boktai"};int before=probes;assert(open_model(&c));assert(probes==before+1);assert(find(GBA_SET_SOLAR)>=0);
   int r=find(GBA_SET_COLOR);bb_settings_row row;assert(read_row(r,&row)&&row.source==BB_SOURCE_SYSTEM);
   change_row(GBA_SET_COLOR,1);assert(read_row(r,&row)&&row.source==BB_SOURCE_CHANGED);
-  /* An explicit game value equal to its default keeps Changed provenance. */
+  /* Cycling a game value back to the system's value drops the exception: no mark, none stored. */
   for(int n=0;n<3;n++)change_row(GBA_SET_COLOR,1);
-  assert(!gba_settings.color_correction && read_row(r,&row)&&row.source==BB_SOURCE_CHANGED);
+  assert(gba_settings.color_correction==GBA_SETTINGS_DEFAULT.color_correction && read_row(r,&row)&&row.source==BB_SOURCE_SYSTEM);
+  assert(!gba_settings_overridden(GBA_SET_COLOR));
+  change_row(GBA_SET_COLOR,1);assert(read_row(r,&row)&&row.source==BB_SOURCE_CHANGED);
   change_row(GBA_SET_SOLAR,1);clear_row(GBA_SET_COLOR);assert(read_row(r,&row)&&row.source==BB_SOURCE_SYSTEM);
+
   int sunlight=gba_settings.solar;reset_model(BB_RESET_CONTROLS);assert(gba_settings.solar==sunlight&&hotkeys[0]==9&&side==1);
   reset_model(BB_RESET_SCOPE);assert(gba_settings.solar==5);close_model();
   c.path="emerald.gba";assert(open_model(&c));assert(find(GBA_SET_SOLAR)<0);close_model();kept(other);kept(save);
@@ -92,9 +247,9 @@ int main(void){
  }
  for(int model=0;model<2;model++)for(int scope=0;scope<3;scope++) {
   g_new3ds=model;bb_settings_context c={.game=scope!=0,.path=scope==2?"boktai.gba":"emerald.gba",.title="Ledger"};assert(open_model(&c));
-  for(unsigned i=0;i<rows();i++){bb_settings_row r;assert(read_row(i,&r));assert(r.short_help && strlen(r.short_help)<=36 && strchr(r.short_help,'.'));}
+  for(unsigned i=0;i<rows();i++){bb_settings_row r;assert(read_row(i,&r));assert(r.no_description || (r.desc_key && bb_text(r.desc_key) && strlen(bb_text(r.desc_key))<=UI_SETTINGS_DESC_MAX && strchr(bb_text(r.desc_key),'.')));}
   for(int f=0;f<=GBA_SET_HOTKEY_REWIND;f++) {
-   int i=find(f);if(i<0)continue;bb_settings_row r;assert(read_row(i,&r));assert(r.short_help && strlen(r.short_help)<=36 && strchr(r.short_help,'.'));
+   int i=find(f);if(i<0)continue;bb_settings_row r;assert(read_row(i,&r));assert(r.no_description || (r.desc_key && bb_text(r.desc_key) && strlen(bb_text(r.desc_key))<=UI_SETTINGS_DESC_MAX && strchr(bb_text(r.desc_key),'.')));
    /* Explicit rename: the shortcut rows are "FF keys" / "Rewind keys" (the touch slots keep
       "Fast forward" / "Rewind"); the frozen inventory keeps the old names */
    const char *frozen=r.label;

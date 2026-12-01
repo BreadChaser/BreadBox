@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Continue postcard (postcards.inc pc_continue_card) lays out inside the screen at real metrics.
 
-The card lies turned by UI_PC_CC_TILT; all four corners stay on the screen
+The Room card lies turned by UI_CARD_TILT; all four corners stay on the screen
 and above the bar.
 
 The Continue card must keep its name and details inside the paper.
@@ -48,22 +48,22 @@ static void view(const char *what, const pc_continue *c, int want_lines, const c
  ntexts = nframes = nrects = nimages = desks = 0; M = (C3D_Mtx){ 1, 0, 0, 1, 0, 0 };
  pc_continue_card(c);
  views++;
- if (desks != 1) FAIL("%s: the desk drawn %d times", what, desks);
+ if (desks) FAIL("%s: bypassed the shared paper",what);
  if (nframes != 1) { FAIL("%s: %d card frames", what, nframes); return; }
  float w = frame_w[0], h = frame_h[0];   /* the card's own frame: its shadow is drawn in it */
- /* the card is turned (UI_PC_CC_TILT): every corner of the paper on the screen and above the bar, the shadow's
+ /* the card is turned (UI_CARD_TILT): every corner of the paper on the screen and above the bar, the shadow's
   * right corners on the screen too (it may go under the bar) */
  static const float at[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
  for (int i = 0; i < 4; i++) {
   float px, py, sx, sy; apply(frames[0], at[i][0] * w, at[i][1] * h, &px, &py);
-  apply(frames[0], at[i][0] * w + UI_PC_SHADOW_X, at[i][1] * h + UI_PC_SHADOW_Y, &sx, &sy);
+  apply(frames[0], at[i][0] * w + UI_CARD_SHADOW, at[i][1] * h + UI_CARD_SHADOW, &sx, &sy);
   if (px < 0 || py < 0 || px > UI_BOTTOM_SCREEN_WIDTH || py > BAR_TOP || sx > UI_BOTTOM_SCREEN_WIDTH)
    FAIL("%s: card corner %d at %.1f,%.1f (shadow %.1f) off the screen or under the bar (top %d)", what, i, px, py, sx, BAR_TOP);
  }
  { float x0, y0, x1, y1; apply(frames[0], 0, 0, &x0, &y0); apply(frames[0], w, 0, &x1, &y1);
-   if (fabsf(atan2f(y1 - y0, x1 - x0) + UI_PC_CC_TILT) > 1e-4f) FAIL("%s: card not turned by UI_PC_CC_TILT (%.4f)", what, atan2f(y1 - y0, x1 - x0)); }
- box_t name_b[4], foot_b[2], title_b = { 0 }, label_b = { 0 }; int nn = 0, nf = 0; bool title = false, label = false;
- float first_base = 0;
+   if (fabsf(atan2f(y1 - y0, x1 - x0) - UI_CARD_TILT) > 1e-4f) FAIL("%s: card not turned by UI_CARD_TILT (%.4f)", what, atan2f(y1 - y0, x1 - x0)); }
+ box_t name_b[4], foot_b[UI_PC_ROOM_ALERT_LINES], title_b = { 0 }, label_b = { 0 }; int nn = 0, nf = 0; bool title = false, label = false;
+ float first_base = 0;char combined_alert[256]="";
  for (int k = 0; k < ntexts; k++) {
   const text_t *t = &texts[k];
   box_t b = text_box(t);
@@ -74,20 +74,21 @@ static void view(const char *what, const pc_continue *c, int want_lines, const c
   if (!strncmp(t->s, "Continue", 8)) { title = true; title_b = b; if (strcmp(t->s, c->question ? "Continue?" : "Continue")) FAIL("%s: title \"%s\"", what, t->s); }
   else if (c->stamp && !strcmp(t->s, c->stamp)) { label = true; label_b = b; }
   else if (!strncmp(t->s, "Left off", 8) || (c->alert && strstr(c->alert, t->s))) {
-   if (nf < 2) foot_b[nf++] = b;
+   if (nf<UI_PC_ROOM_ALERT_LINES)foot_b[nf++]=b;
+   if(c->alert){if(*combined_alert)strcat(combined_alert," ");strcat(combined_alert,t->s);}
   } else if (!c->empty) {
    if (nn < 4) name_b[nn++] = b;
-   if (nn == 1) first_base = base;
+   if (nn == 1) first_base = base-UI_CARD_Y;
    bool on_rule = false;   /* each name line stands on a ruled line */
-   for (int r = 0; r < nrects; r++) if (rects[r].h == 1 && fabsf(rects[r].y - base) < .01f && rects[r].w >= UI_PC_CC_NAME_W) on_rule = true;
+   for (int r = 0; r < nrects; r++) if (rects[r].h == 1 && fabsf(rects[r].y - base) < .01f && rects[r].w >= UI_CARD_W) on_rule = true;
    if (!on_rule) FAIL("%s: name line \"%s\" baseline %.1f on no rule", what, t->s, base);
   }
   /* never cut; with the Start over notice (an error, two lines) a name that needs three gets two, cut */
   if (strstr(t->s, "...") && !(c->alert && nn == 2 && !strcmp(t->s, texts[k].s))) FAIL("%s: \"%s\" was cut", what, t->s);
  }
  if (c->empty) {
-  if (ntexts != 1 || strcmp(texts[0].s, "Nothing to continue") || fabsf(texts[0].y + texts[0].size * MODEL_BASELINE - UI_PC_CC_EMPTY_LINE) > .01f)
-   FAIL("%s: the blank card says only \"Nothing to continue\" on its middle line", what);
+  if (ntexts != 2 || strcmp(texts[1].s,"Nothing to continue") || fabsf(texts[1].y+texts[1].size*MODEL_BASELINE-UI_ROOM_CARD_RULE_Y-UI_CARD_ROW)>.01f)
+   FAIL("%s: the blank card has the shared title and empty message on the first rule", what);
   if (nimages) FAIL("%s: a picture on the blank card", what);
   return;
  }
@@ -101,7 +102,7 @@ static void view(const char *what, const pc_continue *c, int want_lines, const c
   int k = 0; while (k < ntexts && !(texts[k].align == 0 && text_box(&texts[k]).y0 == name_b[nn - 1].y0)) k++;
   if (k < ntexts && !strchr(texts[k].s, ' ')) FAIL("%s: a lone last word \"%s\"", what, texts[k].s);
  }
- if (c->alert ? nf < 1 : (c->saved && nf != 1)) FAIL("%s: %d foot lines", what, nf);
+ if (c->alert ? strcmp(combined_alert,c->alert)!=0 : (c->saved && nf != 1)) FAIL("%s: %d foot lines", what, nf);
  /* the picture's frame, the stamp, the title, the name and the foot do not overlap */
  box_t frame = { 0 }, stamp = { 0 }; bool have_frame = false, have_stamp = false;
  for (int r = 0; r < nrects; r++) {
@@ -110,7 +111,7 @@ static void view(const char *what, const pc_continue *c, int want_lines, const c
  }
  if (!have_frame || !have_stamp) { FAIL("%s: no picture frame or stamp", what); return; }
  if (frame.x0 < MARGIN || frame.y0 < MARGIN || frame.x1 > w - MARGIN) FAIL("%s: picture frame off the paper", what);
- box_t all[8]; const char *what_k[8]; int na = 0;
+ box_t all[12]; const char *what_k[12]; int na = 0;
  all[na] = frame; what_k[na++] = "picture"; all[na] = stamp; what_k[na++] = "stamp"; all[na] = title_b; what_k[na++] = "title";
  for (int i = 0; i < nn; i++) { all[na] = name_b[i]; what_k[na++] = "name"; }
  for (int i = 0; i < nf; i++) { all[na] = foot_b[i]; what_k[na++] = "foot"; }
@@ -125,7 +126,7 @@ static void view(const char *what, const pc_continue *c, int want_lines, const c
   if (nimages != 1) { FAIL("%s: %d pictures", what, nimages); return; }
   float want_aspect = c->tw / (c->th - 2 * c->band), got = images[0].w / images[0].h;
   if (fabsf(got - want_aspect) > .02f) FAIL("%s: picture %.0fx%.0f, aspect %.3f, want %.3f", what, images[0].w, images[0].h, got, want_aspect);
-  if (images[0].x < frame.x0 + UI_PC_CC_FRAME - .5f || images[0].x + images[0].w > frame.x1 - UI_PC_CC_FRAME + .5f || images[0].y + images[0].h > frame.y1 - UI_PC_CC_FRAME + .5f)
+  if (images[0].x-UI_CARD_X < frame.x0+UI_PC_CC_FRAME-.5f || images[0].x+images[0].w-UI_CARD_X > frame.x1-UI_PC_CC_FRAME+.5f || images[0].y+images[0].h-UI_CARD_Y > frame.y1-UI_PC_CC_FRAME+.5f)
    FAIL("%s: picture outside its frame", what);
  }
 }

@@ -15,6 +15,16 @@ typedef struct {
 } bb_rewind_ops;
 /* false: not enough memory or no worker core (rewind stays off) */
 bool bb_rewind_start(const bb_rewind_ops *ops,size_t budget,int core);
+#ifdef BB_RETRO_SPEED
+/* The same engine over one block the caller made once (any alignment, `bytes` long, kept until bb_rewind_stop
+ * returns): the two newest states, the compressing scratch and the ring of deltas are all carved out of it, and
+ * nothing is allocated or freed while playing; a full ring drops its oldest steps. False (and nothing started) when
+ * the block cannot hold two states, the scratch and BB_REWIND_BLOCK_RING of history, or no worker core. BB_REWIND_INLINE encodes on the caller at a lower capture rate. */
+enum { BB_REWIND_INLINE = -1, BB_REWIND_OLD_INTERVAL = 30 };
+#define BB_REWIND_BLOCK_RING (32u * 1024)
+size_t bb_rewind_block_need(size_t state_size);   /* bytes for the working copies, without the ring */
+bool bb_rewind_start_block(const bb_rewind_ops *ops,void *block,size_t bytes,int core);
+#endif
 void bb_rewind_stop(void);
 bool bb_rewind_active(void);
 void bb_rewind_capture(void);   /* after each emulated frame */

@@ -1,6 +1,9 @@
 #define _GNU_SOURCE   // strcasestr
+#include "app_version.h"
 #include "ht_trace.h"
 #include "app_policy.h"
+#include "page_turn.h"
+#include "safefile.h"
 // BreadBox entry point.
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +19,7 @@
 #include "bb_pause.h"
 #include "bb_platform.h"
 #include "platform_video.h"
+#include "video_close.h"
 #include "core_hooks.h"
 #include "dev_switches.h"
 #include "dsp_firmware.h"
@@ -32,6 +36,9 @@
 #include "games_dir.h"
 #include "browser.h"
 #include "app_main.h"
+#ifdef BB_OLDMODE
+#include "bb_oldmode.h"
+#endif
 #include "breadbox_import.h"
 #include "welcome.h"
 #include "whatsnew.h"
@@ -41,10 +48,11 @@
 #include "bb_registry.h"
 #include "system_3d.h"
 int breadbox_systems_run(char *, size_t);
-void breadbox_return_system(const bb_system_t *system,const char *path);
+void breadbox_played_system(const bb_system_t *system,const char *path);
 void room_walls_game_ended(const bb_system_t *system,const char *path,const char *title);
 #include "bb_index.h"
 #include "bb_save.h"
+#include "postcard_files.h"
 #include "bb_update.h"
 #include "bb_update_phase.h"
 #include "presetupdate.h"
@@ -153,19 +161,21 @@ static void draw_message(void *ud); /* shared presentation */
 
 static void show_error(const char *msg)
 {
+	if (!msg[0] || !gspHasGpuRight()) return;
 	log_printf("error: %s\n", msg);
+	ui_page_navigate(PAGE_NOTICE_OPEN);
 	bool released = false;
-	while (aptMainLoop()) {
+	while (aptMainLoop() && gspHasGpuRight()) {
 		dev_tick_keys();   // remote ui-key and shot still answer here
 		input_poll();
 		u32 k = ui_header_back(ui_bar_input(error_bar, 1, input_keys_down()));
         k=ui_swap_keys(k,UI_SWAP_MENU);
-		if (released && (k & (KEY_A | KEY_B)))
-			break;
+		if (released && (k & (KEY_A | KEY_B))) { ui_page_navigate(PAGE_ERROR_BACK); break; }
 		if (!(input_keys_held() & (KEY_A | KEY_B | KEY_TOUCH)))
 			released = true;
+		if (!video_gpu_poll_idle()) { svcSleepThread(1000000LL); continue; }
 		ui_begin();
-		video_present_vsync(false, ui_menu_top, draw_message, (void *)msg);
+		ui_page_present(false, ui_menu_top, draw_message, (void *)msg);
 	}
 }
 
@@ -191,12 +201,15 @@ int sw_gldbg;           // test: renderer diagnostics (gpu_pica_debug.h)
 char sw_game[64];       // test: start the first library game whose title contains this
 int sw_vramdump;         // test: dump PS1 VRAM this many frames after the game starts
 int sw_pmu0 = -1, sw_pmu1 = -1;   // test: ARM11 performance counter events (pmu=AA,BB, hex)
-int sw_autosave_test;    // test: periodic auto-save every N s into slot 9, also in remote games
+int sw_autosave_test BB_LATE_BSS;    // test (BB_AUTOSAVE_TEST builds): periodic auto-save every N s into slot 9, also in remote games; always 0 otherwise
 int sw_state = -1;       // test: load this save state slot when the game starts (state0, state=N)
 bool sw_nogputhread;
 bool sw_gpu_async = true;
 bool sw_gpu_flush = true;
 bool sw_aa;              // test: Old 3DS: gameplay supersampled too
+#ifdef BB_SD_LAG
+unsigned sw_sdlag_ms;
+#endif
 bool sw_csnd, sw_nonet, sw_nosound, sw_noirrst, sw_noaa, sw_nolcd, sw_nocovers, sw_sfxlog, sw_framelog;
 char sw_presets_url[96];  // test: preset update server (numeric LAN HTTP), check now
 
@@ -242,7 +255,9 @@ static void parse_switches(int argc, char **argv)
 		else if (!strcmp(a, "renderer=gpu")) { /* legacy key: GPU only */ }
 		else if (!strcmp(a, "state0")) sw_state = 0;
 		else if (!strncmp(a, "state=", 6)) sw_state = atoi(a + 6);
+#ifdef BB_AUTOSAVE_TEST
 		else if (!strncmp(a, "autosavetest=", 13)) sw_autosave_test = atoi(a + 13);
+#endif
 		else if (!strcmp(a, "rtt=old")) sw_gldbg = (sw_gldbg | PICA_DEBUG_RTT_OLD) & ~PICA_DEBUG_RTT_NEW;
 		else if (!strcmp(a, "rtt=new")) sw_gldbg = (sw_gldbg & ~PICA_DEBUG_RTT_OLD) | PICA_DEBUG_RTT_NEW;
 		else if (!strcmp(a, "rtt=auto")) sw_gldbg &= ~(PICA_DEBUG_RTT_OLD | PICA_DEBUG_RTT_NEW);
@@ -278,6 +293,9 @@ static void parse_switches(int argc, char **argv)
 		else if (!strcmp(a, "nosound")) sw_nosound = true;
 		else if (!strcmp(a, "sfxlog")) sw_sfxlog = true;
 		else if (!strcmp(a, "framelog")) sw_framelog = true;
+#ifdef BB_SD_LAG
+		else if (!strncmp(a, "sdlag=", 6)) sw_sdlag_ms = (unsigned)atoi(a + 6);
+#endif
 		else if (!strcmp(a, "noirrst")) sw_noirrst = true;
 		else if (!strcmp(a, "noaa")) sw_noaa = true;
 		else if (!strcmp(a, "gpuasync")) sw_gpu_async = true;
@@ -316,6 +334,9 @@ static void parse_switch_file(void)
 		else if (!strcmp(word, "bench")) dev_bench = true;
 		else if (!strncmp(word, "token=", 6)) snprintf(dev_token, sizeof(dev_token), "%.95s", word + 6);
 		else if (!strncmp(word, "update=", 7)) snprintf(dev_update_url, sizeof(dev_update_url), "%.255s", word + 7);
+#ifdef BB_OLDMODE
+		bb_oldmode_startup_word(word);
+#endif
 		char *argv[2] = { NULL, word };
 		parse_switches(2, argv);
 	}
@@ -330,36 +351,79 @@ float slider_get(void)
 
 // A game starts: the menus' pictures give their memory to it first.
 static char launch_error[384];
-static bool start_game(const char *path, const char *save_name, const char *title)
+#ifdef BB_REFUSAL_REASONS
+/* A system that knows why it refuses its own kind of file says so (Game Boy builds); weak: undefined elsewhere. */
+const char *bb_launch_refusal(const char *path) __attribute__((weak));
+BB_MENU_CONST static const char refusal_line[]="Could not start the game\n%s";   /* in the gaps: the shipping string pool stays */
+#endif
+#ifdef BB_REMOTE_RUN_FAILED_REPLY
+char *dev_load_failed_reply(size_t *cap);   /* devcontrol.c */
+BB_MENU_CONST static const char load_failed_default[] = "game failed to load", as_is[] = "%s";
+#endif
+static bool start_game(const char *path, const char *save_name, const char *title, bool resume)
 {
- if(bb_platform_saves(BB_SAVES_START)==BB_SAVES_CLOSE)return false;   /* the last game's saves first; closing: no game */
- const bb_system_t *system=bb_system_for_path(path);
- if(!system) {
-  snprintf(launch_error,sizeof(launch_error),"Could not start the game\n" APP_NAME " can't tell which system this file is for. It may be damaged, or in a format " APP_NAME " doesn't open.");
+ launch_error[0]=0;
+ /* Drain before a probe or identify can wait behind a stalled SD writer. */
+ if(!bb_launch_drain(path)){
+  snprintf(launch_error,sizeof(launch_error),"%s",bb_launch_wait_error());
   if(dev_remote_game())dev_game_ended(false);
   return false;
  }
- bb_launch launch={.path=path,.save_name=save_name,.title=title,.slot=BB_SLOT_NONE,.stereo=-1,.remote=dev_remote_game(),.resume=bb_session_resume_requested()};
+ bb_entry entry={0};
+ const bb_system_t *system=bb_system_probe_path(path,&entry);
+ if(!system) {
+  bb_launch_cancel_prepared();
+  snprintf(launch_error,sizeof(launch_error),"Could not start the game\n" APP_NAME " can't tell which system this file is for. It may be damaged, or in a format " APP_NAME " doesn't open.");
+#ifdef BB_REFUSAL_REASONS
+  const char *why=bb_launch_refusal?bb_launch_refusal(path):NULL;
+  if(why)snprintf(launch_error,sizeof(launch_error),refusal_line,why);
+#endif
+  if(dev_remote_game())dev_game_ended(false);
+  return false;
+ }
+ bb_launch launch={.path=path,.save_name=save_name,.title=title,.slot=BB_SLOT_NONE,.stereo=-1,.remote=dev_remote_game(),.resume=resume};
  if(dev_remote_game()) {launch.slot=bb_remote_slot;launch.stereo=bb_remote_stereo;}
  snprintf(launch_error,sizeof(launch_error),"System could not start");
- if(system->identify && !system->identify(path,NULL,&launch.id,launch_error,sizeof(launch_error))) {
+ if(system->identify && !system->identify(path,&entry,&launch.id,launch_error,sizeof(launch_error))) {
+  bb_launch_cancel_prepared();
   if(dev_remote_game())dev_game_ended(false);return false;
  }
  if(!bb_session_begin(system,&launch)) {
-  snprintf(launch_error,sizeof(launch_error),covers_wait_error()?covers_wait_error():(system->models & (g_new3ds?BB_MODEL_NEW:BB_MODEL_OLD))?"Could not start the game\nNot enough memory to start this system.":"This system needs a New 3DS");
+  bb_launch_cancel_prepared();
+  snprintf(launch_error,sizeof(launch_error),bb_launch_wait_error()?bb_launch_wait_error():(system->models & (g_new3ds?BB_MODEL_NEW:BB_MODEL_OLD))?"Could not start the game\nNot enough memory to start this system.":"This system needs a New 3DS");
   if(dev_remote_game())dev_game_ended(false);
   return false;
  }
- breadbox_return_system(system,path);
+ if(resume)bb_system_resume(path,true);
  bb_run_result result=system->run(&launch,launch_error,sizeof(launch_error));
+#ifdef BB_REMOTE_RUN_FAILED_REPLY
+ if(result==BB_RUN_FAILED && dev_remote_game()) {   /* the remote load is answered, the remote stays open */
+  size_t cap;char *reply=dev_load_failed_reply(&cap);
+  if(reply){snprintf(reply,cap,as_is,launch_error[0]?launch_error:load_failed_default);dev_game_ended(false);}
+ }
+#endif
+ if(resume)bb_system_resume(path,false);
  bool played=!bb_continue_went_back_take();   /* Back at the Continue question: nothing changed */
+ if(played && result!=BB_RUN_FAILED)breadbox_played_system(system,path);   /* a game that did not start leaves the Collection where it was */
  /* the room's TV shows where you left off: systems without a Continue picture of
   * their own (the shared save service) leave their last frame on the top screen */
- if(played && result!=BB_RUN_FAILED && system->save && gspHasGpuRight() && !bb_pause_last_picture(path))
+ if(played && result!=BB_RUN_FAILED && system->save && !bb_exit_abandoned() && video_gpu_accepting() && !bb_pause_last_picture(path))
   bb_last_picture_from_screen(path);   /* also remote-started; quit from the pause card: the game's own frame */
  bb_session_end();
- if(played && result!=BB_RUN_FAILED)room_walls_game_ended(system,path,title);   /* the room's corkboard: this game's new postcards and its ticket */
+ bb_launch_cancel_prepared();
+ if(played && result!=BB_RUN_FAILED) {
+  ui_page_navigate(PAGE_REVEAL_COLLECTION);
+  room_walls_game_ended(system,path,title);
+ }   /* the room's corkboard: this game's new postcards and its ticket */
  return result!=BB_RUN_FAILED;
+}
+
+static BB_MENU_CODE bool open_collection(void)
+{
+ const char *root=bb_index_collection_root(g_cfg.games_dir);
+ if(!*root || !bb_index_complete())return *root && library_load(root,false);
+ ui_swap_enter();   /* the shelf continues publishing the existing snapshot */
+ return true;
 }
 
 static u64 boot_t0;
@@ -402,6 +466,7 @@ void boot_mark(const char *what)
 // A 3dsx cannot do this: its loader goes on in this process and needs it whole, so there
 // main returns with the thread still running, and the loader's heap unmap can fault it.
 // That is a known limit of loader builds; the CIA is what ships.
+BB_MENU_CONST static const char exit_settings_unwritten[] = "exit: settings NOT written\n";
 PSX3D_COLD static void exit_terminal(void)
 {
 	log_printf("exit: a thread did not stop: the system ends the app\n");
@@ -433,8 +498,84 @@ PSX3D_COLD static bool exit_step(const exit_step_t *step, u64 timeout)
 	return true;
 }
 
+static void start_library_index(void)
+{
+    char index_root[PATH_LEN];
+    if (bb_index_discover(g_cfg.games_dir, index_root, sizeof(index_root))) {
+        // The saved folder, its common root, or (first run) a common root are the choice. Any other root is a
+        // fallback for this session only: a card that failed to read for a moment must not lose a custom folder.
+        bb_games_dir_found(index_root);
+        bb_index_start(g_cfg.games_dir, false);
+    } else if (g_cfg.games_dir[0]) {
+        // The chosen folder cannot be read and no other root was found: it is kept (a moved folder or a card
+        // error may be temporary); the start shows the first-run screen until it works.
+        bb_games_dir_unreadable();
+    }
+	boot_mark("index started");
+}
+
+static void finish_settings_boot(bool had_config)
+{
+ config_migrate_touch_side();
+ bb_whatsnew_boot(had_config);
+ bb_welcome_boot(had_config,config_psx3d_imported && g_cfg.games_dir[0]?PSX_IMPORT_GAMES:0);
+}
+
+static bool recover_settings_boot(config_result settings,bool had_config)
+{
+ settings=config_recovery_prompt(settings);
+ if(!bb_platform_menu_running()){
+  breadbox_import_shutdown();
+  bb_index_shutdown();
+  exit_terminal();
+  return false;
+ }
+ if(settings==CONFIG_READ || settings==CONFIG_MISSING)finish_settings_boot(had_config);
+ start_library_index();
+ return true;
+}
+
+static inline __attribute__((always_inline)) void startup_model(void)
+{
+	APT_CheckNew3DS(&g_new3ds);
+	u8 model = CFG_MODEL_2DS;
+	if (R_SUCCEEDED(CFGU_GetSystemModel(&model)))
+		g_3d_screen = system_3d_screen_model(model, CFG_MODEL_2DS, CFG_MODEL_N2DSXL);
+	if (sw_o3ds)
+		g_new3ds = false;   // test: Old 3DS code paths at New 3DS clock
+	// borrow the syscore: as much as app.rsf allows on Old 3DS (30%), 35% on New
+	{
+		static const u32 want_o3ds[] = { 80, 70, 60, 50, 40, 35, 30, 25 };
+		u32 pct = 0;
+		if (g_new3ds) {
+			Result rc = APT_SetAppCpuTimeLimit(35);
+			log_printf("syscore: set 35 -> %08lx\n", rc);
+		} else {
+			for (size_t k = 0; k < sizeof(want_o3ds) / sizeof(want_o3ds[0]); k++) {
+				Result rc = APT_SetAppCpuTimeLimit(want_o3ds[k]);
+				log_printf("syscore: set %lu -> %08lx\n", want_o3ds[k], rc);
+				if (R_SUCCEEDED(rc))
+					break;
+			}
+		}
+		APT_GetAppCpuTimeLimit(&pct);
+		g_syscore_pct = (int)pct;
+		log_printf("syscore time: %lu%%\n", pct);
+	}
+#ifdef BB_OLDMODE
+	bb_oldmode_finish_startup();
+#endif
+	// the menu's helpers off the system core on the Old 3DS (its GPU / screen events wait for
+	// our work there): the log's and the later thread on core 0 below the menu, New core 2
+	log_writer_start(g_new3ds ? 2 : 0);
+	bb_later_place(g_new3ds ? 2 : 0, g_new3ds ? 0x30 : 0x31);
+	log_printf("%s 3DS, heap %luMB, linear %luMB (%luMB free)\n", g_new3ds ? "New" : "Old",
+		__ctru_heap_size / MB, __ctru_linear_heap_size / MB, linearSpaceFree() / MB);
+}
+
 int main(int argc, char **argv)
 {
+ safe_reserve_streams();   // before anything large: the stream table never grows later in the middle of the heap
  ht_init();
 	char path[PATH_LEN];
 	boot_t0 = svcGetSystemTick();
@@ -443,7 +584,11 @@ int main(int argc, char **argv)
 	boot_mark("switches");
 
 	// New 3DS: 804 MHz + L2 cache
+#ifdef BB_OLDMODE
+	sw_o3ds |= bb_oldmode_begin(dev_remote);
+#else
 	osSetSpeedupEnable(true);
+#endif
 	if (!sw_noirrst)
 		irrstInit();
 	// the core asks cfg:u for the console model to count CPU cores; without
@@ -458,41 +603,9 @@ int main(int argc, char **argv)
 	boot_mark("folders");
 	log_init();
 	bb_save_apt_init();   // HOME / sleep wait for the saves queued after a game
-	log_printf("" APP_NAME " " PSX3D_VERSION "\n");
+	log_printf("" APP_NAME " %s\n", bb_app_version());
 	boot_mark("log open");
-	{
-		APT_CheckNew3DS(&g_new3ds);
-		u8 model = CFG_MODEL_2DS;
-		if (R_SUCCEEDED(CFGU_GetSystemModel(&model)))
-			g_3d_screen = system_3d_screen_model(model, CFG_MODEL_2DS, CFG_MODEL_N2DSXL);
-		if (sw_o3ds)
-			g_new3ds = false;   // test: Old 3DS code paths at New 3DS clock
-		// borrow the syscore: as much as app.rsf allows on Old 3DS (30%), 35% on New
-		{
-			static const u32 want_o3ds[] = { 80, 70, 60, 50, 40, 35, 30, 25 };
-			u32 pct = 0;
-			if (g_new3ds) {
-				Result rc = APT_SetAppCpuTimeLimit(35);
-				log_printf("syscore: set 35 -> %08lx\n", rc);
-			} else {
-				for (size_t k = 0; k < sizeof(want_o3ds) / sizeof(want_o3ds[0]); k++) {
-					Result rc = APT_SetAppCpuTimeLimit(want_o3ds[k]);
-					log_printf("syscore: set %lu -> %08lx\n", want_o3ds[k], rc);
-					if (R_SUCCEEDED(rc))
-						break;
-				}
-			}
-			APT_GetAppCpuTimeLimit(&pct);
-			g_syscore_pct = (int)pct;
-			log_printf("syscore time: %lu%%\n", pct);
-		}
-		// the menu's helpers off the system core on the Old 3DS (its GPU / screen events wait for
-		// our work there): the log's and the later thread on core 0 below the menu, New core 2
-		log_writer_start(g_new3ds ? 2 : 0);
-		bb_later_place(g_new3ds ? 2 : 0, g_new3ds ? 0x30 : 0x31);
-		log_printf("%s 3DS, heap %luMB, linear %luMB (%luMB free)\n", g_new3ds ? "New" : "Old",
-			__ctru_heap_size / MB, __ctru_linear_heap_size / MB, linearSpaceFree() / MB);
-	}
+	startup_model();
 
 	__ctr_svchax = detect_svc_access();
 	if (__ctr_svchax && running_in_emulator()) {
@@ -536,27 +649,23 @@ int main(int argc, char **argv)
 	presets_update_init("romfs:/presets", PSX3D_DIR);   // finishes or undoes a cut-off install
 	if (sw_presets_url[0]) presets_update_dev(sw_presets_url, true);
 	game_presets_init("romfs:/presets", PSX3D_DIR "/presets");
-	bool had_config = config_present();   // before the PSX3D import makes one: a truly first start shows the welcome
-	config_psx3d_imported = config_import_psx3d();
-	config_load(); bb_whatsnew_boot(had_config);
-	bb_welcome_boot(had_config, config_psx3d_imported && g_cfg.games_dir[0] ? PSX_IMPORT_GAMES : 0);
+	config_result settings = config_load();
+	bool had_config = settings != CONFIG_MISSING;
+	if (!had_config && (config_psx3d_imported = config_import_psx3d()))
+		settings = config_load();
+	bool settings_ready = settings == CONFIG_READ || settings == CONFIG_MISSING;
+	if (settings_ready) finish_settings_boot(had_config);
 	boot_mark("presets + config");
     breadbox_import_init(); /* Repair parked primaries before any pause/game path. */
+    ui_postcard_failure_restore();
+    postcard_recover_toss_tree(APP_SD_ROOT "/states");
     playlog_init();   // long-lived tables at the bottom of the heap, not mid-heap after a game
-    char index_root[PATH_LEN];
-    if (bb_index_discover(g_cfg.games_dir, index_root, sizeof(index_root))) {
-        // The saved folder, its common root, or (first run) a common root are the choice. Any other root is a
-        // fallback for this session only: a card that failed to read for a moment must not lose a custom folder.
-        bb_games_dir_found(index_root);
-        bb_index_start(g_cfg.games_dir, false);
-    } else if (g_cfg.games_dir[0]) {
-        // The chosen folder cannot be read and no other root was found: it is kept (a moved folder or a card
-        // error may be temporary); the start shows the first-run screen until it works.
-        bb_games_dir_unreadable();
-    }
-	boot_mark("index started");
+    home_continue_init();   // the Continue picture kept across games: same place, before any game
+    bb_system_init();   // systems reserve their kept lists here, below everything the index and the menu make
+    if (settings_ready) start_library_index();
 	if (!video_init()) {
 		log_printf("video_init failed\n");
+        (void)bb_save_settle_timeout(3000000000ULL);   /* a settings write the start queued finishes first (at most 3 s) */
         breadbox_import_shutdown();
         bb_index_shutdown();
         exit_terminal();   // the index worker, the log writer and GSP's thread (gfxInitDefault ran) may still run
@@ -565,6 +674,7 @@ int main(int argc, char **argv)
 	ui_init();
 	libui_init(); bb_whatsnew_prepare();
 	icons_preload();
+	if (!settings_ready && !recover_settings_boot(settings,had_config)) return 0;
 	boot_mark("icons ready");
 	boot_mark("video + ui");
 	home_dawn();   // a picture at once: the rest of the start (covers, sound, systems, the room) happens behind it
@@ -575,19 +685,18 @@ int main(int argc, char **argv)
 	boot_mark("covers + dsp");
 	uisound_init();
 	boot_mark("sound");
-	bb_system_init();
 	boot_mark("systems");
 	dev_init();
 	boot_mark("dev");
     const char *autostart=bb_system_autostart();
-    if(autostart)start_game(autostart,NULL,NULL);
+    if(autostart)start_game(autostart,NULL,NULL,false);
 
 	// BreadBox opens to the main menu (home.c). Its Library is the game library
 	// (needs a games folder); Settings > Games folder opens the folder browser,
 	// which is where a games folder gets picked.
 	// first run: look for the games instead of opening the folder browser
     bool use_library = g_cfg.games_dir[0] != 0; // Home opens while the index worker scans.
-#define MAIN_STOP() (!aptMainLoop() || !gspHasGpuRight())
+#define MAIN_STOP() (!bb_platform_menu_running())
 	bool at_home = true;
 	for (;;) {
 		if (MAIN_STOP()) break;
@@ -596,18 +705,17 @@ int main(int argc, char **argv)
 			break;
 		char remote_save[PATH_LEN], remote_title[PATH_LEN];
 		if (dev_next_game(path, remote_save, remote_title)) {
-			start_game(path, remote_save[0] ? remote_save : NULL, remote_title);
+			start_game(path, remote_save[0] ? remote_save : NULL, remote_title, false);
 			dev_local_game();   // the library is local again (a batch reapplies its own)
 			if (aptShouldClose())
 				break;
 			continue;
 		}
-		bool play;
-		const game_t *picked = NULL;
         if (sw_game[0] && g_cfg.games_dir[0]) use_library = library_load(g_cfg.games_dir, false);
         if (MAIN_STOP()) break;
 		if (use_library && sw_game[0]) {
 			// test: straight into a game ("_" stands for a space in the switch)
+			const game_t *picked = NULL;
 			char want[64];
 			snprintf(want, sizeof(want), "%s", sw_game);
 			for (char *c = want; *c; c++)
@@ -619,7 +727,7 @@ int main(int argc, char **argv)
 			if (picked && library_launch_path(picked, path, sizeof(path))) {
 				log_printf("test: starting %s\n", picked->title);
 				dev_local_game();
-				if (!start_game(path, picked->cover_key, picked->title))
+				if (!start_game(path, picked->cover_key, picked->title, false))
 					if(!dev_remote_game())show_error(launch_error);
 				if (aptShouldClose())
 					break;
@@ -629,7 +737,6 @@ int main(int argc, char **argv)
 				show_error("Could not start the game\n" APP_NAME " could not write the list of this game's discs. Is the SD card full or locked?");
 			else
 				log_printf("test: no game matches %s\n", want);
-			picked = NULL;
 		}
 		if (at_home) {
 
@@ -641,33 +748,16 @@ int main(int argc, char **argv)
 				break;
 			if (h == HOME_AGAIN)
 				continue;
-			if (h == HOME_FOLDERS) {
-				// Settings > Games folder: the browser, then back to the main menu
-				play = browser_run(path, sizeof(path));
-				if (MAIN_STOP()) break;
-				use_library = g_cfg.games_dir[0] && library_load(g_cfg.games_dir, false);
-				if (MAIN_STOP()) break;
-				if (dev_transition() || !play)
-					continue;
-				at_home = false;
-				dev_local_game();
-				if (!start_game(path, NULL, NULL))
-					if(!dev_remote_game())show_error(launch_error);
-				if (aptShouldClose())
-					break;
-				continue;
-			}
+			if (h == HOME_FOLDERS) goto folders;
 			at_home = false;   // after a game: the library
 			if (h == HOME_LIBRARY) {
-                use_library = g_cfg.games_dir[0] && library_load(g_cfg.games_dir, false);
+                use_library = open_collection();
                 if (MAIN_STOP()) break;
 				continue;
             }
 			dev_local_game();
-			bb_system_resume(path, hl.resume);
-			if (!start_game(path, hl.save[0] ? hl.save : NULL, hl.title[0] ? hl.title : NULL))
+			if (!start_game(path, hl.save[0] ? hl.save : NULL, hl.title[0] ? hl.title : NULL, hl.resume))
 				if(!dev_remote_game())show_error(launch_error);
-			bb_system_resume(path, false);
 			if (aptShouldClose())
 				break;
 			continue;
@@ -689,20 +779,7 @@ int main(int argc, char **argv)
 				if (!aptShouldClose()) { at_home = true; continue; }   // Start closes the library screen: back in the room, the app stays
 				break;
 			}
-			if (r == 2) {
-				play = browser_run(path, sizeof(path));
-				if (MAIN_STOP()) break;
-				if (dev_transition()) continue;
-				if (!play) {
-					// back from the browser: the games folder may have changed
-					use_library = g_cfg.games_dir[0] && library_load(g_cfg.games_dir, false);
-					if (MAIN_STOP()) break;
-					continue;
-				}
-			} else {
-				play = true;
-				picked = NULL;   // the bookcase hands over a path
-			}
+			if (r == 2) goto folders;
 		} else {
 			// no games yet: how to add them (B main menu, Y folder browser)
 			int e = home_empty_library_run();
@@ -715,22 +792,33 @@ int main(int argc, char **argv)
 				if (MAIN_STOP()) break;
 				continue;
 			}
-			play = browser_run(path, sizeof(path));
-			if (MAIN_STOP()) break;
-			if (dev_transition()) continue;
-			if (!play) {
-				use_library = g_cfg.games_dir[0] && library_load(g_cfg.games_dir, false);
-				if (MAIN_STOP()) break;
-				continue;
-			}
+			goto folders;
 		}
-		// library games save under disc 1's name, same as starting that
-		// disc from the folder browser
 		dev_local_game();
-		if (!start_game(path, picked ? picked->cover_key : NULL, picked ? picked->title : NULL))
-			if(!dev_remote_game())show_error(launch_error);
-		if (aptShouldClose())
-			break;
+		if (!start_game(path, NULL, NULL, false))
+			if (!dev_remote_game()) show_error(launch_error);
+		if (aptShouldClose()) break;
+		continue;
+
+	folders:
+		// The browser remembers the folder and picked row. Retry there after
+		// the error dialog. A successful launch still returns to the library.
+		for (;;) {
+			bool picked_file = browser_run(path, sizeof(path));
+			if (MAIN_STOP() || dev_transition() || !picked_file) break;
+			dev_local_game();
+			if (start_game(path, NULL, NULL, false)) {
+				at_home = false;
+				break;
+			}
+			if (MAIN_STOP()) break;
+			if (!dev_remote_game()) show_error(launch_error);
+			if (MAIN_STOP()) break;
+		}
+		if (MAIN_STOP()) break;
+		// Reopen the configured collection when the browser visit ends, including after play.
+		if (!dev_transition())
+			use_library = g_cfg.games_dir[0] && library_load(g_cfg.games_dir, false);
 	}
 
     if(bb_update_committed()) {
@@ -787,7 +875,7 @@ int main(int argc, char **argv)
         /* Importer and cover retirement drain first, while the index worker can still run it
          * (its retry may start the worker again); after the close no worker starts, so the
          * worker this shutdown waits for is the last one. */
-        if(!covers_stop_wait_apt())bb_exit_abandon();
+        if(!covers_stop_wait_exit())bb_exit_abandon();
         if(!bb_exit_abandoned())bb_index_shutdown();
         if(!bb_exit_abandoned())bb_index_close();
         /* The shutdown waits 45 ms; a worker in a long job must still end before main returns. */
@@ -799,17 +887,18 @@ int main(int argc, char **argv)
             }
     }
     bb_platform_saves(BB_SAVES_EXIT);   /* waits for the last game's saves, then the player (or the close) decides */
-    if (bb_exit_abandoned()) {
+    if (bb_exit_abandoned() || !video_gpu_accepting() || !video_gpu_retire()) {
         /* The index worker or a closed game's core still runs: what is left to do is
-         * saving; everything else could free what that thread uses. */
-        config_save();
+         * saving; everything else could free what that thread uses. A close
+         * without GSP rights also leaves textures for process teardown. */
+        if (!bb_platform_settings_exit()) log_printf(exit_settings_unwritten);   /* the app ends: the file is written (or retried) before it does, bounded */
         exit_terminal();
         return 0;
     }
 	dev_shutdown();
 	// each step is logged: a hang at exit shows up as the last line
 	log_printf("exit: config\n");
-	config_save();
+	if (!bb_platform_settings_exit()) log_printf(exit_settings_unwritten);   /* the app ends: the file is written (or retried) before it does, bounded */
 	log_printf("exit: sound\n");
 	uisound_exit();   // also with nosound: uisound_init started NDSP all the same
 	log_printf("exit: covers\n");
@@ -817,12 +906,26 @@ int main(int argc, char **argv)
 		exit_terminal();   // a cover worker still runs; covers_exit freed nothing
 		return 0;
 	}
+	if (!video_gpu_accepting()) {
+		exit_terminal();
+		return 0;
+	}
+	if (gspHasGpuRight()) {
+		video_gpu_idle();   // the submitted frame still reads the Room's textures and buffers
+		log_printf("exit: Room GPU drained\n");
+		room_scene_exit();
+		log_printf("exit: Room released\n");
+	}
 	log_printf("exit: ui\n");
 	libui_exit();
 	romfsExit();
 	bb_system_deinit();
 	bb_whatsnew_exit(); ui_exit();
 	log_printf("exit: video\n");
+	if (!video_gpu_accepting()) {
+		exit_terminal();
+		return 0;
+	}
 	video_exit();
 	if (!sw_noirrst)
 		irrstExit();

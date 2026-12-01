@@ -4,6 +4,7 @@
 #include "theme.h"
 #include "ui_style.h"
 #include "ui_list.h"
+#include "ui_pause.h"
 #include "ui.h"
 #include "scene.h"
 #include "cold_code.h"

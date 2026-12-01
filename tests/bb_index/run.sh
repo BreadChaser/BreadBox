@@ -13,8 +13,9 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
     -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_CACHE='"index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
     $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
-    "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/check.c" \
-    -pthread -Wl,--wrap=usleep -Wl,--wrap=clock_gettime $(pkg-config --libs minizip) -lz -o "$tmp/check"
+    "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/check.c" \
+    -pthread -Wl,--wrap=usleep -Wl,--wrap=clock_gettime $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/check"
+python3 "$root/tests/bb_index/hacks.py" "$tmp" "$root"
 python3 - "$tmp" "$root" <<'PY'
 import sys,re,pathlib,zipfile
 base=pathlib.Path(sys.argv[1]); source=pathlib.Path(sys.argv[2])/'systems/gba/gba_cart.c'
@@ -46,13 +47,25 @@ deep.mkdir(parents=True);(deep/'yes.gba').write_bytes(h)
 for i in range(8300):(base/'many'/f'{i}.bin').touch()
 (base/'grow').mkdir()
 for i in range(10):(base/'grow'/f'{i}.bin').touch()
+(base/'collection').mkdir()
+for i in range(317):(base/'collection'/f'Advance-{i:03}.gba').write_bytes(h)
+for i in range(320):(base/'collection'/f'PlayStation-{i:03}.bin').touch()
 PY
+mkdir "$tmp/visit"
+mv "$tmp/collection" "$tmp/visit/collection"
+mkdir "$tmp/visit/roms"
+(cd "$tmp/visit" && ../check collection)
 (cd "$tmp" && ./check)
 # A separate process must reuse disk cache, with no ROM reads.
 mv "$tmp/roms" "$tmp/hidden"
 mkdir "$tmp/roms"
+cp "$tmp/index" "$tmp/current-index"
+# The only format change is the GBA ZIP header policy. Old records can still
+# pass the stored checksum, but none may appear before the fresh scan.
+printf 'BBI6' | dd of="$tmp/index" conv=notrunc status=none
+(cd "$tmp" && ./check stale)
+mv "$tmp/current-index" "$tmp/index"
 (cd "$tmp" && ./check cached)
-# Version 6 intentionally invalidates pre-registry caches (one rescan).
 rmdir "$tmp/roms"
 mv "$tmp/hidden" "$tmp/roms"
 # Validation of the intentionally empty folder persisted an empty cache.
@@ -101,8 +114,8 @@ C
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
  -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_SCAN_MS=250 -DBB_INDEX_CACHE='"slow-index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
  $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
- "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$tmp/slow.c" \
- -pthread $(pkg-config --libs minizip) -lz -o "$tmp/slow"
+ "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$tmp/slow.c" \
+ -pthread $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/slow"
 (cd "$tmp" && ./slow)
 
 # A persisted cache is a starting view, never a permanent directory listing.
@@ -111,13 +124,20 @@ cp "$tmp/roms/GBA/native.gba" "$tmp/roms/GBA/added.gba"
 rm "$tmp/roms/GBA/added.gba"
 (cd "$tmp" && ./check changes 3)
 
+# Optional loaded-host soak: repeat the large-directory scan without rebuilding
+# the test binary or recreating its 8,300-entry fixture on every iteration.
+if [ -n "${BB_INDEX_STRESS_LOOPS:-}" ]; then
+    case $BB_INDEX_STRESS_LOOPS in *[!0-9]*|'') echo "invalid BB_INDEX_STRESS_LOOPS" >&2; exit 2 ;; esac
+    (cd "$tmp" && ./check stress-many "$BB_INDEX_STRESS_LOOPS")
+fi
+
 # The folders waiting to be walked: trees trunk completes complete here (cold), their memory is bounded over the whole traversal,
 # and a limit, an allocation failure or a cancel frees it all and keeps the cached games.
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
  -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_CACHE='"pending-index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
  $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
- "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/pending.c" \
- -pthread $(pkg-config --libs minizip) -lz -o "$tmp/pending"
+ "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/pending.c" \
+ -pthread $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/pending"
 mkdir "$tmp/branch-root"
 # no thread cache: glibc then reuses freed chunks whole, the allocator state tests/bb_index/pending.c fragments on purpose
 (cd "$tmp/branch-root" && GLIBC_TUNABLES=glibc.malloc.tcache_count=0 ../pending)
@@ -126,8 +146,8 @@ mkdir "$tmp/branch-root"
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
  -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_CACHE='"reread-index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
  $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
- "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/reread.c" \
- -pthread -Wl,--wrap=opendir -Wl,--wrap=readdir -Wl,--wrap=closedir -Wl,--wrap=lstat $(pkg-config --libs minizip) -lz -o "$tmp/reread"
+ "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/reread.c" \
+ -pthread -Wl,--wrap=opendir -Wl,--wrap=readdir -Wl,--wrap=closedir -Wl,--wrap=lstat $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/reread"
 for scenario in metadata-error balanced-rename case-permutation allocation-sweep; do
  mkdir "$tmp/$scenario"
  (cd "$tmp/$scenario" && ../reread "$scenario")

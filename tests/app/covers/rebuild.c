@@ -2,13 +2,13 @@
 #define COVERS_THREADED
 #include "sdk.h"
 #include <stdatomic.h>
-#include "../../../app/ui/covers.c"
-#include "../../../app/ui/covers_wait.c"
-#include "../../../app/ui/covers_match.c"
-#include "../../../app/services/covers_fetch.c"
+#include "implementation.h"
 bool breadbox_import_pause(void){return true;}
 void breadbox_import_resume(void){}
-static bool cart_cover(int index,bb_cover_item *out) {assert(index==0 || index==1);*out=(bb_cover_item){.title=game.title,.key=game.cover_key,.code=game.group,.path=game.ndiscs?game.discs[0]:NULL};return true;}
+// two games with the same cover key are fetched one at a time, so the second queue entry has a key of its own
+static bool cart_cover(int index,bb_cover_item *out) {assert(index==0 || index==1);
+ if(index==1){*out=(bb_cover_item){.title="Second",.key="second-key",.code=NULL,.path=NULL};return true;}
+ *out=(bb_cover_item){.title=game.title,.key=game.cover_key,.code=game.group,.path=game.ndiscs?game.discs[0]:NULL};return true;}
 static const bb_system_t cart={.id="gba",.cover_item=cart_cover};
 const bb_system_t *const bb_systems[]={&cart};
 const unsigned bb_system_count=1;
@@ -27,7 +27,7 @@ static void log_printf(const char *fmt,...)
   while(atomic_load(&hold_load)) usleep(100);
  }
 }
-static void *run_worker(void *arg) { covers_worker_main(arg);return NULL; }
+static void *run_worker(void *arg) { covers_worker_main(arg);return NULL; }   // arg: the lane
 static void *release_worker(void *arg)
 {
  (void)arg;
@@ -39,7 +39,7 @@ static void *release_worker(void *arg)
   usleep(100);
  }
  assert(game.cover_key && game.title && game.discs[0]);
- assert(covers_busy_workers==WORKERS);
+ assert(covers_busy_workers==covers_lane_count);
  atomic_store(&hold_load,false);
  return NULL;
 }
@@ -50,14 +50,14 @@ int main(void)
  game.cover_key=strdup("key0");game.title=strdup("Title 0");
  game.ndiscs=1;game.discs[0]=strdup("disc0.cue");
  cover_t c={.data=calloc(1,COVER_PACK_BYTES),.w=32,.h=32};assert(c.data);
- write_cv2("covers/key0.cv2",&c);write_cv2("covers/key1.cv2",&c);free(c.data);
+ write_cv2("covers/key0.cv2",&c);write_cv2("covers/key1.cv2",&c);write_cv2("covers/second-key.cv2",&c);free(c.data);
  pthread_t threads[WORKERS];
- for(int i=0;i<WORKERS;i++) assert(!pthread_create(&threads[i],NULL,run_worker,NULL));
+ for(int i=0;i<WORKERS;i++) assert(!pthread_create(&threads[i],NULL,run_worker,(void *)(intptr_t)i));
  for(int i=0;i<200;i++) {
   atomic_store(&entered,0);atomic_store(&hold_load,true);
   covers_get(TEST_BASE,NULL);covers_get(TEST_BASE+1,NULL);covers_resume();
   u64 deadline=osGetTime()+5000;
-  while(atomic_load(&entered)<WORKERS) {assert(osGetTime()<deadline);usleep(100);}
+  while(atomic_load(&entered)<(unsigned)covers_lane_count) {assert(osGetTime()<deadline);usleep(100);}
   pthread_t release;assert(!pthread_create(&release,NULL,release_worker,NULL));
   covers_library_begin(); // must wait for the worker holding &game
   assert(!pthread_join(release,NULL));
@@ -79,7 +79,7 @@ int main(void)
  covers_library_begin();covers_library_end();assert(covers_paused); // retain gameplay pause
  covers_quit=true;covers_paused=false;
  for(int i=0;i<WORKERS;i++) assert(!pthread_join(threads[i],NULL));
- assert(atomic_load(&loads)>=200*WORKERS);
+ assert(atomic_load(&loads)>=200*(unsigned)covers_lane_count);
  covers_exit();free(game.cover_key);free(game.title);free(game.discs[0]);
  puts("PASS 200 list replacements during claimed cover loads, shared real worker, nested publication and paused state");
 }

@@ -4,8 +4,24 @@
 #include <stdio.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include "page_turn.h"
 #include "app_policy.h"
 #include "bb_registry.h"
+#ifdef __3DS__
+#include "cold_code.h"
+#endif
+#ifndef BB_LATE_COLD
+#define BB_LATE_COLD __attribute__((noinline))
+#endif
+#ifndef BB_MENU_CODE
+#define BB_MENU_CODE __attribute__((noinline))
+#endif
+/* Game Boy builds (-DBB_RUNNER_GAPS): what only the Game Boy calls goes to the layout's gaps; other builds never link it. */
+#ifdef BB_RUNNER_GAPS
+#define BB_GB_GAP BB_MENU_CODE
+#else
+#define BB_GB_GAP
+#endif
 static const bb_system_t *active;
 static bool resume_requested;
 bool bb_session_resume_requested(void){return resume_requested;}
@@ -62,6 +78,25 @@ bool bb_system_extension(const bb_system_t *s,const char *path)
   if(!strcasecmp(ext+1,**e=='.'?*e+1:*e))return true;
  return false;
 }
+/* The one system whose extensions name the file, else NULL: no file is opened
+ * (the menu thread asks; a content probe may read a ZIP's or a disc's directory). */
+BB_LATE_COLD const bb_system_t *bb_system_by_extension(const char *path)
+{
+ const bb_system_t *match=NULL;
+ for(unsigned i=0;i<bb_system_count;i++){
+  const bb_system_t *s=bb_systems[i];
+  if(!bb_system_extension(s,path))continue;
+  if(match)return NULL;
+  match=s;
+ }
+ return match;
+}
+const bb_system_t *bb_system_continue_adapter(const char *path)
+{
+ const bb_system_t *match=bb_system_by_extension(path);
+ const bb_shell_ops *ops=match?match->shell:NULL;
+ return ops && ops->continue_path && !ops->continue_capture && !ops->legacy_continue?match:NULL;
+}
 __attribute__((section(".psx3d_cold.text")))
 const bb_system_t *bb_system_probe_path(const char *path,bb_entry *entry)
 {
@@ -102,6 +137,7 @@ bool bb_system_switch(const char *arg)
 {
  if(!strcmp(arg,"roomhands=on") || !strcmp(arg,"roomhands=off")){room_show_hands=!strcmp(arg,"roomhands=on");return true;}
  if(!strncmp(arg,"quitturn=",9)){sw_quitturn=strtof(arg+9,NULL);return true;}
+ if(ui_page_turn_switch(arg))return true;   // pageturn= pagetop= pagecurl= pageback= pageslow= (page_turn.c)
  if(!strncmp(arg,"room3d=",7)){sw_room3d=!strcmp(arg+7,"60")?60:!strcmp(arg+7,"off")?0:30;return true;}   // the Old's room in 3D (video.c)
  for(unsigned i=0;i<bb_system_count;i++) {
   const bb_shell_ops *s=bb_systems[i]->shell;
@@ -154,10 +190,11 @@ void bb_system_deinit(void)
   if(s && s->deinit)s->deinit();
  }
 }
-void bb_system_resume(const char *path,bool enabled)
+BB_MENU_CODE void bb_system_resume(const char *path,bool enabled)
 {
  resume_requested=enabled;
- const bb_system_t *s=bb_system_for_path(path);
+ const bb_system_t *s=bb_system_by_extension(path);
+ if(!s)s=bb_system_for_path(path);
  if(s && s->shell && s->shell->resume)s->shell->resume(enabled);
 }
 const char *bb_session_title(void)
@@ -165,7 +202,7 @@ const char *bb_session_title(void)
  return active && active->shell && active->shell->title?active->shell->title():"";
 }
 
-void bb_session_tick(void) { if(active && active->tick)active->tick(); }
+BB_GB_GAP void bb_session_tick(void) { if(active && active->tick)active->tick(); }
 __attribute__((weak)) unsigned bb_platform_model(void) {return BB_OLD;}
 int bb_setting(const bb_system_t *s,unsigned row)
 {

@@ -14,6 +14,9 @@
         *gba_core_blob.o(.sys.gba.text.retro_set_run_guard)
         . = . + ((0x888 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text.update_gba)
+        *gba_core_blob.o(.sys.gba.text.bios_thumb_charge .sys.gba.text.bios_thumb_charge.*)   /* BIOS copy cycle charges (arm_emit.h), emitted at translation time: in update_gba's slack */
+        *gba_core_blob.o(.sys.gba.text.prepare_gamepak_buffer .sys.gba.text.prepare_gamepak_buffer.*)
+        *gba_core_blob.o(.sys.gba.text.load_gamepak_raw .sys.gba.text.load_gamepak_raw.*)
         . = . + ((0x014 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text.reset_gba)
         . = . + ((0x030 - .) & 0xfff);
@@ -341,8 +344,18 @@
         . = . + ((0x8bc - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text.translate_block_arm)
         . = . + ((0xa04 - .) & 0xfff);
+        /* Keep the range helpers in the same slot when the Thumb emitter
+           shrinks. Their measured start is 0xe21c past the Thumb entry. */
+        __bb_gba_range_start = . + 0xe21c;
         *gba_core_blob.o(.sys.gba.text.translate_block_thumb)
-        . = . + ((0xbec - .) & 0xfff);
+        ASSERT(. <= __bb_gba_range_start, "GBA Thumb translator outgrew its slot");
+        . = __bb_gba_range_start;
+        __bb_gba_range_hole_end = . + ((0xbec - .) & 0xfff);
+        *(.gba_range.text)
+        /* Quiet STM retirement also uses the out-of-line cache sync. */
+        *gba_core_blob.o(.sys.gba.text.translate_icache_sync)
+        ASSERT(. <= __bb_gba_range_hole_end, "GBA RAM ranges outgrew the alignment hole");
+        . = __bb_gba_range_hole_end;
         *gba_core_blob.o(.sys.gba.text.block_lookup_translate_thumb)
         . = . + ((0xe50 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text.process_deferred_exits)
@@ -352,6 +365,11 @@
         *gba_core_blob.o(.sys.gba.text.init_emitter)
         . = . + ((0x530 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text.block_lookup_address_arm)
+        /* The PlayStation core's hot GTE routines (gte_dpcs_arm.S, gte_colour_arm.S) keep the padding slot they
+           were measured in on the Old 3DS, pinned (tools/layout/data-pins.json "hot"), never packed. */
+        __bb_hot_gte_start = ABSOLUTE(.);
+        *pcsx_rearmed_libretro_ctr.a:(.bb_hot.text.gte)
+        __bb_hot_gte_end = ABSOLUTE(.);
         . = . + ((0xaec - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text.block_lookup_address_thumb)
         . = . + ((0x208 - .) & 0xfff);
@@ -364,6 +382,9 @@
         *gba_core_blob.o(.sys.gba.text._Z22render_scanline_bitmapIL8rendtype2EjLj3EtLj240ELj160EL11bm_rendmode1ELb0EEvjjPvPKt)
         . = . + ((0x508 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text._Z22render_scanline_bitmapIL8rendtype2EjLj3EtLj240ELj160EL11bm_rendmode2ELb0EEvjjPvPKt)
+        __bb_gba_dma_bulk_end = . + ((0x5e4 - .) & 0xfff);
+        *gba_core_blob.o(.sys.gba.text.bb_dma_bulk_transfer)
+        ASSERT(. <= __bb_gba_dma_bulk_end, "GBA bulk DMA helper outgrew its alignment hole");
         . = . + ((0x5e4 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text._Z22render_scanline_bitmapIL8rendtype2EjLj3EtLj240ELj160EL11bm_rendmode0ELb1EEvjjPvPKt)
         . = . + ((0x6c4 - .) & 0xfff);
@@ -576,6 +597,9 @@
         *gba_core_blob.o(.sys.gba.text._Z18stereo_render_baseItEvPFvjjjPvPKtEjjjPT_j)
         . = . + ((0x598 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text._Z22render_scanline_bitmapIL8rendtype1EtLj5EtLj160ELj128EL11bm_rendmode0ELb0EEvjjPvPKt)
+        __bb_gba_bitmap_end = . + ((0x6f8 - .) & 0xfff);
+        *gba_core_blob.o(.sys.gba.text._ZL21bb_bitmap_effect_spanjjPtj .gba_bitmap.const)
+        ASSERT(. <= __bb_gba_bitmap_end, "GBA Mode 4 compositor outgrew its alignment hole");
         . = . + ((0x6f8 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text._Z22render_scanline_bitmapIL8rendtype1EtLj3EtLj240ELj160EL11bm_rendmode0ELb0EEvjjPvPKt)
         . = . + ((0x84c - .) & 0xfff);
@@ -787,8 +811,17 @@
         . = . + ((0x770 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text._ZL22render_scanline_windowPt)
         . = . + ((0xf2c - .) & 0xfff);
+        __bb_gba_upload_slot = . + 0x2f3c;
         *gba_core_blob.o(.sys.gba.text.update_scanline)
-        . = . + ((0xa14 - .) & 0xfff);
+        ASSERT(. <= __bb_gba_upload_slot, "GBA scanline outgrew its frame slot");
+        . = __bb_gba_upload_slot;
+        __bb_gba_upload_end = . + ((0xa14 - .) & 0xfff);
+        gba_frame_upload.o(.gba_upload.text)
+        *(.gba_upload.text)
+        ASSERT(. <= __bb_gba_upload_end, "GBA upload outgrew its padding");
+        *(.gba_smc.text)
+        ASSERT(. <= __bb_gba_upload_end, "GBA cartridge policy outgrew the remaining padding");
+        . = __bb_gba_upload_end;
         *gba_core_blob.o(.sys.gba.text.io_read_requires_handler)
         . = . + ((0xba8 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text.set_cpu_mode.constprop.0)
@@ -848,4 +881,21 @@
         *gba_core_blob.o(.sys.gba.text.gba_journal_read)
         . = . + ((0x5e4 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text.gba_journal_row)
+        /* Trunk's order up to render_bitmap_effects, which keeps its page offset: render_w_effects got smaller with the
+         * GBA fade (the blend resolver's fade is out of line, below), so the room before it is padded. */
+        *gba_core_blob.o(.sys.gba.text.cheat_clear)
+        *gba_core_blob.o(.sys.gba.text.cheat_disable)
+        *gba_core_blob.o(.sys.gba.text.cheat_parse)
+        *gba_core_blob.o(.sys.gba.text.retro_cheat_reset)
+        *gba_core_blob.o(.sys.gba.text.retro_cheat_set)
+        *gba_core_blob.o(.sys.gba.text._Z18tile_render_layersIL8rendtype2ELS0_2EtEvjjPT1_j)
+        *gba_core_blob.o(.sys.gba.text._Z18tile_render_layersIL8rendtype2ELS0_3EjEvjjPT1_j)
+        *gba_core_blob.o(.sys.gba.text._Z18tile_render_layersIL8rendtype3ELS0_3EjEvjjPT1_j)
+        *gba_core_blob.o(.sys.gba.text._Z20render_scanline_objsItL8rendtype1EEvjjjPvPKt)
+        *gba_core_blob.o(.sys.gba.text._Z18tile_render_layersIL8rendtype1ELS0_1EtEvjjPT1_j)
+        *gba_core_blob.o(.sys.gba.text._ZL16render_w_effectsjjPtjPK19layer_render_struct.constprop.0)
+        . = . + ((0x514 - .) & 0xfff);
+        *gba_core_blob.o(.sys.gba.text._ZL21render_bitmap_effectsjjPtj)
         *gba_core_blob.o(.sys.gba.text .sys.gba.text.*)
+        /* The blend resolver's out-of-line fade (video.cc effect_brightness_call): after everything, so nothing moves. */
+        *gba_core_blob.o(.gba_fade.text)

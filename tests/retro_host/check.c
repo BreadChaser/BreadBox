@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "retro_host.h"
@@ -41,8 +42,78 @@ static const bb_retro_core core={.activate=activate,.deactivate=deactivate,.set_
  .init=nothing,.deinit=nothing,.run=run,.reset=nothing,.unload_game=nothing,.load_game=load,
  .get_system_av_info=av,.get_memory_data=memory,.get_memory_size=memory_size,.serialize_size=state_size,.serialize=serialize,.unserialize=unserialize};
 static unsigned morton(unsigned x,unsigned y){return (x&1)|((y&1)<<1)|((x&2)<<1)|((y&2)<<2)|((x&4)<<2)|((y&4)<<3);}
+/* The per-pixel conversion every picture used before the whole-tile fast path. */
+static void reference_upload(uint16_t *out,unsigned tw,const unsigned char *data,unsigned w,unsigned h,size_t pitch)
+{
+ for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
+  uint16_t px;memcpy(&px,data+y*pitch+x*2,2);
+  out[((y>>3)*(tw>>3)+(x>>3))*64+morton(x,y)]=px;
+ }
+}
+static void check_tile_upload(void)
+{
+ static const unsigned sizes[][4]={{8,8,8,8},{16,8,32,16},{160,144,256,256},{256,240,256,256},{24,16,64,32},{8,16,8,16},{160,144,160,144}};
+ static unsigned char in[(256*2+8)*240+64],mine[256*256*2],ref[256*256*2];
+ unsigned seed=7,cases=0;
+ for(unsigned s=0;s<sizeof(sizes)/sizeof(*sizes);s++)
+  for(unsigned pad=0;pad<=6;pad+=2)for(unsigned skew=0;skew<=2;skew+=2){   /* pitch padding; data on a 2 or 4 byte boundary */
+   unsigned w=sizes[s][0],h=sizes[s][1],tw=sizes[s][2],th=sizes[s][3];
+   size_t pitch=(size_t)w*2+pad;
+   for(size_t i=0;i<sizeof(in);i++){seed=seed*1664525u+1013904223u;in[i]=(unsigned char)(seed>>24);}
+   memset(mine,0xA5,sizeof(mine));memset(ref,0xA5,sizeof(ref));
+   assert(bb_retro_upload((uint16_t *)mine,tw,th,in+skew,w,h,pitch,RETRO_PIXEL_FORMAT_RGB565));
+   reference_upload((uint16_t *)ref,tw,in+skew,w,h,pitch);
+   assert(!memcmp(mine,ref,(size_t)tw*th*2));   /* every byte, also outside the picture */
+   cases++;
+  }
+ assert(cases==56);
+}
+static unsigned deferred_calls;static const void *deferred_seen;static bool deferred_result=true;
+static bool deferred_upload(const void *p,unsigned w,unsigned h,size_t pitch,enum retro_pixel_format f)
+{deferred_calls++;deferred_seen=p;assert(w==160 && h==144 && pitch==320 && f==RETRO_PIXEL_FORMAT_RGB565);return deferred_result;}
+static bool snapshot_read(void *context){(*(unsigned *)context)++;return true;}
+static void check_deferred(void)
+{
+ bb_retro_deferred d={0};static uint16_t a[1],b[1],c[1];unsigned reads=0;
+ assert(bb_retro_flush(&d,deferred_upload) && !deferred_calls);                 /* nothing pending: nothing uploaded */
+ bb_retro_defer(&d,a,160,144,320,RETRO_PIXEL_FORMAT_RGB565);
+ bb_retro_defer(&d,b,160,144,320,RETRO_PIXEL_FORMAT_RGB565);                    /* the newest skipped picture wins */
+ assert(bb_retro_flush(&d,deferred_upload) && deferred_calls==1 && deferred_seen==b);
+ assert(bb_retro_flush(&d,deferred_upload) && deferred_calls==1);               /* uploaded once, then empty */
+ bb_retro_defer(&d,c,160,144,320,RETRO_PIXEL_FORMAT_RGB565);
+ d.valid=false;                                                                 /* a shown picture replaces it (runner) */
+ assert(bb_retro_flush(&d,deferred_upload) && deferred_calls==1);
+ /* Picture A shown, B skipped, GPU rights lost before a checkpoint: the snapshot fails and B stays pending, so a
+  * postcard or Continue picture is never A passed off as the newest frame; with rights back, B is uploaded and read. */
+ bb_retro_defer(&d,b,160,144,320,RETRO_PIXEL_FORMAT_RGB565);
+ deferred_result=false;
+ assert(!bb_retro_snapshot(&d,deferred_upload,snapshot_read,&reads) && reads==0 && deferred_calls==2 && d.valid);
+ assert(!bb_retro_snapshot(&d,deferred_upload,snapshot_read,&reads) && reads==0 && deferred_calls==3 && d.valid);
+ deferred_result=true;
+ assert(bb_retro_snapshot(&d,deferred_upload,snapshot_read,&reads) && reads==1 && deferred_calls==4 && deferred_seen==b && !d.valid);
+ assert(bb_retro_snapshot(&d,deferred_upload,snapshot_read,&reads) && reads==2 && deferred_calls==4);   /* nothing pending: just the read */
+ /* The runner's sequence through bb_retro_present: A shown, B skipped, GPU rights lost, then a shown C whose upload is
+  * refused. C is the newest picture: it must stay pending, or a checkpoint would read A as if it were current. */
+ deferred_calls=0;deferred_result=true;reads=0;
+ assert(bb_retro_present(&d,true,false,deferred_upload,a,160,144,320,RETRO_PIXEL_FORMAT_RGB565) && !d.valid);          /* A shown */
+ assert(bb_retro_present(&d,true,true,deferred_upload,b,160,144,320,RETRO_PIXEL_FORMAT_RGB565) && d.valid && deferred_calls==1);   /* B skipped */
+ deferred_result=false;
+ assert(!bb_retro_present(&d,true,false,deferred_upload,c,160,144,320,RETRO_PIXEL_FORMAT_RGB565));                      /* C refused */
+ assert(d.valid && d.data==c);                                                  /* C, not B and not nothing */
+ assert(!bb_retro_snapshot(&d,deferred_upload,snapshot_read,&reads) && reads==0);   /* no checkpoint with A as current */
+ deferred_result=true;
+ assert(bb_retro_snapshot(&d,deferred_upload,snapshot_read,&reads) && reads==1 && deferred_seen==c && !d.valid);
+ /* A shown picture whose upload works replaces a pending one; a system without pending pictures forgets a refused one. */
+ bb_retro_defer(&d,b,160,144,320,RETRO_PIXEL_FORMAT_RGB565);
+ assert(bb_retro_present(&d,true,false,deferred_upload,c,160,144,320,RETRO_PIXEL_FORMAT_RGB565) && !d.valid);
+ bb_retro_defer(&d,b,160,144,320,RETRO_PIXEL_FORMAT_RGB565);deferred_result=false;
+ assert(!bb_retro_present(&d,false,false,deferred_upload,c,160,144,320,RETRO_PIXEL_FORMAT_RGB565) && !d.valid);
+ deferred_result=true;
+}
 int main(void)
 {
+ check_deferred();
+ check_tile_upload();
  bb_retro_host h,other;bb_retro_ext ext={.release=release};bb_retro_desc d={.ext=&ext,.core=&core,.max_width=8,.max_height=8,.keys={[8]=1}};
  bb_retro_services s={.ticks=ticks,.sleep=sleep_ticks,.ticks_per_second=1000000,.video=picture,.audio=sound};struct retro_game_info g={0};
  allow_activate=false;assert(!bb_retro_open(&h,&d,&s,&g));allow_activate=true;
@@ -115,6 +186,8 @@ assert(ram[0]==0x5a);
  }
  float sx,sy;bb_retro_scale_aspect(256,240,4.0f/3,1,&sx,&sy);assert(sx==1.25f && sy==1);
  bb_retro_scale_aspect(256,240,4.0f/3,0,&sx,&sy);assert(sx==1 && sy==1);
+ bb_retro_scale_aspect(160,144,160.0f/144,1,&sx,&sy);   /* Game Boy Fit (its default): 267 x 240, the whole picture */
+ assert(fabsf(160*sx-266.667f)<.01f && fabsf(144*sy-240)<.01f);
  bb_retro_scale(240,160,1,&sx,&sy);assert(sx==1.5f && sy==1.5f);
  puts("shared host: callbacks, input, exact rational pacing, state/battery, pixel formats and failed lifecycle PASS");
 }

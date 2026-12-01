@@ -79,4 +79,7 @@ static inline float ui_mark_progress_from_lift(float lift)
 /* The stroke behind a row whose text runs from x0 to x1 and sits on `line`. strength 0..1 fades it with its card;
  * z: the card's selection depth. */
 void ui_mark_row(float x0, float x1, float line, int row, float progress, float strength, float z);
+void ui_mark_release(void);   /* game launch only: the mark texture's linear memory; made again at the next mark */
+/* The same stroke in another marker colour: ink_* is how much each channel darkens, 0..1 before strength (the cost note, desc_box.inc). */
+void ui_mark_ink(float x0, float x1, float line, int row, float progress, float strength, float z, float ink_r, float ink_g, float ink_b);
 #endif

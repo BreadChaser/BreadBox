@@ -1,3 +1,4 @@
+#include "app_version.h"
 #include "app_policy.h"
 #define _GNU_SOURCE   // strcasestr
 // Game browser. Reads one folder at a time with readdir() and never stats
@@ -19,6 +20,7 @@
 #include "ui_list.h"
 #include "ui_pause.h"
 #include "ui.h"
+#include "page_turn.h"
 #include "ui_trace_card.h"
 #include "library.h"
 #include "uisound.h"
@@ -156,7 +158,7 @@ static void select_name(const char *name)
 	for (int i = 0; i < nentries; i++)
 		if (strcmp(entries[i].name, name) == 0) {
 			sel = i + 1;
-			flist_snap(&lst, sel, nentries + 1, ROWS);
+			ui_card_snap(&lst, sel, nentries + 1);
 			return;
 		}
 }
@@ -303,7 +305,7 @@ static bool launch(char *out_path, size_t out_len, const char *path,
 	return true;
 }
 
-bool browser_run(char *out_path, size_t out_len)
+static bool browser_loop(char *out_path, size_t out_len)
 {
 	bool remote_library = false;
 	bool auto_launch = false, auto_sent = false;
@@ -329,17 +331,19 @@ bool browser_run(char *out_path, size_t out_len)
 		u32 k = LIST_BACK(ui_bar_input(bar, browser_bar(bar), input_keys_down())), h = input_keys_held();
 		int n = nentries + 1, before = sel;
 
- k=ui_list_input(&lst,n,&sel,k,true);
+ k=theme_is_room()?ui_room_card_browser_input(&lst,n,&sel,k):ui_list_input(&lst,n,&sel,k,true);
  before=sel;
  if(k&KEY_R){sel+=UI_LIST_ROWS;if(sel>=n)sel=n-1;}
  if(k&KEY_L){sel-=UI_LIST_ROWS;if(sel<0)sel=0;}
-		if (sel != before)
+		if (sel != before) {
 			sfx_play(SFX_JUMP);   // a page at once (ui_list_input made the one-row moves)
+			k = ui_moved(k);      // a page with A: the move only
+		}
 		if (remote_library) { k |= UI_SWAP_REMOTE; remote_library = false; auto_launch = false; }
 		else if (auto_launch && !auto_sent) { k |= UI_SWAP_REMOTE; auto_sent = true; }
 		bool launches_on_a = sel && sel <= nentries && !entries[sel - 1].dir;
 		k = ui_swap_keys(k, UI_SWAP_REMOTE | (launches_on_a ? KEY_A : 0));
-		if (k & KEY_START) break;
+		if (k & KEY_START) { ui_page_navigate(PAGE_FOLDERS_BACK); break; }
 		if (k & UI_SWAP_REMOTE) {
 			if (auto_launch) return launch(out_path, out_len, auto_path, auto_from, auto_entry);
 			break;
@@ -347,16 +351,20 @@ bool browser_run(char *out_path, size_t out_len)
 
 		if (k & KEY_Y) {
 			if (g_cfg.games_dir[0] && dir_exists(g_cfg.games_dir)) {
+				if (strcmp(cwd, g_cfg.games_dir)) ui_page_navigate(PAGE_FOLDER_SHORTCUT);
 				load_dir(g_cfg.games_dir);
 			} else {
 				snprintf(msg, sizeof(msg), "No games folder yet: choose one first");
 				msg_frames = 150;
 			}
 		} else if (k & KEY_B) {
-			if (strcmp(cwd, "sdmc:/"))
+			if (strcmp(cwd, "sdmc:/")) {
 				go_up();
-			else if (g_cfg.games_dir[0])
-				break;   // nothing above the card: back to the library
+				ui_page_navigate(PAGE_FOLDER_PARENT);
+			} else if (g_cfg.games_dir[0]) {
+				ui_page_navigate(PAGE_FOLDERS_BACK);
+				break;
+			}   // nothing above the card: back to the library
 			else
 				sfx_cancel();   // the card's root and no library to go back to: nothing happened
 		} else if ((k & KEY_A) && !sel) {
@@ -369,6 +377,7 @@ bool browser_run(char *out_path, size_t out_len)
 				snprintf(g_cfg.games_dir, sizeof(g_cfg.games_dir), "%s", cwd);
 			log_printf("library: selected common root %s\n", g_cfg.games_dir);
 			config_save();
+			ui_page_navigate(PAGE_FOLDERS_PICK);
 			break;
 		} else if (k & KEY_A) {
 			const entry_t *e = &entries[sel - 1];
@@ -378,6 +387,7 @@ bool browser_run(char *out_path, size_t out_len)
 			snprintf(name, sizeof(name), "%s", e->name);
 			if (e->dir) {
 				load_dir(path);
+				ui_page_navigate(PAGE_FOLDER_CHILD);
 				// one game per folder (the usual layout): just start it
 				char game[PATH_LEN];
 				if (single_game(game, sizeof(game))) {
@@ -393,13 +403,21 @@ bool browser_run(char *out_path, size_t out_len)
 			}
 		}
 
-		flist_update(&lst, sel, n, ROWS);
+		if(theme_is_room())ui_card_update(&lst,sel,nentries+1);   /* this frame's list: a folder may have just changed */
+		else flist_update(&lst,sel,n,ROWS);
 		ui_begin();
-		video_present_vsync(false, draw_top, draw_bottom, NULL);
+		ui_page_present(false, draw_top, draw_bottom, NULL);
 	}
 	back_sel[0] = 0;
 	free_entries();
 	return false;
+}
+/* The folder picker is a page of the notebook: it turns in, and back when left without a game. */
+bool browser_run(char *out_path, size_t out_len)
+{
+	if (!ui_page_turn_pending(PAGE_SETTINGS_FOLDERS) && !ui_page_turn_pending(PAGE_WELCOME_FOLDERS))
+		ui_page_navigate(PAGE_FOLDERS_OPEN);
+	return browser_loop(out_path, out_len);
 }
 
 #include "components/browser.inc"

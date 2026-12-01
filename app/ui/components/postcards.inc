@@ -16,16 +16,36 @@ static void pc_layout(const pc_view *v, int i, float *x, float *y, float *w, flo
 	}
 	if (i == PC_CONTINUE) {
 		*x = UI_PC_CONT_X;
-		*y = UI_PC_CONT_Y;
+		*y = theme_is_room() ? UI_PC_ROOM_CONT_Y : UI_PC_CONT_Y;
 		*w = UI_PC_CONT_W;
 		*h = UI_PC_CONT_H;
 		*tilt = -UI_PC_CONT_TILT;
 		return;
 	}
 	*x = UI_PC_GRID_X + (i % 4) * UI_PC_GRID_DX;
-	*y = UI_PC_GRID_Y + (i / 4) * UI_PC_GRID_DY;
+	*y = (theme_is_room() ? UI_PC_ROOM_GRID_Y : UI_PC_GRID_Y) + (i / 4) * (theme_is_room() ? UI_PC_ROOM_GRID_DY : UI_PC_GRID_DY);
 	*w = UI_PC_CARD_W;
 	*h = UI_PC_CARD_H;
+}
+
+// The card under a point of the board (the sheet's own coordinates, its tilt undone), through the transform
+// pc_card_draw uses (lift, scale, turn); the chosen card first, as it is drawn over its neighbours. -1: none.
+static int pc_hit(const pc_view *v, float x, float y)
+{
+	for (int k = -UI_LOOK_ONE; k < PC_CARDS; k++) {
+		int i = k < UI_LOOK_ZERO ? v->sel : k;
+		if ((k >= UI_LOOK_ZERO && i == v->sel) || i < UI_LOOK_ZERO || (i == PC_CONTINUE && !v->has_continue))
+			continue;
+		float cx, cy, w, h, tilt;
+		pc_layout(v, i, &cx, &cy, &w, &h, &tilt);
+		const float lift = v->card[i].lift, s = UI_LOOK_ONE + UI_PC_LIFT_SCALE * lift;
+		const float rot = pc_flat ? UI_PC_STRAIGHT : tilt * (UI_LOOK_ONE - lift);
+		const float dx = x - cx, dy = y - (cy - UI_PC_LIFT_Y * lift);
+		const float lx = (dx * cosf(rot) + dy * sinf(rot)) / s, ly = (-dx * sinf(rot) + dy * cosf(rot)) / s;
+		if (fabsf(lx) <= w / UI_LOOK_TWO && fabsf(ly) <= h / UI_LOOK_TWO)
+			return i;
+	}
+	return -UI_LOOK_ONE;
 }
 
 // a picture fitted inside a box, centred; aspect from its own size, less `band` rows above and below it
@@ -199,10 +219,13 @@ void postcards_top(void *view)
 		snprintf(line, sizeof(line), cont ? "Where you left off: %s" : "Saved %s", when);
 	else
 		line[0] = 0;   // an empty card says nothing (it is blank); a used one its date
-	if (line[0])
+	bool has_notice = v->notice && v->notice_t > UI_LOOK_ZERO;
+	if (line[0] && !has_notice)
 		ui_text_ex(NULL, UI_PC_TOP_PIC_X, UI_PAPER_TOP(UI_PC_TOP_FOOT_BASE, UI_FONT_VALUE), UI_FONT_VALUE, p.soft, 0,
 			ui_fit(line, UI_FONT_VALUE, UI_PC_TOP_FOOT_W));
 	C2D_ViewRestore(&saved);
+	if (has_notice)
+		ui_help_panel(UI_PC_TOP_NOTICE_Y, NULL, NULL, v->notice);
 }
 
 // ---------------------------------------------------------------- bottom screen: the board
@@ -228,7 +251,7 @@ static void pc_card_draw(const pc_view *v, const pc_palette *p, int i)
 	C2D_ViewRotate(rot);
 	C2D_ViewScale(s, s);
 	C2D_ViewTranslate(-w / 2, -h / 2);
-	if (sel)
+	if (sel && pc_flat)
 		C2D_DrawRectSolid(-UI_PC_GLOW, -UI_PC_GLOW, UI_PC_Z_GLOW, w + UI_PC_GLOW * 2, h + UI_PC_GLOW * 2, p->glow);
 	if (sel && pc_flat)   // the list looks' selection edge
 		C2D_DrawRectSolid(-UI_PC_GLOW, -UI_PC_GLOW, UI_PC_Z_GLOW + UI_Z_STEP, UI_LOOK_FOCUS_EDGE, h + UI_PC_GLOW * UI_LOOK_TWO, look_style()->row_edge);
@@ -258,8 +281,15 @@ static void pc_card_draw(const pc_view *v, const pc_palette *p, int i)
 	else
 		snprintf(n, sizeof(n), "%d", i + 1);
 	float hand = cont ? UI_PC_HAND_SMALL : UI_PC_HAND_TINY;   // the caption strip: on its baseline, within the card
-	pc_hand(UI_PC_CAPTION_X, h - UI_PC_CAPTION_PAD, hand, theme_alpha(cont ? p->cont : c->used ? p->ink : p->light, alpha), 0,
-		ui_fit(n, hand, w - UI_PC_CAPTION_X - UI_PC_CAPTION_PAD - UI_PC_SLANT_ROOM));
+	u32 caption=theme_alpha(cont?p->cont:c->used?p->ink:pc_flat?p->light:p->soft,alpha);
+	const char *label=ui_fit(n,hand,w-UI_PC_CAPTION_X-UI_PC_CAPTION_PAD-UI_PC_SLANT_ROOM);
+	if(pc_flat)pc_hand(UI_PC_CAPTION_X,h-UI_PC_CAPTION_PAD,hand,caption,0,label);
+	else {
+	 const float base=h-UI_PC_CAPTION_PAD;
+	 if(sel)ui_mark_row(UI_PC_CAPTION_X,UI_PC_CAPTION_X+ui_text_width(NULL,hand,label),base,
+	                   i,ui_mark_progress_from_lift(lift),a,UI_PC_Z_MARK);
+	 ui_text_ex(NULL,UI_PC_CAPTION_X,UI_PAPER_TOP(base,hand),hand,caption,0,label);
+	}
 	if (cont) {
 		C2D_DrawRectSolid(0, 0, UI_PC_Z_INK, UI_PC_CONT_EDGE, h, theme_alpha(p->cont, alpha));
 		pc_stamp(p, w - UI_PC_CONT_STAMP_W - UI_PC_INSET, -UI_PC_CONT_STAMP_UP, UI_PC_CONT_STAMP_W, UI_PC_CONT_STAMP_H, p->cont, NULL);
@@ -283,23 +313,17 @@ static void pc_card_draw(const pc_view *v, const pc_palette *p, int i)
 			theme_alpha(cont ? p->cont : p->pin[i & 3], alpha));
 }
 
-void postcards_bottom(void *view)
+static void postcards_board_art(void *view)
 {
 	const pc_view *v = view;
- ui_trace_postcards(v,pc_layout);
 	pc_palette p;
 	pc_palette_get(&p);
-	pc_flat = !theme_is_room();
-	C2D_DrawRectSolid(0, 0, UI_PC_Z_BACK, UI_BOTTOM_SCREEN_WIDTH, UI_SCREEN_HEIGHT, p.wall_low);
-	// the board in its frame; cork flecks from a fixed pattern
-	C2D_DrawRectSolid(UI_PC_BOARD_X - UI_PC_FRAME, UI_PC_BOARD_Y - UI_PC_FRAME, UI_PC_Z_FRAME, UI_PC_BOARD_W + UI_PC_FRAME * 2,
-		UI_PC_BOARD_H + UI_PC_FRAME * 2, p.board);
-	C2D_DrawRectangle(UI_PC_BOARD_X, UI_PC_BOARD_Y, UI_PC_Z_CORK, UI_PC_BOARD_W, UI_PC_BOARD_H, p.cork, p.cork, p.cork,
-		theme_alpha(p.shade, UI_PC_CORK_SHADE));
-	for (int i = 0; !pc_flat && i < UI_PC_FLECKS; i++) {
-		float fx = (float)((i * UI_PC_FLECK_MX) % UI_PC_BOARD_W), fy = (float)((i * UI_PC_FLECK_MY) % UI_PC_BOARD_H);
-		C2D_DrawRectSolid(UI_PC_BOARD_X + fx, UI_PC_BOARD_Y + fy, UI_PC_Z_FLECK, UI_PC_FLECK, UI_PC_FLECK,
-			i & 1 ? theme_alpha(p.shade, UI_PC_FLECK_ALPHA) : theme_alpha(p.light, UI_PC_FLECK_ALPHA));
+	if(pc_flat) {
+	 C2D_DrawRectSolid(0,0,UI_PC_Z_BACK,UI_BOTTOM_SCREEN_WIDTH,UI_SCREEN_HEIGHT,p.wall_low);
+	 C2D_DrawRectSolid(UI_PC_BOARD_X-UI_PC_FRAME,UI_PC_BOARD_Y-UI_PC_FRAME,UI_PC_Z_FRAME,
+	                  UI_PC_BOARD_W+UI_PC_FRAME*2,UI_PC_BOARD_H+UI_PC_FRAME*2,p.board);
+	 C2D_DrawRectangle(UI_PC_BOARD_X,UI_PC_BOARD_Y,UI_PC_Z_CORK,UI_PC_BOARD_W,UI_PC_BOARD_H,
+	                   p.cork,p.cork,p.cork,theme_alpha(p.shade,UI_PC_CORK_SHADE));
 	}
 	// no note card with the game's name under Continue (it repeated the game)
 	// the cards; the chosen one last, above its neighbours
@@ -308,12 +332,9 @@ void postcards_bottom(void *view)
 			pc_card_draw(v, &p, i);
 	pc_card_draw(v, &p, v->sel);
 	// the line under the board
-	char line[128];   // a notice or a confirmation only
+	char line[128];   // a confirmation or a date
 	u32 ink = p.frame;
-	if (v->notice && v->notice_t > 0.0f) {
-		snprintf(line, sizeof(line), "%s", v->notice);
-		ink = p.light;
-	} else if (v->confirm_replace)
+	if (v->confirm_replace)
 		snprintf(line, sizeof(line), "Save over slot %d? Press A again", v->sel + 1);
 	else if (v->confirm_delete)
 		snprintf(line, sizeof(line), "Toss slot %d? Press X again", v->sel + 1);
@@ -325,8 +346,20 @@ void postcards_bottom(void *view)
 		line[0] = 0;   // no slot / date line: the top screen shows the chosen card
 	if (v->confirm_replace || v->confirm_delete)
 		ink = p.light;
-	if (line[0])
-		pc_hand(160, UI_PC_LINE_Y, UI_PC_HAND_SMALL, ink, C2D_AlignCenter, ui_fit(line, UI_PC_HAND_SMALL, UI_PC_LINE_W));
+	if(line[0]) {
+	 if(pc_flat)pc_hand(160,UI_PC_LINE_Y,UI_PC_HAND_SMALL,ink,C2D_AlignCenter,ui_fit(line,UI_PC_HAND_SMALL,UI_PC_LINE_W));
+	 else ui_text_ex(NULL,UI_BOTTOM_SCREEN_WIDTH_F/UI_LOOK_TWO,UI_PAPER_TOP(UI_PC_ROOM_LINE_Y,UI_TEXT_FLOOR),
+	                 UI_TEXT_FLOOR,p.ink,C2D_AlignCenter,ui_fit(line,UI_TEXT_FLOOR,UI_PC_LINE_W));
+	}
+}
+
+void postcards_bottom(void *view)
+{
+ const pc_view *v=view;
+ ui_trace_postcards(v,pc_layout);
+ pc_flat=!theme_is_room();
+ if(pc_flat)postcards_board_art(view);
+ else ui_room_card_art(v->saving?"Save postcard":"Load postcard",postcards_board_art,view);
 	ui_bar_draw(v->bar, v->nbar);
 }
 
@@ -360,24 +393,62 @@ static void pc_rule(const pc_palette *p, float x, float base, float w)
 	C2D_DrawRectSolid(x, base, UI_PC_Z_INK, w, 1, theme_alpha(p->soft, UI_PC_RULE_ALPHA));
 }
 
+static void pc_continue_room_art(void *ud)
+{
+ const pc_continue *c=ud;
+ pc_palette p;
+ pc_palette_get(&p);
+ const float x=UI_CARD_TEXT_X,right=UI_CARD_X+UI_CARD_W-UI_CARD_RIGHT,w=right-x;
+ const float first=UI_ROOM_CARD_RULE_Y+UI_CARD_ROW;
+ if(c->empty) {
+  ui_text_ex(NULL,x,UI_PAPER_TOP(first,UI_CARD_ROW_SIZE),UI_CARD_ROW_SIZE,p.ink,UI_LOOK_ZERO,"Nothing to continue");
+  return;
+ }
+ ui_fit_line name[UI_PC_CC_NAME_LINES],foot[UI_PC_ROOM_ALERT_LINES];
+ float name_size=UI_CARD_ROW_SIZE,foot_size=UI_CARD_ROW_SIZE;
+ int names=ui_fit_lines(NULL,c->name,name_size,name_size,w,UI_PC_CC_NAME_LINES,name,&name_size);
+ int feet;
+ if(c->alert && *c->alert)
+  feet=ui_fit_lines(NULL,c->alert,foot_size,foot_size,w,UI_PC_ROOM_ALERT_LINES,foot,&foot_size);
+ else {
+  pc_left_off(c->saved,*foot,sizeof(*foot));
+  feet=**foot!=UI_LOOK_ZERO;
+ }
+ const int photo_rows=UI_ROOM_CARD_ROWS-names-feet;
+ const float y=UI_ROOM_CARD_ROWS_Y,h=photo_rows*UI_CARD_ROW-UI_CARD_FOOT_MARGIN;
+ const float aspect=c->tex && c->th>c->band*UI_LOOK_TWO?c->tw/(c->th-UI_LOOK_TWO*c->band):UI_PC_CC_ASPECT;
+ const float picture_w=fminf(h*aspect,w-UI_CARD_RIGHT-UI_PC_CC_STAMP_W);
+ C2D_DrawRectSolid(x,y,UI_PC_Z_BORDER,picture_w,h,p.frame);
+ pc_image_band(c->tex,c->tw,c->th,c->band,x+UI_PC_CC_FRAME,y+UI_PC_CC_FRAME,
+               picture_w-UI_PC_ROOM_FRAME_EDGES,h-UI_PC_ROOM_FRAME_EDGES,UI_PC_Z_PIC);
+ pc_stamp_ex(&p,right-UI_PC_CC_STAMP_W,y,UI_PC_CC_STAMP_W,fminf(UI_PC_CC_STAMP_H,photo_rows*UI_CARD_ROW),p.pin[2],c->stamp,
+             UI_TEXT_FLOOR,UI_TEXT_FLOOR,UI_PC_CC_STAMP_SIDE);
+ const float base=first+photo_rows*UI_CARD_ROW;
+ for(int i=UI_LOOK_ZERO;i<names;i++)
+  ui_text_ex(NULL,x,UI_PAPER_TOP(base+i*UI_CARD_ROW,name_size),name_size,p.ink,UI_LOOK_ZERO,name[i]);
+ for(int i=UI_LOOK_ZERO;i<feet;i++)
+  ui_text_ex(NULL,x,UI_PAPER_TOP(base+(names+i)*UI_CARD_ROW,foot_size),foot_size,
+              c->alert?p.cont:p.soft,UI_LOOK_ZERO,foot[i]);
+}
+
 void pc_continue_card(const pc_continue *c)
 {
+	if(theme_is_room()) {
+	 pc_flat=false;
+	 ui_room_card_art(c->question?"Continue?":"Continue",pc_continue_room_art,(void *)c);
+	 return;
+	}
 	pc_palette p;
 	pc_palette_get(&p);
-	pc_flat = !theme_is_room();
-	shelf_scene_desk(!c->question);   // the question comes as a game starts, after the room let its textures go
+	pc_flat = true;   // the list looks: a straight card on the desk's colour (the Room draws its card above)
+	shelf_scene_desk();
 	C3D_Mtx saved;
 	C2D_ViewSave(&saved);
 	const float w = UI_PC_CC_W, h = UI_PC_CC_H;
-	C2D_ViewTranslate(UI_PC_CC_X + w / 2, UI_PC_CC_Y + h / 2);   // lying on the desk: turned a little about its middle
-	C2D_ViewRotate(pc_flat ? UI_PC_STRAIGHT : -UI_PC_CC_TILT);
-	C2D_ViewTranslate(-w / 2, -h / 2);
+	C2D_ViewTranslate(UI_PC_CC_X, UI_PC_CC_Y);
 	C2D_DrawRectSolid(UI_PC_SHADOW_X, UI_PC_SHADOW_Y, UI_PC_Z_SHADOW, w, h, theme_alpha(p.shade, UI_PC_SHADOW_ALPHA));
 	u32 mid = pc_mix(p.paper, p.edge, UI_PC_CC_PAPER_MID);
 	C2D_DrawRectangle(0, 0, UI_PC_Z_PAPER, w, h, p.paper, mid, mid, p.edge);
-	for (int i = 0; !pc_flat && i < UI_PC_FLECKS; i++)
-		C2D_DrawRectSolid((float)((i * UI_PC_CC_FLECK_MX) % UI_PC_CC_W), (float)((i * UI_PC_CC_FLECK_MY) % UI_PC_CC_H), UI_PC_Z_BORDER,
-			(float)(1 + i % 3), 1, theme_alpha(p.soft, UI_PC_CC_FLECK_ALPHA));
 	const float sx = w - UI_PC_CC_PAD - UI_PC_CC_STAMP_W;
 	if (c->empty) {   // a blank postcard: an empty stamp outline, the words on the middle of three lines
 		C2D_DrawRectSolid(sx, UI_PC_CC_STAMP_Y, UI_PC_Z_STAMP, UI_PC_CC_STAMP_W, UI_PC_CC_STAMP_H, theme_alpha(p.edge, UI_PC_CC_EMPTY_ALPHA));

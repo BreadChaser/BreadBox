@@ -12,7 +12,13 @@ block = re.search(r'credits_pages\[\]\s*=\s*\{(.*?)\n\};', src, re.S).group(1)
 block = block.replace('" PSX3D_VERSION "', '0.0.0')
 pages = re.findall(r'^\s*"((?:[^"\\]|\\.)*)",?\s*$', block, re.M)
 errors = []
-if not 6 <= len(pages) <= 12: errors.append(f'expected 6 to 12 credits pages, found {len(pages)}')
+game_boy = re.search(r'credits_game_boy\[\]\s*=\s*"((?:[^"\\]|\\.)*)"', src)   # its own page, in the layout's gaps
+if not game_boy: errors.append('the Game Boy credits page (credits_game_boy) is missing')
+else: pages.insert(2, game_boy.group(1))
+spine_font = re.search(r'credits_spine_font\[\]\s*=\s*"((?:[^"\\]|\\.)*)"', src)   # its own page too, after the fonts
+if not spine_font: errors.append('the spine lettering credits page (credits_spine_font) is missing')
+else: pages.insert(6, spine_font.group(1))
+if not 6 <= len(pages) <= 13: errors.append(f'expected 6 to 12 credits pages, found {len(pages)}')
 install_pages = re.findall(r'^\s*"((?:[^"\\]|\\.)*)",?\s*$', re.search(r'install_pages\[\]\s*=\s*\{(.*?)\n\};', src, re.S).group(1), re.M)
 for i, text in enumerate(pages + install_pages, 1):   # each page fits the dialog whole: tests/ui_fit/strings.py (compiled pages)
     if not text.rstrip().endswith(('.', ')')): errors.append(f'page {i} does not end a sentence')
@@ -20,7 +26,7 @@ whole = ' '.join(pages)
 for need in ['GPL-2.0-or-later', 'PCSX-ReARMed', 'notaz', 'Exophase', 'gpSP', 'Normmatt', 'VBA', 'system files',
              'devkitPro', 'libctru', 'citro', 'zoogie', 'Dreamstale', 'Flaticon', 'Michroma', 'OFL',
              'scribbletoad', 'CC BY 4.0', 'modified', 'libretro', 'creativecommons.org', 'CC BY-SA 4.0', 'Blender',
-             'Joseph Sardin', 'BigSoundBank', 'Kenney', 'OwlishMedia', 'CC0']:   # the menu sounds as in CREDITS
+             'Joseph Sardin', 'BigSoundBank', 'Kenney', 'OwlishMedia', 'CC0', 'Gambatte', 'blipper', 'Hans-Kristian Arntzen', 'MIT', 'Libre Franklin']:   # the menu sounds as in CREDITS
     if need.lower() not in whole.lower(): errors.append(f'credits lack "{need}"')
 for bad in ['licence', 'colour', 'docs/third-party', 'PSX3D only', 'PS1 only']:   # BIOS / HLE may be named: credits are attribution prose
     if bad.lower() in whole.lower(): errors.append(f'credits contain "{bad}"')
@@ -36,8 +42,8 @@ install = re.search(r'install_pages\[\]\s*=\s*\{(.*?)\n\};', src, re.S).group(1)
 if 'BreadBox.cia' not in install or 'SD card' not in install: errors.append('the install help must say sharing needs BreadBox.cia on the SD card')
 # HOME > Close during library_load: the first-run loop must not draw after aptMainLoop() went false (home.c)
 home = (root / 'app/ui/home_empty.c').read_text()
-loop = home[home.index('int home_empty_library_run'):]
-draw = loop.index('video_present_vsync(false, empty_top, empty_bottom')
+loop = home[home.index('static PSX3D_COLD int empty_loop'):]
+draw = loop.index('ui_page_present(false, empty_top, empty_bottom')
 guard = loop.rfind('!aptMainLoop()', 0, draw)
 if guard < 0 or loop.rfind('ui_begin();', 0, draw) < guard: errors.append('home_empty_library_run draws after library_load without an aptMainLoop() guard')
 print('\n'.join(errors) if errors else f'credits source checks: {len(pages)} pages, the listed names and licenses are on a page')

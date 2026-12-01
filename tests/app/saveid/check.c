@@ -6,6 +6,7 @@
 // "sdmc:/..." paths are plain relative folders here: the test chdirs into its
 // temp directory, so PSX3D_SAVE_DIR is ./sdmc:/3ds/PSX3D/saves.
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
@@ -36,7 +37,43 @@ void log_printf(const char *fmt, ...)
 	va_end(ap);
 }
 
+/* the refusal's two signals (devcontrol.c, bb_pause.c) */
+static int refusals_told, went_backs;
+void dev_game_refused(const char *why) { (void)why; refusals_told++; }
+void bb_continue_went_back(void) { went_backs++; }
+/* SD errors at the end of a whole read: the next stream error check, or the next close, fails once */
+static bool fail_ferror, fail_fclose;
+static int test_ferror(FILE *f) { if (fail_ferror) { fail_ferror = false; return 1; } return ferror(f); }
+static int test_fclose(FILE *f) { int r = fclose(f); if (fail_fclose) { fail_fclose = false; return EOF; } return r; }
+/* memory card reads by the owner check (card_of_others), and the replay a refusal closes */
+static int srm_opens, clips_closed;
+static FILE *test_fopen(const char *path, const char *mode)
+{
+	size_t n = strlen(path);
+	srm_opens += n > 4 && !strcmp(path + n - 4, ".srm");
+	return fopen(path, mode);
+}
+void clip_close(void) { clips_closed++; }
+/* the saves folder cannot be listed (an SD error opening it) */
+static bool fail_opendir;
+static DIR *test_opendir(const char *path) { if (fail_opendir) { errno = EIO; return NULL; } return opendir(path); }
+/* a listing that fails part way (readdir: NULL with an error) */
+static bool fail_readdir;
+static struct dirent *test_readdir(DIR *d) { if (fail_readdir) { errno = EIO; return NULL; } return readdir(d); }
+#define ferror test_ferror
+#define fclose test_fclose
+#define fopen test_fopen
+#define opendir test_opendir
+#define readdir test_readdir
 #include "../../../systems/ps1/saveid.c"
+#undef ferror
+#undef fclose
+#undef fopen
+#undef opendir
+#undef readdir
+#include <signal.h>
+#include <sys/resource.h>
+#define TEST_TMPDIR_RMTREE
 #include "../../common/test_tmpdir.h"
 
 static int failures, checks;
@@ -559,17 +596,443 @@ static void multi_disc(void)
 	CHECK(!strcmp(launch("sdmc:/ed/A/Twin (Disc 2).cue", NULL, "SLUS01002").name, "Twin (Disc 1)"));
 }
 
+// Finding 02 (harsh review round 3): an owner record that is there but cannot be read whole (an SD error, a
+// written record cut off) is unreadable, never "absent": nothing is claimed or written, and the start is refused.
+static char *file_bytes(const char *path)
+{
+	FILE *f = fopen(path, "rb");
+	if (!f) return NULL;
+	static char buf[4096];
+	size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = 0;
+	return buf;
+}
+static void short_reads(void)
+{
+	ctx = "short reads";
+	reset();
+	disc("sdmc:/r/Short.bin", 70);
+	// a genuinely missing record (first launch: no record, no .bak, no .tmp) is silent: the record is made
+	refusals_told = went_backs = 0;
+	launch_t l = launch("sdmc:/r/Short.bin", NULL, "SLUS00070");
+	CHECK(!saveid_unreadable && !strcmp(l.name, "Short") && exists(SAVES "/Short.id") && !refusals_told && !went_backs);
+	char whole[512];
+	snprintf(whole, sizeof(whole), "%s", file_bytes(SAVES "/Short.id"));
+	size_t n_whole = strlen(whole);
+	CHECK(n_whole > 60);
+	// Astra's repro (owner-repro.c): every cut of the record our writer made, from 0 bytes (empty) through the
+	// first line only up to one byte short, is unreadable: another serial never rewrites it or gets a name, the
+	// start is refused (before loading and after), and nothing is renamed, promoted or removed
+	for (size_t n = 0; n < n_whole; n++) {
+		put(SAVES "/Short.id", whole, n);
+		CHECK(!saveid_preflight("sdmc:/r/Short.bin", NULL));
+		refusals_told = went_backs = 0;
+		l = launch("sdmc:/r/Short.bin", NULL, "SLUS00072");
+		bool ok = saveid_unreadable && l.changed && !l.created && !strcmp(l.name, "Short [?]") &&
+			refusals_told == 1 && went_backs == 1 && same_bytes(SAVES "/Short.id", whole, n) &&
+			!exists(SAVES "/Short [SLUS00072].id") && !exists(SAVES "/Short.id.bak") && !exists(SAVES "/Short.id.tmp");
+		CHECK(ok);
+		if (!ok)
+			printf("  cut at %zu bytes\n", n);
+	}
+	// the preflight's reading is the launch's: one read, the same decision
+	put_text(SAVES "/Short.id", whole);
+	CHECK(saveid_preflight("sdmc:/r/Short.bin", NULL));
+	char begun[PATH_LEN];
+	saveid_begin("sdmc:/r/Short.bin", NULL, begun, sizeof(begun));
+	CHECK(!strcmp(begun, "Short") && !saveid_unreadable);
+	CHECK(saveid_preflight("sdmc:/r/Short.bin", NULL));   // kept for this path only
+	disc("sdmc:/r/Other.bin", 75);
+	saveid_begin("sdmc:/r/Other.bin", NULL, begun, sizeof(begun));
+	CHECK(!strcmp(begun, "Other"));
+	// the whole record read, then a stream error or a close error: unreadable
+	fail_ferror = true;
+	CHECK(!saveid_preflight("sdmc:/r/Short.bin", NULL) && !fail_ferror);
+	fail_fclose = true;
+	CHECK(!saveid_preflight("sdmc:/r/Short.bin", NULL) && !fail_fclose);
+	CHECK(saveid_preflight("sdmc:/r/Short.bin", NULL));
+	// backup-only and cut, a pending .tmp beside it: refused, and nothing is promoted, renamed or deleted
+	if (remove(SAVES "/Short.id")) exit(2);
+	put(SAVES "/Short.id.bak", whole, 30);
+	put_text(SAVES "/Short.id.tmp", "old pending file");
+	CHECK(!saveid_preflight("sdmc:/r/Short.bin", NULL));
+	l = launch("sdmc:/r/Short.bin", NULL, "SLUS00072");
+	CHECK(saveid_unreadable && !strcmp(l.name, "Short [?]") && !exists(SAVES "/Short.id") &&
+		same_bytes(SAVES "/Short.id.bak", whole, 30) && same_bytes(SAVES "/Short.id.tmp", "old pending file", 16));
+	// a complete .bak with the record gone: put in place as trunk's recovery does (renamed, its .tmp removed)
+	put_text(SAVES "/Short.id.bak", whole);
+	CHECK(saveid_preflight("sdmc:/r/Short.bin", NULL) && same_bytes(SAVES "/Short.id", whole, n_whole) &&
+		!exists(SAVES "/Short.id.bak") && !exists(SAVES "/Short.id.tmp"));
+	l = launch("sdmc:/r/Short.bin", NULL, "SLUS00070");
+	CHECK(!saveid_unreadable && !strcmp(l.name, "Short") && same_bytes(SAVES "/Short.id", whole, n_whole));
+	// a .tmp alone (no record, no .bak), cut or complete: never read, as trunk (no owner: the base is claimed)
+	if (remove(SAVES "/Short.id") || (exists(SAVES "/Short.id.bak") && remove(SAVES "/Short.id.bak"))) exit(2);
+	put(SAVES "/Short.id.tmp", whole, 12);
+	l = launch("sdmc:/r/Short.bin", NULL, "SLUS00070");
+	CHECK(!saveid_unreadable && !strcmp(l.name, "Short") && same_bytes(SAVES "/Short.id", whole, n_whole));
+	if (remove(SAVES "/Short.id")) exit(2);
+	put_text(SAVES "/Short.id.tmp", whole);
+	l = launch("sdmc:/r/Short.bin", NULL, "SLUS00070");
+	CHECK(!saveid_unreadable && !strcmp(l.name, "Short") && same_bytes(SAVES "/Short.id", whole, n_whole));
+	// a record cut after its serial lines (no "disc=" end), another serial: not rewritten, no new owner
+	const char *cut = "# BreadBox: the game these saves belong to\nversion=1\nsize=999\nfirst=SLUS00070\n";
+	put_text(SAVES "/Short.id", cut);
+	l = launch("sdmc:/r/Short.bin", NULL, "SLUS00071");
+	CHECK(saveid_unreadable && !strcmp(l.name, "Short [?]") && !l.created);
+	CHECK(!strcmp(file_bytes(SAVES "/Short.id"), cut) && !exists(SAVES "/Short [SLUS00071].id"));
+	// a stream error: the record is a directory (reads fail with EISDIR)
+	if (remove(SAVES "/Short.id") || mkdir(SAVES "/Short.id", 0700)) exit(2);
+	launch("sdmc:/r/Short.bin", NULL, "SLUS00071");
+	CHECK(saveid_unreadable && !exists(SAVES "/Short [SLUS00071].id"));
+	rmdir(SAVES "/Short.id");
+	// an open error other than "no such file"
+	put_text(SAVES "/Short.id", cut);
+	chmod(SAVES "/Short.id", 0);
+	if (access(SAVES "/Short.id", R_OK) != 0) {
+		CHECK(!saveid_preflight("sdmc:/r/Short.bin", NULL));
+		launch("sdmc:/r/Short.bin", NULL, "SLUS00071");
+		CHECK(saveid_unreadable && !exists(SAVES "/Short [SLUS00071].id"));
+	}
+	chmod(SAVES "/Short.id", 0600);
+	// once it reads again: decided as before
+	put_text(SAVES "/Short.id", whole);
+	l = launch("sdmc:/r/Short.bin", NULL, "SLUS00070");
+	CHECK(!saveid_unreadable && !strcmp(l.name, "Short"));
+	// an unreadable alias record that may be ours, found by size before loading: refused before loading
+	disc("sdmc:/r/a/Alias.bin", 80);
+	disc("sdmc:/r/b/Alias.bin", 81);
+	CHECK(!strcmp(launch("sdmc:/r/a/Alias.bin", NULL, "SLUS00080").name, "Alias"));
+	put_text(SAVES "/Alias [SLUS00081].id", "# BreadBox: the game these saves belong to\nversion=1\n");
+	CHECK(saveid_preflight("sdmc:/r/b/Alias.bin", NULL));   // passed over by size (trunk reads no size in it)
+	l = launch("sdmc:/r/b/Alias.bin", NULL, "SLUS00081");
+	CHECK(saveid_unreadable && !strcmp(l.name, "Alias [?]") && !exists(SAVES "/Alias [SLUS00081]-2.id"));
+	// one only the serial names (same size, another disc 1 serial: read after loading): refused there, not
+	// skipped as another game's; the refusal is told to a remote load and to the menus
+	disc("sdmc:/r/c/Same.bin", 90);
+	disc("sdmc:/r/d/Same.bin", 90);
+	CHECK(!strcmp(launch("sdmc:/r/c/Same.bin", NULL, "SLUS00090").name, "Same"));
+	put_text(SAVES "/Same [SLUS00091].id", "# BreadBox: the game these saves belong to\nversion=1\n");
+	CHECK(saveid_preflight("sdmc:/r/d/Same.bin", NULL));   // the serial is not known before loading
+	refusals_told = went_backs = 0;
+	l = launch("sdmc:/r/d/Same.bin", NULL, "SLUS00091");
+	CHECK(saveid_unreadable && !strcmp(l.name, "Same [?]") && refusals_told == 1 && went_backs == 1 &&
+		!exists(SAVES "/Same [SLUS00091]-2.id") && file_size(SAVES "/Same [SLUS00091].id") == 53);
+}
+
+// Second review (ps1-owner-2, owner-review.c): with no base record and a library twin, the legacy rule reads the
+// memory card; every other name is read first, including a family with only a cut .id.tmp or a malformed .id, and
+// one that cannot be read refuses before the card is opened. Only the writers' own form is a record.
+/* a record far bigger than any writer makes (256 MiB hung the start): refused like a cut one, and never read whole */
+static size_t rchar_now(void)
+{
+	FILE *f = fopen("/proc/self/io", "r");
+	char l[128];
+	size_t v = 0;
+	while (f && fgets(l, sizeof(l), f))
+		if (sscanf(l, "rchar: %zu", &v) == 1)
+			break;
+	if (f)
+		fclose(f);
+	return v;
+}
+static void oversize_record(void)
+{
+	ctx = "oversize record";
+	reset();
+	disc("sdmc:/r/Big.bin", 70);
+	launch_t l = launch("sdmc:/r/Big.bin", NULL, "SLUS00070");
+	CHECK(!strcmp(l.name, "Big") && exists(SAVES "/Big.id"));
+	put_text(SAVES "/Big.srm", "player save");
+	if (truncate(SAVES "/Big.id", 8 << 20)) exit(2);
+	size_t before = rchar_now();
+	CHECK(!saveid_preflight("sdmc:/r/Big.bin", NULL));
+	refusals_told = went_backs = 0;
+	l = launch("sdmc:/r/Big.bin", NULL, "SLUS00070");
+	CHECK(saveid_unreadable && refusals_told == 1 && went_backs == 1);
+	CHECK(rchar_now() - before < 256 * 1024);
+	CHECK(file_size(SAVES "/Big.id") == 8 << 20 && same_bytes(SAVES "/Big.srm", "player save", 11) && !exists(SAVES "/Big.id.bad"));
+}
+
+static void legacy_twins(void)
+{
+	ctx = "legacy twins";
+	reset();
+	const char *path = "sdmc:/roms/A/Twin.bin", *other = "sdmc:/roms/B/Twin.bin";
+	disc(path, 90);
+	disc(other, 91);
+	lib_add("Twin", 1, path);
+	lib_add("Twin", 1, other);
+	const char *codes[] = { "SLUS-00092" };
+	card_with(codes, 1, 1);
+	put(SAVES "/Twin.srm", cardbuf, sizeof(cardbuf));
+	const char *cut = "# BreadBox: the game these saves belong to\nversion=1\n";
+	// trunk's rule unchanged: the names are counted by their .id only and no alias record is read here, so a cut
+	// .id.tmp is not a name; the card decides (another game's saves only): an own name
+	put_text(SAVES "/Twin [SLUS00093].id.tmp", cut);
+	CHECK(saveid_preflight(path, "Twin"));   // the serial is not known before loading
+	srm_opens = clips_closed = 0;
+	launch_t l = launch(path, "Twin", "SLUS00091");
+	CHECK(!saveid_unreadable && !strcmp(l.name, "Twin [SLUS00091]") && srm_opens == 1 && !exists(SAVES "/Twin.id"));
+	// the listing of the saves folder fails: refused after loading, before the card is opened, nothing written
+	reset();
+	disc(path, 90); disc(other, 91); lib_add("Twin", 1, path); lib_add("Twin", 1, other);
+	put(SAVES "/Twin.srm", cardbuf, sizeof(cardbuf));
+	srm_opens = 0;
+	saveid_begin(path, "Twin", l.begun, sizeof(l.begun));
+	fail_opendir = true;
+	snprintf(l.name, sizeof(l.name), "%s", l.begun);
+	saveid_confirm("SLUS00091", l.name, sizeof(l.name), &l.created);
+	fail_opendir = false;
+	CHECK(saveid_unreadable && !strcmp(l.name, "Twin [?]") && !srm_opens && count_ids() == 0);
+	// the same with a listing that fails part way
+	srm_opens = 0;
+	saveid_begin(path, "Twin", l.begun, sizeof(l.begun));
+	fail_readdir = true;
+	snprintf(l.name, sizeof(l.name), "%s", l.begun);
+	saveid_confirm("SLUS00091", l.name, sizeof(l.name), &l.created);
+	fail_readdir = false;
+	CHECK(saveid_unreadable && !strcmp(l.name, "Twin [?]") && !srm_opens && count_ids() == 0);
+	lib_clear();
+	// the writers' own form only
+	static const char *const forms[] = {
+		"# Fake: the game these saves belong to\nversion=garbage\ndisc=\n",
+		"# Fake: the game these saves belong to\nversion=1\nsize=1\ndisc=x\n",
+		"# BreadBox: the game these saves belong to\nversion=2\nsize=1\ndisc=x\n",
+		"# BreadBox: the game these saves belong to\nversion=1\nsize=1\nowner=me\ndisc=x\n",
+		"# BreadBox: the game these saves belong to\nversion=1\nsize=1\nserial=SLUS00001\nfirst=SLUS00001\ndisc=x\n",
+		"# BreadBox: the game these saves belong to\nversion=1\nsize=x1\ndisc=x\n",
+		"# BreadBox: the game these saves belong to\nversion=1\nsize=1\ndisc=x\nsize=2\n",
+		"# BreadBox: the game these saves belong to\nversion=1\nsize=1\nserial=SLUS-0001\ndisc=x\n",
+	};
+	disc("sdmc:/roms/Form.bin", 300);
+	for (unsigned i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+		put_text(SAVES "/Form.id", forms[i]);
+		CHECK(!saveid_preflight("sdmc:/roms/Form.bin", NULL));
+		l = launch("sdmc:/roms/Form.bin", NULL, "SLUS00093");
+		CHECK(saveid_unreadable && !strcmp(file_bytes(SAVES "/Form.id"), forms[i]));
+		if (!saveid_unreadable) printf("  form %u read\n", i);
+	}
+	put_text(SAVES "/Form.id", "# PSX3D: the game these saves belong to\nversion=1\nsize=300\nfirst=SLUS00093\nserial=SLUS00093\ndisc=r/form.bin\n");
+	CHECK(saveid_preflight("sdmc:/roms/Form.bin", NULL) && !strcmp(launch("sdmc:/roms/Form.bin", NULL, "SLUS00093").name, "Form"));
+}
+
+// B1B-OWNER-TABLE.md, row by row: each row's fixture, the outcome, the memory card reads, records untouched on refusal
+static char rec_buf[4][512];
+static const char *rec(int k, long long size, const char *first, const char *serial, const char *disc_path)
+{
+	char *o = rec_buf[k];
+	int n = snprintf(o, 512, "# BreadBox: the game these saves belong to\nversion=1\nsize=%lld\n", size);
+	if (first) n += snprintf(o + n, 512 - n, "first=%s\n", first);
+	if (serial) n += snprintf(o + n, 512 - n, "serial=%s\n", serial);
+	n += snprintf(o + n, 512 - n, "disc=");
+	for (const char *c = disc_path; *c && n < 510; c++) o[n++] = (char)tolower((unsigned char)*c);   // as the writer: norm
+	snprintf(o + n, 512 - n, "\n");
+	return o;
+}
+static const char *const CUT = "# BreadBox: the game these saves belong to\nversion=1\n";
+static void card_of(const char *name, const char *code)
+{
+	const char *codes[] = { code };
+	card_with(codes, 1, 1);
+	char p[PATH_MAX];
+	snprintf(p, sizeof(p), SAVES "/%s.srm", name);
+	put(p, cardbuf, sizeof(cardbuf));
+}
+typedef enum { STARTS, REFUSED_BEFORE, REFUSED_AFTER } verdict_t;
+static void row(int n, const char *path, const char *base, const char *serial, verdict_t want, const char *name, int card_reads)
+{
+	static char what[32];   // ctx outlives the call (later checks print it)
+	snprintf(what, sizeof(what), "table row %d", n);
+	ctx = what;
+	int ids_before = count_ids();
+	bool pre = saveid_preflight(path, base);
+	srm_opens = clips_closed = 0;
+	launch_t l = launch(path, base, serial);
+	bool ok = pre == (want != REFUSED_BEFORE) && saveid_unreadable == (want != STARTS) && srm_opens == card_reads &&
+		clips_closed == (want == STARTS ? 0 : 1) &&   // a refused replay is closed
+		(want == STARTS ? !strcmp(l.name, name) : count_ids() == ids_before);
+	CHECK(ok);
+	if (!ok)
+		printf("  row %d: preflight %d refused %d card reads %d name %s\n", n, pre, saveid_unreadable, srm_opens, l.name);
+}
+static void decision_table(void)
+{
+	reset();
+	// 1: base present but not complete and valid (cut; a leading zero no writer makes): refused before loading
+	disc("sdmc:/t/1/T1.bin", 10);
+	put_text(SAVES "/T1.id", CUT);
+	row(1, "sdmc:/t/1/T1.bin", NULL, "SLUS00011", REFUSED_BEFORE, NULL, 0);
+	put_text(SAVES "/T1.id", "# BreadBox: the game these saves belong to\nversion=1\nsize=0300\nfirst=SLUS00011\nserial=SLUS00011\ndisc=t/1/t1.bin\n");
+	row(1, "sdmc:/t/1/T1.bin", NULL, "SLUS00011", REFUSED_BEFORE, NULL, 0);
+	// 2: no record (and no library twin): the base is claimed, as trunk
+	disc("sdmc:/t/2/T2.bin", 20);
+	put_text(SAVES "/T2 [SLUS00099].id.tmp", CUT);   // never read
+	row(2, "sdmc:/t/2/T2.bin", NULL, "SLUS00021", STARTS, "T2", 0);
+	// 3: record gone, a complete .bak: it is the record (read in place; the claim renames it in place, trunk's end)
+	disc("sdmc:/t/3/T3.bin", 30);
+	put_text(SAVES "/T3.id.bak", rec(0, 30, "SLUS00031", "SLUS00031", "t/3/T3.bin"));
+	row(3, "sdmc:/t/3/T3.bin", NULL, "SLUS00031", STARTS, "T3", 0);
+	CHECK(same_bytes(SAVES "/T3.id", rec_buf[0], strlen(rec_buf[0])) && !exists(SAVES "/T3.id.bak"));
+	// 3b: record gone, a cut .bak: trunk would read it: refused before loading, the .bak kept
+	disc("sdmc:/t/3b/TB.bin", 31);
+	put_text(SAVES "/TB.id.bak", CUT);
+	row(32, "sdmc:/t/3b/TB.bin", NULL, "SLUS00032", REFUSED_BEFORE, NULL, 0);
+	CHECK(same_bytes(SAVES "/TB.id.bak", CUT, strlen(CUT)));
+	// 4: base valid, the disc's size differs: trunk reads the names by size; a cut one shows no size and is passed
+	// over (ps1-owner-6 C): an own name is made, the cut file untouched
+	disc("sdmc:/t/4/T4.bin", 41);
+	put_text(SAVES "/T4.id", rec(0, 40, "SLUS00040", "SLUS00040", "t/x/T4.bin"));
+	put_text(SAVES "/T4 [SLUS00049].id", CUT);
+	{ char nm[PATH_LEN]; saveid_begin("sdmc:/t/4/T4.bin", NULL, nm, sizeof(nm)); CHECK(saveid_provisional); }   // another game's name: its settings wait
+	row(4, "sdmc:/t/4/T4.bin", NULL, "SLUS00041", STARTS, "T4 [SLUS00041]", 0);
+	CHECK(same_bytes(SAVES "/T4 [SLUS00049].id", CUT, strlen(CUT)));
+	// 4b: the same with a cut name that does show the disc's size (cut after its size line): trunk takes it as the
+	// name before loading and after loading as this game's (its first serial matches): refused after loading
+	disc("sdmc:/t/4b/T4B.bin", 41);
+	put_text(SAVES "/T4B.id", rec(0, 40, "SLUS00040", "SLUS00040", "t/x/T4B.bin"));
+	put_text(SAVES "/T4B [SLUS00041].id", "# BreadBox: the game these saves belong to\nversion=1\nsize=41\nfirst=SLUS00041\n");
+	{ char nm[PATH_LEN]; saveid_begin("sdmc:/t/4b/T4B.bin", NULL, nm, sizeof(nm)); CHECK(saveid_provisional); }   // an unknown owner's settings wait
+	row(42, "sdmc:/t/4b/T4B.bin", NULL, "SLUS00041", REFUSED_AFTER, NULL, 0);
+	// 5: the same with a healthy name of the disc's size: that name, as trunk
+	disc("sdmc:/t/5/T5.bin", 51);
+	put_text(SAVES "/T5.id", rec(0, 50, "SLUS00050", "SLUS00050", "t/x/T5.bin"));
+	put_text(SAVES "/T5 [SLUS00051].id", rec(1, 51, "SLUS00051", "SLUS00051", "t/5/T5.bin"));
+	row(5, "sdmc:/t/5/T5.bin", NULL, "SLUS00051", STARTS, "T5 [SLUS00051]", 0);
+	// 6: base another game's, the first own name cut: trunk would take it as free: refused after loading
+	disc("sdmc:/t/6/T6.bin", 60);
+	put_text(SAVES "/T6.id", rec(0, 60, "SLUS00061", "SLUS00061", "t/x/T6.bin"));
+	put_text(SAVES "/T6 [SLUS00062].id", CUT);
+	row(6, "sdmc:/t/6/T6.bin", NULL, "SLUS00062", REFUSED_AFTER, NULL, 0);
+	CHECK(same_bytes(SAVES "/T6 [SLUS00062].id", CUT, strlen(CUT)));
+	// 6b: the first own name cannot be read (an SD error: here a folder at its name): refused after loading
+	disc("sdmc:/t/6b/T6B.bin", 60);
+	put_text(SAVES "/T6B.id", rec(0, 60, "SLUS00061", "SLUS00061", "t/x/T6B.bin"));
+	mkdir(SAVES "/T6B [SLUS00062].id", 0700);
+	row(62, "sdmc:/t/6b/T6B.bin", NULL, "SLUS00062", REFUSED_AFTER, NULL, 0);
+	rmdir(SAVES "/T6B [SLUS00062].id");
+	// 7: base another game's, own names free: an own name is made (trunk)
+	disc("sdmc:/t/7/T7.bin", 70);
+	put_text(SAVES "/T7.id", rec(0, 70, "SLUS00071", "SLUS00071", "t/x/T7.bin"));
+	row(7, "sdmc:/t/7/T7.bin", NULL, "SLUS00072", STARTS, "T7 [SLUS00072]", 0);
+	// 8: base the same game (serial; a re-rip of another size), an unrelated cut name: a healthy deciding record
+	// starts the game whatever else is damaged (ps1-owner-6 C)
+	disc("sdmc:/t/8/T8.bin", 85);
+	put_text(SAVES "/T8.id", rec(0, 80, "SLUS00081", "SLUS00081", "t/8/T8.bin"));
+	put_text(SAVES "/T8 [SLUS00089].id", CUT);
+	row(8, "sdmc:/t/8/T8.bin", NULL, "SLUS00081", STARTS, "T8", 0);
+	// 9: the saves folder cannot be listed where trunk lists it (by size before loading): refused before loading
+	disc("sdmc:/t/9/T9.bin", 91);
+	put_text(SAVES "/T9.id", rec(0, 90, "SLUS00090", "SLUS00090", "t/x/T9.bin"));
+	fail_opendir = true;
+	CHECK(!saveid_preflight("sdmc:/t/9/T9.bin", NULL));
+	fail_opendir = false;
+	// 10: a .tmp beside the record is never read (trunk): the record decides
+	disc("sdmc:/t/10/TA.bin", 100);
+	put_text(SAVES "/TA.id", rec(0, 100, "SLUS00101", "SLUS00101", "t/10/TA.bin"));
+	put_text(SAVES "/TA.id.tmp", CUT);
+	row(10, "sdmc:/t/10/TA.bin", NULL, "SLUS00101", STARTS, "TA", 0);
+}
+
+/* B2 ownership stage, first items (B1B-OWNER-TABLE.md): trunk 1b975a54 behaves this way too. Each sequence below is
+ * the reviewer's and is EXPECTED TO FAIL its rule until B2: the test passes while the trunk behaviour is still there,
+ * and fails (asks to move the case into the table) once it is fixed. */
+static int b2_open;
+static void b2_expect(const char *rule, bool still_trunk)
+{
+	if (still_trunk) {
+		b2_open++;
+		printf("  B2 expected-fail: %s\n", rule);
+	} else {
+		failures++;
+		printf("  B2 case now holds, move it into the decision table: %s\n", rule);
+	}
+	checks++;
+}
+static void b2_expected(void)
+{
+	ctx = "B2";
+	reset();
+	disc("sdmc:/b2/one/Twin.bin", 90);
+	disc("sdmc:/b2/two/Twin.bin", 120);
+	lib_add("Twin", 1, "sdmc:/b2/one/Twin.bin");
+	lib_add("Twin", 1, "sdmc:/b2/two/Twin.bin");
+	// a twin's card is opened before ownership is settled (the card rule reads its directory)
+	card_of("Twin", "SLUS-00092");
+	srm_opens = 0;
+	launch_t l = launch("sdmc:/b2/one/Twin.bin", "Twin", "SLUS00091");
+	b2_expect("a twin's memory card is read to decide whose it is", srm_opens > 0);
+	// a mixed card (this serial and another's): the base name is claimed with the other game's saves on it
+	reset();
+	disc("sdmc:/b2/one/Twin.bin", 90); disc("sdmc:/b2/two/Twin.bin", 120);
+	lib_add("Twin", 1, "sdmc:/b2/one/Twin.bin"); lib_add("Twin", 1, "sdmc:/b2/two/Twin.bin");
+	{ const char *codes[] = { "SLUS-00091", "SLUS-00092" }; card_with(codes, 2, 1); put(SAVES "/Twin.srm", cardbuf, sizeof(cardbuf)); }
+	l = launch("sdmc:/b2/one/Twin.bin", "Twin", "SLUS00091");
+	b2_expect("a card holding this game's and another's saves goes to this game", !strcmp(l.name, "Twin"));
+	// an unrelated readable name counts as the twin's own name
+	reset();
+	disc("sdmc:/b2/one/Twin.bin", 90); disc("sdmc:/b2/two/Twin.bin", 120);
+	lib_add("Twin", 1, "sdmc:/b2/one/Twin.bin"); lib_add("Twin", 1, "sdmc:/b2/two/Twin.bin");
+	card_of("Twin", "SLUS-00092");
+	put_text(SAVES "/Twin [SLUS00093].id", rec(0, 100, "SLUS00093", "SLUS00093", "unrelated"));
+	l = launch("sdmc:/b2/one/Twin.bin", "Twin", "SLUS00091");
+	b2_expect("an unrelated game's name counts for the twin: the other twin's card is claimed", !strcmp(l.name, "Twin"));
+	// no base record, no twin: an orphaned card of another game at the base name is claimed
+	reset();
+	disc("sdmc:/b2/o/Orphan.bin", 50);
+	card_of("Orphan", "SLUS-00052");
+	l = launch("sdmc:/b2/o/Orphan.bin", NULL, "SLUS00051");
+	b2_expect("an orphaned card of another game at the base name is claimed", !strcmp(l.name, "Orphan"));
+	// the first same-sized alias wins before its serial is looked at
+	reset();
+	disc("sdmc:/b2/s/Size.bin", 61);
+	put_text(SAVES "/Size.id", rec(0, 60, "SLUS00060", "SLUS00060", "x"));
+	put_text(SAVES "/Size [AAAA00001].id", rec(1, 61, NULL, NULL, "y"));   // another game of the same size, no serial
+	l = launch("sdmc:/b2/s/Size.bin", NULL, "SLUS00061");
+	b2_expect("a same-sized record without serials is taken as this game's", !strcmp(l.name, "Size [AAAA00001]"));
+	// fixes made in round 4 and taken back to trunk's selection (ps1-owner-5): B2 items
+	reset();
+	disc("sdmc:/b2/m/Many.bin", 90);
+	put_text(SAVES "/Many.id", rec(0, 80, "SLUS00090", "SLUS00090", "x"));
+	put_text(SAVES "/Many [SLUS00091]-2.id", rec(1, 91, "SLUS00091", "SLUS00091", "old"));
+	l = launch("sdmc:/b2/m/Many.bin", NULL, "SLUS00091");
+	b2_expect("a healthy own \"-2\" is not looked for while the first own name is free", !strcmp(l.name, "Many [SLUS00091]") && l.created);
+	put_text(SAVES "/Many [SLUS00091].id", CUT);
+	l = launch("sdmc:/b2/m/Many.bin", NULL, "SLUS00091");
+	b2_expect("a cut first own name refuses though a healthy \"-2\" exists", saveid_unreadable);
+	reset();
+	disc("sdmc:/b2/f/Full.bin", 90);
+	put_text(SAVES "/Full.id", rec(0, 80, "SLUS00090", "SLUS00090", "x"));
+	for (int k = 1; k <= ID_ALIASES; k++) {
+		char q[PATH_LEN];
+		if (k == 1) snprintf(q, sizeof(q), SAVES "/Full [SLUS00091].id");
+		else snprintf(q, sizeof(q), SAVES "/Full [SLUS00091]-%d.id", k);
+		put_text(q, rec(0, 80, "SLUS00090", "SLUS00090", "x"));
+	}
+	l = launch("sdmc:/b2/f/Full.bin", NULL, "SLUS00091");
+	{
+		char fb[PATH_LEN];
+		snprintf(fb, sizeof(fb), SAVES "/%s.id", l.name);
+		put_text(fb, rec(2, 91, "SLUS00092", "SLUS00092", "y"));
+		l = launch("sdmc:/b2/f/Full.bin", NULL, "SLUS00091");
+		rec_t r; rec_read(l.name, &r);
+		b2_expect("with every own name taken, the disc-place name is used even when another game's record is there",
+			!saveid_unreadable && rec_has(&r, "SLUS00091"));
+	}
+	lib_clear();
+	printf("B2: %d expected-fail sequences (trunk behaviour, B1B-OWNER-TABLE.md)\n", b2_open);
+}
+
 // the record file: damaged, unwritable, odd sizes
 static void records(void)
 {
 	ctx = "records";
 	reset();
 	disc("sdmc:/r/Junk.bin", 10);
-	put_text(SAVES "/Junk.id", "garbage\nsize=\n");
-	CHECK(!strcmp(launch("sdmc:/r/Junk.bin", NULL, "SLUS00001").name, "Junk"));
+	put_text(SAVES "/Junk.id", "garbage\nsize=\n");   // no writer made it: unreadable, kept, the start refused
+	CHECK(!strcmp(launch("sdmc:/r/Junk.bin", NULL, "SLUS00001").name, "Junk [?]") && saveid_unreadable);
+	CHECK(file_size(SAVES "/Junk.id") == 14);
 	rec_t r;
-	id_of("Junk", &r);
-	CHECK(r.size == 10 && !strcmp(r.first, "SLUS00001"));
 
 	// a replace interrupted after the old record moved away: recovered
 	disc("sdmc:/r/Cut.bin", 20);
@@ -600,7 +1063,7 @@ static void records(void)
 	disc("sdmc:/r/Taken.bin", 50);
 	disc("sdmc:/r/t2/Taken.bin", 51);
 	CHECK(!strcmp(launch("sdmc:/r/Taken.bin", NULL, "SLUS00005").name, "Taken"));
-	put_text(SAVES "/Taken [SLUS00006].id", "version=1\nsize=999\nfirst=SLUS00007\nserial=SLUS00007\n");
+	put_text(SAVES "/Taken [SLUS00006].id", "# BreadBox: the game these saves belong to\nversion=1\nsize=999\nfirst=SLUS00007\nserial=SLUS00007\ndisc=r/x/taken.bin\n");
 	launch_t t = launch("sdmc:/r/t2/Taken.bin", NULL, "SLUS00006");
 	CHECK(!strcmp(t.name, "Taken [SLUS00006]-2") && t.created);
 	CHECK(!strcmp(launch("sdmc:/r/t2/Taken.bin", NULL, "SLUS00006").name, "Taken [SLUS00006]-2"));
@@ -613,7 +1076,7 @@ static void records(void)
 		char p[PATH_LEN];
 		if (k == 1) snprintf(p, sizeof(p), SAVES "/Full [SLUS00009].id");
 		else snprintf(p, sizeof(p), SAVES "/Full [SLUS00009]-%d.id", k);
-		put_text(p, "version=1\nsize=999\nfirst=SLUS00010\nserial=SLUS00010\n");
+		put_text(p, "# BreadBox: the game these saves belong to\nversion=1\nsize=999\nfirst=SLUS00010\nserial=SLUS00010\ndisc=r/x/full.bin\n");
 	}
 	launch_t full = launch("sdmc:/r/full/Full.bin", NULL, "SLUS00009");
 	CHECK(!strncmp(full.name, "Full [SLUS00009-", 16) && full.created);
@@ -684,7 +1147,7 @@ static void fail_closed(void)
 	// serial decides when the record has serials (a record without a disc 1
 	// serial: first started from disc 2)
 	reset();
-	put_text(SAVES "/game.id", "version=1\nsize=1000\nserial=SLUS00001\ndisc=x/1/game.bin\n");
+	put_text(SAVES "/game.id", "# BreadBox: the game these saves belong to\nversion=1\nsize=1000\nserial=SLUS00001\ndisc=x/1/game.bin\n");
 	launch_t m = launch("sdmc:/x/9/game.bin", NULL, "SLUS00003");
 	CHECK(strcmp(m.name, "game") && m.created);
 	launch_t o = launch("sdmc:/x/9/game.bin", NULL, "SLUS00001");
@@ -712,14 +1175,17 @@ int main(void)
 	moved();
 	multi_disc();
 	records();
+	short_reads();
+	oversize_record();
+	legacy_twins();
+	decision_table();
+	b2_expected();
 	serials();
 	fail_closed();
 	lib_clear();
 	if (chdir("/"))
 		return 2;
-	char cmd[64];
-	snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
-	if (system(cmd)) {}
+	if (test_rmtree(dir)) {}
 	printf("saveid: %d checks, %d failed\n", checks, failures);
 	return failures != 0;
 }

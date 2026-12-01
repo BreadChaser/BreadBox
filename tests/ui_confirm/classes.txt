@@ -1,0 +1,59 @@
+D app/settings/settings_ui.c ui_confirm_destructive "Use default settings?"
+D app/settings/settings_ui.c ui_confirm_destructive_action "Restore shared value?"
+D app/settings/settings_ui.c ui_confirm_destructive_action "Restore shared value?"
+D app/settings/settings_ui.c ui_confirm_destructive_action name
+D app/ui/bb_pause.c bb_pause_confirm "Reset game?"
+D app/ui/bb_pause.c ui_confirm_destructive_action "Start over?"
+D app/ui/config_recovery.c ui_confirm_destructive "Use default settings?"
+D app/ui/doodle.c ui_confirm_pick_n "Erase every drawing?"
+D app/ui/doodle.c ui_confirm_pick_n_page "Erase this page's drawing?"
+D app/ui/ui_questions.c ui_confirm_destructive title
+D app/ui/ui_questions.c ui_confirm_destructive_action title
+D app/ui/ui_questions.c ui_confirm_pick_n_page title
+D platform/3ds/bb_platform_saves.c ui_confirm_destructive "Lose the progress?"
+D systems/common/retro_ctr.c ui_confirm_destructive damage_clock_head
+D systems/common/retro_ctr.c ui_confirm_destructive damage_head
+D systems/common/retro_ctr.c ui_confirm_destructive damage_head
+D systems/common/retro_ctr.c ui_confirm_pick_n foreign_head
+D systems/gba/gba.c bb_pause_confirm "Reset this game?"
+D systems/gba/gba.c ui_confirm_destructive "Game clock problem"
+D systems/gba/gba.c ui_confirm_destructive head
+D systems/gba/gba.c ui_confirm_destructive head
+D systems/gba/gba.c ui_confirm_pick_n FOREIGN_TITLE
+D systems/gba/sys_gba.c ui_confirm_pick_n "Play without your save?"
+D systems/gba/sys_gba.c ui_confirm_pick_n "Which progress do you want?"
+D systems/gba/sys_gba.c ui_confirm_pick_n "Whose save is this?"
+D systems/ps1/card_question.c ui_confirm_destructive "Memory card problem"
+D systems/ps1/card_question.c ui_confirm_destructive "Memory card problem"
+D systems/ps1/card_question.c ui_confirm_destructive "Memory card problem"
+D systems/ps1/emu.c ui_confirm_destructive_action "Reset game?"
+D systems/ps1/ps1_settings_ui.c ui_confirm "Reset controls?"
+D systems/ps1/ps1_settings_ui.c ui_confirm_destructive_action "Reset to recommended?"
+D systems/ps1/savestates.c ui_confirm_destructive_action "Put this memory card back?"
+N app/services/update.c ui_confirm_notice "Update available"
+N app/services/update.c ui_confirm_notice "Update available"
+N app/settings/settings_ui.c ui_confirm_action "Settings unavailable"
+N app/settings/settings_ui.c ui_confirm_action "Settings unavailable"
+N app/settings/settings_ui.c ui_confirm_action "Settings unavailable"
+N app/ui/bb_pause.c ui_confirm_ok UI_PC_DELETE_TITLE
+N app/ui/bb_pause.c ui_confirm_ok UI_PC_DELETE_TITLE
+N app/ui/bb_pause.c ui_confirm_ok UI_PC_RESTORE_TITLE
+N app/ui/breadbox_credits.c ui_confirm_page head
+N app/ui/config_recovery.c ui_confirm_notice UI_SETTINGS_UNAVAILABLE
+N app/ui/config_recovery.c ui_confirm_ok "Settings file kept"
+N app/ui/doodle.c ui_confirm_ok "No drawings"
+N app/ui/doodle.c ui_confirm_ok title
+N app/ui/home.c ui_confirm_action "BreadBox can't open its room"
+N app/ui/home.c ui_confirm_pick_exit "Quit BreadBox?"
+N app/ui/shelf.c ui_confirm_action SHELF_LAUNCH_TITLE
+N app/ui/shelf.c ui_confirm_notice SHELF_SCAN_TITLE
+N app/ui/ui_fixture.c ui_confirm_choice "Update available"
+N app/ui/ui_questions.c ui_confirm_choice title
+N app/ui/ui_questions.c ui_confirm_pick_update title
+N platform/3ds/bb_platform_saves.c ui_confirm_notice "Not saved"
+N platform/3ds/bb_platform_saves.c ui_confirm_notice "Save not made"
+N systems/ps1/card_question.c ui_confirm_choice "Memory card problem"
+N systems/ps1/card_question.c ui_confirm_ok saveid_refusal_title
+N systems/ps1/savestates.c ui_confirm_ok UI_PC_DELETE_TITLE
+N systems/ps1/savestates.c ui_confirm_ok UI_PC_DELETE_TITLE
+N systems/ps1/savestates.c ui_confirm_ok UI_PC_RESTORE_TITLE

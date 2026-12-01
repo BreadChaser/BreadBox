@@ -17,11 +17,12 @@ bool bb_writer_begin(void){return true;}
 void bb_writer_end(void){}
 bool safe_write(const char *p,const safe_format_t *f,const void *d,bool b){(void)p;(void)f;(void)d;(void)b;return true;}
 static pthread_t main_thread;
-static int armed,owner_stopped,main_slept,let_go;
+static int armed,owner_stopped,main_slept,worker_slept,let_go;
 int __real_nanosleep(const struct timespec *,struct timespec *);
 int __wrap_nanosleep(const struct timespec *a,struct timespec *b)
 {
  if(pthread_equal(pthread_self(),main_thread))__atomic_store_n(&main_slept,1,__ATOMIC_RELEASE);
+ else __atomic_store_n(&worker_slept,1,__ATOMIC_RELEASE);
  return __real_nanosleep(a,b);
 }
 /* the older failed point let go under the lock by the later thread: it stops there until the main thread sleeps */
@@ -38,6 +39,29 @@ static void stuck(int sig)
  (void)sig;static const char m[]="final_lock: the main thread spins on the metadata lock; the lower-priority owner never runs: FAIL\n";
  if(write(2,m,sizeof m-1)){}
  _Exit(1);
+}
+static bool cancel_probe(void *ctx)
+{
+ unsigned *checks=ctx;
+ return ++*checks==2;
+}
+static void preview_before_rotation(const safe_format_t *format)
+{
+ int ticket=bb_final_take("preview",format,calloc(1,format->size),5,0);
+ assert(ticket>=0 && bb_final_read_begin(NULL,NULL));
+ unsigned checks=0;
+ alarm(10);
+ assert(!bb_final_read_begin(cancel_probe,&checks) && checks==2);
+ worker_slept=0;
+ pthread_t worker;
+ assert(!pthread_create(&worker,NULL,later_thread,(void *)(intptr_t)ticket));
+ while(!__atomic_load_n(&worker_slept,__ATOMIC_ACQUIRE))usleep(1000);
+ assert(bb_final_status("preview",NULL)==BB_FINAL_QUEUED);
+ bb_final_read_end();
+ void *ok;
+ assert(!pthread_join(worker,&ok) && ok && bb_final_status("preview",NULL)==BB_FINAL_WRITTEN);
+ alarm(0);
+ puts("Home preview leaves the Continue file stable until it finishes or cancels: PASS");
 }
 int main(void)
 {
@@ -61,5 +85,6 @@ int main(void)
   assert(let_go==1 && !bb_final_failed());
   printf("final_lock: %s while the later thread holds the lock: it sleeps, the owner finishes: PASS\n",contender[c]);
  }
+ preview_before_rotation(&f);
  return 0;
 }

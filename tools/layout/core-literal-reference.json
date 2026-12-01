@@ -1,0 +1,397 @@
+{
+ "comment": "Data-address literals of the reviewed core functions (core_literals.py OPTED_IN), bound to the image's measured data displacements. Recorded from the trunk build of 4794048a with core_literals.py --record. The CheckCdrom call slot was recorded separately from the trunk build identified in its entry.",
+ "trunk": "4794048ace529ff024085cdea30ca8c876a8a30a",
+ "elf_sha256": "761841612bd87918c17f74ded308c1798ecc6b6855e363c7db230847dc31e5b0",
+ "functions": {
+  "take_rect": {
+   "fingerprint": "304f868edd79bb8df00aa2bf4605383dcc64497e250aa49efbe28820a02e0fb6",
+   "sections": {
+    ".bss": {
+     "address": 5341184,
+     "boundaries": {
+      "__psx3d_core_bss_start": 5342368,
+      "__psx3d_core_bss_plain_end": 5343744,
+      "__psx3d_core_bss2_start": 5345368,
+      "__psx3d_core_bss_end": 17783496
+     }
+    }
+   },
+   "slots": [
+    {
+     "kind": "call",
+     "offset": 676,
+     "symbol": "ps1_atlas_window_u32",
+     "word": 3942962826
+    },
+    {
+     "kind": "call",
+     "offset": 860,
+     "symbol": "ps1_atlas_fill_u64_rect",
+     "word": 3943107553
+    },
+    {
+     "kind": "call",
+     "offset": 948,
+     "symbol": "ps1_atlas_window_u64",
+     "word": 3943105416
+    },
+    {
+     "offset": 1524,
+     "section": ".bss",
+     "word": 17712556,
+     "reloc": ".bss",
+     "symbol": "cell_rows",
+     "addend": 0,
+     "size": 128,
+     "definitions": [
+      [
+       ".bss",
+       12371372,
+       128
+      ]
+     ]
+    },
+    {
+     "offset": 1528,
+     "section": ".bss",
+     "word": 17701192,
+     "reloc": ".bss",
+     "symbol": "lru_clock",
+     "addend": 0,
+     "size": 4,
+     "definitions": [
+      [
+       ".bss",
+       12360008,
+       4
+      ]
+     ]
+    },
+    {
+     "offset": 1532,
+     "section": ".bss",
+     "word": 17780272,
+     "reloc": ".bss",
+     "symbol": "synced_seq",
+     "addend": 0,
+     "size": 4,
+     "definitions": [
+      [
+       ".bss",
+       12439088,
+       4
+      ]
+     ]
+    },
+    {
+     "offset": 1536,
+     "section": ".bss",
+     "word": 17704348,
+     "reloc": ".bss",
+     "symbol": "nactive",
+     "addend": 0,
+     "size": 16,
+     "definitions": [
+      [
+       ".bss",
+       12363164,
+       16
+      ]
+     ]
+    },
+    {
+     "offset": 1540,
+     "section": ".bss",
+     "word": 17704364,
+     "reloc": ".bss",
+     "symbol": "active",
+     "addend": 0,
+     "size": 8192,
+     "definitions": [
+      [
+       ".bss",
+       12363180,
+       8192
+      ]
+     ]
+    },
+    {
+     "offset": 1544,
+     "section": ".bss",
+     "word": 17714736,
+     "reloc": ".bss",
+     "symbol": "cache",
+     "addend": 0,
+     "size": 65536,
+     "definitions": [
+      [
+       ".bss",
+       12373552,
+       65536
+      ]
+     ]
+    },
+    {
+     "offset": 1548,
+     "section": ".bss",
+     "word": 17616264,
+     "reloc": ".bss",
+     "symbol": "m.6",
+     "addend": 0,
+     "size": 8192,
+     "definitions": [
+      [
+       ".bss",
+       12275080,
+       8192
+      ]
+     ]
+    },
+    {
+     "offset": 1552,
+     "section": ".bss",
+     "word": 17702228,
+     "reloc": ".bss",
+     "symbol": "plain",
+     "addend": 0,
+     "size": 4,
+     "definitions": [
+      [
+       ".bss",
+       12361044,
+       4
+      ]
+     ]
+    },
+    {
+     "offset": 1556,
+     "section": ".bss",
+     "word": 17712684,
+     "reloc": ".bss",
+     "symbol": "cell_owner",
+     "addend": 0,
+     "size": 2048,
+     "definitions": [
+      [
+       ".bss",
+       12371500,
+       2048
+      ]
+     ]
+    },
+    {
+     "offset": 1560,
+     "section": ".bss",
+     "word": 17626296,
+     "reloc": ".bss",
+     "symbol": "st_evict",
+     "addend": 0,
+     "size": 4,
+     "definitions": [
+      [
+       ".bss",
+       12285112,
+       4
+      ]
+     ]
+    },
+    {
+     "offset": 1564,
+     "section": ".bss",
+     "word": 17626320,
+     "reloc": ".bss",
+     "symbol": "st_evict_lg",
+     "addend": 0,
+     "size": 16,
+     "definitions": [
+      [
+       ".bss",
+       12285136,
+       16
+      ]
+     ]
+    },
+    {
+     "offset": 1568,
+     "section": ".bss",
+     "word": 17702296,
+     "reloc": ".bss",
+     "symbol": "nfree",
+     "addend": 0,
+     "size": 4,
+     "definitions": [
+      [
+       ".bss",
+       12361112,
+       4
+      ]
+     ]
+    },
+    {
+     "offset": 1572,
+     "section": ".bss",
+     "word": 17702300,
+     "reloc": ".bss",
+     "symbol": "free_list",
+     "addend": 0,
+     "size": 2048,
+     "definitions": [
+      [
+       ".bss",
+       12361116,
+       2048
+      ]
+     ]
+    }
+   ]
+  },
+  "c2op_assemble": {
+   "fingerprint": "60d2970b77b3f314c94541288a461818180eaa3638b164ecb74ad23c562a8d29",
+   "sections": {
+    ".bss": {
+     "address": 5337088,
+     "boundaries": {
+      "__psx3d_core_bss_start": 5338272,
+      "__psx3d_core_bss_plain_end": 5339648,
+      "__psx3d_core_bss2_start": 5341272,
+      "__psx3d_core_bss_end": 17779400
+     }
+    },
+    ".rodata": {
+     "address": 4657152,
+     "boundaries": {
+      "__psx3d_core_rodata_start": 4660728,
+      "__psx3d_core_rodata_plain_end": 4662276,
+      "__psx3d_core_tables_start": 4666460,
+      "__psx3d_core_tables_end": 4751528
+     }
+    }
+   },
+   "slots": [
+    {
+     "offset": 1404,
+     "section": ".bss",
+     "word": 17431328,
+     "reloc": "ndrc_g",
+     "addend": 0,
+     "definitions": [
+      [
+       ".bss",
+       12094240,
+       48
+      ]
+     ]
+    },
+    {
+     "offset": 1408,
+     "section": ".bss",
+     "word": 6705936,
+     "reloc": ".bss",
+     "symbol": "gte_unneeded",
+     "addend": 0,
+     "size": 16384,
+     "definitions": [
+      [
+       ".bss",
+       1368848,
+       16384
+      ]
+     ]
+    },
+    {
+     "offset": 1416,
+     "section": ".rodata",
+     "word": 4729358,
+     "reloc": ".rodata",
+     "bytes": "21050505050005050505055205050572"
+    },
+    {
+     "offset": 1428,
+     "section": ".bss",
+     "word": 8860440,
+     "reloc": ".bss",
+     "symbol": "out",
+     "addend": 0,
+     "size": 4,
+     "definitions": [
+      [
+       ".bss",
+       3523352,
+       4
+      ]
+     ]
+    },
+    {
+     "offset": 1432,
+     "section": ".bss",
+     "word": 6187456,
+     "reloc": "gte_hack_widescreen_q16",
+     "addend": 0,
+     "definitions": [
+      [
+       ".bss",
+       850368,
+       4
+      ]
+     ]
+    },
+    {
+     "offset": 1444,
+     "section": ".bss",
+     "word": 5663164,
+     "reloc": "psx3d_stereo_enabled",
+     "addend": 0,
+     "definitions": [
+      [
+       ".bss",
+       326076,
+       4
+      ]
+     ]
+    },
+    {
+     "offset": 1448,
+     "section": ".bss",
+     "word": 5338616,
+     "reloc": "psxRegs",
+     "addend": 264,
+     "definitions": [
+      [
+       ".bss",
+       1264,
+       880
+      ]
+     ]
+    },
+    {
+     "offset": 1452,
+     "section": ".bss",
+     "word": 5338272,
+     "reloc": "dynarec_local",
+     "addend": 0,
+     "definitions": [
+      [
+       ".bss",
+       1184,
+       1376
+      ]
+     ]
+    }
+   ]
+  },
+  "CheckCdrom": {
+   "trunk": "bf88d9680a6e2d9724ab054b3bb867776bac370c",
+   "elf_sha256": "495c32ebe127d13be95f9e561d046050bf07f10dddf6171f95ee51343f0b4895",
+   "fingerprint": "b8d0e4ea4ef23a3914936a2f78df3e41200c82996525869f5bc4a444cb104332",
+   "sections": {},
+   "slots": [
+    {
+     "kind": "call",
+     "offset": 1088,
+     "symbol": "__wrap_Apply_Hacks_Cdrom",
+     "word": 3943247834
+    }
+   ]
+  }
+ }
+}

@@ -4,13 +4,13 @@
 #include "gba_picture_host.h"
 #include "gba_color.h"
 #include "gba_settings.h"
-#include "gba_upload.h"
 #include "platform_video.h"
 #include "app_log.h"
 #include "bb_save.h"
 #include "cold_code.h"
 #include "gba_picture_mix.h"
 extern int gpsp_gba_stereo_valid(void);
+extern int gba_remote_cpuopt,gba_remote_indexed,gba_remote_prof;
 extern bool ui_wants_3d;
 extern bool dev_remote;
 static uint16_t *table;
@@ -97,9 +97,8 @@ static void account(const void *data,size_t pitch)
  }
  *h->blank+=black||white;*h->repeat+=hash==*h->hash;*h->hash=hash;
 }
-/* The default callback is retained verbatim. The optional path substitutes a
- * lookup for each upload store, rather than correcting a second CPU image.
- * Core post-processing stays disabled so layer rendering supplies both eyes. */
+/* Color correction fuses one table lookup with each upload store. LCD
+ * ghosting and layer stereo still share the same corrected picture. */
 void gba_picture_video(const void *data,unsigned w,unsigned height,size_t pitch)
 {
  const gba_picture_host *h=&gba_picture_bridge;
@@ -108,7 +107,10 @@ void gba_picture_video(const void *data,unsigned w,unsigned height,size_t pitch)
    for(unsigned eye=0;eye<2;eye++)C3D_TexSetFilter(h->texture[eye],gba_settings.smoothing?GPU_LINEAR:GPU_NEAREST,gba_settings.smoothing?GPU_LINEAR:GPU_NEAREST);
    filter=gba_settings.smoothing;
   }
-  h->original(data,w,height,pitch);
+  if(data && w==240 && height==160 && *h->texture_ready &&
+     !ui_wants_3d && !gba_remote_indexed && !gba_remote_prof && gba_remote_cpuopt==23) {
+   if(gba_frame_upload_mono(h,data,pitch))account(data,pitch);
+  } else h->original(data,w,height,pitch);
   if(dev_remote && data && w==240 && height==160 && *h->texture_ready && !*h->probe) {
    gpu_ms+=C3D_GetDrawingTime();gpu_samples++;
   }
@@ -130,8 +132,7 @@ void gba_picture_video(const void *data,unsigned w,unsigned height,size_t pitch)
  *h->stereo_frame=stereo;ui_wants_3d=stereo;bb_session_set_stereo(stereo);*h->indexed_picture=false;
  for(unsigned eye=0;eye<(stereo?2u:1u);eye++) {
   C3D_Tex *tex=h->texture[eye];const void *pixels=eye?*h->right_pixels:data;
-  if(table && gba_settings.color_correction)gba_color_upload(tex->data,pixels,eye?480:pitch,table);
-  else gba_upload_tiles_local(tex->data,pixels,eye?480:pitch);
+  gba_color_upload(tex->data,pixels,eye?480:pitch,gba_settings.color_correction?table:NULL);
   GSPGPU_FlushDataCache(tex->data,tex->size);
   C3D_TexSetFilter(tex,GPU_NEAREST,GPU_NEAREST);
  }

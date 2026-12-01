@@ -12,4 +12,9 @@ typedef struct {
 void bb_mem_probe(const char *where, bb_mem *out);
 /* The largest heap block malloc could return now (status; any thread). */
 size_t bb_mem_heap_largest(void);
+#ifdef BB_REMOTE_LAUNCH_MEMORY
+/* What the last launch had right after the menu art was freed (the largest linear and heap blocks): a game launched from
+ * the library gets about this much, far more than the library's own numbers show. False before the first launch. */
+bool bb_mem_launch_room(size_t *linear_largest, size_t *heap_largest);
+#endif
 #endif

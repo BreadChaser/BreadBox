@@ -21,6 +21,8 @@ program=r'''#include <assert.h>
 #include "bb_slots.h"
 '''+defs+r'''
 typedef struct {bool saving,has_continue;} pc_view;
+static bool room;
+static bool theme_is_room(void){return room;}
 '''+function(inc,'pc_layout')+'\n'+function(ctl,'selectable')+'\n'+function(ctl,'neighbour')+r'''
 static int hit(const pc_view *v,float px,float py)
 {
@@ -31,7 +33,8 @@ static int hit(const pc_view *v,float px,float py)
 int main(void)
 {
  const float dirs[4][2]={{-1,0},{1,0},{0,-1},{0,1}};
- for(int c=0;c<2;c++)for(int s=0;s<2;s++){
+ for(int theme=0;theme<2;theme++)for(int c=0;c<2;c++)for(int s=0;s<2;s++){
+  room=theme!=0;
   pc_view v={s,c};bool seen[PC_CARDS]={0};int queue[PC_CARDS],head=0,tail=0;
   queue[tail++]=0;seen[0]=true;
   while(head<tail){int at=queue[head++];for(int d=0;d<4;d++){int n=neighbour(&v,at,dirs[d][0],dirs[d][1]);
@@ -41,7 +44,7 @@ int main(void)
    if(!selectable(&v,i))continue;
    float x,y,w,h,t;pc_layout(&v,i,&x,&y,&w,&h,&t);
    assert(x-w/2>=UI_PC_BOARD_X && x+w/2<=UI_PC_BOARD_X+UI_PC_BOARD_W);   /* on the board */
-   assert(y-h/2>=UI_PC_BOARD_Y && y+h/2<=UI_PC_BOARD_Y+UI_PC_BOARD_H);
+   assert(y-h/2>=(room?UI_ROOM_CARD_ROWS_Y:UI_PC_BOARD_Y) && y+h/2<=(room?BAR_TOP:UI_PC_BOARD_Y+UI_PC_BOARD_H));
    assert(hit(&v,x,y)==i);                       /* a tap on a card picks that card */
    for(int j=0;j<i;j++){float x2,y2,w2,h2,t2;if(!selectable(&v,j))continue;pc_layout(&v,j,&x2,&y2,&w2,&h2,&t2);
     /* lifted (scaled) cards still keep clear of their neighbours */

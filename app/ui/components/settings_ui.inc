@@ -11,10 +11,11 @@ static void settings_card(settings_state *s,ui_card_t *card)
  *card=(ui_card_t){.eyebrow=s->context.game?"THIS GAME":"SETTINGS",.title=page_title(s),
   .notice=s->count && *s->rows[level(s)->selected].row.notice?s->rows[level(s)->selected].row.notice:""};   /* a real notice only */
 }
-static void draw_bottom(void *ud)
+static BB_MENU_CODE void draw_bottom(void *ud)
 {
  settings_state *s=ud;settings_level *l=level(s);
  ui_card_t card;settings_card(s,&card);
+ if(!s->context.running)doodle_page_next();   /* the page's own drawing, under its rows (doodle.h) */
  ui_card_draw(&s->list,s->count,l->selected,card_row,s,&card);
  ui_button_t bar[UI_BAR_MAX];int nbar=settings_bar(s,bar);ui_bar_draw(bar,nbar);
 }
@@ -38,7 +39,7 @@ static const char *settings_path_fit(settings_state *s,float gw)
  const char *path=settings_path(s,false);
  return ui_text_width(NULL,UI_FONT_CONTEXT,path)<=gw?path:settings_path(s,true);
 }
-static void settings_tag(void *ud)
+BB_MENU_CODE static void settings_tag(void *ud)
 {
  settings_state *s=ud;
  bool scope=!((s->context.game && !s->context.running) || (s->scene && s->scene_visibility<=0));
@@ -48,20 +49,31 @@ static void settings_tag(void *ud)
   const char *path=settings_path_fit(s,gw);
   float size=UI_SETTINGS_SCOPE_SIZE,sw=ui_text_width(NULL,size,path);
   if(sw>gw)size=fmaxf(UI_FONT_CONTEXT,size*gw/sw);
-  ui_text_ex(NULL,gx,gy-size*15,size,
+  const float lifted=s->desc_lines?ui_desc_height(s->desc_lines,UI_DESC_EXTRA(s->desc_typed,s->desc_note)):UI_LOOK_ZERO;   /* the scene is raised: so is its glass label */
+  ui_text_ex(NULL,gx,gy-size*15-lifted,size,
    theme_alpha(UI_COLOR_SCOPE_PHOSPHOR,(int)(255*s->scene_visibility)),C2D_AlignCenter,
    ui_fit(path,size,gw));
  }
- /* No hang tag: it repeated the focused row's name and a sentence saying the same.
-    START (or the Help row) opens the full explanations. Only a row the card cuts ("...": a long folder,
-    a key combo) shows its whole text here. */
+ /* The game's tag where a game is in context (a running game's pause scene draws its own); then the focused row's
+    description in the box along the foot (START and the old Help row are gone: the description is the one place a
+    setting is explained). A row the card cuts ("...": a long folder, a key combo) shows its whole text on the paper slip. */
+ if(s->context.game && !s->context.running){ui_tag_t tag={.title=s->title};ui_tag(&tag,UI_SETTINGS_TAG_X,UI_SETTINGS_TAG_Y);}
  if(s->count<=0)return;
+ const bb_settings_row *focus=&s->rows[level(s)->selected].row;
  ui_card_row_t r;card_row(level(s)->selected,s,&r);
- if(ui_card_row_cut(&r))ui_value_card(r.label,r.value,s->value_page);
+ ui_desc_t desc={.lines=s->desc_lines,.typed=s->desc_typed,.note=s->desc_note};
+ char sentence[UI_SETTINGS_DESC_CAP];
+ if(ui_card_row_cut(&r)){ui_desc_box(&desc);ui_value_card(r.label,r.value,s->value_page);return;}
+ desc.text=row_tag_text(focus,sentence,sizeof(sentence));desc.type=focus->tag_note;
+ desc.cost=bb_text_cost(focus->desc_key,focus->value,g_new3ds,&desc.cost_text);   /* a value that costs speed: the highlighted note */
+ ui_desc_box(&desc);
 }
 static void draw_top(void *ud)
 {
- settings_state *s=ud;ui_destination_draw_top(s->scene?s->scene:&s->backdrop,settings_tag,s);
+ settings_state *s=ud;
+ ui_top_raise(s->desc_lines?ui_desc_height(s->desc_lines,UI_DESC_EXTRA(s->desc_typed,s->desc_note)):UI_LOOK_ZERO);   /* the picture clears the box */
+ ui_destination_draw_top(s->scene?s->scene:&s->backdrop,settings_tag,s);
+ ui_top_raise(UI_LOOK_ZERO);
 }
 static void appearance_bottom(void *ud)
 {
@@ -70,5 +82,5 @@ static void appearance_bottom(void *ud)
 void settings_appearance_present(settings_state *s,flist_t *list,int selected,int previous)
 {
  s->appearance_list=list;s->appearance_selected=selected;s->appearance_previous=previous;
- ui_begin();video_present_vsync(false,draw_top,appearance_bottom,s);
+ ui_begin();ui_page_present(false,draw_top,appearance_bottom,s);
 }

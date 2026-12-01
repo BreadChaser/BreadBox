@@ -66,6 +66,9 @@ typedef struct {
 } room_picture;
 void room_board_postcard(uint16_t *cell, const room_picture *pic, const char *title, int kind, int slot, uint32_t time);
 void room_board_ticket(uint16_t *cell, const room_picture *cover, const char *title, uint32_t time);
+// What the corkboard's cover lookup last walked: the index generation and its per-system counts. A cache read back
+// after a game keeps the generation (same games) while the counts come back, so both are needed (2026-11-27).
+unsigned room_board_library_key(unsigned generation, uint32_t counts_key);
 // the 16th cell: paper white, a card shadow, four pin heads (texel rects for the mesh)
 void room_board_utility(uint16_t *cell);
 // A 3x5 pixel font (upper case, digits, a few signs) into an RGB565 cell; returns the x after the text.
@@ -77,6 +80,7 @@ typedef struct {
 	float light[3];      // the room style's light on it (1.0 = neutral)
 	float unit;          // the style's vertex colour bytes per 1.0 of light (room_light_unit)
 	bool ok;
+	uint8_t layer[3];    // mm off the plane, from the anchor's next three numbers: the picture, or the cards' shadows, the cards, their pins
 } room_wall;
 // the wall's plane and its light in the style in use (made again when the style changes)
 bool room_wall_of(const room_file *f, const char *name, room_wall *w);
