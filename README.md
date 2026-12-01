@@ -25,14 +25,16 @@
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/room-day.png" width="260" alt="The room in its Day style, with the Settings card on the touch screen"><br><sub>The room</sub></td>
-    <td align="center"><img src="docs/screenshots/collection.png" width="260" alt="The bookcase with a shelf for each system"><br><sub>Your Collection</sub></td>
-    <td align="center"><img src="docs/screenshots/settings.png" width="260" alt="PlayStation picture settings"><br><sub>Settings</sub></td>
+    <td align="center"><img src="docs/screenshots/room-day.png" width="180" alt="The room in its Day style, with the Collection card on the touch screen"><br><sub>The room</sub></td>
+    <td align="center"><img src="docs/screenshots/collection.png" width="180" alt="The bookcase with a shelf for each system"><br><sub>Your Collection</sub></td>
+    <td align="center"><img src="docs/screenshots/shelf-game-boy.png" width="180" alt="A Game Boy shelf with box spines"><br><sub>Game Boy / Color shelf</sub></td>
+    <td align="center"><img src="docs/screenshots/settings.png" width="180" alt="The Settings card over a PlayStation shelf"><br><sub>Settings</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/ps1-crash.png" width="260" alt="Crash Bandicoot on an Old 3DS"><br><sub>Crash Bandicoot on Old 3DS</sub></td>
-    <td align="center"><img src="docs/screenshots/gba-mario-kart.png" width="260" alt="Mario Kart: Super Circuit on an Old 3DS"><br><sub>Mario Kart: Super Circuit on Old 3DS</sub></td>
-    <td align="center"><img src="docs/screenshots/room-night.png" width="260" alt="The room in its Night style"><br><sub>The room at night</sub></td>
+    <td align="center"><img src="docs/screenshots/ps1-crash.png" width="180" alt="Crash Bandicoot on an Old 3DS"><br><sub>Crash Bandicoot on Old 3DS</sub></td>
+    <td align="center"><img src="docs/screenshots/gba-mario-kart.png" width="180" alt="Mario Kart: Super Circuit on an Old 3DS"><br><sub>Mario Kart: Super Circuit on Old 3DS</sub></td>
+    <td align="center"><img src="docs/screenshots/gbc-shantae.png" width="180" alt="Shantae on Game Boy Color"><br><sub>Shantae on Game Boy Color</sub></td>
+    <td align="center"><img src="docs/screenshots/room-night.png" width="180" alt="The room in its Night style"><br><sub>The room at night</sub></td>
   </tr>
 </table>
 
@@ -238,6 +240,8 @@ Developer documentation is indexed in [docs/dev/](docs/dev/README.md).
   libretro contributors; based on PCSX, PCSX-Reloaded and P.E.Op.S.
 - [gpSP](https://github.com/libretro/gpsp): Exophase and the libretro gpSP
   contributors; open GBA BIOS by Normmatt and the VBA/VBA-M team
+- [Gambatte](https://github.com/libretro/gambatte-libretro): Sindre Aamås and
+  the libretro contributors
 - The PCSX-ReARMed 3DS port authors; devkitPro (libctru, citro2d, citro3d);
   [DSP1](https://github.com/zoogie/DSP1) by zoogie
 - Room hands: "Hand (low poly)" by scribbletoad (CC BY 4.0); menu sounds by
