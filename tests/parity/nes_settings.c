@@ -180,7 +180,7 @@ bb_run_result bb_retro_ctr_run_buffered(const bb_launch *launch, const bb_retro_
  assert((bb_retro_state_refusal(&host,pal_state,sizeof(pal_state),&brief) != NULL) == (host.av.timing.fps == 60));
  assert((brief != NULL) == (host.av.timing.fps == 60));
  assert(desc->system == &bb_system_nes);
- assert(speed && speed->fps_row == 5);
+ assert(speed && speed->fps_row == 4);
  assert(speed && speed->fast_forward && speed->rewind_bytes == expected_rewind);
  assert(rom && bytes >= 16 + 16384);
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
@@ -466,7 +466,7 @@ static void new_progress(const bb_launch *game)
  assert(!rename(last_folder,renamed));
  assert(bb_system_nes.shell->continue_path(game->path,NULL,NULL,NULL));
  assert(bb_system_nes.shell->settings_route(game->path,game->id.key,false));
- assert(bb_system_nes.setting_value(3)==0);
+ assert(bb_system_nes.setting_value(2)==0);
  launch_with(game,0);
  assert(!strcmp(last_folder,renamed));
 
@@ -511,17 +511,18 @@ int main(void)
  assert(!mkdir("sdmc:", 0777) && !mkdir("sdmc:/3ds", 0777) && !mkdir(APP_SD_ROOT, 0777));
  const bb_system_t *sys = &bb_system_nes;
  sys->settings_open(NULL);
- assert(sys->nsettings == 8 && sys->setting_value(0) == 1 && !sys->setting_value(1) && sys->setting_value(2));
- assert(sys->settings[0].category == BB_CAT_DISPLAY && sys->settings[2].category == BB_CAT_AUDIO);
+ for(unsigned i=0;i<sys->nsettings;i++)assert(strcmp(sys->settings[i].key,"audio"));
+ assert(sys->nsettings == 7 && sys->setting_value(0) == 1 && !sys->setting_value(1));
+ assert(sys->settings[0].category == BB_CAT_DISPLAY);
  assert(sys->settings[0].nvalues == 3 && sys->settings[1].kind == BB_SET_TOGGLE);
- assert(sys->settings[3].kind == BB_SET_TOGGLE && sys->settings[3].category == BB_CAT_SAVES);
+ assert(sys->settings[2].kind == BB_SET_TOGGLE && sys->settings[2].category == BB_CAT_SAVES);
 
- assert(!strcmp(sys->settings[5].key,"show_fps") && sys->settings[5].category==BB_CAT_DISPLAY);
- assert(!sys->setting_value(5));
- sys->setting_change(5,1);
- assert(sys->setting_value(5)==1);
- sys->setting_clear(5);
- assert(!sys->setting_value(5));
+ assert(!strcmp(sys->settings[4].key,"show_fps") && sys->settings[4].category==BB_CAT_DISPLAY);
+ assert(!sys->setting_value(4));
+ sys->setting_change(4,1);
+ assert(sys->setting_value(4)==1);
+ sys->setting_clear(4);
+ assert(!sys->setting_value(4));
  uint32_t old=make_rom("first.nes",1,false,1,0);
  make_rom("second.nes",2,false,1,0);
  make_rom("wrapped.nes",1,true,1,0);
@@ -547,15 +548,15 @@ int main(void)
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
  expected_new=true;
 #endif
- const bb_setting_desc *region = &sys->settings[4];
+ const bb_setting_desc *region = &sys->settings[3];
  assert(region->kind == BB_SET_CHOICE && region->nvalues == 3 && region->flags == BB_SET_GAME_ONLY);
  expected_region = "PAL";
  launch_with(&archived,0);    /* Auto reads the member's name. */
- sys->setting_change(4,1);
- assert(sys->setting_value(4) == 1);
+ sys->setting_change(3,1);
+ assert(sys->setting_value(3) == 1);
  expected_region = "NTSC";
  launch_with(&archived,0);
- sys->setting_clear(4);
+ sys->setting_clear(3);
  bb_launch conflicting = archived;
  conflicting.path = "arcade (Europe).zip";
  assert(sys->identify(conflicting.path,NULL,&conflicting.id,NULL,0));
@@ -564,14 +565,14 @@ int main(void)
  expected_new=false;
 #endif
  launch_with(&first,0);
- sys->setting_change(4,-1);
+ sys->setting_change(3,-1);
  expected_region = "PAL";
  launch_with(&first,0);
- sys->setting_clear(4);
+ sys->setting_clear(3);
  expected_region = "NTSC";
  launch_with(&first,0);
- sys->setting_change(3, 1);   /* Save an Old 3DS exception for only the first cartridge. */
- assert(sys->setting_value(3) == 1);
+ sys->setting_change(2, 1);   /* Save an Old 3DS exception for only the first cartridge. */
+ assert(sys->setting_value(2) == 1);
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
  expected_new=true;
 #endif
@@ -586,8 +587,8 @@ int main(void)
  expected_new=true;
 #endif
  launch_with(&second, 1024 * 1024);
- sys->setting_change(3, 1);
- assert(sys->setting_value(3) == 0);
+ sys->setting_change(2, 1);
+ assert(sys->setting_value(2) == 0);
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
  expected_new=false;
 #endif

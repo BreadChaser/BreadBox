@@ -278,8 +278,80 @@ static void scen9(void) {
   }
  }
 }
+static void map_pair_rules(void) {
+ clear();
+ stereo_ramp=60;
+ write_ioreg(REG_DISPCNT,0x0c00);
+ stereo_depth[2]=0; stereo_depth[3]=8*256;
+ stereo_map_depth(); stereo_map_depth();
+ assert(!hole_fill.map_pairs && stereo_depth[3]==8*256);
+ write_ioreg(REG_BG2VOFS,40); write_ioreg(REG_BG3VOFS,40);
+ stereo_map_depth();
+ assert(hole_fill.map_pairs && stereo_depth[3]==8*256);
+ video_reset_map_pairs();  // same reset as reload_state_timing
+ stereo_map_depth();
+ assert(stereo_depth[3]==8*256);
+ stereo_map_depth();
+ assert(stereo_depth[3]==0);
+ stereo_depth[3]=8*256;
+ write_ioreg(REG_BLDCNT,0x44);
+ stereo_map_depth(); stereo_map_depth();
+ assert(!hole_fill.map_pairs && stereo_depth[3]==8*256);
+}
+
+// A floor with an opaque placeholder hidden under a cabinet. The window
+// covers the screen, and the actor stands at priority 2 above the floor.
+static void map_frame(bool together) {
+ clear();
+ gba_stereo_config(NULL,0);
+ gba_stereo_config(right,256);
+ tile4(1,true); tile4(2,false); tile4(3,false);
+ map_text(30,0,32,1);
+ map_text(30,10,12,0x3002);
+ map_text(28,10,12,3);
+ palette_ram_converted[0x39]=0xf81f;
+ for(unsigned i=0;i<4;i++) {
+  const unsigned blocks[]={31,29,28,30};
+  write_ioreg(REG_BGxCNT(i),(blocks[i]<<8)|i);
+  write_ioreg(REG_BGxVOFS(i),i?40:0);
+ }
+ write_ioreg(REG_BG3HOFS,together?0:8);
+ write_ioreg(REG_DISPCNT,0x7f60);
+ write_ioreg(REG_WIN0H,240); write_ioreg(REG_WIN0V,160);
+ write_ioreg(REG_WININ,0x1f1f); write_ioreg(REG_WINOUT,0x0101);
+ memset(vram+0x10000,0x11,32);
+ oam_ram[0]=4; oam_ram[1]=120; oam_ram[2]=2<<10;
+ if(together) { // Reflection drawn over BG3, behind the priority-2 actor.
+  oam_ram[4]=4; oam_ram[5]=144; oam_ram[6]=3<<10;
+ }
+ for(int frame=0;frame<90;frame++)
+  for(unsigned y=0;y<16;y++) row(y,left,right,true);
+ for(int eye=-1;eye<=1;eye+=2) {
+  const u16 *p=(eye<0?left:right)+8*240;
+  for(int x=0;x<240;x++) {
+   int sx=(x+(together?0:8-4*eye))&255;
+   u16 expected=x>=80 && x<96 ? pal(9) :
+     x>=120-eye && x<128-eye ? SPRITE :
+     together && x>=144-eye && x<152-eye ? SPRITE :
+     sx>=80 && sx<96 ? 0xf81f : pal(1+(sx&7));
+   assert(p[x]==expected);
+  }
+ }
+ if(together) {
+  // A brief disagreement must not move the floor.
+  write_ioreg(REG_BG3VOFS,41);
+  for(int frame=0;frame<3;frame++) {
+   row(0,left,right,true);
+   assert(stereo_half[3]==0);
+  }
+ }
+ gba_stereo_config(NULL,0);
+}
 int main(int argc,char **argv) {
  if(argc>1) { switch(atoi(argv[1])) { case 1: scen1(); break; case 2: scen2(); break; case 3: scen3(); break; case 4: scen4(); break; case 6: scen6(); break; case 7: scen7(); break; case 8: scen8(); break; default: scen5(); } puts("scenario PASS"); return 0; }
+ map_pair_rules();
+ map_frame(false);
+ map_frame(true);
  // Scene A: far stripe layer BG0 (4 px per eye behind), near solid block BG1 at screen.
  // Left eye: far moves left 4 and leaves [60,64) open. Right eye: far moves right 4: its map has nothing left of x=0.
  clear(); tile4(1,true); tile4(2,false); map_text(1,0,8,1); map_text(2,8,16,2);

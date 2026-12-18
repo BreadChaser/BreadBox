@@ -31,9 +31,11 @@ if sid in ('gb','nes'):
 parts.append('static const bb_budget budgets[]='+budget[1]+';\n')
 parts.append('int main(void){\nfor(unsigned m=0;m<BB_MODELS;m++){assert(budgets[m].heap_kib>0 && budgets[m].exec_kib>0 && budgets[m].keep_kib==0); }\n')
 if sid in ('gba','nes','gb'):
- parts.append('assert(sizeof(settings)/sizeof(*settings)==%d);' % {'gba':6,'gb':7,'nes':8}[sid])
+ parts.append('assert(sizeof(settings)/sizeof(*settings)==%d);' % {'gba':6,'gb':6,'nes':7}[sid])
  if sid=='nes':
-  parts.append('assert(!strcmp(settings[5].key,"show_fps") && settings[5].kind==BB_SET_TOGGLE && (settings[5].flags&BB_SET_LIVE));')
+  parts.append('assert(!strcmp(settings[4].key,"show_fps") && settings[4].kind==BB_SET_TOGGLE && (settings[4].flags&BB_SET_LIVE));')
+ if sid in ('gb','nes'):   # their sound follows the volume slider: no Audio row
+  parts.append('for(unsigned i=0;i<sizeof(settings)/sizeof(*settings);i++)assert(strcmp(settings[i].key,"audio"));')
  parts.append('''
  for(unsigned i=0;i<sizeof(settings)/sizeof(*settings);i++){
   const bb_setting_desc *s=&settings[i];assert(s->key && *s->key && s->label && *s->label);

@@ -73,6 +73,7 @@ def options_contract(code):
          re.search(r'if\s*\(\w+\s*==\s*SETTING_BUTTONS\)\s*\{?\s*bb_options_action\([^;]*,true\)',code))
 for sid in ('gb','nes'):
  code=(root/'systems'/sid/('sys_'+sid+'.c')).read_text()
+ if re.search(r'\.(?:key|label)\s*=\s*"audio"',code,re.I):errors.append(sid+': game sound uses the volume slider')
  if not options_contract(code):errors.append(sid+': missing shared Options actions or mappings reset')
  for token in ('"Cheats"','"Button mappings"','bb_menu_cheats_ui(', 'NULL,true);'):
   if options_contract(code.replace(token,'')):errors.append(sid+': Options guard missed removal of '+token)

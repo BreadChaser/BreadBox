@@ -32,6 +32,10 @@ static void check_spine_eligibility(void)
 
 int main(void)
 {
+ for(unsigned i = 0; i < SETTING_COUNT; i++)
+  assert(strcmp(settings[i].key, "audio") && strcmp(settings[i].label, "Audio"));
+ assert(!strcmp(settings[SETTING_PALETTE].key, "palette"));
+ assert(!strcmp(settings[SETTING_REWIND].key, "rewind"));
  check_spine_eligibility();
  const bb_pause_row *rewind = NULL;
  for(size_t i = 0; i < sizeof(pause_rows) / sizeof(pause_rows[0]); i++)

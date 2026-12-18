@@ -42,7 +42,7 @@ bool bb_retro_ctr_frame_skipped(void);
  * app's FF / Rewind hotkey pairs. rewind_bytes: the history's one block, made once at game start (0: no rewind). */
 typedef struct {
  bool fast_forward;
- uint8_t fps_row;   /* optional counter setting after the three common rows, zero if absent */
+ uint8_t fps_row;   /* optional counter setting after the two common rows, zero if absent */
  size_t rewind_bytes;
 } bb_retro_speed;
 void bb_retro_ctr_speed(const bb_retro_speed *);

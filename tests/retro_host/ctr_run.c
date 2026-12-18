@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../systems/common/retro_ctr.c"
+#include "bb_profile.h"
+#include <sys/stat.h>
 
 static unsigned milestone;
 void bb_loading_tick(bool cancel) { assert(!cancel); }
@@ -160,10 +162,18 @@ bool ui_wants_3d;
 #endif
 bool g_new3ds = true;
 bool sw_nosound = true;
-bool audio_init(double rate) { (void)rate; return false; }
-void audio_exit(void) {}
-void audio_pause(bool p) { (void)p; }
-size_t audio_write(const int16_t *p, size_t n) { (void)p; return n; }
+static bool device_open, device_paused;
+static unsigned audible;
+static bb_profile cart;
+bool audio_init(double rate) { assert(!device_open && rate == 32768); device_open = true; device_paused = false; return true; }
+void audio_exit(void) { assert(device_open); device_open = false; }
+void audio_pause(bool p) { assert(device_open); device_paused = p; }
+size_t audio_write(const int16_t *p, size_t n)
+{
+ assert(device_open && !device_paused && n == 1 && p[0] && p[1]);
+ audible++;
+ return n;
+}
 void audio_stats(char *s, size_t n) { snprintf(s, n, "audio"); }
 void input_poll(void) {}
 u32 input_keys_held(void) { return 0; }
@@ -175,7 +185,7 @@ void bb_controls_device_open_game(bb_controls *c, const bbp_game *g, bool b) { b
 #endif
 void bb_controls_map(const bb_controls *c, uint32_t out[16], uint32_t *a, uint32_t *b) { (void)c; (void)out; *a = *b = 0; }
 unsigned bb_controls_actions(const bb_controls *c, uint32_t h, uint32_t d, uint32_t *out) { (void)c; (void)h; (void)d; (void)out; if(quick_load_once && frames_run == 3) { quick_load_once = false; return 4; } return 0; }
-int bb_setting(const bb_system_t *s, unsigned i) { (void)s; (void)i; return 1; }
+int bb_setting(const bb_system_t *s, unsigned i) { (void)s; return i < cart.count ? cart.value[i] : 1; }
 /* Cheats: three saved as on when fake_cheats is set; the core refuses the ones refused_script names, call by call. */
 static bool fake_cheats;
 static uint32_t refused_script[4];
@@ -343,7 +353,8 @@ static void deactivate(void) {}
 static void set_env(retro_environment_t cb) { env = cb; }
 static void set_video(retro_video_refresh_t cb) { video = cb; }
 static void set_sample(retro_audio_sample_t cb) { (void)cb; }
-static void set_batch(retro_audio_sample_batch_t cb) { (void)cb; }
+static retro_audio_sample_batch_t samples;
+static void set_batch(retro_audio_sample_batch_t cb) { samples = cb; }
 static void set_poll(retro_input_poll_t cb) { (void)cb; }
 static void set_input(retro_input_state_t cb) { (void)cb; }
 static void nothing(void) {}
@@ -355,6 +366,7 @@ static void run_frame(void)
 {
  static uint16_t picture[160 * 144];
  video(picture, 160, 144, 320);
+ assert(samples((int16_t[]){17, -17}, 1) == 1);
  frames_run++;
  if(card_notice_in_play && frames_run == 3)save_config->notice("Not saved. Check the SD card.");   /* the save service says so (a rewind from the Pause card, an autosave) */
 }
@@ -399,11 +411,11 @@ static void s_release(void) { assert(!in_frame); releases++; }
 static const bb_retro_stereo_ops fake_stereo = {.disarm = s_disarm, .prepare = s_prepare, .upload = s_upload, .texture = s_texture,
  .measure = s_measure, .pause = s_pause, .report = s_report, .release = s_release};
 #endif
-static const bb_system_t fake_system = {.id = "fake"};
+static bb_system_t fake_system = {.id = "fake"};
 
 static bb_run_result session(char *error, size_t cap, unsigned limit)
 {
- bb_retro_desc desc = {.system = &fake_system, .core = &core, .ext = &extension, .defer_skipped = skip_alternate, .big_content_rules = true, .screen_size = 1, .common_settings = false, .max_width = 256, .max_height = 256};
+ bb_retro_desc desc = {.system = &fake_system, .core = &core, .ext = &extension, .defer_skipped = skip_alternate, .big_content_rules = true, .screen_size = 1, .common_settings = cart.count != 0, .max_width = 256, .max_height = 256};
  static bb_launch launch;
  static bb_entry entry;
  memset(&launch, 0, sizeof(launch)), memset(&entry, 0, sizeof(entry));
@@ -423,6 +435,39 @@ static void everything_given_back(const char *what)
           open_now.apt, open_now.playlog, open_now.cheats, open_now.dev_game, open_now.textures, open_now.core_loaded);
   assert(0);
  }
+}
+
+/* A new session must not inherit a speed mute. The third row belongs to
+ * the system and its zero value must not gate audio. */
+static void sound_start(const char *id, bool game)
+{
+ static const bb_setting_desc schema[] = {
+  {.key="screen_size", .kind=BB_SET_CHOICE, .nvalues=3, .def={1,1}},
+  {.key="filter", .kind=BB_SET_TOGGLE},
+  {.key="rewind", .kind=BB_SET_TOGGLE}
+ };
+ fake_system.id = id;
+ bb_profile_open(&cart, id, "settings", "CART", schema, 3, BB_NEW);
+ const char *path = game ? cart.game_path : cart.system_path;
+ FILE *f = fopen(path, "w");
+ assert(f && fputs("audio=0\nfilter=1\n", f) >= 0 && !fclose(f));
+ bb_profile_open(&cart, id, "settings", "CART", schema, 3, BB_NEW);
+ assert(cart.value[1] && !cart.value[2]);
+ char error[160] = {0};
+ sw_nosound = false;
+ audible = 0;
+ ff_on = true;
+ assert(session(error, sizeof error, 3) == BB_RUN_QUIT && frames_run && !audible && !device_open);
+ ff_on = false;
+ assert(session(error, sizeof error, 1) == BB_RUN_QUIT && frames_run == 1);
+ assert(audible == 1 && !device_open);
+ f = fopen(path, "r");
+ char saved[48] = {0};
+ assert(f && fread(saved, 1, sizeof saved - 1, f) == strlen("audio=0\nfilter=1\n") && !fclose(f));
+ assert(!strcmp(saved, "audio=0\nfilter=1\n") && !remove(path));
+ sw_nosound = true;
+ cart.count = 0;
+ fake_system.id = "fake";
 }
 
 int main(void)
@@ -448,6 +493,14 @@ int main(void)
  everything_given_back("control");
  assert(timing_samples > 0);
  check_timing = false;
+
+ mkdir("sdmc:", 0700);
+ mkdir("sdmc:/3ds", 0700);
+ mkdir("sdmc:/3ds/BreadBox", 0700);
+ for(unsigned scope = 0; scope < 2; scope++) {
+  sound_start("nes", scope);
+  sound_start("gb", scope);
+ }
 
  simulate_battery_failure = true;
  battery_notices = 0;

@@ -112,7 +112,6 @@ BB_MENU_CODE static bool file_crc(const char *path,uint32_t *crc){
  bool ok=!ferror(f);fclose(f);*crc=(uint32_t)sum;return ok;
 }
 void bb_retro_ctr_cheat_db(const char *path){cheat_db=path;}
-static bool muted;
 static int cheat_count(void){return (int)bb_cheats_count(&cheats);}
 static const char *cheat_label(int i){return bb_cheats_label(&cheats,(unsigned)i);}
 static const char *cheat_value(int i){return bb_cheats_enabled(&cheats,(unsigned)i)?"On":"Off";}
@@ -130,9 +129,9 @@ static uint64_t ticks(void){return svcGetSystemTick();}
 static void sleep_ticks(uint64_t n){svcSleepThread(n*1000000000ULL/SYSCLOCK_ARM11);}
 #ifdef BB_RETRO_SPEED
 static void speed_say(const char *text);
-static void audio(const int16_t *p,size_t n){if(sound && !muted && !speed_muted)audio_write(p,n);}
+static void audio(const int16_t *p,size_t n){if(sound && !speed_muted)audio_write(p,n);}
 #else
-static void audio(const int16_t *p,size_t n){if(sound && !muted)audio_write(p,n);}
+static void audio(const int16_t *p,size_t n){if(sound)audio_write(p,n);}
 #endif
 /* The card's save errors (UI_NOT_SAVED): in the Pause card and in game for a few seconds, as GBA's save_notice does (the
  * Pause card may close at once, as it does after Pause -> Rewind, and then only the in-game line is left). */
@@ -615,7 +614,7 @@ static void report_sample(double interval,unsigned frames,unsigned drawn,unsigne
 static uint32_t prepare_frame(const bb_retro_desc *desc,uint32_t held)
 {
  if(desc->common_settings) {
-  screen_size=bb_setting(desc->system,0);bool next_filter=bb_setting(desc->system,1);muted=!bb_setting(desc->system,2);
+  screen_size=bb_setting(desc->system,0);bool next_filter=bb_setting(desc->system,1);
   if(ready && filter!=next_filter && video_gpu_accepting() && video_gpu_retire()){C3D_TexSetFilter(&texture,next_filter?GPU_LINEAR:GPU_NEAREST,next_filter?GPU_LINEAR:GPU_NEAREST);}
   filter=next_filter;
  }
@@ -872,7 +871,7 @@ static inline __attribute__((always_inline)) bb_run_result finish_run(void *rom,
 static inline struct retro_system_info start_info(const bb_retro_desc *desc)
 {
  log_printf("retro: start system=%s\n",desc->system->id);
- screen_size=desc->screen_size;filter=desc->filter;muted=false;
+ screen_size=desc->screen_size;filter=desc->filter;
  struct retro_system_info info={0};desc->core->get_system_info(&info);
  log_printf("retro: core info fullpath=%d\n",info.need_fullpath);
  return info;

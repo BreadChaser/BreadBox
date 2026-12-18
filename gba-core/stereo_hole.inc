@@ -34,6 +34,7 @@ struct HoleFill {
   u8 flags;
   u8 phase:3, band:4;
   u8 cut, calm;         // cut: 0, or the first row the work limit left alone last time (the same rows every frame); calm: frames in a row with room
+  u8 map_pairs;         // matching text-layer pairs on the preceding frame
 #ifdef BB_GBA_HOLE_STATS
   u32 scanned, runs, windows, renders, tile_px, smear_px;
 #endif
@@ -55,6 +56,47 @@ extern "C" void *gba_stereo_hole_stats(void) { return &hole_fill; }
 #define HOLE_COUNT(f) ((void)0)
 #endif
 
+// A postcard or rewind can replace the map without resetting stereo.
+extern "C" __attribute__((section(".gba_sram_timing.text")))
+void video_reset_map_pairs(void) { hole_fill.map_pairs=0; }
+
+// A game can draw the floor and furniture on different planes of one map.
+// Sample at row zero, before either compositor reads the shared depths. A
+// separate tile set or an effect layer can be independent even at equal scroll.
+HOLE_TEXT(map_depth) static void stereo_map_depth(void) {
+  const unsigned display=read_ioreg(REG_DISPCNT), blend=read_ioreg(REG_BLDCNT);
+  const unsigned mode=display&7;
+  const unsigned text=(display>>8)&(mode==0 ? 15 : mode==1 ? 3 : 0);
+  const unsigned previous=stereo_ramp ? hole_fill.map_pairs : 0;
+  hole_fill.map_pairs=0;
+  if((display&0x80) || !(text&(text-1)) || ((blend&0xc0) && (blend&text))) return;
+
+  // A chance crossing must persist for two frames. On separation the normal
+  // 1/8-pixel ramp takes eight frames to produce even a one-pixel eye shift
+  // from screen depth. Never change the targets or the actor's own offset.
+  unsigned pair=1;
+  for(unsigned a=0;a<3;a++) for(unsigned b=a+1;b<4;b++,pair<<=1) {
+    if(!(text>>a&1) || !(text>>b&1)) continue;
+    if((read_ioreg(REG_BGxCNT(a))^read_ioreg(REG_BGxCNT(b)))&0xc08c) continue;
+    if((read_ioreg(REG_BGxHOFS(a))^read_ioreg(REG_BGxHOFS(b)))&511) continue;
+    if((read_ioreg(REG_BGxVOFS(a))^read_ioreg(REG_BGxVOFS(b)))&511) continue;
+    // Two unused scroll registers also match. Require evidence of scroll
+    // before joining, but let a moving map pass through the origin.
+    if(!(previous&pair) && !((read_ioreg(REG_BGxHOFS(a))|read_ioreg(REG_BGxVOFS(a)))&511)) continue;
+    hole_fill.map_pairs|=pair;
+    if(previous&pair) {
+      // Use the nearer playfield plane, so actors remain just in front.
+      int plane=MIN(stereo_depth[a],stereo_depth[b]);
+      stereo_depth[a]=stereo_depth[b]=plane;
+      // OBJ wins priority ties. Bring scenery such as reflections along
+      // with the floor it covers, without moving the HUD or the actor.
+      unsigned back=MAX(read_ioreg(REG_BGxCNT(a))&3,read_ioreg(REG_BGxCNT(b))&3);
+      for(unsigned p=1;p<=back;p++)
+        if(stereo_target[4+p]>0) stereo_depth[4+p]=MIN(stereo_depth[4+p],plane-2*256);
+    }
+  }
+}
+
 // Called once per 3D frame, at row 0.
 HOLE_SLOT(frame_start) static void hole_frame_start(void) {
   HoleFill &h=hole_fill;
@@ -72,6 +114,7 @@ HOLE_SLOT(frame_start) static void hole_frame_start(void) {
   h.fails=0;
   h.work=0;
   h.phase=(h.phase+1)&7;
+  stereo_map_depth();
 }
 
 struct HoleTextRow {

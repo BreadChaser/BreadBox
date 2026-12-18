@@ -48,6 +48,7 @@ void nes_shelf_settings(const bb_system_t *system, const bb_settings_context *co
  mappings=cheats=0;
  for(int i=0;i<s.count;i++){
   const bb_settings_row *row=&rows[i].row;
+  assert(!row->label || strcmp(row->label,"Audio"));
   if(row->kind==BB_ROW_ACTION && context->game)system->setting_change(row->id,1);
  }
  assert(mappings==context->game && cheats==context->game);

@@ -435,6 +435,7 @@ PY
 ' "$out"
 run room-depth       bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/depth.c app/ui/room_board.c app/ui/room_bbr.c -lm -o "$0/room-depth" && "$0/room-depth"' "$out"
 run hands            bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/hands.c app/ui/hands.c -lm -o "$0/hands" && "$0/hands" && python3 tests/room/hands-sleeve.py' "$out"
+run hands-stale      bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/hands_stale_track.c app/ui/hands.c -lm -o "$0/hands-stale" && "$0/hands-stale"' "$out"
 run turn-loop        bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/turn_loop.c app/ui/hands.c -lm -o "$0/turn-loop" && "$0/turn-loop"' "$out"
 run gba-color        bash tests/gba_color/run.sh
 run settings-b       bash tests/settings_b/run.sh

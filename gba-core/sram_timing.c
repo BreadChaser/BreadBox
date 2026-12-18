@@ -20,6 +20,7 @@ void SRAM_TIMING_TEXT reload_cart_timing(void)
 void SRAM_TIMING_TEXT reload_state_timing(void)
 {
   video_reload_counters();
+  video_reset_map_pairs();
   reload_sram_timing();
 }
 

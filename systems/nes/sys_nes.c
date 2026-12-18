@@ -203,8 +203,7 @@ static const char *const regions[]={"Auto","NTSC","PAL"};
 static const bb_setting_desc settings[] BB_MENU_TEXT_CONST={
  {.key="screen_size",.label="Screen size",.values=sizes,.kind=BB_SET_CHOICE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE,.nvalues=3,.def={1,1}},
  {.key="filter",.label="Smoothing",.kind=BB_SET_TOGGLE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE},
- {.key="audio",.label="Audio",.kind=BB_SET_TOGGLE,.category=BB_CAT_AUDIO,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE,.def={1,1}},
- /* Index 3: read once at launch (the history's memory is made then). */
+ /* Read once at launch (the history's memory is made then). */
  {.key="rewind",.label="Rewind",.kind=BB_SET_TOGGLE,.category=BB_CAT_SAVES,.models=BB_MODEL_ALL,.def={0,1}},
  {.key="region",.label="Region",.values=regions,.kind=BB_SET_CHOICE,.category=BB_CAT_ADVANCED,
   .models=BB_MODEL_ALL,.flags=BB_SET_GAME_ONLY,.nvalues=3},
@@ -212,7 +211,7 @@ static const bb_setting_desc settings[] BB_MENU_TEXT_CONST={
  {.key="buttons",.label="Button mappings",.kind=BB_SET_ACTION,.category=BB_CAT_CONTROLS,.models=BB_MODEL_ALL},
  {.key="cheats",.label="Cheats",.kind=BB_SET_ACTION,.category=BB_CAT_CHEATS,.models=BB_MODEL_ALL}
 };
-enum {SETTING_REWIND=3,SETTING_REGION,SETTING_FPS,SETTING_BUTTONS,SETTING_CHEATS,SETTING_COUNT};
+enum {SETTING_REWIND=2,SETTING_REGION,SETTING_FPS,SETTING_BUTTONS,SETTING_CHEATS,SETTING_COUNT};
 /* The history's block: the two newest states, the compressing scratch and a ring of differences (retro_rewind.c). One
  * save state is about 23 KiB; a ring of differences holds roughly a minute in this size. Measured on hardware later. */
 enum {NES_REWIND_BYTES=1024*1024,NES_OLD_REWIND_BYTES=512*1024};

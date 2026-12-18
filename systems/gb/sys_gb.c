@@ -71,24 +71,21 @@ static const bb_setting_desc settings[] = {
  {.key = "filter", .label = "Smoothing", .kind = BB_SET_TOGGLE,
   .category = BB_CAT_DISPLAY, .models = BB_MODEL_ALL, .flags = BB_SET_LIVE,
   .desc_key = "gb.smoothing"},
- {.key = "audio", .label = "Audio", .kind = BB_SET_TOGGLE,
-  .category = BB_CAT_AUDIO, .models = BB_MODEL_ALL, .flags = BB_SET_LIVE, .def = {1, 1},
-  .desc_key = "gb.audio"},
- /* Index 3: read once at launch (the common runner owns 0-2). */
+ /* Read once at launch (the common runner owns 0-1). */
  {.key = "palette", .label = "Palette", .values = palettes, .kind = BB_SET_CHOICE,
   .category = BB_CAT_DISPLAY, .models = BB_MODEL_ALL, .nvalues = BB_GB_PALETTES,
   .desc_key = "gb.palette"},
- /* Index 4: read once at game start (the history's memory is made then). */
+ /* Read once at game start (the history's memory is made then). */
  {.key = "rewind", .label = "Rewind", .kind = BB_SET_TOGGLE,
   .category = BB_CAT_SAVES, .models = BB_MODEL_ALL, .def = {0, 1},
   .desc_key = "gb.rewind"},
- /* Index 5: opens the Button mappings page (buttons, hotkeys, and the FF / Rewind keys), as the GBA page does. */
+ /* Opens the Button mappings page (buttons, hotkeys, and the FF / Rewind keys), as the GBA page does. */
  {.key = "buttons", .label = "Button mappings", .kind = BB_SET_ACTION,
   .category = BB_CAT_CONTROLS, .models = BB_MODEL_ALL,
   .desc_key = "gb.buttons"},
  {.key="cheats",.label="Cheats",.kind=BB_SET_ACTION,.category=BB_CAT_CHEATS,.models=BB_MODEL_ALL}
 };
-enum { SETTING_PALETTE = 3, SETTING_REWIND = 4, SETTING_BUTTONS = 5, SETTING_CHEATS };
+enum { SETTING_PALETTE = 2, SETTING_REWIND, SETTING_BUTTONS, SETTING_CHEATS };
 
 /* Shipping variants (build/3ds/Makefile): a New 3DS only system, and a "(beta)" name. */
 #ifdef BB_GB_NEW_ONLY

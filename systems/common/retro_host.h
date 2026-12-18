@@ -50,7 +50,7 @@ typedef struct {
  unsigned max_width,max_height;
  unsigned screen_size; /* 0 Original, 1 Fit, 2 Stretch */
  bool filter;
- bool common_settings; /* schema rows: screen size, filter, audio */
+ bool common_settings; /* schema rows: screen size, filter */
  bool defer_skipped;   /* the device runner keeps a picture it will not show and uploads it only when asked */
  bool big_content_rules;   /* systems with large cartridges (Game Boy): a large file is read into linear memory so the heap's one big block stays for the core's own copy of it, and a state saved without its picture says so and keeps the older picture file. One byte: a fifth flag would move the fields behind it and the pinned bb_retro_bind */
  /* Externally paced adapters own upload/NULL/watchdog policy. Installing the

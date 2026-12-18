@@ -341,7 +341,7 @@ static void descriptor_rows(settings_state *s,const bb_system_t *sys)
 #ifdef BB_RETRO_SPEED
   if(d->kind==BB_SET_ACTION)value=">";   /* a page, like the other pages' rows */
 #endif
-  const char *section=category==BB_CAT_DISPLAY?"Picture":category==BB_CAT_AUDIO?"Audio":
+  const char *section=category==BB_CAT_DISPLAY?"Picture":
    category==BB_CAT_CONTROLS?"Controls":category==BB_CAT_PERFORMANCE?"Speed":
    category==BB_CAT_SAVES?"Saves":category==BB_CAT_CHEATS?"Cheats":"Compatibility";
   section_row(s,(bb_settings_row){.id=(int)i,.section=section,.label=d->label,.value=value,.desc_key=d->desc_key,.kind=d->kind==BB_SET_ACTION?BB_ROW_ACTION:BB_ROW_VALUE,.source=d->kind==BB_SET_ACTION?BB_SOURCE_NONE:BB_SOURCE_SYSTEM,.can_clear=d->kind!=BB_SET_ACTION && sys->setting_clear!=NULL,

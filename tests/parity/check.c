@@ -17,7 +17,7 @@ static void set(unsigned i,bool on,const char *code){assert(i==sets++ && on);snp
 static const char *const sizes[]={"Original","Fit","Stretch"};
 static const bb_setting_desc schema[]={
  {.key="screen_size",.kind=BB_SET_CHOICE,.values=sizes,.nvalues=3,.def={1,1}},
- {.key="filter",.kind=BB_SET_TOGGLE}, {.key="audio",.kind=BB_SET_TOGGLE,.def={1,1}}
+ {.key="filter",.kind=BB_SET_TOGGLE}, {.key="rewind",.kind=BB_SET_TOGGLE,.def={1,1}}
 };
 
 #define CAP (2*1024*1024)
