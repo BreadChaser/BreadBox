@@ -1,0 +1,28 @@
+{
+  "name": "datapack_manifest",
+  "headers": [
+    "datapack_manifest.h"
+  ],
+  "sources": [
+    "../../app/services/datapack_manifest.c"
+  ],
+  "trampoline_ofiles": [
+    "datapack_manifest.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_dp_parse",
+    "mod_dp_section_kind",
+    "datapack_manifest_api"
+  ],
+  "export": {
+    "field": "datapack_manifest",
+    "type": "bb_datapack_manifest_api",
+    "table": "datapack_manifest_api",
+    "methods": [
+      "parse",
+      "kind"
+    ]
+  },
+  "runtime_inc": "datapack_manifest_runtime.inc",
+  "host_test": "datapack_manifest_test.inc"
+}

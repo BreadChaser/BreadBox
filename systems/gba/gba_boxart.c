@@ -3,9 +3,20 @@
 #include <string.h>
 #include <strings.h>
 #include <minizip/unzip.h>
+#include "cold_code.h"
 #include "gba_boxart.h"
 #ifndef GBA_BOXART_TABLE
 #define GBA_BOXART_TABLE "romfs:/covers/gba-codes.txt"
+#endif
+#ifdef BB_USE_RESIDENT_MODULE
+#include "resident_module.h"
+#else
+#include "boxart_alias.h"
+#define GBA_BOX_ALIAS(i, name, picture) {name, picture},
+static const boxart_alias official_aliases[] = {
+#include "gba_boxart_aliases.inc"
+};
+#undef GBA_BOX_ALIAS
 #endif
 
 void gba_boxart_stem(const char *path, char *out, size_t len)
@@ -21,6 +32,53 @@ static int add(char out[][BOXART_NAME],int n,int max,const char *name)
  if(n<max)snprintf(out[n++],BOXART_NAME,"%s",clean);
  return n;
 }
+
+static BB_MENU_CODE int add_known(char out[][BOXART_NAME],int n,int max,const char *name)
+{
+ char clean[BOXART_NAME];
+ boxart_sanitize(name,clean,sizeof(clean));
+#ifdef BB_USE_RESIDENT_MODULE
+ const char *known=bb_resident_exports_get()->cover_alias->lookup(BB_COVER_ALIAS_GBA, clean);
+#else
+ const char *known=boxart_alias_find(official_aliases,sizeof(official_aliases)/sizeof(*official_aliases),clean);
+#endif
+ n=add(out,n,max,clean);
+ return known?add(out,n,max,known):n;
+}
+
+/* A cartridge code may identify several unrelated games. Use its other
+ * names only if the title agrees, or every row names the same game. */
+static BB_MENU_CODE int code_candidates(const char *code,char out[][BOXART_NAME],int n,int max)
+{
+ if(!code || strlen(code)!=4 || n>=max)return n;
+ FILE *f=fopen(GBA_BOXART_TABLE,"r");
+ if(!f)return n;
+ char wanted[2][BOXART_NAME]={0};
+ for(int i=0;i<n && i<2;i++)boxart_title_key(out[i],wanted[i],sizeof(wanted[i]));
+ char family[BOXART_NAME]={0}, fallback[BOXART_MAX_CANDIDATES][BOXART_NAME];
+ char line[BOXART_NAME+8], key[BOXART_NAME];
+ int nf=0, initial=n;
+ bool ambiguous=false;
+ while(fgets(line,sizeof(line),f)){
+  int order=strncmp(line,code,4);
+  if(order>0)break;
+  if(order || line[4]!='\t')continue;
+  char *name=line+5;
+  name[strcspn(name,"\r\n")]=0;
+  boxart_title_key(name,key,sizeof(key));
+  if(!*key)continue;
+  if(!family[0])strcpy(family,key);
+  else ambiguous|=strcmp(family,key)!=0;
+  if(!strcmp(key,wanted[0]) || !strcmp(key,wanted[1]))n=add(out,n,max,name);
+  else if(!ambiguous)nf=add(fallback,nf,BOXART_MAX_CANDIDATES,name);
+  if(n==max)break;
+ }
+ fclose(f);
+ if(!ambiguous && n==initial)
+  for(int i=0;i<nf && n<max;i++)n=add(out,n,max,fallback[i]);
+ return n;
+}
+
 int gba_boxart_candidates(const char *path,const char *code,char out[][BOXART_NAME],int max)
 {
  if(!path || max<=0)return 0;
@@ -38,17 +96,8 @@ int gba_boxart_candidates(const char *path,const char *code,char out[][BOXART_NA
    if(e && !strcasecmp(e,".gba") && strncmp(inner,"__MACOSX/",9) && strncmp(b,"._",2)) {gba_boxart_stem(inner,chosen,sizeof(chosen));found++;}
   }while(unzGoToNextFile(z)==UNZ_OK);
   if(z)unzClose(z);
-  if(found==1)n=add(out,n,max,chosen);
+  if(found==1)n=add_known(out,n,max,chosen);
  }
- n=add(out,n,max,stem);
- // Table is sorted by four-byte cartridge code, with revision names deduplicated.
- // It is tiny compared with ROMs and read only on background cache misses.
- FILE *f=code && strlen(code)==4?fopen(GBA_BOXART_TABLE,"r"):NULL;
- char line[BOXART_NAME+8];
- while(f && n<max && fgets(line,sizeof(line),f)) {
-  if(strncmp(line,code,4) || line[4]!='\t')continue;
-  line[strcspn(line,"\r\n")]=0;n=add(out,n,max,line+5);
- }
- if(f)fclose(f);
- return n;
+ n=add_known(out,n,max,stem);
+ return code_candidates(code,out,n,max);
 }

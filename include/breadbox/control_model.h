@@ -18,7 +18,7 @@ typedef struct { const char *system; unsigned fields;
 extern const control_schema_t control_schemas[];
 extern const unsigned control_schema_count;
 int control_side(void);
-void control_side_set(int left);
+int control_cartridge_fps(void); /* cartridge adapter with the full touch panel */
 /* Legacy configuration bridge, menu-time only. */
 int control_inherited_binding(unsigned index);
 

@@ -57,3 +57,18 @@ PSX3D_COLD int bb_home_neighbor(int place,int step,bool have_continue)
  at+=step;
  return at>=0 && at<count ? sequence[at] : -1;
 }
+
+// Vertical Home input follows the visible entries and wraps in both directions.
+BB_MENU_CODE const bb_home_place *bb_home_step(int action, int step, bool have_continue)
+{
+ for (int i = 0; i < PLACE_COUNT; i++) {
+  if (places[i].action != action || (places[i].needs_continue && !have_continue)) continue;
+  int next = i + step;
+  if (next < 0) next = PLACE_COUNT - 1;
+  if (next == PLACE_COUNT) next = 0;
+  if (places[next].needs_continue && !have_continue)
+   next = step < 0 ? PLACE_COUNT - 1 : next + 1;
+  return &places[next];
+ }
+ return bb_home_at(0, have_continue);
+}

@@ -1,0 +1,14 @@
+{
+  "shipping": {
+    "text": -9017,
+    "rodata": -44,
+    "data": 16,
+    "late_bss": 16
+  },
+  "nes_on": {
+    "text": -9239,
+    "rodata": -40,
+    "data": 16,
+    "late_bss": 16
+  }
+}

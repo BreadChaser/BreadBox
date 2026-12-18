@@ -2,6 +2,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <3ds.h>
 #include "bb_system.h"
 
@@ -19,6 +20,8 @@ typedef struct {
 	int spine;               // spine atlas cell, -1 none
 	u8 region;               // SHELF_REGION_*: the original-style spine
 	u8 discs;                // discs in the case (0 unknown: one)
+	bool nocover;            // its small cover was looked for and there is none: no colour is coming
+	bool logo;               // its game logo came from the card's spine cache this session: a return waits for it
 	char serial[12];         // product code from the file name ("SLPS-01234"), "" unknown
 	u32 last, seconds;       // play history
 	char title[BB_LIBRARY_TITLE];
@@ -46,11 +49,24 @@ void bb_library_sort(bb_library_row *row, int mode);
 typedef void (*bb_library_prepare)(bb_library_game *, const bb_system_t *, int, const bb_catalog_item *, int);
 int bb_library_build(bb_library_row *rows, int max_rows, bb_library_game *games, int max_games,
  int *nrows, int *total, char *last_title, size_t title_cap, bb_library_prepare prepare);
-bool bb_library_favorite(bb_library_game *games, int count, const bb_library_game *game, int *live_row);
+int bb_library_favorites(bb_library_row *fav, bb_library_game *games, int count, int max_games);
+bool bb_library_favorite(bb_library_game *games, int count, const bb_library_game *game);
+/* The A-Z index (library_letters.c): letter 0 is "#" (a title that starts with a digit or a symbol), 1-26 A-Z. */
+#define BB_LETTERS 27
+#define BB_LETTER_OTHER 0
+int bb_library_letter(const char *title);
+void bb_library_letters(const bb_library_row *row, int first[BB_LETTERS]);   /* each letter's first game, -1 none */
+int bb_library_letter_jump(const bb_library_row *row, int selected, int direction);   /* the next / previous letter's first game; selected at an end */
+static inline __attribute__((always_inline)) bool bb_library_launch_row(const bb_system_t *system,
+	int row, const bb_catalog_item *item, char *path, size_t cap)
+{
+	const bb_shell_ops *ops=system->shell;
+	return ops && ops->launch ? ops->launch(row,path,cap) : snprintf(path,cap,"%s",item->path)<(int)cap;
+}
 bool bb_library_launch(const bb_library_game *game, char *path, size_t cap, const char **why, int *live_row);
 
 // The same controls are published for every library presentation.
 #include "ui.h"
-enum { BB_LIBRARY_SYSTEMS, BB_LIBRARY_GAMES, BB_LIBRARY_HELD };
+enum { BB_LIBRARY_SYSTEMS, BB_LIBRARY_GAMES, BB_LIBRARY_HELD, BB_LIBRARY_LIST };   // LIST: the list themes' games (A plays)
 #define BB_LIBRARY_ACTIONS 4
 int bb_library_actions(int phase, bool favorite, const char *primary, ui_button_t *out, int capacity);

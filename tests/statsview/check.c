@@ -17,13 +17,16 @@ typedef struct { int px, py; } touchPosition;
 static struct { int show_fps, touch_click_left; } g_cfg;
 static bool g_new3ds;
 #define C2D_AlignRight 1
+#define C2D_AlignCenter 2
 static int labels, bars;
+static const char *expected;
 static float label_x, bar_end;
 static u32 label_align;
 static void *libui_font(void) { return NULL; }
 static void ui_text_pixels(void *font, float x, float y, float pixels, float spacing, float width, u32 color, u32 align, const char *s) {
  labels++; label_x=x; label_align=align;
- assert(width==62 || width==-62);
+ assert(width==-104 && y==225 && pixels==15 && !font);
+ assert(expected && !strcmp(s,expected));
 }
 static void C2D_DrawRectSolid(float x,float y,float z,float w,float h,u32 c) { bars++; bar_end=x+w; }
 static bool sw_stats, sw_prof, linked;
@@ -43,7 +46,10 @@ static bool config_widescreen(void) { return false; }
 static void config_save(void) { saves++; }
 static unsigned audio_occupancy(void) { return 45; }
 static size_t linearSpaceFree(void) { return 2048*1024; }
-static C2D_TextBuf C2D_TextBufNew(int n) { return (void*)1; }
+static int text_bufs;   /* live overlay text buffers */
+#define C2D_TextBufDelete fake_text_buf_delete
+static C2D_TextBuf C2D_TextBufNew(int n) { text_bufs++; return (void*)1; }
+static void fake_text_buf_delete(C2D_TextBuf b) { assert(b && text_bufs==1); text_bufs--; }
 static void C2D_TextBufClear(C2D_TextBuf b) {}
 static void C2D_TextParse(C2D_Text *t, C2D_TextBuf b, const char *s) { snprintf(t->value,sizeof(t->value),"%s",s); parses++; }
 static void C2D_TextOptimize(C2D_Text *t) {}
@@ -58,6 +64,7 @@ static void hidTouchRead(touchPosition *t) { *t=touch; }
 #include "../../include/breadbox/game_palette.h"
 game_palette_t g_game_palette;
 #include "../../app/ui/statsview.c"
+#include "../../app/ui/statsview_release.c"
 static void frames(unsigned n) { while(n--) statsview_frame(); }
 static unsigned staged;
 static void stage_mode(void){staged++;}
@@ -68,11 +75,14 @@ int main(void) {
  assert(!statsview_collecting() && parses==0);
  frames(60); assert(emulated==0);
  statsview_cycle(); assert(g_cfg.show_fps==1 && saves==1);
+ // A blank initial sample must not issue a draw or fall back to the legacy panel.
+ assert(statsview_draw_corner() && !labels && !bars);
  statsview_sample s={.fps=30,.target=60,.emu=20,.max=28,.present=2,.wait=1,.gpu=.2,.skipped=30,.late=9,.elapsed=1000,
   .detail={"Frameskip: auto"},
   .audio="audio in=44100/60 calls queue=100..3000 (target 3072) underruns=7 drop=0",
   .renderer="pica: cmdlist 1ms; state 1ms; ends: atlas 1; evictions by size 0 0 0 0; 22 batches 88 prims 17 tile decodes (0 evictions 0 invalidations) 19 uploads 3 syncs 2 readbacks"};
  frames(60); adapter_update(&s); // discard the partial/hidden interval
+ assert(statsview_draw_corner() && !labels);
  frames(60); adapter_update(&s);
  // A native-30 game at full emulated speed shows 30, even with 60 repaints.
  assert(!strcmp(brief,"30 FPS") && !strcmp(speed_label,"100% speed"));
@@ -98,11 +108,17 @@ int main(void) {
  s.elapsed=1000; front.top=60; front.drawn=30;
  frames(120); adapter_update(&s); assert(!strcmp(speed_label,"200% speed"));
  assert(statsview_redraw(0));
- statsview_draw(); assert(labels==2 && bars==4 && label_x==12 && bar_end==74 && label_align==0);
+ expected="30  200%";
+ assert(statsview_draw_corner()); assert(labels==1 && !bars && label_x==306 && label_align==C2D_AlignRight);
  g_new3ds=true; g_cfg.touch_click_left=1;statsview_context(NULL,true,NULL);
- statsview_draw(); assert(labels==4 && bars==8 && label_x==308 && bar_end==308 && label_align==C2D_AlignRight);
+ assert(statsview_draw_corner()); assert(labels==2 && !bars && label_x==14 && !label_align);
+ front.top=front.drawn=120; frames(240); adapter_update(&s);
+ expected="120  400%"; assert(statsview_draw_corner() && labels==3);
+ front.top=front.drawn=60; frames(60); adapter_update(&s);
+ expected="60  100%"; assert(statsview_draw_corner() && labels==4);
+ front.drawn=30;
  g_new3ds=false; g_cfg.touch_click_left=0;statsview_context(NULL,false,NULL);
- statsview_cycle(); assert(g_cfg.show_fps==2);
+ statsview_cycle(); assert(g_cfg.show_fps==2 && !statsview_draw_corner());
  frames(60); adapter_update(&s);
  assert(!strcmp(lines[1],"Emulated 60.0/60  speed 100%"));
  assert(!strcmp(lines[2],"Shown 30.0/s  host 60.0/s  late 9"));
@@ -145,6 +161,10 @@ int main(void) {
   assert(statsview_redraw(0) && !statsview_redraw(0));
   assert(fps_mode==&g_cfg.show_fps && mirrored==!!left && save_mode==config_save);
  }
+ // A launch frees the overlay text (made mid-game it split the heap for the games after); begin makes it again.
+ g_cfg.show_fps=2;statsview_context(NULL,false,NULL);statsview_begin("PS1");assert(buf && text_bufs==1);
+ statsview_release();assert(!buf && !text_bufs);statsview_draw();assert(!buf);statsview_release();
+ statsview_begin("GBA");assert(buf && text_bufs==1);
  // Write real formatted rows for the offline mockup.
  g_cfg.show_fps=2; frames(60); adapter_update(&s); frames(60); adapter_update(&s);
  for(int i=0;i<ROWS;i++) puts(lines[i]);

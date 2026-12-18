@@ -15,12 +15,24 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+#define UI_LINE_TEST
+static int decode_utf8(uint32_t *cp, const unsigned char *s)
+{
+	int n = *s < 128 ? 1 : *s < 224 ? 2 : *s < 240 ? 3 : 4;
+	*cp = *s & (127 >> n);
+	for (int i = 1; i < n; i++) {
+		if ((s[i] & 192) != 128) return -1;
+		*cp = (*cp << 6) | (s[i] & 63);
+	}
+	return n;
+}
 #include "../../app/ui/ui_font.c"
 #include "ui_style.h"
 
 /* ---- the fonts ---- */
 static TGLP_s tglp;
-static FINF_s finf = { &tglp, 0, 0 };
+static FINF_s finf = { &tglp, 0, 0, 0 };
 static u8 *sheet;
 static char charset[128];
 static charWidthInfo_s widths[128];
@@ -123,7 +135,12 @@ FINF_s *C2D_FontGetInfo(C2D_Font f) { (void)f; return &finf; }
 int C2D_FontGlyphIndexFromCodePoint(C2D_Font f, u32 ch)
 {
 	(void)f;
-	if (real_font) return real_index[ch & 127];
+	if (ch >= 128) {
+		if (ch == 0xe9) return 2;
+		if (!f && (ch == 0x25a1 || ch == 0x4e09 || ch == 0x56fd || ch == 0x5fd7)) return 1;
+		return ch > 65535 ? -1 : finf.alterCharIndex;
+	}
+	if (real_font) return real_index[ch];
 	const char *p = strchr(charset, (int)ch);
 	return p ? (int)(p - charset) : 0;   /* a missing letter draws the font's replacement glyph ('?') */
 }
@@ -180,7 +197,7 @@ static void body_surfaces(void)
 	for (float y = UI_ROOM_ROWS_Y; y <= UI_ROOM_HINT_Y; y += UI_ROOM_LIST_STEP)
 		for (unsigned i = 0; i < sizeof(px) / sizeof(px[0]); i++)
 			on_line("room card line", UI_PAPER_TOP(y, px[i] / 30.0f), px[i] / 30.0f, y);
-	on_line("game card foot line", UI_PAPER_TOP(UI_ROOM_GAME_HINT_Y, UI_ROOM_HINT_PX / 30.0f), UI_ROOM_HINT_PX / 30.0f, UI_ROOM_GAME_HINT_Y);
+	on_line("game card facts", UI_PAPER_TOP(UI_ROOM_FACTS_Y, UI_TEXT_FLOOR), UI_TEXT_FLOOR, UI_ROOM_FACTS_Y);
 	/* the postcards: the handwriting on the back's first address line (pc_hand: UI_PAPER_TOP(0) about the line), the
 	   Continue postcard's name lines, its foot and the blank card's line */
 	on_line("postcard handwriting", UI_PC_TOP_RULE_Y + UI_PAPER_TOP(0, UI_PC_HAND_BIG), UI_PC_HAND_BIG, UI_PC_TOP_RULE_Y);
@@ -212,6 +229,59 @@ static void body_font(const char *name, int cell, int declared, int edge, int fm
 	}
 	printf("  %-46s letters at %5.2f/30: every ruled line, every size\n", name, got);
 }
+/* Compare the actual Latin ink from the title sheet at the original draw
+ * coordinates, then exercise a mixed string and both missing-index cases. */
+static unsigned char pixels[64][512], original[64][512];
+static C2D_Font drawn;
+static float drawn_y, drawn_size;
+static char drawn_line[256];
+C2D_Font theme_assets_body_font(void) { return (C2D_Font)2; }
+void __real_ui_text_ex(C2D_Font font, float x, float y, float size, u32 color, u32 flags, const char *s)
+{
+	assert(color == 123 && flags == 5);
+	drawn = font; drawn_y = y; drawn_size = size;
+	strcpy(drawn_line, s);
+	if (font != libui_font()) return;
+	for (; *s; s++) {
+		unsigned c = (unsigned char)*s;
+		int glyph = real_index[c], per = tglp.nRows * tglp.nLines;
+		int ox = glyph % tglp.nRows * (tglp.cellWidth + 1) + 1;
+		int oy = (glyph % per / tglp.nRows) * (tglp.cellHeight + 1) + 1;
+		const u8 *data = tglp.sheetData + (glyph / per) * tglp.sheetSize;
+		for (int r = 0; r < tglp.cellHeight; r++)
+			for (int col = 0; col < widths[c].glyphWidth; col++) {
+				unsigned pos = texel(ox + col, oy + r, tglp.sheetWidth);
+				pixels[(int)(y + r * size)][(int)(x + col * size)] =
+					tglp.sheetFmt == GPU_A8 ? data[pos] : (data[pos / 2] >> (4 * (pos & 1))) & 15;
+			}
+		x += size * widths[c].charWidth;
+	}
+}
+
+static void check_lines(void)
+{
+	const char *latin = "Rev 1 (USA)?";
+	__real_ui_text_ex(libui_font(), 5, 4, 1, 123, 5, latin);
+	memcpy(original, pixels, sizeof pixels);
+	memset(pixels, 0, sizeof pixels);
+	assert(memcmp(original, pixels, sizeof pixels));
+	__wrap_ui_text_ex(libui_font(), 5, 4, 1, 123, 5, latin);
+	assert(drawn == libui_font() && !memcmp(original, pixels, sizeof pixels));
+	C2D_Font body = theme_assets_body_font();
+	__wrap_ui_text_ex(body, 5, 4, 1, 123, 5, "Pokémon?");
+	assert(drawn == body && drawn_y == 4 && drawn_size == 1 && !strcmp(drawn_line, "Pokémon?"));
+	const char *mixed = "三国志 (USA) (Rev 1) 한😀";
+	float size = ui_face_body_scale(), y = 50 - size * ui_face_baseline(UI_FACE_BODY);
+	__wrap_ui_text_ex(body, 5, y, size, 123, 5, mixed);
+	assert(!drawn && !strcmp(drawn_line, "三国志 (USA) (Rev 1) □□"));
+	assert(fabsf(drawn_y + drawn_size * ui_face_baseline(UI_FACE_SYSTEM) - 50) < .001f);
+	char buf[UI_LINE_BYTES];
+	assert(!ui_line_face(body, &mixed, &size, NULL, buf));
+	assert(size == drawn_size && !strcmp(mixed, drawn_line));
+	__wrap_ui_text_ex(body, 5, 4, 1, 123, 5, "\xff" "ABC三\xe2\x80");
+	assert(!drawn && !strcmp(drawn_line, "□ABC三□□"));
+}
+
 int main(int argc, char **argv)
 {
 	assert(argc == 2);
@@ -240,6 +310,7 @@ int main(int argc, char **argv)
 	/* the dev log line: only with the dev switch */
 	logged = 0; ui_font_log(); assert(!logged);
 	dev = true; ui_font_log(); assert(logged == 2);
+	check_lines();
 	printf("text_baseline PASS: %d placements on ruled lines across 7 fonts\n", checks);
 	return 0;
 }

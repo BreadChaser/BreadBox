@@ -7,12 +7,12 @@
 #include "libui.h"
 #include "covers.h"
 #include "cold_code.h"
-typedef void *C2D_SpriteSheet;
 typedef struct { C3D_Tex *tex; const Tex3DS_SubTexture *sub; } C2D_Image;
 typedef struct { int unused; } C2D_ImageTint;
-static C2D_SpriteSheet C2D_SpriteSheetLoad(const char *p){(void)p;return NULL;}
-static void C2D_SpriteSheetFree(C2D_SpriteSheet p){(void)p;}
-static C2D_Image C2D_SpriteSheetGetImage(C2D_SpriteSheet p,int n){(void)p;(void)n;return (C2D_Image){0};}
+/* PSX3D's moving scene (list_scene.c): drawn or, without memory for it, not; the looks then paint their plain page. */
+static int scene_draws,scene_releases;static bool scene_refused;
+bool list_scene_draw(void){scene_draws++;return !scene_refused;}
+void list_scene_release(void){scene_releases++;}
 static void C2D_PlainImageTint(C2D_ImageTint *p,u32 c,float a){(void)p;(void)c;(void)a;}
 static void C2D_DrawImageAt(C2D_Image i,float x,float y,float z,const C2D_ImageTint *t,float sx,float sy)
 {(void)i;(void)x;(void)y;(void)z;(void)t;(void)sx;(void)sy;}
@@ -40,7 +40,27 @@ int ui_fit_lines(C2D_Font font,const char *s,float size,float min,float w,int ma
 {(void)font;(void)min;(void)w;(void)max;snprintf(out[0],sizeof(out[0]),"%s",s);*got=size;return 1;}
 C2D_Font libui_font(void){return NULL;}
 static int cover_ids[16],ncover_ids;
-C3D_Tex *covers_get(int id,Tex3DS_SubTexture *sub){(void)sub;cover_ids[ncover_ids++%16]=id;return NULL;}
+static bool cover_cached;
+static int cover_phase, cover_dots, cover_holes;
+C3D_Tex *covers_get(int id,Tex3DS_SubTexture *sub)
+{
+ static int texture;
+ cover_ids[ncover_ids++%16]=id;
+ if (!cover_cached || !sub) return NULL;
+ sub->width = sub->height = 64;
+ return (C3D_Tex *)&texture;
+}
+int covers_arriving(int id){(void)id;return cover_phase;}
+void C2D_DrawCircleSolid(float x,float y,float z,float r,u32 c)
+{
+ (void)x;(void)y;(void)c;
+ if(z==UI_LOOK_MARK_Z && r==UI_LOOK_WAIT_RADIUS) cover_dots++;
+ if(z==UI_LOOK_WAIT_HOLE_Z && r==UI_LOOK_WAIT_HOLE) cover_holes++;
+}
+#include "icons.h"
+static int place_pictures;   /* PSX3D's own pictures drawn (icons.c) */
+bool icons_draw(int slot,int id,float cx,float cy,float size,bool lit,float alpha,float z)
+{(void)slot;(void)cx;(void)cy;(void)size;(void)lit;(void)alpha;(void)z;if(id<0)return false;assert(id==ICON_TOGETHER||id==ICON_SETTINGS||id==ICON_SHARE);place_pictures++;return true;}
 void ui_icon_draw(int icon,float x,float y,float size,u32 c,u32 bg)
 {(void)icon;(void)x;(void)y;(void)size;(void)c;(void)bg;}
 void shelf_scene_card(const shelf_card *c){record(c->title);}
@@ -52,7 +72,7 @@ void flist_draw_sections(const flist_t *f,int n,int sel,float x,float y,float w,
 {
  (void)x;(void)y;(void)w;(void)h;(void)accent;
  drawn_rows=rows;
- assert(sel>=0&&sel<n&&!heading(sel,ud));
+ assert(!n || (sel>=0&&sel<n&&!(heading && heading(sel,ud))));   /* an empty list draws no rows (ui.c) */
  for(int i=(int)f->scroll;i<n&&i<(int)f->scroll+rows;i++){record(label(i,ud));record(value(i,ud));}
 }
 
@@ -60,9 +80,13 @@ void C2D_DrawRectangle(float x,float y,float z,float w,float h,u32 a,u32 b,u32 c
 {(void)a;(void)b;(void)c;(void)d;C2D_DrawRectSolid(x,y,z,w,h,a);}
 float ui_text_width(C2D_Font f,float size,const char *s){(void)f;return strlen(s)*size*15;}
 #include "../../app/ui/look_style.c"
-#define look_list_draw production_look_list_draw
-#include "../../app/ui/look_list.c"
-#undef look_list_draw
-void look_list_draw(const flist_t *f,int n,int sel,float x,float y,float w,float rh,int rows,
- const char *(*label)(int,void *),const char *(*value)(int,void *),void *ud,bool (*heading)(int,void *))
-{drawn_rows=rows;production_look_list_draw(f,n,sel,x,y,w,rh,rows,label,value,ud,heading);}
+#include "../../app/ui/letter_strip.c"
+#ifndef PAINT_HAVE_LETTERS
+#include "../../app/ui/library_letters.c"
+#endif
+/* The shared bar and header (ui.c): the cells' bounds and words, the title. */
+#ifndef PAINT_OWN_BAR
+void ui_bar_draw(const ui_button_t *b,int n)
+{for(int i=0;i<n;i++){rectangle(UI_BOTTOM_SCREEN_WIDTH*i/(float)n,BAR_TOP,UI_LOOK_PANEL_Z,UI_BOTTOM_SCREEN_WIDTH/(float)n,UI_SCREEN_HEIGHT-BAR_TOP);record(b[i].label);}}
+#endif
+void ui_menu_header(const char *title,const char *right){(void)right;record(title);}

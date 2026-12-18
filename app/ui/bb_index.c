@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #define _DEFAULT_SOURCE
 #include "ht_trace.h"
+#include "bb_paths.h"
 #include "app_policy.h"
 #include "bb_index.h"
 #include "bb_registry.h"
@@ -38,10 +39,10 @@ static void pause_worker(void) { svcSleepThread(10000000); }
 static Thread worker;
 #endif
 #ifndef BB_INDEX_CACHE
-#define BB_INDEX_CACHE APP_SD_ROOT "/library-index"
+#define BB_INDEX_CACHE BBP_LIBRARY_INDEX_FILE
 #endif
 #define PATH_CAP 512
-/* No time, file or folder limit: a big library always finishes (owner 2026-11-12). The only limits are memory:
+/* No time, file or folder limit: a big library always finishes. The only limits are memory:
  * a list keeps at most MAX_ITEMS games in MAX_BYTES of titles, keys, covers and paths (about 250-300 bytes a game),
  * and a check holds two lists at once (the one shown and the fresh one), 6 MiB at most of the Old 3DS's ~11 MiB
  * free in the room. That is about 12,000 games, eight times a 1,469-game card. The subfolders still waiting to be
@@ -65,8 +66,9 @@ int bb_index_folder_hint(const char *name)
  for(const char *const *f=foreign_folders;*f;f++)if(!strcmp(n,*f)||!strcmp(p,*f))return -1;
  return 0;
 }
-typedef struct { const bb_system_t *system; bb_entry entry; char path[]; } item;
-typedef struct { item *items[MAX_ITEMS]; unsigned count,bytes,system_counts[BB_MAX_SYSTEMS]; } snapshot;
+#define INDEX_SIZE_UNKNOWN UINT64_MAX
+typedef struct { const bb_system_t *system; bb_entry entry; uint64_t file_size; char path[]; } item;
+typedef struct { item *items[MAX_ITEMS]; unsigned count,bytes,system_counts[BB_MAX_SYSTEMS]; char scan_folder[96]; } snapshot;
 static snapshot *current;
 static char requested[PATH_CAP];
 static unsigned request_id, current_id, generation;
@@ -145,6 +147,11 @@ static bool run_deferred(void)
  if(!job)return false;
  ht_mark("index job enter",(uint32_t)(uintptr_t)job->fn);job->fn(job->arg);ht_mark("index job leave",(uint32_t)(uintptr_t)job->fn);if(!reserved)free(job);return true;
 }
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+/* Setup's save move between its games (it runs as one long job here): whatever was queued meanwhile goes first, one
+ * job per call (visible reads, the importer), so no screen and no launch drain waits for the whole move. */
+bool bb_index_move_checkpoint(void){return run_deferred();}
+#endif
 static void release(snapshot *s)
 {
     if (!s) return;
@@ -173,35 +180,76 @@ static uint32_t content(const snapshot *s)
 static uint32_t last_content;
 static struct { const snapshot *s; const bb_system_t *system; int index; unsigned at; } walk_at;   /* bb_index_get */
 static bool have_content;
+static char validated_root[PATH_CAP];
+static bool validated_clean;
+/* One system's games (as content() hashes them): a new snapshot moves only the generation of the systems whose
+ * games changed, so a game added to one system does not rebuild another's list (each rebuild copied every name
+ * again between the bookcase's big blocks: a GBA game added after boot pinned the PlayStation titles too). */
+static uint32_t system_content[BB_MAX_SYSTEMS] BB_MENU_BSS;
+static unsigned system_generation[BB_MAX_SYSTEMS] BB_MENU_BSS;
+/* system_content is what readers of this system hold. Not known: before the first snapshot, and once a scan appends to
+ * the published snapshot (readers copied rows the hash never saw; an interrupted scan leaves it so): the next snapshot
+ * then moves the system's generation whatever its hash. */
+static bool system_known[BB_MAX_SYSTEMS] BB_MENU_BSS;
+static BB_MENU_CODE void system_contents(const snapshot *s, uint32_t out[BB_MAX_SYSTEMS])
+{
+    for (unsigned i = 0; i < BB_MAX_SYSTEMS; i++) out[i] = 2166136261u;
+    for (unsigned i = 0; i < s->count; i++) {
+        const item *p = s->items[i];
+        unsigned k = 0;
+        while (k < bb_system_count && k < BB_MAX_SYSTEMS && bb_systems[k] != p->system) k++;
+        if (k >= BB_MAX_SYSTEMS || k >= bb_system_count) continue;
+        uint32_t h = out[k];
+        const char *parts[] = {p->path, p->entry.key, p->entry.title, p->entry.cover};
+        for (unsigned j = 0; j < sizeof(parts) / sizeof(parts[0]); j++)
+            for (const char *c = parts[j];; c++) { h = (h ^ (unsigned char)*c) * 16777619u; if (!*c) break; }
+        out[k] = (h ^ p->entry.group ^ ((uint32_t)p->entry.part << 24) ^ ((uint32_t)p->entry.flags << 16)) * 16777619u;
+    }
+}
+/* Under the lock. bump: the snapshot replaced the games (generation moved): each system whose games changed, or
+ * whose readers' rows are not known, moves too. */
+static BB_MENU_CODE void remember_systems(const uint32_t now[BB_MAX_SYSTEMS], bool bump)
+{
+    for (unsigned i = 0; i < BB_MAX_SYSTEMS; i++) {
+        if (bump && (!system_known[i] || now[i] != system_content[i])) system_generation[i]++;
+        system_content[i] = now[i];
+        system_known[i] = true;
+    }
+}
 static bool publish(snapshot *s, unsigned id, bool same)
 {
+    uint32_t now[BB_MAX_SYSTEMS];
+    system_contents(s, now);
     LOCK();
     if (stopping || request_id!=id) { UNLOCK(); return false; }
     snapshot *old=current; current=s; current_id=id; generation+=!same; walk_at.s=NULL;
+    remember_systems(now, !same);
     UNLOCK(); release(old); return true;
 }
-static bool append(snapshot *s,const bb_system_t *system,const char *path,const bb_entry *entry,bool live)
+static bool append(snapshot *s,const bb_system_t *system,const char *path,const bb_entry *entry,uint64_t file_size,bool live)
 {
  size_t bytes=sizeof(item)+strlen(path)+1;
  if(s->count>=MAX_ITEMS || s->bytes+bytes>MAX_BYTES)return false;
  item *p=malloc(bytes);if(!p)return false;
- p->system=system;p->entry=*entry;strcpy(p->path,path);
+ p->system=system;p->entry=*entry;p->file_size=file_size;strcpy(p->path,path);
  if(live)LOCK();
  s->items[s->count++]=p;s->bytes+=bytes;
- for(unsigned i=0;i<bb_system_count && i<BB_MAX_SYSTEMS;i++)if(bb_systems[i]==system){s->system_counts[i]++;break;}
+ for(unsigned i=0;i<bb_system_count && i<BB_MAX_SYSTEMS;i++)if(bb_systems[i]==system){s->system_counts[i]++;if(live && s==current)system_known[i]=false;break;}
  if(live)UNLOCK();
  return true;
 }
+/* An unchanged file (same path and size) is taken from this cache without being opened: bump the version
+ * whenever a system's probe changes what it accepts or records, or files already on a card keep the old answer. */
 static void cache_magic(unsigned char magic[8])
 {
- memcpy(magic,"BBI6",4);uint32_t h=2166136261u;
+ memcpy(magic,"BBI8",4);uint32_t h=2166136261u;
  for(unsigned i=0;i<bb_system_count;i++)for(const char *p=bb_systems[i]->id;;p++) {
   h=(h^(unsigned char)*p)*16777619u;if(!*p)break;
  }
  for(unsigned i=0;i<4;i++)magic[4+i]=h>>(i*8);
 }
 /* Portable bounded binary cache. Every record has a kind, LE16 path length,
- * path bytes and (GBA only) 192 header bytes plus an optional legacy CRC (zero on header-only scans). FNV covers root and records.
+ * path bytes, bb_entry, and LE64 file size (for size-trusted re-walks). FNV covers root and records.
  * No structs, pointers, counts or lengths from disk are trusted. */
 static uint32_t hash_bytes(uint32_t h, const void *v, size_t n)
 {
@@ -257,9 +305,10 @@ static snapshot *cache_read(const char *root, unsigned id)
             !io_bytes(f,path,len,false,&hash)) goto bad;
         path[len]=0;
         if (strlen(path)!=len || !safe_path(root,path)) goto bad;
-        if(!io_bytes(f,&e,sizeof(e),false,&hash) || !memchr(e.title,0,sizeof(e.title)) ||
-           !memchr(e.key,0,sizeof(e.key)) || !memchr(e.cover,0,sizeof(e.cover)))goto bad;
-        if(!append(s,bb_systems[rec[0]-1],path,&e,false))goto bad;
+        uint64_t file_size=INDEX_SIZE_UNKNOWN;
+        if(!io_bytes(f,&e,sizeof(e),false,&hash) || !io_bytes(f,&file_size,sizeof(file_size),false,&hash) ||
+           !memchr(e.title,0,sizeof(e.title)) || !memchr(e.key,0,sizeof(e.key)) || !memchr(e.cover,0,sizeof(e.cover)))goto bad;
+        if(!append(s,bb_systems[rec[0]-1],path,&e,file_size,false))goto bad;
     }
     if (hash!=expected || fgetc(f)!=EOF) goto bad;
     goto done;
@@ -281,7 +330,9 @@ static void cache_write(const char *root, snapshot *s, unsigned id)
      item *p=s->items[i];unsigned kind=0,len=strlen(p->path);
      while(kind<bb_system_count && bb_systems[kind]!=p->system)kind++;
      unsigned char rec[3]={kind+1,len&255,len>>8};
-     ok=!cancelled(id) && io_bytes(f,rec,3,true,&hash) && io_bytes(f,p->path,len,true,&hash) && io_bytes(f,&p->entry,sizeof(p->entry),true,&hash);
+     uint64_t file_size=p->file_size;
+     ok=!cancelled(id) && io_bytes(f,rec,3,true,&hash) && io_bytes(f,p->path,len,true,&hash) &&
+        io_bytes(f,&p->entry,sizeof(p->entry),true,&hash) && io_bytes(f,&file_size,sizeof(file_size),true,&hash);
     }
     ok=ok && !fseek(f,16,SEEK_SET) && io32(f,&hash,true);
     bool saved=safe_finish(f,BB_INDEX_CACHE,ok);
@@ -320,9 +371,45 @@ typedef struct {
     uint64_t prefix;                /* sum of raw name/priority signatures already handed out */
 } frame;
 typedef struct {
+    const snapshot *s;
+    uint16_t *slots;   /* 1-based index into s->items[], 0 = empty */
+    unsigned mask;
+} cache_map;
+#ifndef BB_INDEX_TEST
+#define SD_DIR_BATCH 32u
+typedef struct {
+    FS_DirectoryEntry entries[SD_DIR_BATCH];
+    uint16_t path[PATH_CAP];
+} sd_dir_scratch;
+#endif
+typedef struct {
     snapshot *s; unsigned id, dirs, entries, headers, omitted, ambiguous, errors, pending, peak;
-    uint64_t start, last; bool limited; frame *frames[MAX_LEVELS];
+    uint64_t start, last; bool limited, sizes_changed; frame *frames[MAX_LEVELS];
+    cache_map cache;
+#ifdef BB_INDEX_TEST
+    unsigned reused;
+#else
+    FS_Archive sd_arc;
+    bool have_sd_arc;
+    sd_dir_scratch *sd;
+#endif
 } scan;
+static BB_MENU_CODE void cache_map_init(cache_map *m, const snapshot *s)
+{
+    if(!s || !s->count) return;
+    unsigned cap=16;
+    while(cap < s->count*2u) cap<<=1;
+    uint16_t *slots=calloc(cap,sizeof(*slots));
+    if(!slots) return;
+    unsigned mask=cap-1;
+    for(unsigned i=0;i<s->count;i++) {
+        const char *p=s->items[i]->path;
+        unsigned idx=hash_bytes(2166136261u,p,strlen(p))&mask;
+        while(slots[idx]) idx=(idx+1)&mask;
+        slots[idx]=(uint16_t)(i+1);
+    }
+    m->s=s; m->slots=slots; m->mask=mask;
+}
 static bool scan_stop(scan *c)
 {
     if (cancelled(c->id)) return true;
@@ -348,7 +435,7 @@ static void progress(scan *c, const char *phase)
  * cost beyond its request. evictions/rereads: lists freed for room and directories read again. fail_at: an allocation
  * failure at the nth pending allocation (1-based, 0 = off). at_child: called on the worker before each subfolder is
  * walked, with the bytes pending then. */
-static unsigned test_peak, test_live, test_real, test_real_peak, test_allocs, test_slack, test_evictions, test_rereads;
+static unsigned test_peak, test_live, test_real, test_real_peak, test_allocs, test_slack, test_evictions, test_rereads, test_walks, test_probed, test_reused;
 unsigned bb_index_test_fail_pending_at;
 void (*bb_index_test_at_child)(const char *path,unsigned pending);
 unsigned bb_index_test_pending_peak(void){return test_peak;}
@@ -361,6 +448,9 @@ unsigned bb_index_test_worst_slack(void){return test_slack;}
 unsigned bb_index_test_evictions(void){return test_evictions;}
 unsigned bb_index_test_rereads(void){return test_rereads;}
 unsigned bb_index_test_pending_allocs(void){return test_allocs;}
+unsigned bb_index_test_walks(void){LOCK();unsigned v=test_walks;UNLOCK();return v;}
+unsigned bb_index_test_last_probed(void){LOCK();unsigned v=test_probed;UNLOCK();return v;}
+unsigned bb_index_test_last_reused(void){LOCK();unsigned v=test_reused;UNLOCK();return v;}
 #endif
 /* One allocation charged to the scan; NULL (the scan limited) when the traversal's cap or the heap is out. */
 static void *pending_alloc(scan *c,size_t n)
@@ -503,7 +593,7 @@ static int classify(scan *c,const char *dir,unsigned depth,const struct dirent *
         if(!directory && !S_ISREG(st.st_mode)) return ENTRY_SKIP;
     }
     if(!directory) return ENTRY_FILE;
-    if(!strcasecmp(path,APP_SD_ROOT) || !strcasecmp(path,APP_LEGACY_PSX3D_ROOT) ||
+    if(!strcasecmp(path,BBP_ROOT) || !strcasecmp(path,APP_LEGACY_PSX3D_ROOT) ||
         !strcasecmp(path,"sdmc:/Nintendo 3DS") || !strcasecmp(path,"sdmc:/DCIM")) return ENTRY_SKIP;
     if(depth>=12 || strlen(de->d_name)>255) { c->omitted+=first; return ENTRY_SKIP; }
     return ENTRY_DIR;
@@ -562,6 +652,18 @@ static bool rebuild(scan *c,frame *f,const char *dir,unsigned depth)
     return l->total>0;
 }
 PSX3D_COLD static void walk(scan *c, const char *dir, unsigned depth);
+static __attribute__((noinline,section(".bb_menu.text.setup_scan_folder"))) void note_scan_folder(unsigned id,const char *dir)
+{
+    LOCK();
+    if(current && current_id==id && request_id==id && !stopping){
+        size_t len=dir?strlen(dir):0;
+        size_t cap=sizeof(current->scan_folder);
+        size_t start=len<cap?0:len-cap+1;
+        if(dir)memcpy(current->scan_folder,dir+start,len-start);
+        current->scan_folder[len-start]=0;
+    }
+    UNLOCK();
+}
 /* Folder names prioritize supported systems, never override file validation.
  * Other-system folders cost directory enumeration only for foreign formats;
  * supported files in a mislabeled subtree are still discovered. */
@@ -582,17 +684,96 @@ static void walk_children(scan *c,frame *f,const char *dir,unsigned depth)
 #ifdef BB_INDEX_TEST
         if(bb_index_test_at_child)bb_index_test_at_child(path,c->pending);
 #endif
-        if(!scan_stop(c)) walk(c,path,depth+1);
+        if(!scan_stop(c)) {walk(c,path,depth+1);note_scan_folder(c->id,dir);}
     }
     list_free(c,l);
 }
+/* Trust a cached entry when both path and directory-listed file size match (Hold-Y clears c->cache).
+ * Returns true if reused without opening/probing; launch still verifies cartridge/disc before saves. */
+static BB_MENU_CODE bool cache_reuse(scan *c,const char *path,uint64_t file_size)
+{
+    if(!c->cache.slots || file_size==INDEX_SIZE_UNKNOWN) return false;
+    unsigned idx=hash_bytes(2166136261u,path,strlen(path))&c->cache.mask;
+    while(c->cache.slots[idx]) {
+        const item *hit=c->cache.s->items[c->cache.slots[idx]-1];
+        if(!strcmp(hit->path,path)) {
+            if(hit->file_size==file_size) {
+#ifdef BB_INDEX_TEST
+                c->reused++;
+#endif
+                if(!append(c->s,hit->system,path,&hit->entry,file_size,true)) c->limited=true;
+                return true;
+            }
+            c->sizes_changed=true;
+            return false;
+        }
+        idx=(idx+1)&c->cache.mask;
+    }
+    return false;
+}
+static inline void probe_file(scan *c,const char *path,uint64_t file_size)
+{
+    if(cache_reuse(c,path,file_size)) return;
+    bb_entry entry={0};
+    const bb_system_t *system=bb_system_probe_path(path,&entry);
+    if(system) {
+        c->headers++;
+        if(!append(c->s,system,path,&entry,file_size,true)) c->limited=true;
+        if(!(c->headers%16)) pause_worker();
+    } else {
+        unsigned candidates=0;
+        for(unsigned i=0;i<bb_system_count;i++) candidates+=bb_system_extension(bb_systems[i],path);
+        if(candidates>1) {
+            c->ambiguous++;
+            LOG("index: unidentified/ambiguous game %s; place it in a matching system folder or check its header\n",path);
+        }
+    }
+}
+#ifndef BB_INDEX_TEST
+/* List one SDMC folder in batches of SD_DIR_BATCH: name, directory bit and fileSize arrive together
+ * with zero per-file stat() calls. */
+static inline void walk_dir_sd(scan *c,frame *f,const char *dir,unsigned depth)
+{
+    if(!c->have_sd_arc || !c->sd || strncmp(dir,"sdmc:",5)) { c->errors++; return; }
+    const char *sub=dir[5]=='/'?dir+5:"/";
+    ssize_t units=utf8_to_utf16(c->sd->path,(const uint8_t *)sub,PATH_CAP-1);
+    if(units<=0 || units>=PATH_CAP) { c->errors++; return; }
+    c->sd->path[units]=0;
+    Handle dh;
+    if(R_FAILED(FSUSER_OpenDirectory(&dh,c->sd_arc,fsMakePath(PATH_UTF16,c->sd->path)))) { c->errors++; return; }
+    while(!scan_stop(c)) {
+        u32 count=0;
+        if(R_FAILED(FSDIR_Read(dh,&count,SD_DIR_BATCH,c->sd->entries)) || count>SD_DIR_BATCH) { c->errors++; break; }
+        if(!count) break;
+        for(u32 i=0;i<count && !scan_stop(c);i++) {
+            struct dirent de;
+            ssize_t len=utf16_to_utf8((uint8_t *)de.d_name,c->sd->entries[i].name,sizeof(de.d_name)-1);
+            if(len<=0 || len>=(ssize_t)sizeof(de.d_name)) { c->errors++; goto close_dir; }
+            de.d_name[len]=0;
+            de.d_type=(c->sd->entries[i].attributes & FS_ATTRIBUTE_DIRECTORY)?DT_DIR:DT_REG;
+            c->entries++; progress(c,"directory");
+            char path[PATH_CAP];
+            int kind=classify(c,dir,depth,&de,path,true);
+            if(kind==ENTRY_DIR) { if(!push(c,f,depth,de.d_name)) goto close_dir; }
+            else if(kind==ENTRY_FILE) probe_file(c,path,c->sd->entries[i].fileSize);
+        }
+    }
+close_dir:
+    if(R_FAILED(FSDIR_Close(dh))) c->errors++;
+}
+#endif
 PSX3D_COLD static void walk(scan *c, const char *dir, unsigned depth)
 {
     if(scan_stop(c)) return;
-    DIR *d=opendir(dir); c->dirs++;
-    if(!d) { c->errors++; return; }
-    struct dirent *de;
+    note_scan_folder(c->id,dir);
+    c->dirs++;
     frame f; memset(&f,0,sizeof(f)); c->frames[depth]=&f;
+#ifndef BB_INDEX_TEST
+    walk_dir_sd(c,&f,dir,depth);
+#else
+    DIR *d=opendir(dir);
+    if(!d) { c->errors++; note_scan_folder(c->id,NULL); c->frames[depth]=NULL; return; }
+    struct dirent *de;
     while(!scan_stop(c)) {
         errno=0;
         de=readdir(d);
@@ -602,20 +783,15 @@ PSX3D_COLD static void walk(scan *c, const char *dir, unsigned depth)
         int kind=classify(c,dir,depth,de,path,true);
         if(kind==ENTRY_SKIP) continue;
         if(kind==ENTRY_DIR) { if(!push(c,&f,depth,de->d_name)) break; continue; }
-        bb_entry entry={0};
-        const bb_system_t *system=bb_system_probe_path(path,&entry);
-        if(system) {c->headers++;if(!append(c->s,system,path,&entry,true))c->limited=true; if(!(c->headers%16))pause_worker();}
-        else {
-            unsigned candidates=0;
-            for(unsigned i=0;i<bb_system_count;i++)candidates+=bb_system_extension(bb_systems[i],path);
-            if(candidates>1) {
-                c->ambiguous++;
-                LOG("index: unidentified/ambiguous game %s; place it in a matching system folder or check its header\n",path);
-            }
-        }
+        uint64_t file_size=INDEX_SIZE_UNKNOWN;
+        struct stat st;
+        if(!lstat(path,&st) && S_ISREG(st.st_mode)) file_size=(uint64_t)st.st_size;
+        probe_file(c,path,file_size);
     }
     closedir(d);
+#endif
     walk_children(c,&f,dir,depth);
+    note_scan_folder(c->id,NULL);
     c->frames[depth]=NULL;
 }
 #ifdef BB_INDEX_TEST
@@ -654,22 +830,40 @@ static void worker_main(void *unused)
         if(!s || (!retained && !publish(s,id,same))) { release(s); goto finish; }
         if(cached) {
             last_content=content(s); have_content=true;
-            LOCK();if(request_id==id && !stopping)complete=true;UNLOCK();
+            LOCK();
+            if(request_id==id && !stopping)complete=true;
+            bool reuse=same && !refresh && validated_clean && !strcmp(validated_root,root);   /* the file read back is the list the walk validated */
+            UNLOCK();
             LOG("index: cache hit games=%u ms=%llu%s\n",s->count,(unsigned long long)(millis()-start),same?" (same games: generation kept)":"");
+            if(reuse) { finished=true; result=BB_INDEX_COMPLETE; goto finish; }
             pause_worker(); /* let the first cached frame render before SD validation */
         }
         /* Cached records stay visible while a private snapshot is validated.
-         * FAT timestamps cannot validate content: walk/probe on the worker.
+         * Normal boot walks trust cached entries whose path and directory-listed size match;
+         * Hold-Y (refresh) re-probes every file from disk. Launch still verifies cartridge/disc identity.
          * Cold scans append incrementally to their published empty snapshot. */
+        LOCK();validated_clean=false;UNLOCK();   /* before the allocation: a failed one must not leave the old list blessed */
         snapshot *fresh=cached?calloc(1,sizeof(*fresh)):s;
         if(!fresh)goto finish;
         scan c={.s=fresh,.id=id,.start=millis(),.last=millis()};
+        if(cached && !refresh) cache_map_init(&c.cache,s);
+#ifndef BB_INDEX_TEST
+        c.sd=malloc(sizeof(*c.sd));
+        c.have_sd_arc=c.sd && R_SUCCEEDED(FSUSER_OpenArchive(&c.sd_arc,ARCHIVE_SDMC,fsMakePath(PATH_EMPTY,"")));
+#endif
 #ifdef BB_INDEX_TEST
         test_real_peak=test_real; test_allocs=0;
+        LOCK();test_walks++;UNLOCK();
 #endif
         walk(&c,root,0);
+#ifndef BB_INDEX_TEST
+        if(c.have_sd_arc) FSUSER_CloseArchive(c.sd_arc);
+        free(c.sd);
+#endif
+        free(c.cache.slots);
 #ifdef BB_INDEX_TEST
         test_peak=c.peak; test_live=c.pending;
+        LOCK();test_probed=c.headers;test_reused=c.reused;UNLOCK();
 #endif
         LOG("index: finish directory=%u entries=%u header=%u games=%u omitted=%u ambiguous=%u errors=%u limited=%d ms=%llu\n",
             c.dirs,c.entries,c.headers,fresh->count,c.omitted,c.ambiguous,c.errors,c.limited,(unsigned long long)(millis()-c.start));
@@ -684,9 +878,13 @@ static void worker_main(void *unused)
             if(cached && next!=last_content) {
                 if(!publish(fresh,id,false)){release(fresh);goto finish;}
                 s=fresh;
+            } else if(cached && c.sizes_changed) {
+                if(!publish(fresh,id,true)){release(fresh);goto finish;}
+                s=fresh;
             } else if(cached) {release(fresh);fresh=s;}
-            if(!cached || refresh || next!=last_content)cache_write(root,fresh,id);
+            if(!cached || refresh || next!=last_content || c.sizes_changed)cache_write(root,fresh,id);
             last_content=next;have_content=true;
+            {uint32_t now[BB_MAX_SYSTEMS];system_contents(fresh,now);LOCK();if(!stopping && request_id==id && current==fresh){remember_systems(now,false);strcpy(validated_root,root);validated_clean=true;}UNLOCK();}
         } else if(cached) release(fresh);
 
 finish:
@@ -746,15 +944,22 @@ bool bb_index_background_start(void)
 void bb_index_start(const char *root, bool refresh)
 {
     if(!root || !*root || strlen(root)>=PATH_CAP) return;
-    if(stopping && !reap_worker()){snprintf(restart_root,sizeof(restart_root),"%s",root);restart_force=refresh;LOCK();busy=true;status=BB_INDEX_SCANNING;UNLOCK();return;}
-    /* Grouped presentation caches validate their content signature. No UI-thread I/O. */
     char normalized[PATH_CAP]; strcpy(normalized,root);
     size_t n=strlen(normalized); while(n>1 && normalized[n-1]=='/') normalized[--n]=0;
+    if(stopping && !reap_worker()){
+        restart_force=refresh || (restart_force && !strcmp(restart_root,normalized));
+        strcpy(restart_root,normalized);
+        LOCK();if(refresh)validated_clean=false;busy=true;status=BB_INDEX_SCANNING;UNLOCK();
+        return;
+    }
+    restart_root[0]=0;   /* a newer request can arrive before the queued restart is serviced */
+    /* Grouped presentation caches validate their content signature. No UI-thread I/O. */
     if(!bb_index_background_start())return;
     LOCK();
     if(!refresh && have_worker && request_id && !strcmp(normalized,requested)) { UNLOCK(); return; }
+    if(refresh)validated_clean=false;
     bool keep=current && current_id==request_id && current->count>0 && !strcmp(normalized,requested);
-    strcpy(requested,normalized); request_id++; if(keep)current_id=request_id; busy=true; complete=keep; status=BB_INDEX_SCANNING; force=refresh;signal_worker();
+    strcpy(requested,normalized); request_id++; if(keep){current_id=request_id;current->scan_folder[0]=0;} busy=true; complete=keep; status=BB_INDEX_SCANNING; force=refresh;signal_worker();
     UNLOCK();
 
 }
@@ -763,8 +968,16 @@ void bb_index_service(void)
  if(restart_root[0] && reap_worker()){char root[PATH_CAP];strcpy(root,restart_root);restart_root[0]=0;bb_index_start(root,restart_force);}
 }
 static bool publication_pending;
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+void bb_setup_poll_saves(void) __attribute__((weak));   /* bb_setup.c; host suites without Setup have none */
+#endif
 void bb_index_publish(void)
 {
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ /* every menu frame (ui_begin, the index poll): Setup's save move is followed wherever the player is, so a move a
+  * launch stopped is admitted again in the Library, Settings or any other menu */
+ if(bb_setup_poll_saves)bb_setup_poll_saves();
+#endif
  /* A populated screen cannot freeze another system's presentation. Adapters
   * already detect settled generations and bound incremental publication. */
  bb_index_service();
@@ -787,8 +1000,41 @@ bool bb_index_busy(void) { if(!initialized) return false; LOCK(); bool v=busy; U
 bb_index_status_t bb_index_status(void) { if(!initialized) return BB_INDEX_IDLE; LOCK(); bb_index_status_t v=status; UNLOCK(); return v; }
 unsigned bb_index_scans(void) { if(!initialized) return 0; LOCK(); unsigned v=scans; UNLOCK(); return v; }
 bool bb_index_complete(void) { if(!initialized) return false; LOCK(); bool v=complete && !stopping && current && current_id==request_id; UNLOCK(); return v; }
+__attribute__((noinline,section(".bb_menu.text.setup_scan_progress")))
+bb_index_status_t bb_index_scan_progress(char *folder,size_t cap,unsigned *found,bool *have_cache)
+{
+ if(cap)folder[0]=0;
+ *found=0;*have_cache=false;
+ if(!initialized)return BB_INDEX_IDLE;
+ LOCK();
+ bb_index_status_t state=stopping?BB_INDEX_IDLE:status;
+ if(!stopping){
+    const char *path=current && current_id==request_id && current->scan_folder[0]?current->scan_folder:requested;
+    size_t n=cap?strnlen(path,cap-1):0;
+    if(cap){memcpy(folder,path,n);folder[n]=0;}
+    *found=current && current_id==request_id?current->count:0;
+    *have_cache=complete && current && current_id==request_id;
+ }
+ UNLOCK();
+ return state;
+}
 unsigned bb_index_generation(void) { if(!initialized) return 0; LOCK(); unsigned v=generation; UNLOCK(); return v; }
+BB_MENU_CODE unsigned bb_index_system_generation(const bb_system_t *system)
+{
+    if (!initialized || !system) return 0;
+    unsigned v = 0;
+    LOCK();
+    for (unsigned i = 0; i < bb_system_count && i < BB_MAX_SYSTEMS; i++)
+        if (bb_systems[i] == system) v = system_generation[i];
+    UNLOCK();
+    return v;
+}
 const char *bb_index_root(void) { return requested; } /* main-thread-owned string */
+BB_MENU_CODE const char *bb_index_collection_root(const char *fallback)
+{
+    if(restart_root[0])return restart_root;
+    return requested[0]?requested:fallback;
+}
 /* What bb_index_count returns for every system, as one value: a caller (the room's Collection card) keeps the last
  * key and redraws its counts only when it changes, whether games appeared during a first scan, a background check
  * replaced the list or the list was put away for a game. Read under the same lock, no I/O. */
@@ -829,11 +1075,16 @@ bool bb_index_get(const bb_system_t *system,int index,char *path,size_t cap,bb_e
  if(ok){strcpy(path,found->path);if(entry)*entry=found->entry;}
  UNLOCK();return ok;
 }
+void bb_index_stop_request(void)
+{
+ if(!initialized)return;
+ LOCK();stopping=true;busy=false;complete=false;status=BB_INDEX_IDLE;signal_worker();UNLOCK();
+}
 void bb_index_shutdown(void)
 {
  if(!initialized)return;
  uint64_t start=millis();
- LOCK();stopping=true;busy=false;complete=false;status=BB_INDEX_IDLE;signal_worker();UNLOCK();
+ bb_index_stop_request();
 #ifdef BB_INDEX_TEST
  for(int i=0;have_worker && i<45;i++){LOCK();bool done=worker_done;UNLOCK();if(done)break;usleep(1000);}
 #else
@@ -869,37 +1120,53 @@ bool bb_index_root_normalize(const char *path,char *out,size_t cap)
     memcpy(out,path,n); out[n]=0;
     return true;
 }
-/* One shallow probe per common root, no cartridge reads or recursive walk. */
-static bool likely_games(const char *path, uint64_t deadline)
+/* This is folder discovery. File validation belongs to the index walk. */
+static bool game_extension(const char *name)
+{
+    for(unsigned i=0;i<bb_system_count;i++)if(bb_system_extension(bb_systems[i],name))return true;
+    return false;
+}
+static __attribute__((noinline,section(".bb_menu.text.setup_probe_folder")))
+bool setup_probe_folder(const char *path, uint64_t deadline,bool files_only)
 {
     DIR *d=opendir(path); if(!d) return false;
     struct dirent *de; unsigned n=0; bool found=false;
-    while(n++<128 && millis()<deadline && (de=readdir(d))) {
+    /* On a fresh card, slow I/O must not hide loose games at the root.
+     * That worker probe is bounded by entries and checks cancellation. */
+    while(n++<128 && (files_only || millis()<deadline) && !bb_index_cancelled() && (de=readdir(d))) {
         if(de->d_name[0]=='.') continue;
         int hint=bb_index_folder_hint(de->d_name);
-        if ((de->d_type==DT_DIR || de->d_type==DT_UNKNOWN) &&
+        if (!files_only && (de->d_type==DT_DIR || de->d_type==DT_UNKNOWN) &&
             hint>0) { found=true; break; }
         if ((de->d_type==DT_REG || de->d_type==DT_UNKNOWN) &&
-            bb_system_for_path(de->d_name)) { found=true; break; }
+            game_extension(de->d_name)) { found=true; break; }
     }
     closedir(d); return found;
 }
-bool bb_index_discover(const char *saved,char *out,size_t cap)
+static __attribute__((noipa)) bool likely_games(const char *path,uint64_t deadline)
+{
+    return setup_probe_folder(path,deadline,false);
+}
+
+static __attribute__((noinline,section(".bb_menu.text.setup_discover")))
+bool setup_discover(const char *saved,char *out,size_t cap)
 {
     if(!out || !cap) return false;
     char normalized[PATH_CAP];
     if (bb_index_root_normalize(saved,normalized,sizeof(normalized)) && choose(normalized,out,cap)) return true;
+    if((!saved || !*saved) && setup_probe_folder("sdmc:/",0,true) && choose("sdmc:",out,cap))return true;
     static const char *const common[]={"sdmc:/roms","sdmc:/ROMs","sdmc:/games","sdmc:/retroarch/roms"};
     const char *fallback=NULL; uint64_t deadline=millis()+250;
     for(unsigned i=0;i<sizeof(common)/sizeof(common[0]);i++) {
+        if(bb_index_cancelled())return false;
         if(!directory_exists(common[i])) continue;
         if(!fallback) fallback=common[i];
         if(likely_games(common[i],deadline) && choose(common[i],out,cap)) return true;
     }
-    FILE *f=fopen(APP_LEGACY_PSX3D_ROOT "/config.ini","r");
+    FILE *f=fopen(BBP_LEGACY_CONFIG_FILE,"r");
     if(f) {
         char line[PATH_CAP+32]; unsigned lines=0;
-        while(lines++<256 && fgets(line,sizeof(line),f)) {
+        while(lines++<256 && !bb_index_cancelled() && fgets(line,sizeof(line),f)) {
             if(strncmp(line,"games_dir=",10)) continue;
             line[strcspn(line,"\r\n")]=0;
             bool ok=choose(line+10,out,cap); fclose(f); if(ok) return true; f=NULL; break;
@@ -907,9 +1174,10 @@ bool bb_index_discover(const char *saved,char *out,size_t cap)
         if(f) fclose(f);
     }
     /* One bounded top-level listing and up to eight shallow custom-folder probes. */
+    if(bb_index_cancelled())return false;
     DIR *d=opendir("sdmc:/"); if(!d) return choose(fallback,out,cap);
     struct dirent *de; unsigned entries=0, probes=0; bool found=false; uint64_t start=millis();
-    while(entries++<256 && millis()-start<250 && (de=readdir(d))) {
+    while(entries++<256 && millis()-start<250 && !bb_index_cancelled() && (de=readdir(d))) {
         if(de->d_name[0]=='.') continue;
         if(de->d_type!=DT_DIR && de->d_type!=DT_UNKNOWN) continue;
         if(!strcasecmp(de->d_name,"3ds") || !strcasecmp(de->d_name,"Nintendo 3DS") ||
@@ -926,5 +1194,12 @@ bool bb_index_discover(const char *saved,char *out,size_t cap)
             found=choose(path,out,cap); break;
         }
     }
-    closedir(d); return found || choose(fallback,out,cap);
+    closedir(d);
+    if(bb_index_cancelled())return false;
+    return found || choose(fallback,out,cap) || ((!saved || !*saved) && choose("sdmc:",out,cap));
+}
+
+bool bb_index_discover(const char *saved,char *out,size_t cap)
+{
+    return setup_discover(saved,out,cap);
 }

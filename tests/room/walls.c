@@ -72,6 +72,12 @@ static void ppm(const char *path, const uint16_t *cell)
 
 int main(int argc, char **argv)
 {
+	/* the corkboard's cover lookup retries a game it did not find when the index changes: also when a cache read back
+	   after a game keeps the generation (same games) and only the counts come back (they were 0 while it was read) */
+	CHECK(room_board_library_key(7, 0x1234) == room_board_library_key(7, 0x1234), "same index: no new walk");
+	CHECK(room_board_library_key(7, 0x1234) != room_board_library_key(7, 0x5678), "counts back, generation kept: walk again");
+	CHECK(room_board_library_key(7, 0x1234) != room_board_library_key(8, 0x1234), "new generation: walk again");
+
 	static room_board b, b2;
 	// ---- cards: newest first, a re-save keeps its spot and moves to the front, the cap
 	room_card c = card(ROOM_CARD_PLAYED, 0, "a.gba", 100);
@@ -165,9 +171,38 @@ int main(int argc, char **argv)
 			CHECK(project(m, q, &sx, &sy) > 0 && sx >= 0 && sx <= 400 && sy >= 0 && sy <= 240, "%s corner %d off screen (%.0f, %.0f)", views[k].pose, i, sx, sy);
 			x0 = fminf(x0, sx); x1 = fmaxf(x1, sx);
 		}
-		CHECK(x1 - x0 >= views[k].min_px, "%s only %.0f px wide", views[k].pose, x1 - x0);
+		// Measure the visible backing in native pixels. Its recess moved the plane by 10 mm.
+		CHECK(roundf(x1 - x0) >= views[k].min_px, "%s only %.2f px wide", views[k].pose, x1 - x0);
 		room_pose h;
 		room_pose_of(&f, "home", &h);
+		{   // The top screen's depth buffer has 16 bits. From the wall's own stop and from halfway along the glide to it,
+			// a ray through each corner and the middle must find the wall's layers (its backing, then what the app
+			// draws on it) apart in the depth buffer, or they show through each other: two units at the stop, where the
+			// camera rests; one unit along the glide, where the wall is seen at a slant for a few frames.
+			room_pose mid = p;
+			for (int i = 0; i < 3; i++) { mid.pos[i] = (p.pos[i] + h.pos[i]) / 2; mid.look[i] = (p.look[i] + h.look[i]) / 2; }
+			mid.F = (p.F + h.F) / 2;
+			const room_pose *from[2] = { &p, &mid };
+			int nl = k == 0 ? 1 : 3;
+			for (int c = 0; c < 2; c++) {
+				float cm[16], cr[3], cu[3], ca[3];
+				room_camera(from[c], 0, cm, cr, cu, ca);
+				static const float st[5][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { .5f, .5f } };
+				for (int i = 0; i < 5; i++) {
+					float last = 0;
+					for (int l = 0; l <= nl; l++) {
+						room_vertex v;
+						room_wall_point(views[k].w, st[i][0], st[i][1], l ? views[k].w->layer[l - 1] : 0, &v);
+						// along one ray the layers differ only in depth: the clip z over w of each, in 16-bit units
+						float q[4] = { v.x, v.y, v.z, 1 }, z = 0, w = 0;
+						for (int j = 0; j < 4; j++) { z += cm[8 + j] * q[j]; w += cm[12 + j] * q[j]; }
+						float d = z / w * -65535.0f;
+						if (l) CHECK(w > 0 && fabsf(d - last) >= (c ? 1 : 2), "%s layer %d only %.2f depth units off the one under it (%s)", views[k].pose, l, fabsf(d - last), c ? "halfway along the glide" : "at its stop");
+						last = d;
+					}
+				}
+			}
+		}
 		room_camera(&h, 0, m, r, u, at);
 		// the approved Home view has no wall pictures: no part of either, frame included, in it
 		for (int i = 0; i < 4; i++) {
@@ -196,7 +231,7 @@ int main(int argc, char **argv)
 	// the mesh: the poster's quad on its plane, every card inside the cork, lit by the wall's light
 	room_vertex out[6 + ROOM_BOARD_VERTS];
 	CHECK(room_poster_mesh(&pw, 192, 256, out) == 6, "poster quad");
-	for (int i = 0; i < 6; i++) CHECK(fabsf(out[i].x - (pw.plane[0] + 2)) <= 1, "the poster's picture 2 mm off its backing");
+	for (int i = 0; i < 6; i++) CHECK(pw.layer[0] >= 8 && fabsf(out[i].x - (pw.plane[0] + pw.layer[0])) <= 1, "the poster's picture stands the file's distance off its backing (%d mm)", pw.layer[0]);
 	int nv = room_board_mesh(&bw, &b, out, ROOM_BOARD_VERTS);
 	CHECK(nv == b.n * 18, "18 vertices a card (%d)", nv);
 	float smin = 1e9f, smax = -1e9f, ymin = 1e9f, ymax = -1e9f;

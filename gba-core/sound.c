@@ -66,7 +66,7 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
 
   fixed8_24 fifo_fractional = ds->fifo_fractional;
   u32 buffer_index = ds->buffer_index;
-  s32 current_sample, next_sample;
+  s32 current_sample, next_sample, diff7;
 
   /* 8-bit FIFO samples placed at full 16-bit scale; x256 is exact, so no
    * precision is created or lost here, but the interpolator below now
@@ -82,6 +82,11 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
 
     sample_status = ds->status;
   }
+
+  /* Both samples are multiples of 128 (256 >> volume_halve), so diff >> 7 is
+   * in [-510, 510] and (diff >> 7) * (frac >> 8) fits in signed 32 bits with
+   * bit-identical rounding to the 64-bit ((s64)diff * (frac >> 8) + 32768) >> 16. */
+  diff7 = (next_sample - current_sample) >> 7;
 
   // Unqueue 1 sample from the base of the DS FIFO and place it on the audio
   // buffer for as many samples as necessary. If the DS FIFO is 16 bytes or
@@ -103,10 +108,8 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
         /* render samples RIGHT */
         while(fifo_fractional <= 0xFFFFFF)
         {
-           /* diff can reach +/-65280 and the fraction 65535, so the
-            * product needs 64 bits (single smull/mulh on 32-bit targets). */
-           s32 dest_sample = current_sample + (s32)
-              ((((s64)(next_sample - current_sample) * (fifo_fractional >> 8)) + (1 << 15)) >> 16);
+           s32 dest_sample = current_sample +
+              (((diff7 * (s32)(fifo_fractional >> 8)) + (1 << 8)) >> 9);
 
            sound_buffer[buffer_index + 1]     += dest_sample;
 
@@ -119,8 +122,8 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
         /* render samples LEFT */
         while(fifo_fractional <= 0xFFFFFF)
         {
-           s32 dest_sample = current_sample + (s32)
-              ((((s64)(next_sample - current_sample) * (fifo_fractional >> 8)) + (1 << 15)) >> 16);
+           s32 dest_sample = current_sample +
+              (((diff7 * (s32)(fifo_fractional >> 8)) + (1 << 8)) >> 9);
 
            sound_buffer[buffer_index]     += dest_sample;
 
@@ -133,8 +136,8 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
         /* render samples LEFT and RIGHT. */
         while(fifo_fractional <= 0xFFFFFF)
         {
-           s32 dest_sample = current_sample + (s32)
-              ((((s64)(next_sample - current_sample) * (fifo_fractional >> 8)) + (1 << 15)) >> 16);
+           s32 dest_sample = current_sample +
+              (((diff7 * (s32)(fifo_fractional >> 8)) + (1 << 8)) >> 9);
 
            sound_buffer[buffer_index]     += dest_sample;
            sound_buffer[buffer_index + 1] += dest_sample;
@@ -876,4 +879,34 @@ void sound_flush_ring(void)
    sound_buffer_base = gbc_sound_buffer_index;
    direct_sound_channel[0].buffer_index = gbc_sound_buffer_index;
    direct_sound_channel[1].buffer_index = gbc_sound_buffer_index;
+}
+
+/* What a state carries beyond its own document (gba-core/savestate.c): the samples mixed but not yet read out
+ * (a frame and the read-out holdback; a channel can be ahead of the others). In a section of its own, placed
+ * after everything (core-text.ld), so that no other function moves. */
+/* save: copy the unread samples (at most count) into data and return how many; otherwise put count samples back. */
+__attribute__((noinline, optimize("Os"), section(".gba_state.text")))
+u32 gba_sound_ring(u8 *data, u32 count, u32 save)
+{
+  u32 i, base = sound_buffer_base;
+  if (save)
+  {
+    u32 a = (direct_sound_channel[0].buffer_index - base) & BUFFER_SIZE_MASK;
+    u32 b = (direct_sound_channel[1].buffer_index - base) & BUFFER_SIZE_MASK;
+    u32 span = (gbc_sound_buffer_index - base) & BUFFER_SIZE_MASK;
+    if (a > span && a < BUFFER_SIZE / 2)
+      span = a;
+    if (b > span && b < BUFFER_SIZE / 2)
+      span = b;
+    count = span < count ? span : count;
+  }
+  for (i = 0; i < count; i++)
+  {
+    s32 *at = &sound_buffer[(base + i) & BUFFER_SIZE_MASK];
+    if (save)
+      memcpy(data + 4 * i, at, 4);
+    else
+      memcpy(at, data + 4 * i, 4);
+  }
+  return count;
 }

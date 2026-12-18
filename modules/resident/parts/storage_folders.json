@@ -1,0 +1,93 @@
+{
+  "name": "storage_folders",
+  "include_dirs": [
+    "app/services",
+    "systems/gba",
+    "systems/common",
+    "systems/nes",
+    "systems/gb",
+    "systems/ps1"
+  ],
+  "feature_sources": {
+    "bb_move_timing_on": {
+      "define": "BB_MOVE_TIMING=1",
+      "sources": [],
+      "host": false
+    },
+    "devnet_init": {
+      "define": "BB_DEV_RESYNC_LOG=1",
+      "sources": [],
+      "host": false
+    },
+    "bb_folders_bind": {
+      "define": "BB_NEW_GAME_FOLDERS=1",
+      "sources": [
+        "../../app/services/bb_gen.c",
+        "folders.c",
+        "../../app/services/bb_move.c",
+        "../../app/services/bb_move_seed.c",
+        "../../app/services/bb_move_tx.c",
+        "../../app/services/bb_resync_cache.c",
+        "../../app/services/bb_progress_owner.c",
+        "../../app/services/bb_slot_record.c",
+        "../../app/services/bb_slot_store.c",
+        "../../app/services/bb_slot_launch.c",
+        "../../app/services/bb_gen_file.c",
+        "../../app/services/bb_gen_io.c",
+        "../../app/services/bb_families.c",
+        "../../systems/gba/gba_folder_proof.c",
+        "gba_saveid_folders.c",
+        "../../systems/gba/gba_save_scan.c",
+        "../../app/services/bb_postcard_scan.c",
+        "../../app/ui/postcard_files.c",
+        "../../app/ui/progress_cards.c",
+        "../../app/services/setup_save_move.c",
+        "../../systems/ps1/ps1_move.c",
+        "../../systems/ps1/ps1_move_inv.c",
+        "../../systems/ps1/ps1_progress_paths.c",
+        "../../systems/ps1/ps1_launch_route.c"
+      ],
+      "sdk_headers": true
+    },
+    "bb_nes_progress_route": {
+      "define": "BB_FOLDERS_NES=1",
+      "sources": [
+        "../../systems/nes/nes_progress.c"
+      ]
+    },
+    "bb_gb_home_keys": {
+      "define": "BB_FOLDERS_GB=1",
+      "sources": [
+        "../../systems/gb/gb_cart.c"
+      ]
+    }
+  },
+  "dependencies": [
+    "bb_folders_api.h",
+    "bb_folders_exports.inc",
+    "bb_folders_imports.inc",
+    "../../app/services/bb_folders_shared.h",
+    "../../include/breadbox/bb_slot_wire.h",
+    "bb_folders_shim.h",
+    "../../systems/gba/gba_saveid_folders.inc",
+    "../../systems/gba/gba_saveid_record.h",
+    "../../systems/gba/gba_left_behind.h"
+  ],
+  "forbid_app_symbols": [
+    "resident_folder_exports",
+    "mod_folder_io",
+    "bind_folders"
+  ],
+  "direct_exports": [
+    {
+      "field": "folders",
+      "decl": "const struct bb_folder_exports *folders;",
+      "impl": "resident_folder_exports",
+      "data_bytes": 1,
+      "when": "BB_NEW_GAME_FOLDERS"
+    }
+  ],
+  "runtime_inc": "storage_folders_runtime.inc",
+  "host_test": "storage_folders_test.inc",
+  "api_header": "storage_folders.h"
+}

@@ -653,9 +653,11 @@ void retro_init(void)
    /* ARM Linux exact-output harness uses the same loan/pointer geometry.
     * All core BSS is linked into its RWX reservation, as in the CTR profile. */
    extern bool bb_gba_jit(void **rom, void **ram, size_t, size_t);
+   if (!gba_ram_cache_capacity)
+      gba_ram_cache_capacity = RAM_TRANSLATION_CACHE_SIZE;
    if(bb_gba_jit((void **)&rom_translation_cache,(void **)&ram_translation_cache,
-         ROM_TRANSLATION_CACHE_SIZE,RAM_TRANSLATION_CACHE_SIZE))
-      __builtin___clear_cache((char *)rom_translation_cache, (char *)ram_translation_cache+RAM_TRANSLATION_CACHE_SIZE);
+         ROM_TRANSLATION_CACHE_SIZE,RAM_CACHE_CAPACITY))
+      __builtin___clear_cache((char *)rom_translation_cache, (char *)ram_translation_cache+RAM_CACHE_CAPACITY);
   #elif defined(MMAP_JIT_CACHE)
    rom_translation_cache = map_jit_block(ROM_TRANSLATION_CACHE_SIZE + RAM_TRANSLATION_CACHE_SIZE);
    if (rom_translation_cache)
@@ -770,7 +772,9 @@ void retro_init(void)
   #endif
 #endif
 
-   init_gamepak_buffer();
+#ifndef BREADBOX_ARENA
+   init_gamepak_buffer(ROM_BUFFER_SIZE);
+#endif
    init_sound();
 
    if(!gba_screen_pixels)
@@ -1305,22 +1309,13 @@ bool retro_load_game(const struct retro_game_info* info)
    if (!gba_screen_pixels)
       return false;
 
-   /* init_gamepak_buffer() allocates the ROM buffers in 1MB blocks and
-    * stops at the first failed malloc, so a memory-starved device can
-    * leave none of them allocated.  load_gamepak() reads the cartridge
-    * header straight out of gamepak_buffers[0], so there is no way to
-    * proceed from here without dereferencing NULL. */
-   if (gamepak_buffer_count <
-#ifdef BREADBOX_ARENA
-       4 /* Keep the shell's minimum cache promise under heap fragmentation. */
-#else
-       1
-#endif
-      )
+#ifndef BREADBOX_ARENA
+   if (!gamepak_buffer_count)
    {
       error_msg("Not enough memory to allocate the ROM buffer.");
       return false;
    }
+#endif
 
    check_variables(true);
    set_input_descriptors();
@@ -1374,8 +1369,15 @@ bool retro_load_game(const struct retro_game_info* info)
    }
 
    memset(gamepak_backup, 0xff, sizeof(gamepak_backup));
-   if (load_gamepak(info, info->path, rtc_mode, rumble_mode, serial_setting) != 0)
+   const u32 load_result = load_gamepak(info, info->path, rtc_mode, rumble_mode, serial_setting);
+   if (load_result != 0)
    {
+#ifdef BREADBOX_ARENA
+      if (load_result == (u32)-2) {
+         error_msg("Not enough memory to allocate the ROM buffer.");
+         return false;
+      }
+#endif
       error_msg("Could not load the game file.");
       return false;
    }
@@ -1459,6 +1461,13 @@ size_t retro_get_memory_size(unsigned id)
 
    return 0;
 }
+
+#if defined(HAVE_DYNAREC) && defined(ARM_ARCH) && defined(BREADBOX_ARENA)
+extern u32 gba_reuse_run(u32 cycles);
+#define execute_arm_frame gba_reuse_run
+#else
+#define execute_arm_frame execute_arm_translate
+#endif
 
 void retro_run(void)
 {
@@ -1549,7 +1558,7 @@ void retro_run(void)
    /* This runs just a frame */
    #ifdef HAVE_DYNAREC
    if (dynarec_enable)
-      execute_arm_translate(execute_cycles);
+      execute_arm_frame(execute_cycles);
    else
    #endif
    {

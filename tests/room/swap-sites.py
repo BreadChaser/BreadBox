@@ -18,12 +18,12 @@ ROOT = Path(__file__).resolve().parents[2]
 EXCEPTIONS = {
     ('systems/ps1/emu.c', 'run_game'): 'Gameplay consumes held input; the pause menu owns screen swaps.',
     ('systems/gba/gba.c', 'gba_run'): 'Gameplay consumes held/touch input; bb_pause_run owns screen swaps. The bottom-only retained-target submission is gameplay presentation.',
+    ('app/ui/doodle.c', 'edit'): 'Drawing on a page: a loop over the same page that changes no screen; the page\'s own loop gates its swaps before and after.',
+    ('app/ui/doodle.c', 'wait_release'): 'Drawing on a page: waits for the stylus to lift over the same page; no screen changes.',
 }
 
 # Game hand-overs: the keys in these masks start, resume or leave a game. Everything else is a menu.
 HANDOVERS = {
-    ('app/ui/home.c', 'UI_SWAP_REMOTE'): 'Continue from the room launches its game.',
-    ('app/ui/shelf.c', 'UI_SWAP_REMOTE'): 'The shelf launch, after its pull-out motion.',
     ('app/ui/browser.c', 'UI_SWAP_REMOTE | (launches_on_a ? KEY_A : 0)'): 'A on a game file launches it.',
     ('app/ui/bb_pause.c', 'KEY_A'): 'The Continue question: A plays on.',
     ('app/ui/bb_pause.c', 'KEY_START'): 'The postcard board closes into the game after a save or load.',
@@ -31,6 +31,7 @@ HANDOVERS = {
     ('systems/ps1/emu.c', 'swaps'): 'PS1 pause: B resumes; A on Resume, Undo, Disc, Fast forward, Exit; remote leave.',
     ('systems/ps1/savestates.c', 'pick_plays(&b)?KEY_A:UI_SWAP_MENU'): 'PS1 board: A loads/saves into the game.',
     ('systems/ps1/savestates.c', 'KEY_A'): 'PS1 Continue question: A plays on.',
+    ('systems/ps1/older_picker.inc', 'KEY_A'): 'Older on every system: A starts play from the selected point. B returns to the question undimmed.',
 }
 # Kept as they were on purpose (not menus a player reaches).
 UNREACHABLE = {
@@ -38,7 +39,7 @@ UNREACHABLE = {
                                           'returns before config.settings); kept byte-identical so the GBA frame functions after '
                                           'it keep their page offsets (system layout gate).',
 }
-MASK = re.compile(r'\bui_swap_(?:keys|confirm_keys)\s*\(')
+MASK = re.compile(r'\b(?:ui_(?:question_)?swap_(?:keys|confirm_keys(?:_for)?)|bb_pause_(?:card_)?swap_keys)\s*\(')
 
 
 def mask_audit():
@@ -55,7 +56,8 @@ def mask_audit():
                 if s[at] == ',' and not depth:
                     comma = at
             mask = re.sub(r'\s+', ' ', s[comma + 1:end - 1]).strip()
-            if mask == 'UI_SWAP_MENU' or (rel == 'app/ui/ui.c' and mask in ('swap_mask', 'u32 swap_mask')):
+            if mask == 'UI_SWAP_MENU' or (rel in ('app/ui/ui.c', 'app/ui/question_press.c') and mask in ('swap_mask', 'u32 swap_mask')) or \
+                    (rel == 'app/ui/bb_pause.c' and mask == 'u32 swaps'):   # the row pin's definitions
                 continue
             if (rel, mask) in HANDOVERS or (rel, mask) in UNREACHABLE:
                 found.add((rel, mask))
@@ -117,8 +119,8 @@ def functions(s):
             depth -= 1
 
 INPUT = re.compile(r'\b(?:input_poll|input_keys_down|input_keys_held|hidScanInput|hidKeysDown|hidKeysHeld)\s*\(')
-PRESENT = re.compile(r'\bvideo_present_\w+\s*\(')
-GATE = re.compile(r'\bui_swap_(?:keys|confirm_keys)\s*\(')
+PRESENT = re.compile(r'\b(?:video_present_\w+|ui_page_present)\s*\(')   # ui_page_present: a frame with the page turn
+GATE = re.compile(r'\b(?:ui_(?:question_)?swap_(?:keys|confirm_keys(?:_for)?)|bb_pause_(?:card_)?swap_keys)\s*\(')
 
 
 def blank(s):
@@ -206,7 +208,7 @@ def branch_gates(rel, name, loop, calls):
     if rel == 'app/services/share.c' and name == 'share_about_run' and 'share_qr' in loop:
         qr, listing = conditional_blocks(loop, 'share_qr', require_else=True)
         return bool(qr and listing and all(any(a <= p < b for p in positions) for a, b in (qr, listing)))
-    if rel == 'app/ui/shelf.c' and name == 'shelf_run':
+    if rel == 'app/ui/shelf.c' and name == 'shelf_run_destination':
         launch, _ = conditional_blocks(loop, 'launching')
         return bool(launch and any(launch[0] <= p < launch[1] for p in positions)
                     and any(not launch[0] <= p < launch[1] for p in positions))
@@ -233,7 +235,7 @@ def inventory(overrides=None):
             presenters = expanded
         if not presenters:
             continue
-        present = re.compile(r'\b(?:video_present_\w+|' + '|'.join(map(re.escape, presenters)) + r')\s*\(')
+        present = re.compile(r'\b(?:video_present_\w+|ui_page_present|' + '|'.join(map(re.escape, presenters)) + r')\s*\(')
         for name, first, last in definitions:
             body = s[first:last]
             if not INPUT.search(body):
@@ -274,7 +276,8 @@ def negative_controls(rows):
     for file in ['app/services/share.c', 'app/ui/shelf.c', 'app/ui/bb_feature_ui.c']:
         source = (ROOT/file).read_text()
         for start, end, comma in gate_calls(scrub(source)):
-            stmt_start = max(source.rfind(';', 0, start), source.rfind('{', 0, start), source.rfind('}', 0, start)) + 1
+            stmt_start = max([source.rfind(';', 0, start) + 1, source.rfind('{', 0, start) + 1, source.rfind('}', 0, start) + 1,
+                              *(m.end() for m in re.finditer(r'(?m)^[ \t]*#[^\n]*(?:\n|$)', source[:start]))])
             stmt_end = statement_end(source, stmt_start)
             mutations = [source[:start] + 'removed_' + source[start:],
                          source[:comma + 1] + '0' + source[end - 1:],

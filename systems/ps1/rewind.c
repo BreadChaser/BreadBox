@@ -9,8 +9,10 @@
 #include "libretro.h"
 #include "app_log.h"
 #include "rewind.h"
+#include "cheat_codes.h"
 #include "presets.h"
 #include "app_main.h"
+#include "bb_platform.h"
 #include "statefile.h"
 
 #define REWIND_MB  24
@@ -155,7 +157,7 @@ void rewind_stop(void)
 	// let a capture being compressed finish: the worker uses the buffers
 	quit = true;
 	LightEvent_Signal(&job);
-	threadJoin(worker, U64_MAX);
+	bb_platform_join_save(worker);
 	threadFree(worker);
 	free_all();
 	log_printf("rewind: off\n");
@@ -213,6 +215,7 @@ int rewind_step(void)
 // A state was loaded or the game reset: the history no longer leads here.
 void rewind_reset(void)
 {
+	cheats_game_reset();
 	if (!active)
 		return;
 	while (__atomic_load_n(&busy, __ATOMIC_ACQUIRE))

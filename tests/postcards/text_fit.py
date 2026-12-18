@@ -6,9 +6,9 @@ pc_postmark, pc_stamp, pc_layout) against the recording renderer of tests/postca
 (translate, rotate, scale, shear). Every text's drawn box (the conservative width model of
 tests/ui_fit/strings.py; capitals, baseline and descenders from the measured font metrics in
 ui_style.h) is mapped into its card's own frame and must lie inside the card with a margin:
-- the board: all 12 slots and Continue, PS1 6x2 and GBA 4x3 boards, Save and Load, selected
+- the board: all 12 slots and Continue, PlayStation and GBA boards (one 4 x 3 model), Save and Load, selected
   (lifted, untilted) and not (tilted), used and empty;
-- the big card: "Slot N" / "Continue" with its baseline on the first ruled line, the postmark's
+- the big card: "No. N" / "Continue" with its baseline on the first ruled line, the postmark's
   date and time inside its inner ring (a two-digit day), the stamp's label inside its field,
   the footer inside the card with the same space above and below it.
 """
@@ -40,9 +40,9 @@ static void board(const char *name, pc_view *v) {
  char what[96];
  ntexts = nframes = 0; M = (C3D_Mtx){ 1, 0, 0, 1, 0, 0 };
  for (int i = 0; i < PC_CARDS; i++) {
-  if (i >= PC_SLOTS && !v->has_continue) continue;
   int before = ntexts, frame = nframes;
   pc_card_draw(v, &(pc_palette){0}, i);
+  if (i == PC_CONTINUE && nframes == frame) continue;   /* bare cork: nothing to show in the strip */
   assert(nframes == frame + 1);
   for (int k = before; k < ntexts; k++) {
    snprintf(what, sizeof(what), "%s card %d%s%s", name, i, i == v->sel ? " selected" : "", v->card[i].used ? " used" : " empty");
@@ -54,16 +54,17 @@ static void board(const char *name, pc_view *v) {
 static void top(const char *name, pc_view *v) {
  char what[96];
  ntexts = nframes = 0; M = (C3D_Mtx){ 1, 0, 0, 1, 0, 0 };
+ help_message = NULL;
  postcards_top(v);
  assert(nframes == 1);
- bool slot_line = false;
+ bool slot_line = false, caption = false;
  for (int k = 0; k < ntexts; k++) {
   const text_t *t = &texts[k];
   snprintf(what, sizeof(what), "%s big card", name);
   inside(what, t, 0, MARGIN, MARGIN, UI_PC_TOP_W - MARGIN, UI_PC_TOP_H - MARGIN);
   float c[4][2]; corners(t, 0, c);
-  if (strstr(t->s, "...") && strncmp(t->s, "Saved ", 6) && strncmp(t->s, "Where you", 9)) { printf("FAIL %s: \"%s\" was cut to fit\n", what, t->s); failures++; }
-  if (!strncmp(t->s, "Slot ", 5) || !strcmp(t->s, "Continue")) {   /* on the first ruled line, inside the rules */
+  if (strstr(t->s, "...") && strncmp(t->s, "Where you", 9)) { printf("FAIL %s: \"%s\" was cut to fit\n", what, t->s); failures++; }
+  if (!strncmp(t->s, "No. ", 4) || !strcmp(t->s, "Continue")) {   /* on the first ruled line, inside the rules */
    slot_line = true;
    float bx, by, lx, ly; apply(t->m, t->align == C2D_AlignCenter ? t->x : t->x, t->y + t->size * MODEL_BASELINE, &bx, &by); unapply(frames[0], bx, by, &lx, &ly);
    if (fabsf(ly - UI_PC_TOP_RULE_Y) > .6f) { printf("FAIL %s: \"%s\" baseline %.1f, first rule %d\n", what, t->s, ly, UI_PC_TOP_RULE_Y); failures++; }
@@ -82,7 +83,12 @@ static void top(const char *name, pc_view *v) {
    snprintf(what, sizeof(what), "%s stamp label", name);
    inside(what, t, 0, UI_PC_TOP_STAMP_X + UI_PC_STAMP_INSET + MARGIN, UI_PC_TOP_STAMP_Y + UI_PC_STAMP_INSET + MARGIN,
     UI_PC_TOP_STAMP_X + UI_PC_TOP_STAMP_W - UI_PC_STAMP_INSET - MARGIN, UI_PC_TOP_STAMP_Y + UI_PC_TOP_STAMP_H - UI_PC_STAMP_INSET - MARGIN);
-  } else if (!strncmp(t->s, "Saved ", 6) || !strncmp(t->s, "Where you left off", 18)) {   /* the footer: even space above and below */
+  } else if (!strncmp(t->s, "Postcard ", 9) || !strncmp(t->s, "Where you left off", 18)) {   /* the footer: even space above and below */
+   if (v->sel != PC_CONTINUE) {
+    char prefix[32]; snprintf(prefix, sizeof(prefix), "Postcard %d ", v->sel+1);
+    assert(!strncmp(t->s, prefix, strlen(prefix)));
+    caption = true;
+   }
    float top_gap = fminf(c[0][1], c[1][1]) - (UI_PC_TOP_PIC_Y + UI_PC_TOP_PIC_H + UI_PC_TOP_BORDER);
    float base_y = fmaxf(c[0][1], c[1][1]) * 0 + (t->y + t->size * MODEL_BASELINE);   /* the footer is not slanted: its own frame */
    float bottom_gap = UI_PC_TOP_H - base_y;
@@ -91,6 +97,10 @@ static void top(const char *name, pc_view *v) {
    if (fabsf(left - UI_PC_TOP_PIC_X) > .6f || fabsf(right_room - UI_PC_TOP_PIC_X) > .6f) { printf("FAIL %s footer: left %.1f, right room %.1f\n", name, left, right_room); failures++; }
   }
  }
+ bool empty_load = !v->saving;
+ for (int i = 0; i < PC_SLOTS; i++) if (v->card[i].used) empty_load = false;
+ if (empty_load) assert(!caption && help_message && !strcmp(help_message, "Nothing saved yet."));
+ else if (v->sel != PC_CONTINUE) assert(caption);
  if (v->card[v->sel].used || v->sel != PC_CONTINUE) assert(slot_line);
 }
 int main(void) {
@@ -101,13 +111,13 @@ int main(void) {
     int mask = used == 0 ? 0 : used == 1 ? 1 : 0x1fff;
     for (int sel = 0; sel < PC_CARDS; sel++) {
      if (sel == PC_CONTINUE && !cont) continue;
-     char name[64]; snprintf(name, sizeof(name), "%s %s, %d used, card %d", cont ? "GBA 4x3" : "PS1 6x2", saving ? "save" : "load", used == 2 ? 12 : used, sel);
+     char name[64]; snprintf(name, sizeof(name), "%s %s, %d used, card %d", cont ? "GBA" : "PS1", saving ? "save" : "load", used == 2 ? 12 : used, sel);
      pc_view v = view(cont, saving, sel, mask);
      board(name, &v); top(name, &v); runs++;
     }
    }
  if (failures) { printf("Postcard text FAIL: %d boxes off their card in %d views\n", failures, runs); return 1; }
- printf("Postcard text PASS: %d views (PS1 6x2 and GBA 4x3 with Continue, save and load, 0/1/12 used, every card selected): captions inside their cards, slot line on its rule, postmark inside its ring, stamp label in its field, footer centred\n", runs);
+ printf("Postcard text PASS: %d views (PlayStation and GBA, save and load, 0/1/12 used, every card selected): captions inside their cards, slot line on its rule, postmark inside its ring, stamp label in its field, footer centred\n", runs);
  return 0;
 }
 '''

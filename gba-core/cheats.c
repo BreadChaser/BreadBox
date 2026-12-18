@@ -33,6 +33,17 @@ cheat_type cheats[MAX_CHEATS];
 u32 max_cheat = 0;
 u32 cheat_master_hook = 0xffffffff;
 
+/* A cheat may patch translated RAM code: the dynarec drops it (ram_ranges.h). */
+#ifdef GBA_RAM_RANGES
+#define cheat_write8  smc_cheat_write8
+#define cheat_write16 smc_cheat_write16
+#define cheat_write32 smc_cheat_write32
+#else
+#define cheat_write8  write_memory8
+#define cheat_write16 write_memory16
+#define cheat_write32 write_memory32
+#endif
+
 static bool has_encrypted_codebreaker(cheat_type *cheat)
 {
   int i;
@@ -85,10 +96,10 @@ static void process_cheat_codebreaker(cheat_type *cheat, u16 pad)
     case 1:   /* Master code function */
       break;
     case 2:   /* 16 bit OR */
-      write_memory16(address, read_memory16(address) | value);
+      cheat_write16(address, read_memory16(address) | value);
       break;
     case 3:   /* 8 bit write */
-      write_memory8(address, value);
+      cheat_write8(address, value);
       break;
     case 4:   /* Slide code, writes a buffer with addr/value strides */
       if (i + 1 < cheat->cheat_count)
@@ -98,7 +109,7 @@ static void process_cheat_codebreaker(cheat_type *cheat, u16 pad)
         u16 aincr = cheat->codes[  i].value;
         for (j = 0; j < count; j++)
         {
-          write_memory16(address, value);
+          cheat_write16(address, value);
           address += aincr;
           value += vincr;
         }
@@ -119,19 +130,19 @@ static void process_cheat_codebreaker(cheat_type *cheat, u16 pad)
           bvalue = cheat->codes[i].value >> (40 - off*8);
           break;
         };
-        write_memory8(address, bvalue);
+        cheat_write8(address, bvalue);
         address++;
       }
       break;
     case 6:   /* 16 bit AND */
-      write_memory16(address, read_memory16(address) & value);
+      cheat_write16(address, read_memory16(address) & value);
       break;
     case 7:   /* Compare mem value and execute next cheat */
       if (read_memory16(address) != value)
         i++;
       break;
     case 8:   /* 16 bit write */
-      write_memory16(address, value);
+      cheat_write16(address, value);
       break;
     case 10:   /* Compare mem value and skip next cheat */
       if (read_memory16(address) == value)
@@ -166,11 +177,11 @@ static void process_cheat_codebreaker(cheat_type *cheat, u16 pad)
       {
         u32 value32 = (u32)((s16)value);  /* Sign extend to 32 bit */
         address &= ~1U;
-        write_memory32(address, read_memory32(address) + value32);
+        cheat_write32(address, read_memory32(address) + value32);
       }
       else
       {
-        write_memory16(address, read_memory16(address) + value);
+        cheat_write16(address, read_memory16(address) + value);
       }
       break;
     case 15:   /* Immediate and check and skip */

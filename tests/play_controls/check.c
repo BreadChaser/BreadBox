@@ -7,6 +7,7 @@
 #include "game_palette.h"
 #include "gba_settings.h"
 game_palette_t g_game_palette;
+input_contact_t input_contact(void) {return (input_contact_t){0};}
 void ui_play_draw(ui_play_controls *p) {p->draws++;}
 static void poll(ui_play_controls *p,int x,int y,bool held,bool down)
 {ui_play_poll(p,(input_contact_t){x,y,held,down});}
@@ -56,7 +57,7 @@ static void adapter(void)
   gba_touch_begin(keys,&ta,&tb,model,model);
   assert(keys[8]==1u<<(model?18:16));assert(keys[0]==1u<<(model?19:17));
   control_descriptor_t d;
-  for(unsigned i=0;i<6;i++) {assert(gba_touch_descriptor(i,model,&d));assert(d.key && d.label && d.bindings && d.binding_count);}
+  for(unsigned i=0;i<6;i++) {if(i==4)continue;   /* frozen descriptor slot, no setting behind it */assert(gba_touch_descriptor(i,model,&d));assert(d.key && d.label && d.bindings && d.binding_count);}
   assert(!gba_touch_descriptor(6,model,&d));
   assert(gba_touch_descriptor(3,model,&d) && d.visible==(bool)model);
   assert(gba_touch_step((input_contact_t){0})&GBA_TOUCH_DIRTY_EVENT);
@@ -76,4 +77,27 @@ static void adapter(void)
   gba_touch_reset();gba_touch_step((input_contact_t){30,90,true,false});assert(!gba_touch_keys());
  }
 }
-int main(void) {widget();adapter();puts("PASS: Old/New/mirror geometry, capture priority, drag-out, release block, 600 idle frames, dirty edges and neutral descriptors");}
+/* GBA's speed cells exist only where the pen panel draws them: "Detailed" keeps trunk's tap-the-screen-to-Pause */
+extern bool test_pen_panel;
+static void gba_pen_slots(void)
+{
+ uint32_t keys[16]={0},ta=0,tb=0;
+ gba_touch_settings=(gba_touch_config){{-1,-1,-1,-1},0,2};
+ test_pen_panel=true;
+ gba_touch_begin_from_input(keys,&ta,&tb,false,true);
+ gba_touch_step((input_contact_t){0});
+ assert(gba_touch_step((input_contact_t){200,100,true,true})&GBA_TOUCH_MENU_EVENT);
+ gba_touch_step((input_contact_t){0});
+ gba_touch_settings.fps=0;
+ gba_touch_begin_from_input(keys,&ta,&tb,false,true);
+ gba_touch_step((input_contact_t){0});
+ assert(!(gba_touch_step((input_contact_t){200,100,true,true})&GBA_TOUCH_MENU_EVENT));
+ gba_touch_step((input_contact_t){0});
+ test_pen_panel=false;
+ gba_touch_begin_from_input(keys,&ta,&tb,false,true);
+ gba_touch_step((input_contact_t){0});
+ assert(gba_touch_step((input_contact_t){200,100,true,true})&GBA_TOUCH_MENU_EVENT);
+ gba_touch_step((input_contact_t){0});
+ puts("PASS: GBA speed cells only under the pen panel; Detailed and Clean keep tap-to-Pause");
+}
+int main(void) {widget();adapter();gba_pen_slots();puts("PASS: Old/New/mirror geometry, capture priority, drag-out, release block, 600 idle frames, dirty edges and neutral descriptors");}

@@ -27,9 +27,10 @@ void ui_list_draw(const flist_t *f, int n, int sel,
 // Handles repeated directions, clamped selection and select-then-open touch.
 // A negative count only applies repeat (caller owns section/letter navigation).
 u32 ui_list_input(const flist_t *f, int n, int *sel, u32 keys, bool horizontal);
+// The same for a menu list: a fresh press at either end goes to the other end; a held direction stops at the end.
+u32 ui_list_input_wrap(const flist_t *f, int n, int *sel, u32 keys, bool horizontal);
 void ui_list_context(const char *title, const char *right);
 
 void gba_settings_list_draw(const flist_t *list,int row,const char *scope);
 void theme_picker_draw(const flist_t *list, int selected, int committed);
 
-void theme_picker_draw_look(const flist_t *list, int selected, int committed, bool look);

@@ -1,0 +1,1 @@
+extern const bb_datapack_manifest_api datapack_manifest_api;

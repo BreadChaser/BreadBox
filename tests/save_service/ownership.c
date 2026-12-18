@@ -2,11 +2,53 @@
 #define main service_legacy_main
 #include "check.c"
 #undef main
+
+static int quit_position(void)
+{
+ FILE *f=fopen("game.state10","rb");
+ assert(f && !fseek(f,28,SEEK_SET));
+ int pos=fgetc(f);
+ assert(!fclose(f));
+ return pos;
+}
+
 int main(int argc,char **argv)
 {
  assert(argc==3);assert(!chdir(argv[1]));history_set_root("history");
  begin();memset(ram,0x31,128);position=1;assert(bb_save_flush());
- if(!strcmp(argv[2],"sync")){
+ if(!strcmp(argv[2],"quit-order")){
+  position=1;assert(bb_save_checkpoint(true));
+  memset(ram,0x42,128);position=2;block_tmp(true);
+  assert(bb_save_queue());
+  assert(bb_save_state_end(BB_SLOT_CONTINUE,true));
+  assert(bb_save_flush() && bb_save_end(false));   /* the actual GBA teardown order */
+  bb_save_settle();assert(bb_save_final_failed());disk(0x31);
+  assert(quit_position()==1);
+  assert(!bb_save_final_retry() && quit_position()==1);
+  block_tmp(false);
+  assert(bb_save_final_retry() && !bb_save_final_failed());disk(0x42);
+  assert(quit_position()==2);
+
+  begin();memset(ram,0x53,128);position=3;block_tmp(true);
+  assert(bb_save_pause_take());   /* quit before the pause hands its point to the writer */
+  assert(bb_save_queue() && bb_save_state_end(BB_SLOT_CONTINUE,true));
+  assert(bb_save_flush() && bb_save_end(false));bb_save_settle();assert(bb_save_final_failed());
+  bb_save_final_discard();block_tmp(false);
+  assert(!bb_save_final_failed());disk(0x42);
+  assert(quit_position()==2);
+ }else if(!strcmp(argv[2],"quit-rtc")){
+  assert(bb_save_checkpoint(true));
+  position=2;rtc[0]=4242;
+  assert(!mkdir("battery.rtc.tmp",0700));
+  FILE *f=fopen("battery.rtc.tmp/x","w");assert(f && !fclose(f));
+  assert(bb_save_queue() && bb_save_state_end(BB_SLOT_CONTINUE,true));
+  assert(bb_save_flush() && bb_save_end(false));bb_save_settle();
+  assert(bb_save_final_failed() && quit_position()==1);disk(0x31);
+  assert(!bb_save_final_retry() && quit_position()==1);
+  assert(!unlink("battery.rtc.tmp/x") && !rmdir("battery.rtc.tmp"));
+  assert(bb_save_final_retry() && quit_position()==2);disk(0x31);
+  begin();assert(rtc[0]==4242 && bb_save_end(false));
+ }else if(!strcmp(argv[2],"sync")){
   memset(ram,0x42,128);rtc[0]=4242;block_tmp(true);
   assert(!bb_save_end(false));assert(bb_save_final_failed());
   memset(ram,0,128);rtc[0]=0;char e[256];assert(!bb_save_begin(&config,e,sizeof(e)));

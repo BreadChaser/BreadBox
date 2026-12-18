@@ -12,8 +12,10 @@ a=s.index('const unsigned char cmd_lengths[256]');b=s.index('};',a)+2
 PY
 # gpu_pica imports command lengths from gpulib; provide them separately.
 printf '#include "commands.h"\n' > "$build/regress-commands.c"
-cc -O1 -g -fno-strict-aliasing -fsanitize=address,undefined -DPSX3D_SIM -DGPU_PICA \
+cc -O1 -g -fno-strict-aliasing -fsanitize=address,undefined -DPSX3D_SIM -DGPU_PICA -DPICA_SIM_ATLAS_SEARCH -DPICA_SIM_DECODE_TILE -DPICA_SIM_PACK_VERTS \
     -I "$repo/core" -I "$build" -I "$here" \
     "$here/regress.c" "$here/raster.c" "$repo/core/plugins/gpu_pica/gpu_pica.c" \
+    "$repo/systems/ps1/atlas_search.c" "$repo/systems/ps1/pica_decode.c" "$repo/systems/ps1/pica_pack.c" \
+    -Wl,--wrap=ps1_atlas_search_2x2 -Wl,--wrap=ps1_atlas_search_2x2_u32 \
     "$repo/core/plugins/gpulib/vout_pl.c" "$build/regress-commands.c" -lm -o "$build/regress"
 "$build/regress"

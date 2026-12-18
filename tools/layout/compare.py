@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""compare.py BASE.elf NEW.elf [--allow-lib-moves] [--exact-core-data]: did the core (and the libraries) keep
+"""compare.py BASE.elf NEW.elf [--allow-lib-moves] [--exact-core-data] [--accepted-core]: did the core (and the libraries) keep
 their layout in NEW? See build/3ds/core-first.ld and docs/building.md.
+The verified public baseline check also verifies reviewed core function and
+disc-reader fingerprints. The original address checks still run.
 If BASE predates core-first.ld (a release up to v0.4.1), it only reports how far each
 region moved and how many symbols kept their cache set.
 
@@ -13,10 +15,20 @@ occur once in both ELFs). Rules:
 Then the core's code words are compared. A word may differ only as a call/branch to, or a
 pointer to, the same symbol (or the same place in a core region) that moved.
 Prints a report and exits 1 on any failure."""
-import bisect, collections, struct, subprocess, sys
+import bisect, collections, hashlib, re, struct, subprocess, sys
 
 TOOLS = '/opt/devkitpro/devkitARM/bin/arm-none-eabi-'
 PAGE = 0x1000
+
+
+def region_deltas(unique, new_syms, lo, hi, new_lib=None):
+    """How far each symbol of BASE's region [lo, hi) moved in NEW (a Counter of shifts). unique: name -> BASE address.
+    new_lib: NEW's library region, for the library rule. Menu code marked for the alignment gaps (cold_code.h) may sit
+    in a gap between libraries and move to another gap when the frontend grows; a symbol that leaves the library
+    region is that, never library code, and is not counted. Everything else, a library function that moves inside
+    the region included, is counted."""
+    return collections.Counter(new_syms[n][0] - ad for n, ad in unique.items() if lo <= ad < hi and
+                               (new_lib is None or new_lib[0] <= new_syms[n][0] < new_lib[1]))
 
 
 def load(path):
@@ -34,6 +46,11 @@ def load(path):
         else:
             continue
         if name.startswith('$') or kind in 'aU':
+            continue
+        if kind == 'A' and name.startswith(('__bb_window_', '__bb_hot_')):
+            # Fixed layout window markers (system-linker.py) only measure room; they name no object, so they
+            # never change how a pointer or branch target is identified.
+            linker[name] = int(addr, 16)
             continue
         exact[int(addr, 16)].add(name)
         if kind == 'A':
@@ -57,6 +74,53 @@ def word(elf, addr):
     return None
 
 
+def code_fingerprint(elf, start, size):
+    for va, offset, length, _ in elf['secs']:
+        if va <= start and start + size <= va + length:
+            first = offset + start - va
+            return hashlib.sha256(elf['data'][first:first + size]).hexdigest()
+    raise ValueError(f'no complete code range at {start:#x} for {size} bytes')
+
+
+def accepted_core_words(base_path, new_path, base, new, lo, hi, asm=None):
+    """Words of accepted core functions: whole functions in the core C range [lo, hi)
+    or in the core assembly range asm = (start, end)."""
+    import accepted, hotcode
+
+    errors = []
+    records = accepted.load('core', errors)
+    if errors:
+        raise ValueError('; '.join(errors))
+    if not records:
+        return set()
+    before, after = hotcode.defs(base_path), hotcode.defs(new_path)
+    qualified = set()
+    for name, record in records.items():
+        matches = before.get(name, [])
+        if len(matches) != 1 or matches != after.get(name, []):
+            raise ValueError(f'{name}: core function must be unique and keep its address and size')
+        (address, size), = matches
+        inside = lambda a, b: a <= address < address + size <= b
+        if not (inside(lo, hi) or (asm and inside(*asm))) or address % 4 or size % 4:
+            raise ValueError(f'{name}: not a complete aligned function in the pinned core C or assembly range')
+        words = range(address, address + size, 4)
+        if qualified.intersection(words):
+            raise ValueError(f'{name}: overlaps an already accepted core function')
+        # NEW's reviewed relocation slots in core-literal-reference.json count by what they point at.
+        import core_literals
+        code = core_literals.accepted_bytes(name, new, new_path, address, size, record['new']['fingerprint'])
+        identities = [(address, size, code_fingerprint(base, address, size)),
+                      (address, size, hashlib.sha256(code).hexdigest())]
+        if record.get('change', 'code') != 'code' or 'new_page_offset' in record:
+            raise ValueError(f'{name}: core function records cannot accept placement changes')
+        error = accepted.judge(name, record, *identities, {address % PAGE})
+        if error:
+            raise ValueError(error)
+        qualified.update(words)
+        print(f'ok   accepted core function {name}, {size} bytes at {address:#x}')
+    return qualified
+
+
 def in_rodata(elf, addr):
     return any(va <= addr < va + size and name.startswith('.rodata') for va, _, size, name in elf['secs'])
 
@@ -69,6 +133,14 @@ def nearest(elf, addr):
 def one(elf, name):
     v = elf['syms'].get(name)
     return v[0] if v else None
+
+
+def literal_words(path, lo, hi):
+    dump = subprocess.check_output([
+        TOOLS + 'objdump', '-d', '-j', '.text', f'--start-address={lo}',
+        f'--stop-address={hi}', path,
+    ], text=True)
+    return {int(addr, 16) for addr in re.findall(r'^\s*([0-9a-f]+):\s+[0-9a-f]+\s+\.word\b', dump, re.M)}
 
 
 def main():
@@ -100,6 +172,24 @@ def main():
         ('core bss', S('__psx3d_core_bss_start'), S('__psx3d_core_bss_plain_end'), 'page'),
         ('core bss (2)', S('__psx3d_core_bss2_start'), S('__psx3d_core_bss_end'), 'page'),
     ]
+    use_records = '--accepted-core' in sys.argv
+    if (use_records or '--accepted-disc-reader' in sys.argv) and not cross:
+        from core_disc_layout import load_acceptance
+        try:
+            disc = load_acceptance(args[0], args[1], a, b)
+        except (KeyError, OSError, TypeError, ValueError, subprocess.CalledProcessError) as error:
+            sys.exit(f'FAIL accepted disc reader: {error}')
+    else:
+        disc = None
+    qualified = set()
+    if use_records and not cross:
+        lo = disc[0] if disc else S('psx3d_core_align') + 0x4f0
+        try:
+            qualified = accepted_core_words(args[0], args[1], a, b, lo, S('__psx3d_core_text_end'),
+                                            (S('__psx3d_core_text_start'), S('__psx3d_core_asm_end')))
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            sys.exit(f'FAIL accepted core function: {error}')
+
     unique = {n: v[0] for n, v in a['syms'].items() if len(v) == 1 and len(b['syms'].get(n, [])) == 1}
     if cross:  # region bounds in BASE's addresses, by the region's most common shift
         moved_regions = []
@@ -113,7 +203,10 @@ def main():
     fail = False
     shift = {}
     for name, lo, hi, rule in regions:
-        deltas = collections.Counter(b['syms'][n][0] - ad for n, ad in unique.items() if lo <= ad < hi)
+        lib = None
+        if rule == 'lib' and not cross:
+            lib = (b['syms']['__psx3d_libs_text_start'][0], b['syms']['__psx3d_libs_text_end'][0])
+        deltas = region_deltas(unique, b['syms'], lo, hi, lib)
         count = sum(deltas.values())
         if not deltas:
             if hi > lo:
@@ -154,12 +247,17 @@ def main():
     bad = []
     for name in ('core code (assembly)', 'core code (C)'):
         lo, hi, _, d = shift[name]
+        if disc and name == 'core code (C)':
+            lo = disc[0]
         for addr in range(lo, hi, 4):
             wa, wb = word(a, addr), word(b, addr + d)
             if wa is None or wb is None:
                 continue
             if wa == wb:
                 kinds['identical'] += 1
+                continue
+            if addr in qualified:
+                kinds['qualified core function word'] += 1
                 continue
             if (wa >> 25) & 7 == 5 and (wa ^ wb) >> 24 == 0:  # B/BL, same condition and kind
                 off = lambda w, at: at + 8 + ((((w & 0xffffff) ^ 0x800000) - 0x800000) << 2)
@@ -173,6 +271,9 @@ def main():
             if any(n in b['linker'] and b['linker'][n] - v == wb - wa and abs(wa - v) <= 0x100000
                    for n, v in a['linker'].items()):
                 kinds['offset from a moved linker symbol'] += 1
+                continue
+            if disc and addr in disc[1]:
+                kinds['qualified core string relocation'] += 1
                 continue
             if cross and in_rodata(a, wa) and in_rodata(b, wb):
                 kinds['pointer to a string (the core strings were pooled with the frontend\'s)'] += 1

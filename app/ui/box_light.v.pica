@@ -1,0 +1,77 @@
+; Vertex shader for the spines in the Room (box_light.c; not in BB_SHELF_FLAT_LOOK builds).
+; room.v.pica's mesh path, unchanged, plus what the GPU's fragment lighting needs for ONE highlight from the room's
+; key light (owner's pick B2): the view vector and the surface's normal as a quaternion. The face looks along -z
+; (the room's camera side); its two long edges are rolled a few degrees (the vertex alpha: 0 at the left edge,
+; 255 at the right), so the highlight moves across the face as the camera pans.
+; The uniforms are declared exactly as in room.v.pica, in the same order: the same registers, so this program reads
+; the values room_scene.c set for the room (proj, eye, pal, tint, lscale) without setting them again. Its constants
+; follow them (picasso allocates in order), like the room's: each program's constants load when it is bound.
+.fvec proj[4]
+.fvec texscale        ; s, t scale; s, t offset
+.fvec right, up, eye  ; camera axes and eye position
+.fvec corner[4]
+.fvec pal[36]         ; 12 slots x 3 rows
+.fvec tint[12]
+.fvec lscale          ; x: vertex colour scale (light range / 1020)
+.fvec fadek
+.bool sprite          ; room.v.pica's; unused here
+.bool plastic         ; PS1 plastic: the edges rolled further
+
+; No new float uniform: one after fadek would take the register of room.v.pica's first constant.
+.constf k(0.0, 1.0, 3.0, 0.0)
+; the rolled normal: x tilt, y at the left edge, y per alpha unit ((right - left) / 255), w (a unit quaternion)
+.constf rollcard(0.05, -0.15, 0.00117647, 0.98742088)
+.constf rollplastic(0.05, -0.22, 0.00172549, 0.97437159)
+
+.out outpos position
+.out outtc0 texcoord0
+.out outclr color
+.out outview view
+.out outquat normalquat
+
+.alias inpos v0
+.alias intex v1
+.alias inclr v2
+
+.proc main
+	mov r0.xyz, inpos.xyz
+	mov r0.w, k.y
+	; the slot's matrix (3 rows from pal[slot * 3]) and tint, as room.v.pica
+	mul r1.x, k.z, inpos.w
+	mov r1.y, inpos.w
+	mova a0.xy, r1.xy
+	dp4 r2.x, pal[a0.x], r0
+	dp4 r2.y, pal[a0.x + 1], r0
+	dp4 r2.z, pal[a0.x + 2], r0
+	mov r0.xyz, r2.xyz
+	mul r5.xyz, lscale.xxx, inclr.xyz
+	mul r5.xyz, tint[a0.y].xyz, r5.xyz
+	mov r5.w, k.y
+	dp4 outpos.x, proj[0], r0
+	dp4 outpos.y, proj[1], r0
+	dp4 outpos.z, proj[2], r0
+	dp4 outpos.w, proj[3], r0
+	mul r6.xy, texscale.xy, intex.xy
+	add r6.xy, texscale.zw, r6.xy
+	mov r6.zw, k.xx
+	mov outtc0, r6
+	mov outclr, r5
+	; the view vector in the face's frame (z toward the camera)
+	add r3.xyz, eye.xyz, -r0.xyz
+	mov r3.z, -r3.z
+	mov r3.w, k.x
+	mov outview, r3
+	; the rolled normal: a rotation about y from roll.y (left edge) by roll.z per alpha unit
+	ifu plastic
+		mov r7, rollplastic
+	.else
+		mov r7, rollcard
+	.end
+	mov r4.x, r7.x
+	mul r4.y, r7.z, inclr.w
+	add r4.y, r7.y, r4.y
+	mov r4.z, k.x
+	mov r4.w, r7.w
+	mov outquat, r4
+	end
+.end

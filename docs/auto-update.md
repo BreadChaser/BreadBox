@@ -18,11 +18,11 @@ In both cases the Updates screen still opens and says why ("Off while remote is 
 After an update, the room shows the running release's changelog once, after the
 installed confirmation. A or B closes the card; up/down and touch dragging scroll
 longer notes. Fresh installs show the welcome instead. Settings → Updates → What's new opens
-the same card. The build extracts the matching entry's first list block from
-CHANGELOG.md: at most six one-line highlights, with longer release notes under
-`### Details`. It checks measured font advances at the shared fixed card text
-size. An absent or empty entry is skipped. The seen version stays in config.ini
-with the app preferences. Room information uses one screen-depth bar along the
+the same card. The build bundles the matching entry's first list block from
+CHANGELOG.md in RomFS. Each highlight uses one line. Longer release notes go
+under `### Details`. The build checks measured font advances at the shared fixed card text
+size. An absent or empty entry is skipped. An eligible notice is saved as seen
+in config.ini after its first frame. Room information uses one screen-depth bar along the
 bottom edge of the top screen; the update offer keeps its confirmation buttons.
 
 ## The manifest
@@ -38,7 +38,10 @@ It has exactly six string fields:
 The title ID, AM title version, size, display version, URL and SHA-256 are
 checked together; unknown or duplicate fields and oversized input are rejected.
 The CIA URL must be this repository's `releases/download/<tag>/BreadBox.cia`. The
-title version must be higher than the installed one (versions only go up).
+title version must be higher than the installed one (versions only go up), and
+`update.json` only ever carries a release number (docs/building.md). Any test
+build under the next release (0.9.4.N) is older than it, and a test build
+already past a release (0.9.5.N, 0.9.6.N) is never offered that release.
 
 Trust comes from GitHub over verified HTTPS: there are no signing keys. Peer and
 host name checks stay on (`romfs:/certs.pem`), redirects included, and the final
@@ -48,6 +51,17 @@ SHA-256 twice before it is installed. Anyone who controls the GitHub account can
 ship code to every console that updates, so protect it with 2FA or a passkey.
 
 ## Download and retry
+
+Host names are looked up by the app itself (`app/services/bb_dns.c`: one UDP
+question to the console's DNS server on a non-blocking socket), never by the
+system resolver or curl: a 3DS `getaddrinfo` cannot be stopped and holds the
+socket service, so a dead network could hold a game launch, HOME, sleep or
+exit. A check without an address for every host it may meet is not started.
+The cover downloader uses the same lookup. The updater gives each name up to
+four seconds, limits the connection and TLS handshake to ten seconds, and
+limits a manifest or ranged request to 45 seconds. A host that ignores Range
+gets one full-file request with a ten-minute cap and a low-speed timeout.
+Sleep and exit signal the worker to stop between polls.
 
 Downloads are staged in `sdmc:/3ds/BreadBox/updates/` and resume after a
 dropped connection. Accepting Update persists the manifest and consent before
@@ -76,9 +90,10 @@ server and install failures have separate short instructions on Updates.
 The power check permits installation whenever the charger is connected, or the
 battery percentage is at least 10%. Below 10% while unplugged, both the room and
 Updates say "Battery low. Plug in". If the percentage service cannot be read,
-the app falls back to `ptm:u` battery levels (0–5), deferring only at level 0.
-If either charging state or both battery readings are unavailable, installation
-is allowed. No service access-list change is required. The room shows the same
+the app falls back to `ptm:u` battery levels (0–5), deferring at levels 0 and 1.
+If no battery level can be read either, it waits for the charger. A missing
+charging-state reading alone does not block an adequate battery level. No service
+access-list change is required. The room shows the same
 instruction as Updates when an accepted update is blocked. It retries power
 and space checks every five seconds, so plugging in or freeing space starts
 installation without another button press. AM commits the

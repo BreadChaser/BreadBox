@@ -18,7 +18,9 @@
 #include <stdint.h>
 #include <string.h>
 #include "platform_video.h"
-#include <string.h>
+#include "picadirect_words.h"
+#include "picadirect_uniforms.h"
+#include "picadirect_texenv.h"
 
 #define BLOCKS (C3DiF_Viewport | C3DiF_Scissor | C3DiF_Effect | C3DiF_TexAll | C3DiF_TexStatus | C3DiF_TexEnvAll)
 #define ROOM VIDEO_CMD_ROOM   // below it, citro3d's path makes room (cmdroom.c)
@@ -31,14 +33,6 @@ static inline u32 *put(u32 *p, u32 reg, u32 mask, u32 value)
 	p[0] = value;
 	p[1] = GPUCMD_HEADER(0, mask, reg);
 	return p + 2;
-}
-
-// consecutive registers
-static __attribute__((noinline)) u32 *put_words(u32 *p, u32 reg, const u32 *v, int n)
-{
-	for (int i = 0; i < n; i++)
-		p = put(p, reg + i, 0xF, v[i]);
-	return p;
 }
 
 // the registers C3Di_EffectBind writes
@@ -65,20 +59,6 @@ static u32 *put_effect(u32 *p, const C3D_Effect *e)
 	return p;
 }
 
-// C3D_UpdateUniforms would send nothing for either shader: no float,
-// integer or boolean uniform is dirty. Loading a program's constants also
-// marks its boolean uniforms dirty, so they need no check of their own.
-static bool uniforms_clean(void)
-{
-	const u32 *f = (const u32 *)C3D_FVUnifDirty, *iv = (const u32 *)C3D_IVUnifDirty;
-	if (((uintptr_t)f | (uintptr_t)iv) & 3)
-		return false;
-	u32 any = C3D_BoolUnifsDirty[0] | C3D_BoolUnifsDirty[1] | iv[0] | iv[1];
-	for (int i = 0; i < 2 * C3D_FVUNIF_COUNT / 4; i += 4)
-		any |= f[i] | f[i + 1] | f[i + 2] | f[i + 3];
-	return !any;
-}
-
 // C3D_DrawArrays' commands after the state: primitive, count and first
 // vertex are filled in
 static const u32 draw_template[22] = {
@@ -95,6 +75,7 @@ static const u32 draw_template[22] = {
 	1, GPUCMD_HEADER(0, 0xF, GPUREG_VTX_FUNC),
 };
 
+void picadirect_copy_tail(u32 *out, const u32 *words, unsigned bytes);
 void cmdroom_draw_arrays(GPU_Primitive_t primitive, int first, int size);
 // Called by the real 3D wrapper (gpustereo.c), which owns --wrap=C3D_DrawArrays.
 void picadirect_draw_arrays(GPU_Primitive_t primitive, int first, int size)
@@ -147,11 +128,11 @@ void picadirect_draw_arrays(GPU_Primitive_t primitive, int first, int size)
 		}
 		p = put(p, GPUREG_TEXUNIT0_SHADOW, 0xF, ctx->texShadow);
 	}
-	if (flags & C3DiF_TexEnvAll)
-		for (int i = 0; i < 6; i++)
-			if (flags & C3DiF_TexEnv(i))
-				p = put_words(p, GPUREG_TEXENV0_SOURCE + (i >= 4 ? i + 2 : i) * 8, (const u32 *)&ctx->texEnv[i],
-					sizeof(C3D_TexEnv) / 4);
+	for (u32 dirty = texenv_dirty(flags); dirty;) {
+		unsigned stage = texenv_next(&dirty);
+		p = put_words(p, GPUREG_TEXENV0_SOURCE + (stage >= 4 ? stage + 2 : stage) * 8,
+			(const u32 *)&ctx->texEnv[stage], sizeof(C3D_TexEnv) / 4);
+	}
 	ctx->flags = (flags & ~BLOCKS) | C3DiF_DrawUsed;
 	gpuCmdBufOffset = p - gpuCmdBuf;
 
@@ -162,7 +143,7 @@ void picadirect_draw_arrays(GPU_Primitive_t primitive, int first, int size)
 	}
 
 	p = gpuCmdBuf + gpuCmdBufOffset;
-	memcpy(p, draw_template, sizeof(draw_template));
+	picadirect_copy_tail(p + 1, draw_template + 1, sizeof(draw_template) - sizeof(*p));
 	p[0] = primitive;
 	p[6] = size;
 	p[8] = first;

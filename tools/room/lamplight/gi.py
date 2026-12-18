@@ -178,7 +178,9 @@ def link(g, objs):
             continue
         c = bpy.data.collections.new('link-' + L['name'])
         for n in names:
-            c.objects.link(by_name[n])
+            for m in (n, 'lm:' + n):   # the part and its lightmap's sample points (lightmap.py); a part a fix removed has neither
+                if m in by_name:
+                    c.objects.link(by_name[m])
         lo = bpy.data.objects[L['name']]
         lo.light_linking.receiver_collection = c
         if 'except' in L:
@@ -285,6 +287,19 @@ def reference(rig_all, style, pieces, albedo_of, scn, path, threads):
     render_ref(path, (0.05, -2.75, 1.52), (0.1, 1.2, 0.98), 64)
 
 
+def geometry_digest(pieces):
+    """The baked mesh as a digest: moving a plant or the ceiling changes the light even when the vertex count stays."""
+    import hashlib
+    import struct
+    digest = hashlib.sha256()
+    for part, corners in pieces:
+        digest.update(part.name.encode() + b'\0')
+        digest.update(struct.pack('<I??', len(corners), part.cast, part.smooth))
+        for pos, normal, light_key in corners:
+            digest.update(struct.pack('<6fI', *pos, *normal, light_key))
+    return digest.hexdigest()
+
+
 def bake(rig_all, style, pieces, nkeys, albedo_of, probes, scn, samples, ao_samples, threads):
     """Light (linear irradiance, rgb) at every vertex key and probe axis of one room style.
     pieces: [(part, [(pos, n, kid), ...])] the final mesh's polygons; albedo_of(part) -> linear rgb."""
@@ -294,7 +309,7 @@ def bake(rig_all, style, pieces, nkeys, albedo_of, probes, scn, samples, ao_samp
         g0 = rig_all['styles'][style]['gi']
         light_keys = {k: g0.get(k) for k in ('lights', 'world', 'portal', 'clamp', 'bounces', 'emit', 'translucent', 'ao_dist')}
         alb = [(p.name, tuple(round(x, 5) for x in albedo_of(p))) for p, _ in pieces]
-        h = hashlib.sha256(json.dumps([light_keys, sorted(set(alb)), len(pieces), samples, ao_samples, bool(g0.get('ao', 0) > 0),
+        h = hashlib.sha256(json.dumps([light_keys, sorted(set(alb)), geometry_digest(pieces), len(pieces), samples, ao_samples, bool(g0.get('ao', 0) > 0),
                                        [tuple(round(x, 4) for x in p) for p in probes]], sort_keys=True, default=str).encode()).hexdigest()[:16]
         cf = os.path.join(cdir, 'bake-%s.npz' % h)
         if os.path.exists(cf):

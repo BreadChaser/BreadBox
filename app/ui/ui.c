@@ -17,8 +17,13 @@
 #include "presets.h"
 #include "ui_list.h"
 #include "ui_pause.h"
+#include "ui_card_internal.h"
 #include "ui_trace_card.h"
+#include "look_style.h"
+#include "ui_terms.h"
 #include "ui.h"
+#include "r15_screens.h"
+#include "ui_guard.h"
 #include "libui.h"
 #include "ui_actions.h"
 #include "bb_registry.h"
@@ -30,6 +35,7 @@
 #include "bb_index.h"
 #include "bb_update.h"
 #include "uisound.h"
+#include "page_turn.h"
 
 static C2D_TextBuf textbuf;
 
@@ -71,27 +77,24 @@ void ui_text(float x, float y, float size, u32 color, const char *fmt, ...)
 
 // The shared fit policy (ui_fit.h) with the system font's measure. Results are cached by text, size, floor,
 // width and font: menus ask for the same rows every frame.
+static float measure_text(C2D_Font font, float size, const char *s);
 static float fit_measure(const char *s, float size, void *font)
 {
-	static C2D_TextBuf measure_buf;
-	if (!measure_buf && !(measure_buf = C2D_TextBufNew(128)))
-		return 0;
-	C2D_Text t;
-	float w = 0;
-	C2D_TextBufClear(measure_buf);
-	if (font ? !C2D_TextFontParse(&t, font, measure_buf, s) : !C2D_TextParse(&t, measure_buf, s))
-		return 0;
-	C2D_TextGetDimensions(&t, size, size, &w, NULL);
-	return w;
+#if defined(PSX3D_TEST_PRESETS) && !defined(__3DS__)
+	/* The host can disable fitting before its FreeType faces exist. Unlike
+	 * direct width probes, fitting must then leave the supplied line alone. */
+	if (!C2D_TextBufNew(UI_FIT_MAX)) return UI_LOOK_ZERO;
+#endif
+	return measure_text(font, size, s);
 }
 // s fitted into width: at size, or shrunk down to min, or cut with "..." at min; *out_size the size to draw.
 const char *ui_fit_ex(C2D_Font font, const char *s, float size, float min, float width, float *out_size)
 {
-	static struct { char src[256]; float size, min, width, got; C2D_Font font; char out[256]; } cache[32];
-	static unsigned next;
+	static struct { char src[256]; float size, min, width, got; C2D_Font font; uint32_t gen; char out[256]; } cache[32];
+	static unsigned next; uint32_t g = ui_face_font_gen(font);
 	if (!s) s = "";
 	for (unsigned i = 0; i < 32; i++)
-		if (cache[i].size == size && cache[i].min == min && cache[i].width == width && cache[i].font == font && !strcmp(cache[i].src, s)) {
+		if (cache[i].size == size && cache[i].min == min && cache[i].width == width && cache[i].font == font && cache[i].gen == g && !strcmp(cache[i].src, s)) {
 			if (out_size) *out_size = cache[i].got;
 			return cache[i].out;
 		}
@@ -100,7 +103,7 @@ const char *ui_fit_ex(C2D_Font font, const char *s, float size, float min, float
 	cache[slot].size = size;
 	cache[slot].min = min;
 	cache[slot].width = width;
-	cache[slot].font = font;
+	cache[slot].font = font; cache[slot].gen = g;
 	cache[slot].got = ui_fit_bounded(cache[slot].src, size, min, width, fit_measure, font, cache[slot].out, sizeof(cache[slot].out), NULL);
 	if (out_size) *out_size = cache[slot].got;
 	return cache[slot].out;
@@ -108,13 +111,13 @@ const char *ui_fit_ex(C2D_Font font, const char *s, float size, float min, float
 // Several lines on the shared policy (ui_fit.h ui_fit_lines_bounded), cached like ui_fit_ex: a card asks every frame.
 int ui_fit_lines(C2D_Font font, const char *s, float size, float min, float width, int max, ui_fit_line *out, float *out_size)
 {
-	static struct { char src[256]; float size, min, width, got; int max, n; C2D_Font font; ui_fit_line line[UI_FIT_LINES_MAX]; } cache[4];
-	static unsigned next;
+	static struct { char src[256]; float size, min, width, got; int max, n; C2D_Font font; uint32_t gen; ui_fit_line line[UI_FIT_LINES_MAX]; } cache[4];
+	static unsigned next; uint32_t g = ui_face_font_gen(font);
 	if (!s) s = "";
 	if (max > UI_FIT_LINES_MAX) max = UI_FIT_LINES_MAX;
 	unsigned slot = 4;
 	for (unsigned i = 0; i < 4; i++)
-		if (cache[i].size == size && cache[i].min == min && cache[i].width == width && cache[i].max == max && cache[i].font == font && !strcmp(cache[i].src, s))
+		if (cache[i].size == size && cache[i].min == min && cache[i].width == width && cache[i].max == max && cache[i].font == font && cache[i].gen == g && !strcmp(cache[i].src, s))
 			slot = i;
 	if (slot == 4) {
 		slot = next++ % 4;
@@ -123,7 +126,7 @@ int ui_fit_lines(C2D_Font font, const char *s, float size, float min, float widt
 		cache[slot].min = min;
 		cache[slot].width = width;
 		cache[slot].max = max;
-		cache[slot].font = font;
+		cache[slot].font = font; cache[slot].gen = g;
 		cache[slot].n = ui_fit_lines_bounded(cache[slot].src, size, min, width, max, fit_measure, font, cache[slot].line, &cache[slot].got);
 	}
 	if (out_size) *out_size = cache[slot].got;
@@ -146,6 +149,12 @@ void ui_text_ex(C2D_Font font, float x, float y, float size, u32 color, u32 flag
 	C2D_TextOptimize(&text);
 	C2D_DrawText(&text, C2D_WithColor | flags, x, y, UI_Z_TEXT, size, size, color);
 }
+
+// ld --wrap affects external calls only. Route this file's own calls too.
+#ifdef __3DS__
+#include "ui_line.h"
+#define ui_text_ex __wrap_ui_text_ex
+#endif
 
 // Word-wrapped text in the system font, width in pixels.
 void ui_text_wrap(float x, float y, float size, u32 color, float width, const char *s)
@@ -396,6 +405,7 @@ void flist_draw_sections(const flist_t *f, int n, int sel, float x, float y0, fl
 		if (ry + row_h > y0 + rows * row_h) edge = 1.0f - (ry + row_h - (y0 + rows * row_h)) / row_h;
 		if (edge <= 0.02f)
 			continue;
+		if (header && header(i, ud) && !theme_is_room()) { look_section(x, ry, w, row_h, label(i, ud), (u8)(255 * edge)); continue; }
 		if (header && header(i, ud)) {
 			u8 alpha = (u8)(255 * edge);
 			const char *head = ui_fit(label(i, ud), UI_LIST_TEXT, w - 24);
@@ -446,8 +456,8 @@ void flist_draw(const flist_t *f, int n, int sel, float x, float y0, float w, fl
 	flist_draw_sections(f, n, sel, x, y0, w, row_h, rows, label, value, ud, accent, NULL);
 }
 
-// Gameplay menus use the original PSX3D pause background for either core.
-static void ui_menu_backdrop(void)
+// Gameplay menus use the shared pause background for either core.
+void ui_menu_backdrop(void)
 {
  if(bb_session_active()) {
   C2D_DrawRectSolid(0,0,UI_Z_BACKDROP,UI_BOTTOM_SCREEN_WIDTH,UI_SCREEN_HEIGHT,theme()->surface);
@@ -473,7 +483,7 @@ void ui_list_draw(const flist_t *f, int n, int sel,
 void ui_list_context(const char *title,const char *right)
 {
  // Context occupies the quiet strip below the list, never the first row.
- // Not drawn (owner 2026-11-05: no status chatter): the header, the open tab or the screen says where you are.
+ // Not drawn: the header, the open tab or the screen says where you are.
  (void)title;(void)right;
 }
 static u32 list_keys(const flist_t *f,int n,int *sel,u32 keys,bool horizontal)
@@ -503,28 +513,28 @@ static u32 list_keys(const flist_t *f,int n,int *sel,u32 keys,bool horizontal)
 u32 ui_list_input(const flist_t *f,int n,int *sel,u32 keys,bool horizontal)
 {
  int before=*sel;keys=list_keys(f,n,sel,keys,horizontal);
- if(*sel!=before)sfx_now(SFX_MOVE);   // only an actual move: the end of the list is silent
+ if(*sel!=before){sfx_now(SFX_MOVE);keys=ui_moved(keys);}   // only an actual move: the end of the list is silent
  return keys;
 }
 
 
-// Shared companions, dialogs and game messages retain the PSX3D typography.
+// Shared companions, dialogs and game messages use the shared typography.
 void ui_pause_title(const char *title)
 {
  const theme_t *th=theme();float dx=ui_depth(-.8f);
  C2D_DrawRectSolid(0,0,.6f,UI_TOP_SCREEN_WIDTH,UI_SCREEN_HEIGHT,th->veil);
- ui_text_ex(libui_font(),201+dx,87,UI_FONT_PAUSED,theme_alpha(THEME_TITLE_SHADOW(th),150),C2D_AlignCenter,"PAUSED");
- ui_text_ex(libui_font(),200+dx,86,UI_FONT_PAUSED,th->game_title,C2D_AlignCenter,"PAUSED");
- ui_text_ex(NULL,200+dx,136,UI_FONT_SUBTITLE,th->game_sub,C2D_AlignCenter,ui_fit(title,UI_FONT_SUBTITLE,380));
+ ui_text_body(201+dx,87,UI_FONT_PAUSED,theme_alpha(THEME_TITLE_SHADOW(th),150),C2D_AlignCenter,"PAUSED");
+ ui_text_body(200+dx,86,UI_FONT_PAUSED,th->game_title,C2D_AlignCenter,"PAUSED");
+ ui_text_body(200+dx,136,UI_FONT_SUBTITLE,th->game_sub,C2D_AlignCenter,ui_fit_body(title,UI_FONT_SUBTITLE,380));
  for(int i=0;i<4;i++)C2D_DrawRectSolid(140+i*30+dx,128,.65f,28,2,th->accent[i]);
 }
 void ui_companion_title_at(const char *title,const char *subtitle,float y,u8 alpha)
 {
- float size=.9f,w=ui_text_width(libui_font(),size,title),x=200+ui_depth(-.8f);
+ float size=.9f,w=ui_body_width(size,title),x=200+ui_depth(-.8f);
  if(w>380)size*=380/w;
- ui_text_ex(libui_font(),x+1,y+1,size,theme_alpha(THEME_TITLE_SHADOW(theme()),alpha*5/8),C2D_AlignCenter,title);
- ui_text_ex(libui_font(),x,y,size,theme_alpha(theme()->game_title,alpha),C2D_AlignCenter,title);
- if(subtitle && *subtitle)ui_text_ex(NULL,x,y+36,UI_FONT_VALUE,theme_alpha(theme()->game_sub,alpha),C2D_AlignCenter,subtitle);
+ ui_text_body(x+1,y+1,size,theme_alpha(THEME_TITLE_SHADOW(theme()),alpha*5/8),C2D_AlignCenter,title);
+ ui_text_body(x,y,size,theme_alpha(theme()->game_title,alpha),C2D_AlignCenter,title);
+ if(subtitle && *subtitle)ui_text_body(x,y+36,UI_FONT_VALUE,theme_alpha(theme()->game_sub,alpha),C2D_AlignCenter,subtitle);
 }
 void ui_companion_title(const char *title,const char *subtitle)
 {
@@ -540,12 +550,27 @@ PSX3D_COLD const ui_destination *ui_dialog_scene_set(const ui_destination *scene
  dialog_scene = scene;
  return previous;
 }
+BB_MENU_CODE void ui_dialog_scene_tick(float dt)
+{
+ if (dialog_scene && dialog_scene->tick) dialog_scene->tick(dialog_scene->userdata, dt);
+}
+/* The scene on the top screen moves up by this many pixels (ui_top_raise) so a box along the foot (ui_desc_box) does not
+ * cover its lower part. Set by the page that shows the box before it draws; 0 elsewhere. */
+static float top_raise BB_LATE_BSS; static bool top_overlay BB_LATE_BSS;   /* top_overlay: an overlay is drawing; its depth test is off until it ends */
+BB_MENU_CODE void ui_top_raise(float px) { top_raise = px; }
+BB_MENU_CODE float ui_top_raised(void) { return top_raise; }
 PSX3D_COLD void ui_destination_draw_top(const ui_destination *scene, void (*overlay)(void *), void *userdata)
 {
- if (scene && scene->draw_top) scene->draw_top(scene->userdata);
+ if (scene && scene->draw_top) {
+  C3D_Mtx saved;
+  const bool up = top_raise > UI_LOOK_ZERO;   /* (the paused game's CRT undoes it and fits itself above the box) */
+  if (up) { C2D_ViewSave(&saved); C2D_ViewTranslate(UI_LOOK_ZERO, -top_raise); }
+  scene->draw_top(scene->userdata);
+  if (up) C2D_ViewRestore(&saved);
+ }
  if (overlay) {
   C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-  overlay(userdata);
+  top_overlay = true; overlay(userdata); top_overlay = false;
   C2D_Flush();
   C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
  }
@@ -563,9 +588,10 @@ void ui_menu_top(void *ud)
 // Text wrapped by width at a size: broken after a space when one fits, else between whole characters (a path, a
 // title without spaces); paragraph breaks kept. Draws lines first..first+count-1 from (x, y), step apart; returns
 // the number of lines the whole text takes.
-static int wrap_text(const char *s, float size, float width, float x, float y, float step, int first, int count, u32 color)
+// (ui_wrap_text, ui_prose.c: a few texts keep their line breaks, so a frame that draws the same words measures nothing)
+int ui_wrap_raw(const char *s, float size, float width, float x, float y, float step, int first, int count, u32 color, ui_wrap_kept_t *rec)
 {
-	char line[256];
+	const char *const base = s; char line[256];
 	int lines = 0;
 	while (*s) {
 		size_t len = strcspn(s, "\n"), used = 0, fit = 0, at_break = 0;
@@ -576,15 +602,16 @@ static int wrap_text(const char *s, float size, float width, float x, float y, f
 			while (next < len && ((unsigned char)s[next] & 0xc0) == 0x80) next++;
 			if (next >= sizeof(line)) break;
 			memcpy(line, s, next); line[next] = 0;
-			if (ui_text_width(NULL, size, line) > width) break;
+			if (ui_body_width(size, line) > width) break;
 			used = next;
 			if (used < len && (s[used] == ' ' || strchr("/_-", s[used - 1]))) at_break = used;
 		}
 		fit = used >= len ? len : at_break ? at_break : used ? used : len;
 		if (lines >= first && lines < first + count) {
 			ui_fit_copy(line, sizeof(line), s, fit);
-			ui_text_ex(NULL, x, y + (lines - first) * step, size, color, 0, line);
+			ui_text_body(x, y + (lines - first) * step, size, color, 0, line);
 		}
+		if (rec && lines < WRAP_KEPT_LINES) { rec->at[lines] = (unsigned short)(s - base); rec->len[lines] = (unsigned short)fit; }
 		lines++;
 		s += fit;
 		while (*s == ' ') s++;
@@ -592,27 +619,12 @@ static int wrap_text(const char *s, float size, float width, float x, float y, f
 	}
 	return lines;
 }
-// Dialog text at the text floor, split into pages that end above the bar (UI_DIALOG_LINES lines a page).
-// Returns the page count; draws page `page` when draw is true.
-static int dialog_text(const char *s, int page, bool draw)
+#define wrap_text ui_wrap_text
+int ui_wrap_lines(const char *s, float width, float x, float y, float step, int first, int count, u32 color)
 {
-	int lines = wrap_text(s, UI_DIALOG_TEXT, UI_DIALOG_TEXT_W, UI_DIALOG_TEXT_X, UI_DIALOG_TEXT_Y, UI_DIALOG_LINE,
-		page * UI_DIALOG_LINES, draw ? UI_DIALOG_LINES : 0, theme()->help_text);
-	return lines ? (lines + UI_DIALOG_LINES - 1) / UI_DIALOG_LINES : 1;
+ return wrap_text(s, UI_TEXT_FLOOR, width, x, y, step, first, count, color);
 }
-int ui_dialog_pages(const char *text) { return dialog_text(text ? text : "", 0, false); }
-void ui_dialog_draw_page(const char *title,const char *scope,const char *text,int page,const ui_button_t *bar,int n)
-{
- char counter[24];
- int pages=ui_dialog_pages(text);
- scope=NULL;   /* no scope word ("BreadBox", the game): the page counter only, when there are pages */
- if(pages>1){snprintf(counter,sizeof(counter),"%d / %d",page+1,pages);scope=counter;}
- ui_trace_dialog(title,text,page);
- ui_menu_backdrop();ui_menu_header(title,scope);
- dialog_text(text?text:"",page,true);ui_bar_draw(bar,n);
-}
-void ui_dialog_draw(const char *title,const char *scope,const char *text,const ui_button_t *bar,int n)
-{ui_dialog_draw_page(title,scope,text,0,bar,n);}
+
 static void ui_progress_body(const char *title,const char *message,int percent)
 {
  ui_menu_header(title,NULL);
@@ -624,7 +636,11 @@ static void ui_progress_body(const char *title,const char *message,int percent)
  }
 }
 void ui_progress_draw(const char *title,const char *message,int percent)
-{ui_menu_backdrop();ui_progress_body(title,message,percent);}
+{
+ /* The pinned GBA caller also passes the bar value as text. */
+ (void)message;
+ r15_draw_progress_screen(title,NULL,percent,false);
+}
 void ui_progress_card_draw(const char *title,const char *message,int percent)
 {
  C2D_DrawRectSolid(0,0,UI_Z_BACKDROP,UI_TOP_SCREEN_WIDTH,UI_SCREEN_HEIGHT,theme()->surface);
@@ -638,7 +654,7 @@ void ui_game_blank(void *unused)
 void ui_game_notice(const char *text,bool alert)
 {
  C2D_DrawRectSolid(UI_GAME_NOTICE_LEFT,178,UI_Z_NOTICE,UI_GAME_NOTICE_WIDTH,22,g_game_palette.osd_bg);   // centered on the top game screen, below the text depth
- ui_text_ex(NULL,UI_GAME_NOTICE_LEFT+4,178+4,UI_FONT_VALUE,alert?g_game_palette.notice:g_game_palette.text,0,ui_fit(text,UI_FONT_VALUE,UI_GAME_NOTICE_WIDTH-2*4));
+ ui_text_body(UI_GAME_NOTICE_LEFT+4,178+4,UI_FONT_VALUE,alert?g_game_palette.notice:g_game_palette.text,0,ui_fit_body(text,UI_FONT_VALUE,UI_GAME_NOTICE_WIDTH-2*4));
 }
 
 // ---------------------------------------------------------------- help panel
@@ -654,11 +670,11 @@ void ui_help_panel(float y0, const char *title, const char *impact, const char *
 	C2D_DrawRectSolid(12 + dx, y0, 0.67f, 3, 236 - y0, th->help_bar);
 	float y = y0 + 6;
 	if (title) {
-		ui_text_ex(NULL, 24 + dx, y, UI_FONT_BODY, th->help_title, 0, title);
+		ui_text_body(24 + dx, y, UI_FONT_BODY, th->help_title, 0, title);
 		y += 18;
 	}
 	if (impact) {
-		ui_text_ex(NULL, 24 + dx, y, UI_FONT_META, th->help_impact, 0, impact);
+		ui_text_body(24 + dx, y, UI_FONT_META, th->help_impact, 0, impact);
 		y += 15;
 	}
 	if (text && text[0]) {
@@ -671,187 +687,9 @@ void ui_help_panel(float y0, const char *title, const char *impact, const char *
 	}
 }
 
-// Destructive settings actions require a fresh A press. B always cancels.
-// n: tabs shown, the last n of bar (1: a notice with only A's answer).
-typedef struct { const char *title, *message, *action; ui_button_t bar[2]; char word[24], back[24]; int page, pages, n; } confirm_t;
-static void confirm_draw(void *ud)
-{
-	confirm_t *c = ud;
- ui_button_t bar[2]={c->bar[0],c->bar[1]};
- if(c->page+1<c->pages){bar[1].label="Next";bar[1].icon=UI_ICON_RIGHT;}   /* the answer comes on the last page */
- ui_dialog_draw_page(c->title,config_in_game()?ui_fit(bb_session_title(),UI_FONT_META,150):"BreadBox",c->message,c->page,bar+2-c->n,c->n);
-}
-
-bool ui_confirm(const char *title, const char *message, bool show_game)
-{
-	return ui_confirm_action(title, message, "A  Reset to defaults", show_game);
-}
-
-bool ui_confirm_action(const char *title, const char *message, const char *action, bool show_game)
-{
-	return ui_confirm_choice(title, message, action, NULL, show_game);
-}
-
-// A tab's caption from a prompt like "A  Reset game": the words after the key.
-static const char *confirm_label(const char *s, char key)
-{
-	if (s[0] == key && s[1] == ' ')
-		s++;
-	while (*s == ' ') s++;
-	return s;
-}
-
-// back: what B does (NULL: Cancel). With the default B the A tab shows the
-// action's first word ("Reset game" -> Reset); with a named B both tabs show
-// their whole action.
-// A question with two tabs (the room bar's look), the safe answer chosen first: left / right (or a tap)
-// moves the choice, A answers the chosen one, B always says no.
-typedef struct { const char *title, *message; ui_button_t tab[2]; int lit; } pick_t;
-static void pick_draw(void *ud)
-{
-	pick_t *p = ud;
- ui_trace_pick(p->title,p->lit,p->tab[UI_LOOK_ZERO].label,p->tab[UI_LOOK_ONE].label);
-	ui_menu_backdrop();
-	ui_menu_header(p->title, NULL);
-	dialog_text(p->message, 0, true);   // a two-way question is one page (its callers keep it short)
-	ui_tabs_draw(p->tab, 2, p->lit);
-}
-bool ui_confirm_pick_update(const char *title, const char *message, const char *yes, const char *no, void (*update)(void *), void *userdata)
-{
-	pick_t p = { title, message, { { 0, yes, (u8)ui_action_icon(yes, UI_ICON_EXIT), false }, { 0, no, (u8)ui_action_icon(no, UI_ICON_CROSS), false } }, 1 };
-	bool released = false;
- sfx_play(SFX_DIALOG);ui_swap_enter();
-	while (aptMainLoop()) {
-		if (update) update(userdata);
-		input_poll();
-		dev_tick_keys();
-		u32 held = input_keys_held(), k = input_keys_down();
-		int hit = ui_tabs_hit(2, k), lit = p.lit;
-		if (hit >= 0 && released) {
-			if (hit == p.lit) k |= KEY_A;
-			p.lit = hit;
-		}
-		if (released && (k & (KEY_LEFT | KEY_CPAD_LEFT | KEY_L))) p.lit = 0;
-		if (released && (k & (KEY_RIGHT | KEY_CPAD_RIGHT | KEY_R))) p.lit = 1;
-		if (p.lit != lit) sfx_now(SFX_MOVE);
-        k=ui_swap_confirm_keys(released ? k : 0,UI_SWAP_MENU);
-		if (released && (k & KEY_B)) { sfx_play(SFX_DENY); return false; }
-		if (released && (k & KEY_A)) { sfx_play(p.lit == 0 ? SFX_CONFIRM : SFX_DENY); return p.lit == 0; }
-		if (!(held & (KEY_A | KEY_B | KEY_TOUCH))) released = true;
-		ui_begin();
-		video_present_vsync(false, ui_menu_top, pick_draw, &p);
-	}
-	return false;
-}
-bool ui_confirm_pick(const char *title, const char *message, const char *yes, const char *no)
-{
- return ui_confirm_pick_update(title,message,yes,no,NULL,NULL);
-}
-
-
-// Each answer's own icon (ui_actions.h): "Try again", "Other choices", "Next", "Quit"... not one check and one
-// cross for every dialog. bar[0] is B's answer, bar[1] A's.
-static void confirm_icons(ui_button_t *bar, const char *a_answer, const char *b_answer)
-{
-	bar[1].icon = (u8)ui_action_icon(a_answer, UI_ICON_CHECK);
-	bar[0].icon = (u8)ui_action_icon(b_answer ? b_answer : "Cancel", UI_ICON_CROSS);
-}
-static bool confirm_run(const char *title, const char *message, const char *action, const char *back, bool show_game, int n)
-{
- u64 scene_tick = svcGetSystemTick();
-	const char *label = confirm_label(action, 'A');
-	confirm_t c = { title, message, action, { { KEY_B, "Cancel", UI_ICON_CROSS, false }, { KEY_A, NULL, UI_ICON_CHECK, false } }, "", "", 0, ui_dialog_pages(message), n };
-	snprintf(c.word, sizeof(c.word), "%.*s", back ? (int)strlen(label) : (int)strcspn(label, " "), label);
-	c.bar[1].label = c.word;
-	if (back) {
-		snprintf(c.back, sizeof(c.back), "%s", confirm_label(back, 'B'));
-		c.bar[0].label = c.back;
-	}
-	confirm_icons(c.bar, label, back);
-	bool released = false;
- sfx_play(SFX_DIALOG);ui_swap_enter();
-	while (aptMainLoop()) {
-		input_poll();
-		// The pause menu also keeps answering the remote loop while this is open.
-		if ((settings_ui_active() || show_game) && (dev_tick(show_game) || dev_ui_pending())) return false;
-		else if (!settings_ui_active() && !show_game) dev_tick_keys();
-		u32 held = input_keys_held(), k = ui_bar_input(c.bar + 2 - c.n, c.n, input_keys_down());
-        k=ui_swap_confirm_keys(released ? k : 0,UI_SWAP_MENU);
-		if (released && (k & KEY_B)) { sfx_play(SFX_DENY); return false; }
-		// pages: A or down goes on, up goes back; A answers only on the last page
-		if (released && (k & (KEY_DOWN | KEY_CPAD_DOWN)) && c.page + 1 < c.pages) { c.page++; sfx_play(SFX_MOVE); }
-		else if (released && (k & (KEY_UP | KEY_CPAD_UP)) && c.page) { c.page--; sfx_play(SFX_MOVE); }
-		else if (released && (k & KEY_A) && c.page + 1 < c.pages) { c.page++; released = false; sfx_play(SFX_MOVE); }
-		else if (released && (k & KEY_A)) { sfx_play(SFX_CONFIRM); return true; }
-		else sfx_cancel();   // A before the press was let go: nothing happened
-		if (!(held & (KEY_A | KEY_B | KEY_TOUCH))) released = true;
-		ui_begin();
-		ui_pause_frame();
-        u64 now = svcGetSystemTick();
-        if (!show_game && dialog_scene && dialog_scene->tick)
-            dialog_scene->tick(dialog_scene->userdata, (float)(now - scene_tick) / SYSCLOCK_ARM11);
-        scene_tick = now;
-		video_present_vsync(show_game, show_game ? NULL : ui_menu_top, confirm_draw, &c);
-	}
-	return false;
-}
-bool ui_confirm_choice(const char *title, const char *message, const char *action, const char *back, bool show_game)
-{
-	return confirm_run(title, message, action, back, show_game, 2);
-}
-// Something the player only takes note of: one answer (A); B closes it too.
-void ui_confirm_ok(const char *title, const char *message, bool show_game)
-{
-	confirm_run(title, message, "A  OK", NULL, show_game, 1);
-}
-
-// A question with up to UI_BAR_MAX tabs (ui_confirm_pick's look): left / right (or a tap) moves the choice,
-// A answers the chosen one; B, HOME > Close or a power-off answer -1. `lit` is chosen first: the safe answer,
-// so A pressed twice from the screen before never picks another one (and ui_swap_confirm_keys drops it).
-typedef struct { const char *title, *message; ui_button_t tab[UI_BAR_MAX]; int n, lit; } pick_n_t;
-static void pick_n_draw(void *ud)
-{
-	pick_n_t *p = ud;ui_trace_choices(p->title,p->tab,p->n,p->lit);
-	ui_menu_backdrop();
-	ui_menu_header(p->title, NULL);
-	dialog_text(p->message, 0, true);   // one page: callers keep it short
-	ui_tabs_draw(p->tab, p->n, p->lit);
-}
-PSX3D_COLD int ui_confirm_pick_n(const char *title, const char *message, const char *const *answers, int n, int lit)
-{
-	pick_n_t p = { title, message, { { 0, NULL, 0, false } }, n < UI_BAR_MAX ? n : UI_BAR_MAX, lit };
-	if (p.n < 1 || p.lit < 0 || p.lit >= p.n)
-		return -1;
-	for (int i = 0; i < p.n; i++)
-		p.tab[i] = (ui_button_t){ 0, answers[i], (u8)ui_action_icon(answers[i], UI_ICON_CHECK), false };
-	bool released = false;
-	sfx_play(SFX_DIALOG);   // the sounds and the menu-only swap of every other question (ui_confirm_pick_update)
-	ui_swap_enter();
-	while (aptMainLoop()) {
-		input_poll();
-		dev_tick_keys();
-		u32 held = input_keys_held(), k = input_keys_down();
-		int hit = ui_tabs_hit(p.n, k), lit = p.lit;
-		if (hit >= 0 && released) {
-			if (hit == p.lit) k |= KEY_A;
-			p.lit = hit;
-		}
-		if (released && (k & (KEY_LEFT | KEY_CPAD_LEFT | KEY_L)) && p.lit > 0) p.lit--;
-		if (released && (k & (KEY_RIGHT | KEY_CPAD_RIGHT | KEY_R)) && p.lit + 1 < p.n) p.lit++;
-		if (p.lit != lit) sfx_now(SFX_MOVE);
-		k = ui_swap_confirm_keys(released ? k : 0, UI_SWAP_MENU);
-		if (released && (k & KEY_B)) { sfx_play(SFX_DENY); return -1; }
-		if (released && (k & KEY_A)) { sfx_play(SFX_CONFIRM); return p.lit; }
-		if (!(held & (KEY_A | KEY_B | KEY_TOUCH))) released = true;
-		ui_begin();
-		video_present_vsync(false, ui_menu_top, pick_n_draw, &p);
-	}
-	return -1;
-}
-
 // ---------------------------------------------------------------- button bar
 // The bar of touch buttons that replaces every menu's prompt line, in the
-// owner's chosen style (button-refs ref7, like TWiLight Menu++ and
+// Style with contrasting controller glyphs (like TWiLight Menu++ and
 // Universal-Updater): flat tabs filling the strip edge to edge, thin dividers,
 // a small icon over a one-word caption, the main action (A) filled in the
 // theme's highlight colour, no button letters. B is always leftmost, A
@@ -866,9 +704,35 @@ PSX3D_COLD int ui_confirm_pick_n(const char *title, const char *message, const c
 
 static float text_width(float size, const char *s) { return ui_text_width(NULL, size, s); }
 
+/* Measured widths, kept: a card asks for the same few (its title, its rows) every frame. Short texts only; the
+ * fonts never change while the app runs. */
+#define WIDTH_CACHE 24
+#define WIDTH_TEXT 128   /* a game title (BB_TITLE_LEN) with room to spare */
+#ifdef __3DS__
+#define WIDTH_STORE __attribute__((section(".bss.ui_width_cache")))   /* out of the pinned drawing buffer's anchor */
+#else
+#define WIDTH_STORE
+#endif
+static struct { C2D_Font font; float size, w; char s[WIDTH_TEXT]; } widths[WIDTH_CACHE] WIDTH_STORE;
+static unsigned widths_next WIDTH_STORE;
 float ui_text_width(C2D_Font font, float size, const char *s)
 {
-	static C2D_TextBuf wbuf;
+	if (!s) return UI_LOOK_ZERO;
+	const size_t n = strlen(s);
+	if (n >= WIDTH_TEXT) return measure_text(font, size, s);
+	for (unsigned i = UI_LOOK_ZERO; i < WIDTH_CACHE; i++)
+		if (*widths[i].s && widths[i].font == font && widths[i].size == size && !strcmp(widths[i].s, s)) return widths[i].w;
+	const float w = measure_text(font, size, s);
+	if (n) {
+		unsigned i = widths_next++ % WIDTH_CACHE;
+		widths[i].font = font; widths[i].size = size; widths[i].w = w;
+		memcpy(widths[i].s, s, n + UI_LOOK_ONE);
+	}
+	return w;
+}
+static float measure_text(C2D_Font font, float size, const char *s)
+{
+	static C2D_TextBuf wbuf WIDTH_STORE;   /* with the width cache: the drawing buffer keeps its place */
 	if (!wbuf && !(wbuf = C2D_TextBufNew(256)))
 #ifdef PSX3D_TEST_PRESETS
 		;   // the host test's text stubs need no buffer
@@ -879,6 +743,10 @@ float ui_text_width(C2D_Font font, float size, const char *s)
 	float w = 0;
 	if (wbuf)
 		C2D_TextBufClear(wbuf);
+#ifdef __3DS__
+	char line[UI_LINE_BYTES];
+	font = ui_line_face(font, &s, &size, NULL, line);
+#endif
 	if (C2D_TextFontParse(&t, font, wbuf, s))
 		C2D_TextGetDimensions(&t, size, size, &w, NULL);
 	return w;
@@ -1152,7 +1020,7 @@ static int bar_icon_of(const ui_button_t *p)
 }
 
 // The controller glyph of a key in the system font (A B X Y L R; "" for the others): shown beside a bar icon
-// (owner 2026-11-05: icons stand on their own, no words on buttons; the button glyph is fine).
+// Icons stand on their own, with controller glyphs instead of words on buttons.
 static const char *key_glyph(u32 key)
 {
 	switch (key) {
@@ -1203,6 +1071,12 @@ static void bar_mark(int icon, u32 key, float cx, u32 ink, u32 face, bool on)
 		key_cue(key, x + iw + gap, BAR_ICON_ALONE_Y, ink, face);
 }
 
+static void bar_cell(int icon, u32 key, const char *word, float cx, float w, u32 ink, u32 face, bool on)   // Room: icon + button (word NULL); list looks: icon over word
+{
+	if (!word) { bar_mark(icon, key, cx, ink, face, on); return; }
+	bar_icon(icon, cx, UI_LOOK_BAR_ICON_Y, UI_LOOK_BAR_ICON_R, ink, face, on);
+	look_bar_word(word, cx, w, ink);
+}
 // B first, A last, the others in the order given; every tab is the same width.
 static int bar_layout(const ui_button_t *b, int n, int *order, float *x, float *w)
 {
@@ -1210,6 +1084,7 @@ static int bar_layout(const ui_button_t *b, int n, int *order, float *x, float *
 	for (int i = 0; i < n; i++) if (b[i].key == KEY_B) order[m++] = i;
 	for (int i = 0; i < n; i++) if (b[i].key != KEY_B && b[i].key != KEY_A) order[m++] = i;
 	for (int i = 0; i < n; i++) if (b[i].key == KEY_A) order[m++] = i;
+	if (!theme_is_room()) return look_bar_cells(b, order, m, x, w);   // the list themes: each cell holds its whole word
 	for (int i = 0; i < m; i++) {
 		x[i] = UI_BOTTOM_SCREEN_WIDTH_F * i / m;
 		w[i] = UI_BOTTOM_SCREEN_WIDTH_F * (i + 1) / m - x[i];
@@ -1231,6 +1106,7 @@ void ui_bar_draw(const ui_button_t *b, int n)
 	u32 main_face = mix(th->select_bottom, th->select_top, 0.2f, UI_ALPHA_OPAQUE);   // the mock's btnMainBottom
 	u32 divider = theme_alpha(ui_bar_color(UI_COL_RULE), 110);
 	u32 ink = theme_row(th, 0.6f, UI_ALPHA_OPAQUE), ink_main = theme_row(th, 1, UI_ALPHA_OPAQUE);
+	bool words = !theme_is_room();   // the list looks: the icon over its word (PSX3D v0.5.2)
 	if (flash_t > 0)
 		flash_t--;
 	for (int i = 0; i < m; i++) {
@@ -1245,12 +1121,12 @@ void ui_bar_draw(const ui_button_t *b, int n)
 		if (lit)
 			C2D_DrawRectSolid(x, BAR_TOP, 0.655f, w, UI_SCREEN_HEIGHT - BAR_TOP, mix(th->select_top, th->text_bright, 0.45f, 110 * flash_t / 9));
 		u32 c = main || lit ? ink_main : ink;
-		bar_mark(bar_icon_of(p), p->key, cx, c, face, p->on);   // no words: the icon and its button
+		bar_cell(bar_icon_of(p), p->key, words ? look_bar_label(p) : NULL, cx, w, c, face, p->on);
 	}
 }
 
 // Tabs (the room's places): the bar's look, the given order, one tab raised.
-// Every tab is its icon alone (owner 2026-11-01 for the room's bar, 2026-11-05 for every bar), centred in the bar;
+// Every tab is its icon alone, centred in the bar;
 // the raised tab is told by its highlight, never by a word. Hit boxes are the full tab width.
 static void tabs_draw(const ui_button_t *b, int n, int lit, bool icons_only)
 {
@@ -1270,7 +1146,7 @@ static void tabs_draw(const ui_button_t *b, int n, int lit, bool icons_only)
 			C2D_DrawRectSolid(x, BAR_TOP + 4, UI_Z_BAND, 1, UI_SCREEN_HEIGHT - BAR_TOP - 8, divider);
 		u32 c = on ? ink_main : ink;
 		(void)icons_only;
-		bar_mark(b[i].icon, b[i].key, cx, c, on ? main_face : strip, b[i].on);
+		bar_cell(b[i].icon, b[i].key, theme_is_room() ? NULL : b[i].label ? b[i].label : "", cx, w, c, on ? main_face : strip, b[i].on);
 	}
 }
 
@@ -1406,7 +1282,8 @@ static u64 pause_closed_tick;   // when the card closed; the first frame after i
 // A single atomic word publishes phase + a wrapping 24-bit millisecond clock.
 // Only the menu thread owns buffered keys; PICA owns the first destination-frame clock.
 u32 ui_resume_pending;
-static u32 swap_keys, swap_buffer, swap_token, swap_buffer_token, swap_buffer_tick, swap_enter_tick;
+static u32 swap_keys, swap_buffer, swap_token, swap_buffer_token, swap_buffer_tick;
+static ui_guard_t swap_guard BB_LATE_BSS;   /* the destructive dialog's age: from its first drawn frame (ui_guard.h) */
 static u32 motion_now(void)
 {
  return (u32)(svcGetSystemTick()/(SYSCLOCK_ARM11/UI_MOTION_CLOCK_HZ)) & 0xffffff;
@@ -1422,19 +1299,29 @@ PSX3D_COLD void ui_pause_frame(void)
 // Hardware START has no pause action. Remote requests use an unused private bit,
 // inserted only after physical input is normalized.
 u32 ui_swap_pause_keys(u32 keys) { return keys & ~(KEY_START | UI_SWAP_REMOTE); }
-// Buffered edges belong to one handoff and expire while its destination comes up.
-// The gate's sound for a press it lets through: A selects, B goes back. A screen names a different
-// sound (or none, for a press that did nothing) after the gate. A game hand-over has its own
-// (the launch, the pause card closing), so the keys in swap_mask get none here.
+// A and B get a default sound. A screen can override it after the gate.
+// Handoff keys in swap_mask have their own sound.
 static u32 swap_sound(u32 keys)
 {
  if(keys&KEY_B)sfx_default(SFX_BACK);
  else if(keys&KEY_A)sfx_default(SFX_SELECT);
  return keys;
 }
+/* The menus' one rule for a press that comes with a move (ui.h): the screen just moved its selection (a D-pad or
+ * Circle Pad step, a held key's repeat, L/R, a tap on another row or button), so A in the same poll is the move
+ * only, and an A whose hand-over is still closing was meant for the row the move left: it is called off. */
+u32 ui_moved(u32 keys)
+{
+ if((swap_keys & KEY_A) && __atomic_load_n(&ui_resume_pending,__ATOMIC_ACQUIRE)>>UI_MOTION_PHASE_SHIFT==UI_MOTION_PHASE_OUT) {
+  swap_keys=swap_buffer=UI_LOOK_ZERO;   // with whatever came with it (A+Y): the hand-over is called off
+  __atomic_store_n(&ui_resume_pending,UI_LOOK_ZERO,__ATOMIC_RELEASE);
+ }
+ return keys & ~KEY_A;
+}
 u32 ui_swap_keys(u32 keys, u32 swap_mask)
 {
  sfx_flush();   // the previous frame's sound: one frame after its press
+ sfx_new_frame();
  u32 state=__atomic_load_n(&ui_resume_pending,__ATOMIC_ACQUIRE);
  if(!state && !swap_keys && !swap_buffer && !(keys & swap_mask))return swap_sound(keys);
  u32 now=motion_now(),phase=state>>24;
@@ -1459,26 +1346,35 @@ u32 ui_swap_keys(u32 keys, u32 swap_mask)
  }
  return swap_sound(keys);
 }
-// A destructive dialog requires a new edge after it has been up UI_MOTION_CONFIRM_S
-// (and any game hand-over dim is over). Never take a double-tap's second press as confirmation.
-PSX3D_COLD u32 ui_swap_confirm_keys(u32 keys, u32 swap_mask)
+// Apply the handoff dim and the destructive input delay before dispatch.
+PSX3D_COLD u32 ui_swap_confirm_keys_for(u32 keys, bool destructive, u32 swap_mask)
 {
  u32 phase=__atomic_load_n(&ui_resume_pending,__ATOMIC_ACQUIRE)>>24;
- if(phase==UI_MOTION_PHASE_WAIT || phase==UI_MOTION_PHASE_IN ||
-    ((motion_now()-swap_enter_tick)&0xffffff)<UI_MOTION_CONFIRM_MS) {
+ if(phase==UI_MOTION_PHASE_WAIT || phase==UI_MOTION_PHASE_IN) {
   sfx_flush();
   swap_buffer=0;
-  return 0;
+  if(destructive) ui_swap_rearm();
+  return destructive ? keys & KEY_B : 0;
  }
+ u32 age=UI_GUARD_DESTRUCTIVE_TICKS;
+ if(destructive) {
+  /* The incoming page is fully visible only after the curl clears. */
+  if(ui_page_turn_busy()) { ui_swap_rearm(); age=UI_LOOK_ZERO; }
+  else age=ui_guard_age(&swap_guard,motion_now());
+ }
+ keys=ui_guard_keys(keys,age,UI_GUARD_DESTRUCTIVE_TICKS);
  return ui_swap_keys(keys,swap_mask);
 }
+PSX3D_COLD u32 ui_swap_confirm_keys(u32 keys, u32 swap_mask) { return ui_swap_confirm_keys_for(keys,false,swap_mask); }
+PSX3D_COLD u32 ui_motion_clock(void) { return motion_now(); }
+PSX3D_COLD void ui_swap_rearm(void) { ui_guard_arm(&swap_guard,UI_LOOK_ZERO); }   /* the next page of a destructive question: its own 560 ms */
 void ui_swap_enter(void)
 {
  sfx_flush();   // the press that opened (or closed back to) this screen
  // A destination can consume a completed OUT, never invent one. Drop edges
  // addressed to the previous screen, including taps made during its OUT.
  swap_keys=swap_buffer=0;
- swap_enter_tick=motion_now();
+ ui_guard_arm(&swap_guard,1);   /* its first poll comes before its first frame */
  u32 state=__atomic_load_n(&ui_resume_pending,__ATOMIC_ACQUIRE);
  if((state>>24)!=UI_MOTION_PHASE_WAIT)
   __atomic_store_n(&ui_resume_pending,0,__ATOMIC_RELEASE);
@@ -1492,6 +1388,26 @@ PSX3D_COLD void ui_swap_hold(void)
 PSX3D_COLD void ui_swap_release(void)
 {
  __atomic_store_n(&ui_resume_pending,UI_MOTION_PHASE_WAIT<<24,__ATOMIC_RELEASE);
+}
+static BB_MENU_CODE void draw_cover(void *unused)
+{
+ (void)unused;
+ ui_motion_shade(1,UI_TOP_SCREEN_WIDTH);
+}
+BB_MENU_CODE void ui_swap_cover(void)
+{
+ if(!aptMainLoop() || !gspHasGpuRight())return;
+ swap_keys=swap_buffer=0;
+ __atomic_store_n(&ui_resume_pending,0,__ATOMIC_RELEASE);
+ ui_trace_begin("Covered",0,0,0);
+ video_present_vsync(false,draw_cover,draw_cover,NULL);
+#ifdef BB_UI_FIXTURES
+ ui_trace_begin("Transition",0,0,0);   // only this present records the opaque cover
+#endif
+ // The transfer must finish and the LCD must pick it up before teardown or I/O.
+ video_gpu_idle();
+ if(gspHasGpuRight())gspWaitForVBlank();
+ ui_swap_release();
 }
 // Called only during transitions. video.c loads the packed state once per present
 // and uses this one clock sample/alpha for both eyes and the notebook.
@@ -1526,14 +1442,21 @@ void ui_motion_shade(float alpha, int width)
   C2D_DrawRectSolid(0, 0, 1.0f, width, UI_SCREEN_HEIGHT,
    theme_alpha(0, (int)(255 * fminf(alpha, 1.0f))));
 }
+#ifdef BB_MENU_OVERLAY_TEST
+extern void bb_menu_overlay_test_paused(void);
+#endif
 PSX3D_COLD bool ui_pause_open(void)
 {
  if(!aptMainLoop() || !gspHasGpuRight())return false;
+ ui_page_navigate(PAGE_PAUSE_OPEN);
  sfx_cancel();(void)sfx_close_said();sfx_play(SFX_PAUSE_OPEN);   // whatever the game left (PS1's resume line) never plays; the card's first frame plays this
  swap_keys=swap_buffer=0;
  __atomic_store_n(&ui_resume_pending,0,__ATOMIC_RELEASE);
  pause_open_tick=svcGetSystemTick();
  ui_pause_motion(0);
+#ifdef BB_MENU_OVERLAY_TEST
+ bb_menu_overlay_test_paused();
+#endif
  return true;
 }
 PSX3D_COLD bool ui_pause_close(void)
@@ -1551,19 +1474,15 @@ PSX3D_COLD bool ui_pause_close(void)
 // The paused game in a wooden CRT on the wall with its hang tag (top screen), the menu on a
 // ruled notebook card (bottom screen). One palette from the theme's roles (the room's paper,
 // wood and ink; other themes their own), every number in ui_style.h. Cold: menus only.
-typedef struct { u32 paper, edge, ink, soft, rule, lines, stamp, blue, green, focus_icon, dark; float dim_opacity; u32 wall, light; } paper_t;
-
 PSX3D_COLD static void paper_get(paper_t *p)
 {
 	const theme_t *th = theme();
 	const theme_room_t *r = theme_room(th);
-	if (r) {
-		*p = (paper_t){ r->paper, r->paper_edge, r->ink, r->ink_soft, r->rule, r->rule_soft, r->stamp, r->pin[2], r->leaf[0],
+	if (r) *p = (paper_t){ r->paper, r->paper_edge, r->ink, r->ink_soft, r->rule, r->rule_soft, r->stamp, r->pin[2], r->leaf[0],
 			r->card_focus_icon, r->back, r->card_dim_opacity, r->wall, r->light };
-		return;
-	}
-	*p = (paper_t){ th->card_top, th->card_bottom, th->text_bright, th->text_muted, th->accent[0], th->section_line, th->danger,
+	else *p = (paper_t){ th->card_top, th->card_bottom, th->text_bright, th->text_muted, th->accent[0], th->section_line, th->danger,
 		th->accent[2], th->accent[1], th->accent[0], th->card_bottom, UI_CARD_DIM_ALPHA / (float)UI_ALPHA_OPAQUE, th->surface, th->light };
+	ui_card_paper_chosen(p);   // Customize > Paper
 }
 
 PSX3D_COLD static void rrect(float x, float y, float w, float h, float r, u32 c, float z)
@@ -1573,13 +1492,6 @@ PSX3D_COLD static void rrect(float x, float y, float w, float h, float r, u32 c,
 	C2D_DrawRectSolid(x + w - r, y + r, z, r, h - r * 2, c);
 	for (int i = 0; i < 4; i++)
 		C2D_DrawCircleSolid(x + (i & 1 ? w - r : r), y + (i & 2 ? h - r : r), z, r, c);
-}
-
-// the outline of a rounded rectangle: a rrect and a smaller one in the paper's color on top
-PSX3D_COLD static void rring(float x, float y, float w, float h, float r, float line, u32 c, u32 inside, float z)
-{
-	rrect(x, y, w, h, r, c, z);
-	rrect(x + line, y + line, w - line * 2, h - line * 2, r - line, inside, z + UI_Z_STEP);
 }
 
 // words wrapped to width; the last line takes whatever is left (the caller fits it)
@@ -1640,10 +1552,10 @@ PSX3D_COLD bool ui_tag_body_fits(const char *body, float w)
 // one small line: shrunk to UI_FONT_CONTEXT before anything is cut
 PSX3D_COLD static void tag_line(float x, float y, float tw, u32 c, const char *s)
 {
-	float size = UI_TAG_LINE_SIZE, lw = text_width(size, s);
+	float size = UI_TAG_LINE_SIZE, lw = ui_body_width(size, s);
 	if (lw > tw)
 		size = fmaxf(UI_FONT_CONTEXT, size * tw / lw);
-	ui_text_ex(NULL, x, y, size, c, 0, ui_fit(s, size, tw));
+	ui_text_body(x, y, size, c, 0, ui_fit_body(s, size, tw));
 }
 PSX3D_COLD void ui_tag(const ui_tag_t *t, float x, float y)
 {
@@ -1673,18 +1585,18 @@ PSX3D_COLD void ui_tag(const ui_tag_t *t, float x, float y)
 	float hx = x + w / 2, hy = y + UI_TAG_HOLE_Y;
 	C3D_Mtx saved;
 	C2D_ViewSave(&saved);
+	bool flat = !theme_is_room();   // the list looks: a straight panel, no string or hole
 	C2D_ViewTranslate(hx + ui_depth(UI_TAG_DEPTH), hy);
-	C2D_ViewRotate(UI_TAG_TILT);
+	C2D_ViewRotate(flat ? 0.0f : UI_TAG_TILT);
 	C2D_ViewTranslate(-hx, -hy);
-	C2D_DrawLine(hx, hy, p.soft, hx + UI_TAG_STRING_DX, -20, p.soft, UI_TAG_STRING_W, UI_TAG_Z - 0.02f);
-	tag_shape(x + UI_TAG_SHADOW, y + UI_TAG_SHADOW, w, h, UI_TAG_CUT, theme_alpha(theme()->shadow, UI_TAG_SHADOW_ALPHA), UI_TAG_Z - 0.02f);
+	if (!flat) C2D_DrawLine(hx, hy, p.soft, hx + UI_TAG_STRING_DX, -20, p.soft, UI_TAG_STRING_W, UI_TAG_Z - 0.02f);
+	if (!flat) tag_shape(x + UI_TAG_SHADOW, y + UI_TAG_SHADOW, w, h, UI_TAG_CUT, theme_alpha(theme()->shadow, UI_TAG_SHADOW_ALPHA), UI_TAG_Z - 0.02f);
 	tag_shape(x - 1, y - 1, w + 2, h + 2, UI_TAG_CUT + 1, p.edge, UI_TAG_Z - 0.01f);
 	tag_shape(x, y, w, h, UI_TAG_CUT, p.paper, UI_TAG_Z);
-	C2D_DrawCircleSolid(hx, hy, UI_TAG_Z + 0.001f, UI_TAG_HOLE_R + 1, p.soft);
-	C2D_DrawCircleSolid(hx, hy, UI_TAG_Z + 0.002f, UI_TAG_HOLE_R, p.dark);
+	if (!flat) { C2D_DrawCircleSolid(hx, hy, UI_TAG_Z + 0.001f, UI_TAG_HOLE_R + 1, p.soft); C2D_DrawCircleSolid(hx, hy, UI_TAG_Z + 0.002f, UI_TAG_HOLE_R, p.dark); }
 	float ty = y + UI_TAG_TOP;
 	for (int i = 0; i < nt; i++, ty += UI_TAG_TITLE_LINE)
-		ui_text_ex(NULL, x + UI_TAG_PAD, ty, UI_TAG_TITLE_SIZE, p.ink, 0, ui_fit(lines[i], UI_TAG_TITLE_SIZE, tw));
+		ui_text_body(x + UI_TAG_PAD, ty, UI_TAG_TITLE_SIZE, p.ink, 0, ui_fit_body(lines[i], UI_TAG_TITLE_SIZE, tw));
 	if (ns + nb) {
 		ty += UI_TAG_GAP - 2;
 		C2D_DrawRectSolid(x + UI_TAG_PAD, ty, UI_TAG_Z + 0.001f, tw, 1, theme_alpha(p.soft, 120));
@@ -1723,10 +1635,10 @@ static void pause_stamp_draw(const paper_t *p, float x, float y)
 			float rr = UI_CARD_STAMP_R - k * 3, a0 = i * UI_PC_TAU / UI_CARD_STAMP_SEGS, a1 = (i + 1) * UI_PC_TAU / UI_CARD_STAMP_SEGS;
 			C2D_DrawLine(cosf(a0) * rr, sinf(a0) * rr, c, cosf(a1) * rr, sinf(a1) * rr, c, 1.5f, UI_CRT_Z_MARK + 0.01f);
 		}
-	ui_text_ex(NULL, 0, -9, UI_FONT_VALUE, c, C2D_AlignCenter, "SAVED");
+	ui_text_body(0, -9, UI_FONT_VALUE, c, C2D_AlignCenter, "SAVED");
 	if (pause_stamp_when[0]) {
 		caps(up, sizeof(up), pause_stamp_when);
-		ui_text_ex(NULL, 0, 2, UI_FONT_CONTEXT, c, C2D_AlignCenter, up);
+		ui_text_body(0, 2, UI_FONT_CONTEXT, c, C2D_AlignCenter, up);
 	}
 	C2D_ViewRestore(&saved);
 }
@@ -1736,20 +1648,27 @@ PSX3D_COLD void ui_pause_scene(const ui_tag_t *tag, const float *box, void (*gam
 	paper_t p;
 	paper_get(&p);
 	const theme_t *th = theme();
-	C2D_DrawRectSolid(0, 0, UI_CRT_Z_WALL, UI_TOP_SCREEN_WIDTH, UI_SCREEN_HEIGHT, p.wall);
-	for (float px = UI_CRT_PLANK; px < UI_TOP_SCREEN_WIDTH; px += UI_CRT_PLANK)
+	bool flat = !theme_is_room();   // the list looks: the game in a plain frame over their own backdrop
+	if (flat) scene_draw(false);
+	else C2D_DrawRectSolid(0, 0, UI_CRT_Z_WALL, UI_TOP_SCREEN_WIDTH, UI_SCREEN_HEIGHT, p.wall);
+	for (float px = UI_CRT_PLANK; !flat && px < UI_TOP_SCREEN_WIDTH; px += UI_CRT_PLANK)
 		C2D_DrawRectSolid(px, 0, UI_CRT_Z_WALL + 0.001f, 1, UI_SCREEN_HEIGHT, theme_alpha(th->shadow, UI_CRT_PLANK_ALPHA));
 	float bx = box ? box[0] : 0, by = box ? box[1] : 0;
 	float bw = box ? box[2] : UI_TOP_SCREEN_WIDTH, bh = box ? box[3] : UI_SCREEN_HEIGHT;
-	float k = pause_progress, fit = fminf(UI_CRT_GLASS_W / bw, UI_CRT_GLASS_H / bh);
+	C3D_Mtx outer;
+	C2D_ViewSave(&outer);
+	C2D_ViewTranslate(UI_LOOK_ZERO, top_raise);   /* the whole scene was lifted by ui_destination_draw_top: the CRT fits above the box instead */
+	float k = pause_progress, fit = fminf(UI_CRT_GLASS_W / bw, (UI_CRT_GLASS_H - top_raise) / bh);
 	float s = 1.0f + (fit - 1.0f) * k, gw = bw * s, gh = bh * s;
 	float gx = bx + (UI_CRT_CX - bw * fit / 2 - bx) * k;
-	float gy = by + (UI_CRT_CY - bh * fit / 2 - by) * k, o = UI_CRT_PAD * k;
+	float gy = by + (UI_CRT_CY - top_raise / UI_LOOK_TWO - bh * fit / 2 - by) * k, o = UI_CRT_PAD * k;
+	if (!flat) {
 	rrect(gx - o + UI_CRT_SHADOW_X, gy - o + UI_CRT_SHADOW_Y, gw + o * 2, gh + o * 2, UI_CRT_RADIUS,
 		mix(p.wall, th->shadow, 0.5f, UI_ALPHA_OPAQUE), UI_CRT_Z_BEZEL - 0.01f);
 	rrect(gx - o, gy - o, gw + o * 2, gh + o * 2, UI_CRT_RADIUS, p.dark, UI_CRT_Z_BEZEL);
 	C2D_DrawRectSolid(gx - o + UI_CRT_RADIUS, gy - o + 1, UI_CRT_Z_BEZEL + 0.01f, gw + o * 2 - UI_CRT_RADIUS * 2,
 		1, theme_alpha(p.light, UI_CRT_GLOW_ALPHA));
+	}
 	C2D_DrawRectSolid(gx - UI_CRT_LIP, gy - UI_CRT_LIP, UI_CRT_Z_BEZEL + 0.02f, gw + UI_CRT_LIP * 2, gh + UI_CRT_LIP * 2, th->shadow);
 	C2D_DrawRectSolid(gx, gy, UI_CRT_Z_GLASS, gw, gh, th->shadow);
 	if (game) {
@@ -1769,52 +1688,30 @@ PSX3D_COLD void ui_pause_scene(const ui_tag_t *tag, const float *box, void (*gam
 		pause_stamp_draw(&p, gx + gw - UI_CARD_STAMP_R - UI_CRT_PAUSE_X, gy + gh - UI_CARD_STAMP_R - UI_CRT_PAUSE_X);
 	if (tag)
 		ui_tag(tag, UI_TAG_X + (UI_TOP_SCREEN_WIDTH - UI_TAG_X) * (1.0f - pause_progress), UI_TAG_Y);
+	C2D_ViewRestore(&outer);
 }
 
-PSX3D_COLD void ui_card_update(flist_t *f, int sel, int n)
-{
-	float dt = flist_dt(f);
-	float lift_step = 1 - expf(-UI_MOTION_SETTLE_RATE * dt);
-	if (!f->init) {
-		f->hl = sel;
-		f->init = true;
-	}
-	int top = (int)(f->scroll_target + 0.5f);
-	if (sel < top)
-		top = sel;
-	if (sel > top + UI_CARD_ROWS - 1)
-		top = sel - UI_CARD_ROWS + 1;
-	if (top > n - UI_CARD_ROWS)
-		top = n - UI_CARD_ROWS;
-	if (top < 0)
-		top = 0;
-	f->scroll_target = top;
-	ui_motion_settle(&f->hl, &f->hl_v, sel, UI_MOTION_SETTLE_RATE, dt);
-	ui_motion_settle(&f->scroll, &f->scroll_v, top, UI_MOTION_SETTLE_RATE, dt);
-	for (int i = 0; i < FLIST_MAX && i < n; i++)
-		f->lift[i] += ((i == sel ? 1.0f : 0.0f) - f->lift[i]) * lift_step;
-}
+/* These entry extents are part of ui.o's cold placement contract. The
+ * direct ARM branches keep both the existing entry addresses and the cold
+ * section size. Their implementations are linked after the cold section. */
+#ifdef __3DS__
+#define UI_CARD_ENTRY __attribute__((naked)) PSX3D_COLD
+#define UI_CARD_FORWARD(name, extent, call) __asm__ volatile("b " #name "\n.space " #extent " - 4")
+#define UI_CARD_GLUE __attribute__((used, noinline, noclone, section(".ui_card.text")))
+#else
+#define UI_CARD_ENTRY PSX3D_COLD
+#define UI_CARD_FORWARD(name, extent, call) call
+#define UI_CARD_GLUE
+#endif
 
-PSX3D_COLD u32 ui_card_input(const flist_t *f, int n, int *sel, u32 keys)
-{
-	u32 touch = keys & KEY_TOUCH;
-	keys = ui_list_input(f, n, sel, keys & ~KEY_TOUCH, false);
-	if (touch && n > 0) {
-		touchPosition t;
-		hidTouchRead(&t);
-		int row = (int)floorf(f->scroll + (t.py - UI_CARD_ROWS_Y) / (float)UI_CARD_ROW);
-		if (t.px >= UI_CARD_X && t.px < UI_CARD_X + UI_CARD_W && t.py >= UI_CARD_ROWS_Y && t.py < UI_CARD_ROWS_Y + UI_CARD_ROWS * UI_CARD_ROW
-		    && row >= 0 && row < n) {
-			if (row == *sel)
-				keys |= KEY_A;
-			else
-				sfx_now(SFX_MOVE);
-			*sel = row;
-		} else
-			keys |= touch;
-	}
-	return keys;
-}
+UI_CARD_ENTRY void ui_card_update(flist_t *f, int sel, int n)
+{ UI_CARD_FORWARD(ui_card_update_body, 584, ui_card_update_body(f, sel, n)); }
+
+/* The Room cards turn with the same angle as the rest of the desk paper. */
+PSX3D_COLD float ui_card_tilt(void) { return theme_is_room() ? UI_CARD_TILT : UI_PC_STRAIGHT; }
+
+UI_CARD_ENTRY u32 ui_card_input(const flist_t *f, int n, int *sel, u32 keys)
+{ UI_CARD_FORWARD(ui_card_input_body, 248, return ui_card_input_body(f, n, sel, keys)); }
 
 PSX3D_COLD static void caps(char *out, size_t n, const char *s)
 {
@@ -1829,13 +1726,6 @@ PSX3D_COLD static u32 tone_color(const paper_t *p, int tone)
 	return tone == UI_TONE_RED ? p->stamp : tone == UI_TONE_BLUE ? p->blue : tone == UI_TONE_GREEN ? p->green : p->soft;
 }
 
-// The header row (the title on the red rule) under the touch: tapping the title goes back (docs/settings.md).
-PSX3D_COLD bool ui_card_title_hit(void)
-{
-	touchPosition t;
-	hidTouchRead(&t);
-	return t.px >= UI_CARD_X && t.px < UI_CARD_X + UI_CARD_W && t.py >= UI_CARD_Y && t.py < UI_CARD_ROWS_Y;
-}
 
 // The notebook card: a header (the title on the red rule), ruled rows with a margin icon, value on the right.
 // One card row's text fitted to the card: the value right-aligned (at most UI_CARD_VALUE_MAX of the row beside
@@ -1845,16 +1735,17 @@ PSX3D_COLD bool ui_card_title_hit(void)
 // it slides, and the fitted texts are copied out of ui_fit_ex's 32-entry cache: a row that refitted its label every
 // frame of its ~1 s slide (1 - e^-18t only reaches 1.0f after 0.92 s) cycled the cache, and the label's insert could
 // overwrite the slot the value had just been read from, so the value showed another text for a frame (the GBA
-// settings flicker, 2026-11-12, tests/ui_card/flicker.c).
-typedef struct { char label[256], value[256]; float lx, lsize, vx, vsize, vw; } card_fit_t;
-PSX3D_COLD static void card_row_fit(const ui_card_row_t *r, float lift, card_fit_t *o)
+// settings flicker; tests/ui_card/flicker.c).
+BB_MENU_CODE static void card_row_fit(const ui_card_row_t *r, float lift, card_fit_t *o)
 {
+	const char *label = ui_term_shown(r->label);   // the theme's word for a shared row
 	const float right = UI_CARD_X + UI_CARD_W - UI_CARD_RIGHT;
 	float vx = right;
+	o->full = label;
 	o->value[0] = 0;
 	o->vsize = o->vw = 0;
 	if (r->value && r->value[0]) {
-		float lw0 = r->label ? fminf(ui_text_width(NULL, UI_CARD_ROW_SIZE, r->label), (right - UI_CARD_TEXT_X) * UI_CARD_VALUE_MAX) : 0;
+		float lw0 = label ? fminf(ui_text_width(NULL, UI_CARD_ROW_SIZE, label), (right - UI_CARD_TEXT_X) * UI_CARD_VALUE_MAX) : 0;
 		float vroom = (right - UI_CARD_TEXT_X) - lw0 - 8 - (r->arrows ? UI_CARD_ARROW * 3 + 4 + UI_CARD_ARROW * 2 : 0);
 		ui_fit_copy(o->value, sizeof(o->value), ui_fit_ex(NULL, r->value, UI_CARD_VALUE_SIZE, UI_TEXT_FLOOR, vroom, &o->vsize), sizeof(o->value));
 		o->vw = ui_text_width(NULL, o->vsize, o->value);
@@ -1863,16 +1754,17 @@ PSX3D_COLD static void card_row_fit(const ui_card_row_t *r, float lift, card_fit
 		vx -= o->vw + 8;
 	} else o->vx = vx;
 	o->lx = UI_CARD_TEXT_X + UI_CARD_NUDGE * lift;
-	ui_fit_copy(o->label, sizeof(o->label), ui_fit_ex(NULL, r->label, UI_CARD_ROW_SIZE, UI_TEXT_FLOOR, vx - UI_CARD_TEXT_X - UI_CARD_NUDGE, &o->lsize), sizeof(o->label));
+	ui_fit_copy(o->label, sizeof(o->label), ui_fit_ex(NULL, label, UI_CARD_ROW_SIZE, UI_TEXT_FLOOR, vx - UI_CARD_TEXT_X - UI_CARD_NUDGE, &o->lsize), sizeof(o->label));
 }
 // True when the card cuts this row (label or value ends in "..." at the floor) as the focused row draws it.
 PSX3D_COLD bool ui_card_row_cut(const ui_card_row_t *r)
 {
 	card_fit_t o;
 	card_row_fit(r, 1.0f, &o);
-	return (r->label && strcmp(o.label, r->label)) || (o.value[0] && strcmp(o.value, r->value));
+	return (r->label && strcmp(o.label, ui_term_shown(r->label))) || (o.value[0] && strcmp(o.value, r->value));
 }
 #include "components/value_card.inc"
+#include "components/desc_box.inc"
 static bool notice_calm;   // ui_card_notice_calm: the next card's notice is good news
 PSX3D_COLD void ui_card_notice_calm(void) { notice_calm = true; }
 PSX3D_COLD void ui_card_header(ui_text_fn text, float x, float right, float rule, const char *title, const char *eyebrow, u32 ink, u32 red)
@@ -1891,101 +1783,23 @@ PSX3D_COLD void ui_card_header(ui_text_fn text, float x, float right, float rule
 		text(libui_font(), x, UI_PAPER_TITLE_TOP(rule, size), size, ink, 0, t);   // on the red rule
 	}
 }
-PSX3D_COLD void ui_card_draw(const flist_t *f, int n, int sel, void (*row)(int, void *, ui_card_row_t *), void *ud, const ui_card_t *card)
+UI_CARD_GLUE float ui_card_frame_step(flist_t *f) { return flist_dt(f); }
+UI_CARD_GLUE float ui_card_progress(void) { return pause_progress; }
+UI_CARD_GLUE void ui_card_paper(paper_t *p) { paper_get(p); }
+UI_CARD_GLUE void ui_card_fit(const ui_card_row_t *r, float lift, card_fit_t *o) { card_row_fit(r, lift, o); }
+UI_CARD_GLUE u32 ui_card_tone(const paper_t *p, int tone) { return tone_color(p, tone); }
+UI_CARD_GLUE bool ui_card_take_notice_calm(void)
 {
- ui_trace_card(f,n,sel,row,ud,card);
-	bool calm = notice_calm;
-	notice_calm = false;
-	paper_t p;
-	paper_get(&p);
-	const theme_t *th = theme();
-	const float cx = UI_CARD_X, cy = UI_CARD_Y, cw = UI_CARD_W, ch = UI_CARD_H, right = cx + cw - UI_CARD_RIGHT;
-	C2D_DrawRectSolid(0, 0, UI_CARD_Z_SHADOW - 0.01f, UI_BOTTOM_SCREEN_WIDTH, UI_SCREEN_HEIGHT, th->surface);
-	C3D_Mtx motion_saved;
-	C2D_ViewSave(&motion_saved);
-	C2D_ViewTranslate(0, (1.0f - pause_progress) * UI_MOTION_CARD_TRAVEL);
-	p.paper = theme_alpha(p.paper, (int)(255 * pause_progress));
-	p.edge = theme_alpha(p.edge, (int)(255 * pause_progress));
-	p.ink = theme_alpha(p.ink, (int)(255 * pause_progress));
-	p.soft = theme_alpha(p.soft, (int)(255 * pause_progress));
-	p.rule = theme_alpha(p.rule, (int)(255 * pause_progress));
-	p.lines = theme_alpha(p.lines, (int)(255 * pause_progress));
-	p.stamp = theme_alpha(p.stamp, (int)(255 * pause_progress));
-	p.focus_icon = theme_alpha(p.focus_icon, (int)(255 * pause_progress));
-	C2D_DrawRectSolid(cx + UI_CARD_SHADOW, cy + UI_CARD_SHADOW, UI_CARD_Z_SHADOW, cw, ch, theme_alpha(th->shadow, (int)(UI_CRT_SHADOW_ALPHA * pause_progress)));
-	C2D_DrawRectangle(cx, cy, UI_CARD_Z_PAPER, cw, ch, p.paper, p.paper, p.edge, p.paper);
-	// ruled lines every UI_PAPER_LINE from the red rule to the card's foot: the rows' and the notice's text sits on them
-	for (int i = 0; UI_CARD_RULE_Y + i * UI_CARD_ROW < cy + ch; i++)
-		C2D_DrawRectSolid(cx, UI_CARD_RULE_Y + i * UI_CARD_ROW, UI_CARD_Z_RULE, cw, 1, p.lines);
-	C2D_DrawRectSolid(cx, cy + UI_CARD_RULE_Y - UI_CARD_Y, UI_CARD_Z_RULE, cw, 1, p.rule);
-	C2D_DrawRectSolid(UI_CARD_MARGIN_X, cy + UI_CARD_RULE_Y - UI_CARD_Y, UI_CARD_Z_RULE, 1, ch - UI_CARD_RULE_Y + UI_CARD_Y, p.rule);
-	// The header row: the title with the right-hand eyebrow. The left eyebrow ("SETTINGS", "PAUSED") is not drawn:
-	// the title and the top screen say it (no text without a purpose; room for 10 px text).
-	ui_card_header(ui_text_ex, UI_CARD_TEXT_X, right, UI_CARD_RULE_Y, card->title, card->eyebrow_right, p.ink, p.stamp);
-	// The selection: the highlighter's stroke behind the selected row's text (ui_mark.h), drawn out as it arrives.
-	float sy = UI_CARD_ROWS_Y + (sel - f->scroll) * UI_CARD_ROW;
-	if (sel >= 0 && sel < n && sy > UI_CARD_ROWS_Y - UI_CARD_ROW / 2 && sy < UI_CARD_ROWS_Y + (UI_CARD_ROWS - 0.5f) * UI_CARD_ROW) {
-		ui_card_row_t r = { 0 };
-		row(sel, ud, &r);
-		if (!r.heading) {
-			float lift = sel < FLIST_MAX ? f->lift[sel] : 1.0f;
-			card_fit_t fit;
-			card_row_fit(&r, lift, &fit);
-			float x1 = fit.value[0] ? (r.arrows ? right : fit.vx) : fit.lx + ui_text_width(NULL, fit.lsize, fit.label);
-			ui_mark_row(fit.lx, x1, sy + UI_CARD_ROW - 1, sel, ui_mark_progress_from_lift(lift), pause_progress, UI_CARD_Z_SELECT);
-		}
-	}
-	int first = (int)floorf(f->scroll);
-	for (int i = first < 0 ? 0 : first; i < n && i <= first + UI_CARD_ROWS; i++) {
-		float ry = UI_CARD_ROWS_Y + (i - f->scroll) * UI_CARD_ROW, edge = 1.0f;
-		const float line = ry + UI_CARD_ROW - 1, mark = UI_PAPER_MARK_Y(line);   // the row's text sits on this ruled line
-		if (ry < UI_CARD_ROWS_Y)
-			edge = 1.0f - (UI_CARD_ROWS_Y - ry) / UI_CARD_ROW;
-		if (ry + UI_CARD_ROW > UI_CARD_ROWS_Y + UI_CARD_ROWS * UI_CARD_ROW)
-			edge = 1.0f - (ry + UI_CARD_ROW - (UI_CARD_ROWS_Y + UI_CARD_ROWS * UI_CARD_ROW)) / UI_CARD_ROW;
-		if (edge <= 0.02f)
-			continue;
-		ui_card_row_t r = { 0 };
-		row(i, ud, &r);
-		float lift = i < FLIST_MAX ? f->lift[i] : (i == sel);
-		int a = (int)(UI_ALPHA_OPAQUE * (pause_progress * edge * (r.dim && !r.heading ? p.dim_opacity : 1.0f)));
-		u32 ink = theme_alpha(r.heading ? p.rule : p.ink, a), soft = theme_alpha(r.icon && lift > 0.5f ? p.focus_icon : p.soft, a);   // headings in the margin's red
-		if(r.source!=BB_SOURCE_NONE)ui_source_mark(r.source,UI_CARD_ICON_X,mark,soft,p.paper);
-  else bar_icon(r.icon, UI_CARD_ICON_X, mark, UI_CARD_ICON_SIZE, soft, p.paper, false);
-		card_fit_t fit;
-		card_row_fit(&r, lift, &fit);
-		if (fit.value[0]) {
-			u32 vc = theme_alpha(tone_color(&p, r.tone), a);
-			float vx = fit.vx;
-			if (r.arrows) {
-				C2D_DrawTriangle(right, mark, vc, right - UI_CARD_ARROW * 2, mark - UI_CARD_ARROW, vc,
-					right - UI_CARD_ARROW * 2, mark + UI_CARD_ARROW, vc, 0.65f);
-				C2D_DrawTriangle(vx - fit.vw - 4 - UI_CARD_ARROW * 2, mark, vc, vx - fit.vw - 4, mark - UI_CARD_ARROW, vc,
-					vx - fit.vw - 4, mark + UI_CARD_ARROW, vc, 0.65f);
-			}
-			ui_text_ex(NULL, vx, UI_PAPER_TOP(line, fit.vsize), fit.vsize, vc, C2D_AlignRight, fit.value);
-		}
-		ui_text_ex(NULL, fit.lx, UI_PAPER_TOP(line, fit.lsize), fit.lsize, ink, 0, fit.label);
-	}
-	if (n > UI_CARD_ROWS)
-		C2D_DrawRectSolid(cx + cw - UI_CARD_SCROLLBAR_W - 1, UI_CARD_ROWS_Y + UI_CARD_ROWS * UI_CARD_ROW * f->scroll / n, UI_CARD_Z_SELECT + 0.01f,
-			UI_CARD_SCROLLBAR_W, UI_CARD_ROWS * UI_CARD_ROW * UI_CARD_ROWS / (float)n, theme_alpha(th->scrollbar, (int)(255 * pause_progress)));
-	if (card->notice && card->notice[0]) {
-		float ny = cy + ch - UI_CARD_NOTICE_H;
-		ui_card_notice_strip(cx + 1, ny, UI_CARD_Z_SELECT + 0.02f, cw - 2, UI_CARD_NOTICE_H - 1, p.edge, p.lines);   // the strip and the line its text stands on (card_notice.c)
-		float nsize;
-		const char *notice = ui_fit_ex(NULL, card->notice, UI_CARD_NOTICE_SIZE, UI_TEXT_FLOOR, right - UI_CARD_TEXT_X, &nsize);
-		ui_text_ex(NULL, UI_CARD_TEXT_X, UI_PAPER_TOP(ny + UI_CARD_NOTICE_H - UI_CARD_FOOT_MARGIN, nsize), nsize, calm ? p.ink : p.stamp, 0, notice);   // on the strip's own line, clear of the card's foot
-	}
-	// the paper clip: two loops
-	rring(UI_CARD_CLIP_X, UI_CARD_CLIP_Y, UI_CARD_CLIP_W, UI_CARD_CLIP_H, UI_CARD_CLIP_W / 2, UI_CARD_CLIP_LINE, p.soft, p.paper, UI_CARD_Z_CLIP);
-	rring(UI_CARD_CLIP_X + 3, UI_CARD_CLIP_Y + 8, UI_CARD_CLIP_W - 6, UI_CARD_CLIP_H - 8, (UI_CARD_CLIP_W - 6) / 2,
-		UI_CARD_CLIP_LINE, p.soft, p.paper, UI_CARD_Z_CLIP + 0.01f);
-	C2D_ViewRestore(&motion_saved);
+ bool calm = notice_calm;
+ notice_calm = false;
+ return calm;
 }
-
+UI_CARD_GLUE void ui_card_icon(int icon, float x, float y, u32 ink, u32 paper)
+{
+ bar_icon(icon, x, y, UI_CARD_ICON_SIZE, ink, paper, false);
+}
 /* Three monochrome marks, shared by every settings card. */
-/* No mark for a System value: it was on nearly every row and said nothing (settings overhaul judges, 2026-11-12). */
+/* No mark for a System value: it was on nearly every row and said nothing. */
 PSX3D_COLD void ui_source_mark(bb_setting_source source,float x,float y,u32 ink,u32 paper)
 {
  if(source==BB_SOURCE_CHANGED) {
@@ -1999,27 +1813,10 @@ PSX3D_COLD void ui_source_mark(bb_setting_source source,float x,float y,u32 ink,
  }
 }
 
-/* Shared long-help dialog. Bound each page and split only at a word boundary. */
-PSX3D_COLD void ui_help_pages(const char *title,const char *text,bool show_game)
+UI_CARD_ENTRY void ui_card_draw(const flist_t *f, int n, int sel, void (*row)(int, void *, ui_card_row_t *), void *ud, const ui_card_t *card)
+{ UI_CARD_FORWARD(ui_card_draw_body, 3032, ui_card_draw_body(f, n, sel, row, ud, card)); }
+
+BB_MENU_CODE void ui_begin_text(void)
 {
- size_t offsets[UI_HELP_MAX_PAGES+1]={0};unsigned pages=0;
- size_t length=strlen(text),position=0;
- do {
-  size_t end=position+UI_HELP_PAGE_CHARS;
-  if(end>length)end=length;
-  else {
-   size_t word=end;while(word>position && text[word]!=' ' && text[word]!='\n')word--;
-   if(word>position)end=word;
-   else while(end>position && ((unsigned char)text[end]&UI_TEXT_UTF8_MASK)==UI_TEXT_UTF8_CONT)end--;
-  }
-  offsets[++pages]=end;position=end;
- } while(position<length && pages<UI_HELP_MAX_PAGES);
- for(unsigned page=0;page<pages;) {
-  char body[UI_HELP_PAGE_CHARS+1],head[160];
-  size_t n=offsets[page+1]-offsets[page];memcpy(body,text+offsets[page],n);body[n]=0;
-  snprintf(head,sizeof(head),"%s %u/%u",title,page+1,pages);
-  bool next=ui_confirm_choice(head,body,page+1==pages?"A  Done":"A  Next",page?"B  Back":"B  Close",show_game);
-  if(!aptMainLoop())return;
-  if(next)page++;else if(page)page--;else return;
- }
+	C2D_TextBufClear(textbuf);
 }

@@ -28,7 +28,13 @@ assert set(frozen) == set(cand), (set(frozen) ^ set(cand))
 moved_seen = set()
 for ctx, fr in frozen.items():
     want = [r for r in fr if r not in PS1_MOVED]
-    assert cand[ctx] == want, (ctx, [r for r in want if r not in cand[ctx]], [r for r in cand[ctx] if r not in want])
+    # Approved default change: PS1 rewind is off by default on New 3DS, so its
+    # derived touch-side-2 binding row stays hidden until rewind is turned on.
+    if ctx[0] == 1 and ('binding', 'Touch side 2') in want:
+        want.remove(('binding', 'Touch side 2'))
+    compatibility = cand[ctx].index(('model', 'BIOS'))
+    assert cand[ctx][compatibility - 1] == ('model', 'Game CPU speed'), (ctx, cand[ctx])
+    assert cand[ctx].count(('model', 'BIOS')) == 1 and cand[ctx][:compatibility] + cand[ctx][compatibility + 1:] == want, (ctx, [r for r in want if r not in cand[ctx]], [r for r in cand[ctx] if r not in want])
     for r in fr:
         if r in PS1_MOVED:
             assert PS1_MOVED[r] in customize[ctx[0]], (ctx, r)       # moved, not lost
@@ -53,7 +59,7 @@ for context, fr in expected.items():
     assert actual[context]['binding'] == fr['binding'], context
 # and Customize holds nothing else but the room's own rows
 for newer, labels in customize.items():
-    extra = [l for l in labels if (newer, l) not in moved_seen and l not in ('Look', 'Room style', 'Hands')]
+    extra = [l for l in labels if (newer, l) not in moved_seen and l not in ('Theme', 'Paper', 'Hands', 'Touch buttons', 'Button labels', 'Button style', 'Icons', 'Font', 'Auto-dim bottom', 'Clear all drawings')]
     assert not extra, (newer, extra)
 print('Settings inventory PASS: %d PS1 contexts and %d GBA contexts keep every frozen row once; the shared shortcuts '
       '(%s) moved to Customize, nowhere else' % (len(frozen), len(expected), ', '.join(sorted({l for _, l in moved_seen}))))

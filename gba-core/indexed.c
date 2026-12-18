@@ -111,12 +111,17 @@ static void build(struct GixBand *b){
   }
  }
 }
-static unsigned unsupported(void){
+__attribute__((optimize("Os"))) static unsigned unsupported(void){
  unsigned d=read_ioreg(REG_DISPCNT),why=0;if(d&128)return 0;
  if((d&7)>=3)why|=GIX_BITMAP;
  if(((d&7)==2&&(d&0xc00))||((d&7)==1&&(d&0x400)))why|=GIX_AFFINE_BG;
  for(unsigned bg=0;bg<4;bg++)if((d&(256u<<bg))&&(read_ioreg(REG_BGxCNT(bg))&64)&&(read_ioreg(REG_MOSAIC)&255))why|=GIX_MOSAIC;
  if(d&0x8000)why|=GIX_OBJ_WINDOW;
+ /* The GPU palette tables fade the old way and treat a window without layers as effects-on: whenever a brightness effect can change a
+  * pixel, the frame is drawn by the direct renderer (host tests build with GIX_NO_BRIGHTNESS_FALLBACK to compare the compositor itself). */
+#ifndef GIX_NO_BRIGHTNESS_FALLBACK
+ {unsigned bc=read_ioreg(REG_BLDCNT);if((bc&0x80)&&(bc&63)&&(read_ioreg(REG_BLDY)&31))why|=GIX_BRIGHTNESS;}
+#endif
  if(d&4096){unsigned cycles[160]={0};
  static const unsigned ws[3][4]={{8,16,32,64},{16,32,32,64},{8,8,16,32}},hs[3][4]={{8,16,32,64},{8,8,16,32},{16,32,32,64}};
  for(unsigned o=0;o<128;o++){unsigned a=eswap16(oam_ram[o*4]),b=eswap16(oam_ram[o*4+1]);if((a>>14)==3||(a&0x300)==0x200||((a>>10)&3)==3)continue;
@@ -166,7 +171,8 @@ static unsigned mask(const struct GixBand *b,int x,int y,int objwin){
  for(unsigned w=0;w<2;w++)if((d&(8192u<<w))&&inwy(y,b->regs[34+w])){unsigned l=b->regs[32+w]>>8,r=b->regs[32+w]&255;if(l!=r&&(l<r?(x>=(int)l&&x<(int)r):(x<(int)r||x>=(int)l)))return (b->regs[36]>>(8*w))&63;}
  return (b->regs[37]>>(objwin&&(d&0x8000)?8:0))&63;
 }
-void gba_index_raster(uint16_t *left,uint16_t *right,unsigned end){
+/* Size-optimised: the reference/fallback compositor is not on the player's path, and its pinned slot in the GBA text must not grow. */
+__attribute__((optimize("Os"))) void gba_index_raster(uint16_t *left,uint16_t *right,unsigned end){
  for(unsigned bi=0;bi<f.nb;bi++){const struct GixBand *b=&f.bands[bi];unsigned last=MIN(end,b->last);
  for(unsigned eye=0;eye<(right?2u:1u);eye++){uint16_t *out=eye?right:left;int es=eye?1:-1;
  static uint16_t ci[5][38400],oi[38400];static uint8_t cr[5][38400],ss[38400],ow[38400];
@@ -182,13 +188,12 @@ void gba_index_raster(uint16_t *left,uint16_t *right,unsigned end){
   if(b->regs[0]&128){out[y*240+x]=65535;continue;}
   unsigned p=y*240+x,idx[5],rank[5],semi=ss[p],objwin=ow[p];for(unsigned i=0;i<5;i++){idx[i]=ci[i][p];rank[i]=cr[i][p];}
   unsigned m=mask(b,x,y,objwin),top=5,second=5,tr=22,sr=22;
-  if(!(m&31))m|=32;
   for(unsigned l=0;l<5;l++)if((m&(1u<<l))&&rank[l]<tr){second=top;sr=tr;top=l;tr=rank[l];}else if((m&(1u<<l))&&rank[l]<sr){second=l;sr=rank[l];}
   unsigned c=b->pal[top==5?0:idx[top]],d=b->pal[second==5?0:idx[second]],bc=b->regs[40],eff=bc>>6&3;
-  unsigned st=top==4&&semi,blend=(st||((m&32)&&eff==1&&(bc&(1u<<top))))&&(bc&(256u<<second));
+  unsigned st=top==4&&semi,blend=(st||((m&32)&&eff==1&&((bc&31)>>top&1)))&&(bc&(256u<<second));   /* '&31': the backdrop (top 5) has nothing below it to blend with */
   unsigned rgb[3];for(unsigned k=0;k<3;k++){unsigned a=(c>>(k*5))&31,bb=(d>>(k*5))&31,limit=k==1?63:31;if(k==1){a*=2;bb*=2;}
    if(blend)a=MIN(limit,(a*MIN(16,b->regs[41]&31)+bb*MIN(16,b->regs[41]>>8&31))>>4);
-   else if((m&32)&&(bc&(1u<<top))&&!st){unsigned f=MIN(16,b->regs[42]&31);if(eff==2)a=((limit*f)>>4)+((a*(16-f))>>4);if(eff==3)a=(a*(16-f))>>4;}
+   else if(eff>1&&(m&32)&&(bc&(1u<<top))){unsigned v=(c>>(k*5))&31,y=MIN(16,b->regs[42]&31);v=eff==2?v+(((31-v)*y)>>4):v-((v*y)>>4);a=k==1?v*2:v;}   /* the GBA's fade (GBATEK); green: 5 bits in the 6-bit field */
    rgb[k]=a;
   }out[y*240+x]=(rgb[0]<<11)|(rgb[1]<<5)|rgb[2];
  }}}

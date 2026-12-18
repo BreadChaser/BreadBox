@@ -15,7 +15,7 @@
 /* the later thread (bb_save.c): here and now */
 /* the later thread (bb_save.c): here and now, or held in order until run_queue (deferred) */
 static int deferred,nq;static struct {void (*fn)(void *);void *arg;} q[64];
-void bb_later(void (*fn)(void *),void *arg){if(deferred){q[nq].fn=fn;q[nq++].arg=arg;}else fn(arg);}
+void bb_later(bb_later_kind kind,void (*fn)(void *),void *arg){(void)kind;if(deferred){q[nq].fn=fn;q[nq++].arg=arg;}else fn(arg);}
 static void run_queue(void){for(int i=0;i<nq;i++)q[i].fn(q[i].arg);nq=0;}
 void bb_save_settle(void){run_queue();}
 static bool file_has(const char *path,const char *text)
@@ -24,7 +24,7 @@ static bool file_has(const char *path,const char *text)
  return strstr(buf,text)!=NULL;
 }
 static bool refuse_defer;
-bool bb_index_defer(void (*fn)(void *),void *arg) {if(refuse_defer)return false;bb_later(fn,arg);return true;}
+bool bb_index_defer(void (*fn)(void *),void *arg) {if(refuse_defer)return false;bb_later(BB_JOB_PLAYLOG,fn,arg);return true;}
 bool bb_index_defer_low(void (*fn)(void *),void *arg){return bb_index_defer(fn,arg);}
 bool bb_index_cancelled(void){return false;}
 static u64 tick_now;

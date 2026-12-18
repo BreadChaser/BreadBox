@@ -43,6 +43,11 @@ header[:8] = b'PS-X EXE'
 struct.pack_into('<IIII', header, 16, 0x80010000, 0, 0x80010000, 2048)
 struct.pack_into('<I', header, 48, 0x801fff00)
 (dst / 'synthetic.exe').write_bytes(header + struct.pack('<IIII', 0x25080001, 0xac080100, 0x08004000, 0) + bytes(2032))
+# Timer program for state_restore.c: timer 1 counts scanlines; every loop
+# stores its count and a running sum of the counts (phase-sensitive).
+timer = struct.pack('<11I', 0x3c081f80, 0x34090100, 0xa5091114, 0x3c0b8000,
+                    0x950a1110, 0xad6a0100, 0x01ca7021, 0xad6e0104, 0x08004004, 0, 0)
+(dst / 'timer.exe').write_bytes(header + timer + bytes(2048 - len(timer)))
 
 # Test-only descriptor observer: prove that the SMC program is one long block.
 f = dst / 'core/libpcsxcore/new_dynarec/new_dynarec.c'

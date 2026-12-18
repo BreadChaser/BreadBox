@@ -57,7 +57,12 @@ int main(void)
   assert(!(e&GBA_TOUCH_MENU_EVENT));
   e=frame(0,20,20,true,false);assert(!(held&descriptor.keys[8]) && !(e&GBA_TOUCH_MENU_EVENT));
   frame(0,0,0,false,false);e=frame(0,20,20,true,true);assert(e&GBA_TOUCH_MENU_EVENT);
-  gba_speed_pause(0);touch_prepare();frame(0,0,0,false,false);
+  gba_speed_pause(0);touch_prepare();
+  assert(!(frame(0,20,20,true,false)&GBA_TOUCH_MENU_EVENT)); /* a touch held from Pause stays blocked */
+  frame(0,0,0,false,false);touch_prepare();
+  assert(frame(0,20,20,true,true)&GBA_TOUCH_MENU_EVENT); /* first poll after postcard closes */
+  assert(!(frame(0,20,20,true,false)&GBA_TOUCH_MENU_EVENT));
+  frame(0,0,0,false,false);
   frame(0,30,90,true,true);assert(gba_speed_ff());
   frame(0,30,90,true,false);assert(gba_speed_ff());
   frame(0,0,0,false,false);frame(0,30,90,true,true);assert(!gba_speed_ff());

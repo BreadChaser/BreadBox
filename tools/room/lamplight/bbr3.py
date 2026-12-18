@@ -1,5 +1,5 @@
-"""BBR v3 writer: the room's geometry, one atlas per texture set and one colour stream per room style.
-Format: tools/room/source/SPEC.md, "BBR v3". Pure Python (+ the scene's mathutils vectors).
+"""BBR v4 writer: the room's geometry, one atlas per texture set and one colour stream per room style.
+Format: tools/room/source/SPEC.md, "BBR v4". Pure Python (+ the scene's mathutils vectors).
 
 The atlas has no hardware wrap per texture, so every polygon is cut on its texture's repeat lines (u, v integers)
 first; each piece then maps into its texture's rectangle. Positions become BBR millimetres (x right, y up, z into the
@@ -16,7 +16,7 @@ HDR = '<4sHHHHHHII8s'
 TEX = '<8sHHHHII'
 PART = '<12sBBBB12sII3f'
 STYLE = '<8sIIHHHH'   # id, colours, probes, nProbe, atlas, light range (0 = 2.0), pad
-FMT = {'runtime': 0, 'rgba5551': 1}
+FMT = {'runtime': 0, 'rgba5551': 1, 'rgb8': 4}
 MODE = {'opaque': 0, 'blend': 1, 'add': 2}
 
 
@@ -145,9 +145,10 @@ class Mesh:
         return self.index[k]
 
 
-def write(path, groups, mesh, textures, anchors, styles, default_style):
+def write(path, groups, mesh, textures, anchors, styles, default_style, luv):
     """groups: [(name, mode, tex, flags, group, pivot)] in draw order (mesh.tris keys); textures: [(name, w, h, fmt,
-    bytes|None)]; styles: [(id, colours [(r, g, b, a) per vertex], probes [(pos mm, cube)], atlas tex index)]."""
+    bytes|None)]; styles: [(id, colours [(r, g, b, a) per vertex], probes [(pos mm, cube)], atlas tex index, light
+    range, lightmap tex index)]; luv: the lightmap uv of every vertex (texels x 16)."""
     nv = len(mesh.verts)
     assert nv < 65536, nv
     idx, parts = [], []
@@ -164,14 +165,15 @@ def write(path, groups, mesh, textures, anchors, styles, default_style):
         vbytes += struct.pack('<4h2h4B', pos[0], pos[1], pos[2], w, uv[0], uv[1], r, g, b, a)
     ibytes = struct.pack('<%dH' % len(idx), *idx)
     ibytes += b'\0' * (-len(ibytes) % 4)
-    body = bytes(vbytes) + ibytes
+    assert len(luv) == nv
+    body = bytes(vbytes) + ibytes + b''.join(struct.pack('<2h', *t) for t in luv)
     off = head + len(body)
     style_rows, style_data = [], b''
-    for sid, cols, probes, atlas, lrange in styles:
+    for sid, cols, probes, atlas, lrange, light in styles:
         c = b''.join(struct.pack('<4B', *col) for col in cols)
         pb = b''.join(struct.pack('<3f', *pos) + bytes(sum((list(f) for f in cube), [])) + b'\0\0' for pos, cube in probes)
         style_rows.append(struct.pack(STYLE, sid.encode(), off + len(style_data), off + len(style_data) + len(c),
-                                      len(probes), atlas, lrange, 0))
+                                      len(probes), atlas, lrange, light))
         style_data += c + pb
     off += len(style_data)
     trows, tdata = [], b''
@@ -181,7 +183,7 @@ def write(path, groups, mesh, textures, anchors, styles, default_style):
             tdata += data + b'\0' * (-len(data) % 4)
         else:
             trows.append(struct.pack(TEX, name.encode(), w, h, 0, 0, 0, 0))
-    out = struct.pack(HDR, b'BBR1', 3, len(styles), len(textures), len(parts), len(anchors), 16, nv, len(idx),
+    out = struct.pack(HDR, b'BBR1', 4, len(styles), len(textures), len(parts), len(anchors), 16, nv, len(idx),
                       default_style.encode())
     out += b''.join(trows)
     out += b''.join(struct.pack(PART, n.encode(), MODE[m], t, fl, 0, g.encode(), f, c, *pv) for n, m, t, fl, g, f, c, pv in parts)

@@ -14,6 +14,19 @@
 #include "bb_system.h"
 #include "retro_rewind.h"
 #include "gba_speed.h"
+#include "cold_code.h"
+#include "control_actions.h"
+#ifdef __3DS__
+#include "gba_saveid.h"
+#include "bb_feature_ui.h"
+#include "control_runtime.h"
+extern u32 __real_gba_speed_input(u32);
+BB_MENU_CODE u32 __wrap_gba_speed_input(u32 keys)
+{
+ if(control_early_needed)keys=control_early_sample(&bb_active_controls,keys,input_keys_down());
+ return __real_gba_speed_input(keys);
+}
+#endif
 
 /* New 3DS GBA keeps ~25-30 MB free after the 32 MB cartridge cache; PS1 uses
  * 24 MB. A history this size holds about a minute in action games. */
@@ -22,8 +35,8 @@
 #define KEEP_FREE   (8u * 1024 * 1024)   /* save service, audio, Continue state */
 
 extern size_t gba_session_state_size(void);
-extern bool gba_session_state_save(void *, size_t, size_t *);
-extern bb_state_result gba_session_state_load(const void *, size_t, bool);
+extern bool gba_state_capture(void *, size_t, size_t *);   /* sys_gba.c: stamped with the BIOS, checked on the way back */
+extern bb_state_result gba_state_restore(const void *, size_t, bool, const char **);
 extern bool gba_session_rtc_get(void *, size_t), gba_session_rtc_set(const void *, size_t);
 
 static bool ff_on, rw_hold, previous_toggle, ff_arm, touch_ff, touch_rw, touch_toggle;
@@ -33,15 +46,15 @@ static unsigned step_phase;
 static bool save(void *buf, size_t n)
 {
 	size_t len = 0;
-	return gba_session_state_save(buf, n, &len) && len == n;
+	return gba_state_capture(buf, n, &len) && len == n;
 }
 static bb_state_result load(const void *buf, size_t n)
 {
- gba_picture_reset();
 	/* The clock goes on: keep the game's RTC as it is now (as state loads do). */
 	u32 rtc[3];
 	bool has_rtc = gba_session_rtc_get(rtc, sizeof(rtc));
-	bb_state_result r = gba_session_state_load(buf, n, false);
+	const char *why;
+	bb_state_result r = gba_state_restore(buf, n, false, &why);
 	if (has_rtc && r != BB_STATE_DAMAGED)
 		gba_session_rtc_set(rtc, sizeof(rtc));
 	return r;
@@ -67,6 +80,11 @@ void gba_speed_apply(void)
 
 void gba_speed_begin(u32 held)
 {
+#ifdef __3DS__
+	/* Remote and direct Continue launches skip the ordinary Continue probe. */
+	gba_saveid_finish_launch();
+	gba_launch_progress_end();   /* the game runs: no launch picture after this */
+#endif
 	ff_on = rw_hold = previous_toggle = false;
 	touch_ff=touch_rw=touch_toggle=false;
  blocked = held;   // buttons still held from the menu must be released first
@@ -93,7 +111,7 @@ void gba_speed_pause(u32 held)
 void gba_speed_touch(bool toggle,bool hold,bool rewind)
 {touch_toggle=toggle;touch_ff=hold;touch_rw=rewind;}
 
-u32 gba_speed_input(u32 held)
+BB_COLD_SIZE u32 gba_speed_input(u32 held)
 {
 	blocked &= held;
 	u32 consumed = 0, ff = input_hotkey_mask(0), rw = g_new3ds ? input_hotkey_mask(1) : 0;
@@ -101,9 +119,9 @@ u32 gba_speed_input(u32 held)
 	if (toggle) consumed |= ff;
 	rw_hold = rw && !(rw & blocked) && (held & rw) == rw;
 	if (rw_hold) consumed |= rw;
-	if ((toggle && !previous_toggle) || touch_toggle) ff_on = !ff_on;
+	if ((toggle && !previous_toggle) || touch_toggle || control_mapped_speed.toggle) ff_on = !ff_on;
  touch_toggle=false;
- rw_hold = rw_hold || (touch_rw && gba_speed_rewind_allowed());
+ rw_hold = rw_hold || control_mapped_speed.rewind || (touch_rw && gba_speed_rewind_allowed());
 	previous_toggle = toggle;
 	if (rw_hold) ff_on = false;   // rewind takes priority over fast-forward
 	return held & ~consumed;
@@ -120,6 +138,10 @@ int gba_speed_back(unsigned steps)
 	bb_state_result r = BB_STATE_OK;
 	while (done < steps && bb_rewind_active()) {
 		int step = bb_rewind_step(&r);
+		if (step == BB_REWIND_REFUSED) {   // the card did not take the game's save: no second try for the other steps
+			log_printf("gba: pause rewind refused after %u of %u steps\n", done, steps);
+			return done ? (int)done : GBA_BACK_REFUSED;
+		}
 		if (step < 0)   // never play on in a half-restored game (it could write its battery)
 			return r == BB_STATE_PARTLY ? GBA_REWIND_RESTART : -1;
 		if (!step)
@@ -131,7 +153,7 @@ int gba_speed_back(unsigned steps)
 	return (int)done;
 }
 
-bool gba_speed_ff(void) { return (ff_on || touch_ff) && !rw_hold; }
+BB_COLD_SIZE bool gba_speed_ff(void) { return (ff_on || touch_ff || control_mapped_speed.hold) && !rw_hold; }
 bool gba_speed_rewinding(void) { return rw_hold; }
 
 int gba_speed_rewind_frame(bool *restart)
@@ -149,6 +171,8 @@ int gba_speed_rewind_frame(bool *restart)
 		return GBA_REWIND_STEPPED;
 	if (!step)
 		return GBA_REWIND_END;
+	if (step == BB_REWIND_REFUSED)
+		return GBA_REWIND_REFUSED;
 	// never play on in a half-restored game (it could write its battery)
 	*restart = r == BB_STATE_PARTLY;
 	return GBA_REWIND_FAILED;

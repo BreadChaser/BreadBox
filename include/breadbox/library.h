@@ -17,12 +17,13 @@ typedef struct {
 typedef enum { LIBRARY_EMPTY, LIBRARY_LOADED, LIBRARY_CANCELLED } library_result;
 library_result library_load_result(const char *root, bool rescan);
 bool library_load(const char *root, bool rescan);
-bool library_guess_dir(void);
 bool library_is_ps1_image(const char *path);   // cheap check: not another system's disc
 bool library_missing_file_cancel(const char *path, char *out, size_t len, bool (*cancel)(void *), void *arg);
 bool library_missing_file(const char *path, char *out, size_t len);   // a disc or track that isn't there
 
 int library_count(void);
 const game_t *library_get(int i);
+/* app/ui/bb_card_postcards.c: a running PlayStation postcard inventory is asked to stop; true once none reads the rows */
+bool bb_card_postcards_stop_ps1(void);
 // NULL if the disc list of a multi-disc game could not be written
 const char *library_launch_path(const game_t *g, char *buf, size_t len);

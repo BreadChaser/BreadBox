@@ -1,0 +1,29 @@
+{
+  "name": "spine_recipe",
+  "sources": [
+    "spine_recipe.c"
+  ],
+  "headers": [
+    "spine_recipe.h"
+  ],
+  "forbid_app_symbols": [
+    "mod_spine_parse_fields",
+    "mod_spine_recipe_render",
+    "mod_spine_carton_stock",
+    "mod_spine_oval"
+  ],
+  "api_header": "10_spine_recipe.h",
+  "export": {
+    "field": "spine_recipe",
+    "type": "bb_spine_recipe_api",
+    "table": "spine_recipe_api",
+    "methods": [
+      "parse",
+      "render",
+      "stock",
+      "oval"
+    ]
+  },
+  "runtime_inc": "10_spine_recipe_runtime.inc",
+  "host_test": "10_spine_recipe_test.inc"
+}

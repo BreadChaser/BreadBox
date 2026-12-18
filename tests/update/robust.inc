@@ -66,7 +66,7 @@ static int robust_test(char **argv)
   adapter=blocker!=0;percent=9;battery=0;free_clusters=blocker?0:100000;
   assert(!bb_update_tick() && !starts && !update_thread);
   notice_seen[0]=0;bb_update_draw_notice();
-  assert(!strcmp(notice_seen,blocker?"Free 3 MB on SD card":"Battery low. Plug in"));
+  assert(!strcmp(notice_seen,blocker?"Free 3 MB on SD card":"Plug in"));
   adapter=true;percent=100;battery=5;free_clusters=100000;fake_time+=5001;
   robust_finish();notice_seen[0]=0;update_commit=1;bb_update_draw_notice();assert(!notice_seen[0]);update_commit=0;
  }
@@ -80,23 +80,35 @@ static int robust_test(char **argv)
   assert(!starts && !finishes && !cancels && update_machine.state==BB_UPDATE_READY && !update_install_attempted);
   assert(!bb_update_tick() && !update_thread);
   notice_seen[0]=0;bb_update_draw_notice();
-  assert(!strcmp(notice_seen,blocker?"Free 3 MB on SD card":"Battery low. Plug in"));
+  assert(!strcmp(notice_seen,blocker?"Free 3 MB on SD card":"Plug in"));
   for(unsigned turn=0;turn<20;turn++)assert(!bb_update_tick() && !update_thread && !starts);
   adapter=true;percent=100;battery=5;free_clusters=100000;fake_time+=5001;
   assert(!bb_update_tick() && update_thread);
   notice_seen[0]=0;bb_update_draw_notice();assert(!notice_seen[0]);robust_finish();
  }
+ /* Unknown power at the room gate and at the last check before AM. */
+ robust_pending();arm_install();update_explicit_check=true;
+ telemetry_ok=mcu_ok=false;
+ assert(!bb_update_tick() && !starts && !update_thread && !access(STAGE,F_OK) && !access(ACCEPTED,F_OK));
+ telemetry_ok=mcu_ok=true;fake_time+=5001;lose_power_telemetry=true;
+ assert(!bb_update_tick() && update_thread);
+ for(unsigned turn=0;bb_update_installing();turn++){assert(turn<10000);bb_update_install_frame();usleep(1000);}
+ assert(!starts && !finishes && !cancels && update_machine.state==BB_UPDATE_READY && !update_install_attempted);
+ assert(!bb_update_tick() && !update_thread && !access(STAGE,F_OK) && !access(ACCEPTED,F_OK));
+ assert(!strcmp(update_settings_status(),"Plug in"));
+ lose_power_telemetry=false;telemetry_ok=mcu_ok=true;fake_time+=5001;
+ robust_finish();
  /* Percentage boundary, every fallback level, independent telemetry failures. */
  adapter=false;
  for(percent=0;percent<=100;percent++)assert(update_power_ready()==(percent>=10));
  mcu_ok=false;
- for(battery=0;battery<=5;battery++)assert(update_power_ready()==(battery>0));
- battery=0;adapter_result=-1;assert(update_power_ready());adapter_result=0;
- battery_result=-1;assert(update_power_ready());battery_result=0;
- telemetry_ok=false;assert(update_power_ready());telemetry_ok=true;
+ for(battery=0;battery<=5;battery++)assert(update_power_ready()==(battery>=2));
+ battery=0;adapter_result=-1;assert(!update_power_ready());adapter_result=0;
+ battery_result=-1;assert(!update_power_ready());battery_result=0;
+ telemetry_ok=false;assert(!update_power_ready());telemetry_ok=true;
  mcu_ok=true;percent_result=-1;assert(!update_power_ready());percent_result=0;
- percent=10;assert(update_power_ready());assert(!strcmp(power_line,"update: power charger=0 battery=10 rc=00000000 ready=1\n"));
- percent=9;assert(!update_power_ready());assert(!strcmp(power_line,"update: power charger=0 battery=9 rc=00000000 ready=0\n"));
+ percent=10;assert(update_power_ready());assert(!strcmp(power_line,"update: power charger-rc=00000000 battery=10 ready=1\n"));
+ percent=9;assert(!update_power_ready());assert(!strcmp(power_line,"update: power charger-rc=00000000 battery=9 ready=0\n"));
  adapter=true;percent=0;assert(update_power_ready());percent=100;battery=5;
  /* Restart after power, HOME, sleep, or GPU cancellation uses the same accepted bytes. */
  for(unsigned reason=0;reason<4;reason++){

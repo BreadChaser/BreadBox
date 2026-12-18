@@ -20,7 +20,7 @@ with `record` in `sdmc:/3ds/BreadBox/switches.txt`; `record_seconds=N` sets the 
 length (default 15 seconds). The pause menu then offers **Record test clip**.
 The remote server also accepts `record on`/`record off` in the library and `record start` in game.
 
-Clips live under `sdmc:/3ds/BreadBox/recordings/<Game>/<number>.state` and `.inp`.
+Clips live under `sdmc:/3ds/BreadBox/Dev/recordings/<Game>/<number>.state` and `.inp`.
 Each new recording reserves a fresh number. Fetch them with the tracked client:
 
 ```sh

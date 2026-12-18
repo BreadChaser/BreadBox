@@ -20,10 +20,16 @@ with no freeze and no exception screen.
 
 ## Starting
 
+**Do not launch shortcuts made with earlier test builds.** Installing BreadBox
+doesn't replace those titles. In the updated library, open each game's Options,
+choose **Home Menu shortcut** → **Save changes**. Wait for **Home Menu shortcut
+updated** before opening the tile. If the game is missing, leave its tile unused.
+
 | Do | Expect |
 |---|---|
 | First start with no config.ini | library or folder browser, no crash |
 | Start a game from the library | game runs with sound |
+| Add one new Home Menu shortcut, close BreadBox and open the new tile | BreadBox starts that game. Check the shortcut log for a matching process limit and expected value (126976K on New, 81920K on default Old, 65536K on fallback Old). |
 | Start a multi-disc game, swap discs in the menu | next disc boots |
 | Save postcard, load postcard | game continues from the save |
 

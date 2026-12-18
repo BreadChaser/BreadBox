@@ -1,3 +1,4 @@
+#include "app_version.h"
 #include "app_policy.h"
 #define _GNU_SOURCE   // strcasestr
 // Game browser. Reads one folder at a time with readdir() and never stats
@@ -19,6 +20,10 @@
 #include "ui_list.h"
 #include "ui_pause.h"
 #include "ui.h"
+#ifdef __3DS__
+#include "r15_screens.h"
+#endif
+#include "page_turn.h"
 #include "ui_trace_card.h"
 #include "library.h"
 #include "uisound.h"
@@ -156,7 +161,7 @@ static void select_name(const char *name)
 	for (int i = 0; i < nentries; i++)
 		if (strcmp(entries[i].name, name) == 0) {
 			sel = i + 1;
-			flist_snap(&lst, sel, nentries + 1, ROWS);
+			ui_card_snap(&lst, sel, nentries + 1);
 			return;
 		}
 }
@@ -190,62 +195,6 @@ static bool dir_exists(const char *path)
 	if (d)
 		closedir(d);
 	return d != NULL;
-}
-
-// First run: find the PS1 games without asking. The usual folders first,
-// then any folder on the card or in sdmc:/roms named like PlayStation, then
-// sdmc:/roms itself; a folder counts only when the scan finds PS1 discs in it
-// (other systems' folders and images are left out, library.c). Returns true
-// with games_dir set and the library loaded.
-static bool ps1_name(const char *n)
-{
-	return strcasestr(n, "psx") || strcasestr(n, "ps1") || strcasestr(n, "playstation") || strcasestr(n, "psone");
-}
-
-bool library_guess_dir(void)
-{
-	static const char *const guesses[] = {
-		"sdmc:/roms/psx", "sdmc:/roms/ps1", "sdmc:/roms/playstation", "sdmc:/psx", "sdmc:/ps1",
-	};
-	char (*found)[PATH_LEN] = malloc(24 * PATH_LEN);   // once, at first start
-	int n = 0;
-	if (!found)
-		return false;
-	for (size_t i = 0; i < sizeof(guesses) / sizeof(guesses[0]); i++)
-		if (dir_exists(guesses[i]))
-			snprintf(found[n++], PATH_LEN, "%s", guesses[i]);
-	static const char *const parents[] = { "sdmc:/roms", "sdmc:" };
-	for (int p = 0; p < 2; p++) {
-		DIR *d = opendir(p ? "sdmc:/" : parents[p]);
-		struct dirent *de;
-		while (d && n < 22 && (de = readdir(d)))
-			if (de->d_name[0] != '.' && ps1_name(de->d_name)) {
-				char path[PATH_LEN];
-				snprintf(path, sizeof(path), "%s/%s", parents[p], de->d_name);
-				bool dup = false;
-				for (int k = 0; k < n; k++)
-					dup |= !strcasecmp(found[k], path);
-				if (!dup && dir_exists(path))
-					snprintf(found[n++], PATH_LEN, "%s", path);
-			}
-		if (d)
-			closedir(d);
-	}
-	if (dir_exists("sdmc:/roms"))
-		snprintf(found[n++], PATH_LEN, "sdmc:/roms");
-	// A usable snapshot may precede validation; Home polls for later publications.
-	for (int i = 0; i < n; i++)
-		if (library_load(found[i], true)) {
-			log_printf("library: first run, usable list in %s (validation may still be running)\n", found[i]);
-			snprintf(g_cfg.games_dir, sizeof(g_cfg.games_dir), "%.*s", (int)sizeof(g_cfg.games_dir) - 1, found[i]);
-			config_save();
-			free(found);
-			return true;
-		}
-	free(found);
-	log_printf("library: first run, no PS1 games found (%d folders tried)\n", n);
-	library_load(NULL, false);   // nothing listed
-	return false;
 }
 
 // a folder holding exactly one game and nothing else: that game
@@ -303,7 +252,7 @@ static bool launch(char *out_path, size_t out_len, const char *path,
 	return true;
 }
 
-bool browser_run(char *out_path, size_t out_len)
+static bool browser_loop(char *out_path, size_t out_len)
 {
 	bool remote_library = false;
 	bool auto_launch = false, auto_sent = false;
@@ -326,20 +275,26 @@ bool browser_run(char *out_path, size_t out_len)
 		}
 		input_poll();
 		ui_button_t bar[4];
-		u32 k = LIST_BACK(ui_bar_input(bar, browser_bar(bar), input_keys_down())), h = input_keys_held();
+#ifdef __3DS__
+		u32 k = r15_bar_card_touch(bar, browser_bar(bar), !nentries, nentries + 1, &sel, input_keys_down());
+#else
+		u32 k = LIST_BACK(ui_bar_input(bar, browser_bar(bar), input_keys_down()));
+#endif
 		int n = nentries + 1, before = sel;
 
- k=ui_list_input(&lst,n,&sel,k,true);
+ k=theme_is_room()?ui_room_card_browser_input(&lst,n,&sel,k):ui_list_input(&lst,n,&sel,k,true);
  before=sel;
  if(k&KEY_R){sel+=UI_LIST_ROWS;if(sel>=n)sel=n-1;}
  if(k&KEY_L){sel-=UI_LIST_ROWS;if(sel<0)sel=0;}
-		if (sel != before)
+		if (sel != before) {
 			sfx_play(SFX_JUMP);   // a page at once (ui_list_input made the one-row moves)
+			k = ui_moved(k);      // a page with A: the move only
+		}
 		if (remote_library) { k |= UI_SWAP_REMOTE; remote_library = false; auto_launch = false; }
 		else if (auto_launch && !auto_sent) { k |= UI_SWAP_REMOTE; auto_sent = true; }
 		bool launches_on_a = sel && sel <= nentries && !entries[sel - 1].dir;
 		k = ui_swap_keys(k, UI_SWAP_REMOTE | (launches_on_a ? KEY_A : 0));
-		if (k & KEY_START) break;
+		if (k & KEY_START) { ui_page_navigate(PAGE_FOLDERS_BACK); break; }
 		if (k & UI_SWAP_REMOTE) {
 			if (auto_launch) return launch(out_path, out_len, auto_path, auto_from, auto_entry);
 			break;
@@ -347,16 +302,20 @@ bool browser_run(char *out_path, size_t out_len)
 
 		if (k & KEY_Y) {
 			if (g_cfg.games_dir[0] && dir_exists(g_cfg.games_dir)) {
+				if (strcmp(cwd, g_cfg.games_dir)) ui_page_navigate(PAGE_FOLDER_SHORTCUT);
 				load_dir(g_cfg.games_dir);
 			} else {
 				snprintf(msg, sizeof(msg), "No games folder yet: choose one first");
 				msg_frames = 150;
 			}
 		} else if (k & KEY_B) {
-			if (strcmp(cwd, "sdmc:/"))
+			if (strcmp(cwd, "sdmc:/")) {
 				go_up();
-			else if (g_cfg.games_dir[0])
-				break;   // nothing above the card: back to the library
+				ui_page_navigate(PAGE_FOLDER_PARENT);
+			} else if (g_cfg.games_dir[0]) {
+				ui_page_navigate(PAGE_FOLDERS_BACK);
+				break;
+			}   // nothing above the card: back to the library
 			else
 				sfx_cancel();   // the card's root and no library to go back to: nothing happened
 		} else if ((k & KEY_A) && !sel) {
@@ -369,6 +328,7 @@ bool browser_run(char *out_path, size_t out_len)
 				snprintf(g_cfg.games_dir, sizeof(g_cfg.games_dir), "%s", cwd);
 			log_printf("library: selected common root %s\n", g_cfg.games_dir);
 			config_save();
+			ui_page_navigate(PAGE_FOLDERS_PICK);
 			break;
 		} else if (k & KEY_A) {
 			const entry_t *e = &entries[sel - 1];
@@ -378,6 +338,7 @@ bool browser_run(char *out_path, size_t out_len)
 			snprintf(name, sizeof(name), "%s", e->name);
 			if (e->dir) {
 				load_dir(path);
+				ui_page_navigate(PAGE_FOLDER_CHILD);
 				// one game per folder (the usual layout): just start it
 				char game[PATH_LEN];
 				if (single_game(game, sizeof(game))) {
@@ -393,13 +354,21 @@ bool browser_run(char *out_path, size_t out_len)
 			}
 		}
 
-		flist_update(&lst, sel, n, ROWS);
+		if(theme_is_room())ui_card_update(&lst,sel,nentries+1);   /* this frame's list: a folder may have just changed */
+		else flist_update(&lst,sel,n,ROWS);
 		ui_begin();
-		video_present_vsync(false, draw_top, draw_bottom, NULL);
+		ui_page_present(false, draw_top, draw_bottom, NULL);
 	}
 	back_sel[0] = 0;
 	free_entries();
 	return false;
+}
+/* The folder picker is a page of the notebook: it turns in, and back when left without a game. */
+bool browser_run(char *out_path, size_t out_len)
+{
+	if (!ui_page_turn_pending(PAGE_SETTINGS_FOLDERS) && !ui_page_turn_pending(PAGE_WELCOME_FOLDERS))
+		ui_page_navigate(PAGE_FOLDERS_OPEN);
+	return browser_loop(out_path, out_len);
 }
 
 #include "components/browser.inc"

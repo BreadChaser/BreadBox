@@ -13,4 +13,42 @@ lines += ['const bb_system_t *const bb_systems[] = { %s };' % ', '.join('&bb_sys
           'const bb_system_t *bb_system_by_id(const char *id)',
           '{', '\tfor (unsigned i = 0; i < bb_system_count; i++)',
           '\t\tif (!strcmp(bb_systems[i]->id, id)) return bb_systems[i];', '\treturn NULL;', '}']
+lines += ['#ifdef __3DS__', '#include "bb_forwarder_identity.h"', '#include "bb_forwarder_media.h"', '#include "cold_code.h"']
+lines += ['extern bool bb_forwarder_identity_%s(int, const char *, uint8_t[32], const bb_forwarder_poll *) __attribute__((weak));' % i
+          for i in ids if i != "ps1"]
+lines += ['BB_MENU_CODE bool bb_forwarder_identity_adapter(const bb_system_t *system, int row, const char *path,',
+          '    uint8_t out[32], bool *handled, bb_forwarder_system_identity ps1, const bb_forwarder_poll *poll)', '{',
+          '\t*handled = true;']
+for i in ids:
+    adapter = 'ps1' if i == 'ps1' else f'bb_forwarder_identity_{i}'
+    lines += [f'\tif (system == &bb_system_{i} && {adapter})',
+              f'\t\treturn {adapter}(row, path, out, poll);']
+lines += ['\t*handled = false;', '\treturn false;', '}']
+lines += ['extern bool bb_forwarder_cart_%s(const char *, bb_content_id *, const bb_forwarder_poll *) __attribute__((weak));' % i
+          for i in ids if i != "ps1"]
+lines += ['BB_MENU_CODE bool bb_forwarder_cart_adapter(const bb_system_t *system, const char *path, bb_content_id *id,',
+          '    const bb_forwarder_poll *poll, bool *handled)', '{', '\t*handled = true;']
+for i in ids:
+    if i != 'ps1':
+        lines += [f'\tif (system == &bb_system_{i} && bb_forwarder_cart_{i})',
+                  f'\t\treturn bb_forwarder_cart_{i}(path, id, poll);']
+lines += ['\t*handled = false;', '\treturn false;', '}']
+lines += ['extern bool bb_forwarder_turbo_%s(const char *, const bb_fw_turbo_sink *) __attribute__((weak));' % i for i in ids]
+lines += ['BB_MENU_CODE bool bb_forwarder_turbo_adapter(const bb_system_t *system, const char *path, const bb_fw_turbo_sink *sink)', '{']
+for i in ids:
+    lines += [f'\tif (system == &bb_system_{i} && bb_forwarder_turbo_{i})',
+              f'\t\treturn bb_forwarder_turbo_{i}(path, sink);']
+lines += ['\treturn false;', '}']
+lines += ['extern bool bb_forwarder_snapshot_%s(const char *, const char *, char *, size_t) __attribute__((weak));' % i for i in ids]
+lines += ['BB_MENU_CODE bool bb_forwarder_snapshot_adapter(const bb_system_t *system, const char *path, const char *key, char *out, size_t cap)', '{']
+for i in ids:
+    lines += [f'\tif (system == &bb_system_{i} && bb_forwarder_snapshot_{i})',
+              f'\t\treturn bb_forwarder_snapshot_{i}(path, key, out, cap);']
+lines += ['\treturn false;', '}']
+lines += ['BB_MENU_CODE bool bb_forwarder_has_disc_audio(const bb_system_t *system)', '{']
+if 'ps1' in ids:
+    lines += ['\treturn system == &bb_system_ps1;']
+else:
+    lines += ['\t(void)system; return false;']
+lines += ['}', '#endif']
 open(out, 'w').write('\n'.join(lines) + '\n')

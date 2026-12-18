@@ -30,6 +30,7 @@
 #include "../gpulib/gpu_async.h"
 #include "gpu_pica.h"
 #include "gpu_pica_debug.h"
+#include "pica_pack_verts.h"
 #include "../gpulib/pica_layout.h"
 #include "../../frontend/plugin_lib.h"
 
@@ -1238,6 +1239,8 @@ void pica_flush_vertices(void)
 	}
 }
 
+#include "pica_decode_tile.h"
+
 // Only called for missing tiles. Keep the 1KB palette and decoder register
 // saves off the overwhelmingly common decoded-texture hit path.
 static void PICA_COLD decode_rect_impl(tcache *c, u64 need, unsigned rect)
@@ -1307,12 +1310,13 @@ static void PICA_COLD decode_rect_impl(tcache *c, u64 need, unsigned rect)
 		0, 1, 4, 5, 16, 17, 20, 21, 64, 65, 68, 69, 80, 81, 84, 85,
 		128, 129, 132, 133, 144, 145, 148, 149, 192, 193, 196, 197, 208, 209, 212, 213 };
 	static const u8 yoff[8] = { 0, 2, 8, 10, 32, 34, 40, 42 };
-	for (int t = 0; t < 64; t++) {
-		if (!(need & (1ull << t)))
-			continue;
+	for (u64 bits = need; bits; bits &= bits - 1) {
+		int t = (u32)bits ? __builtin_ctz((u32)bits) : 32 + __builtin_ctz((u32)(bits >> 32));
 		int lu = (t & 7) * 32, lv = (t >> 3) * 32;           // inside the square
 		int tu = c->rx + lu;                                  // in the page
 		int au = c->ax + lu;                                  // in the atlas
+		if (pica_decode_tile_fast(c->depth, c->win, vram, px, py, tu, c->ry + lv,
+			dst, aw, ah, au, c->ay + lv, pal)) { st_decodes++; continue; }
 		for (int y = 0; y < 32; y++) {
 			int v = c->ry + lv + y;
 			// texture memory runs bottom-up: atlas row r is sampled at t = (r + 0.5) / height
@@ -1340,6 +1344,7 @@ static void PICA_COLD decode_rect_impl(tcache *c, u64 need, unsigned rect)
 				continue;
 			}
 			const u16 *row = vram + ((py + v) & 511) * VRAM_W;
+#ifndef PICA_USE_TILE_DECODE_CLUT
 			if (c->depth == 0) {
 				const u16 *s = row + ((px + tu / 4) & 1023);   // 8 words, inside one page row
 				for (int x = 0; x < 8; x++) {
@@ -1357,7 +1362,9 @@ static void PICA_COLD decode_rect_impl(tcache *c, u64 need, unsigned rect)
 					dd[0] = pal[w & 255];
 					dd[1] = pal[w >> 8];
 				}
-			} else {
+			} else
+#endif
+			{
 				for (int x = 0; x < 32; x++)
 					d[xoff[x]] = texel_rgba(row[(px + tu + x) & 1023]);
 			}
@@ -1381,7 +1388,7 @@ static void PICA_COLD decode_rect_impl(tcache *c, u64 need, unsigned rect)
 		}
 	}
 	c->tiles |= need;
-	atlas[0].rebind = true;
+	atlas[0].rebind = true; PICA_DECODE_RECT_PAD(56);
 }
 
 static void decode_rect(tcache *c, u64 need, unsigned rect)
@@ -1450,6 +1457,9 @@ static void rect_for(int u0, int u1, int v0, int v1, int *rx, int *ry, int *cw, 
 	*ch = (v1 >> 5) - (v0 >> 5) + 1;
 }
 
+#include "atlas_victim.h"
+_Static_assert(CELLS == PICA_ATLAS_CELLS, "atlas dimensions must agree");
+
 // A new entry of cw x ch cells: free space if there is any (large ones from
 // the bottom, small ones from the top, keeping large free areas together),
 // else the window whose newest occupant is oldest, preferring one no queued
@@ -1460,15 +1470,16 @@ static PICA_COLD tcache *take_rect(int cw, int ch)
 {
 	int bx = -1, by = -1;
 	bool big = cw * ch >= 8;
-	for (int i = 0; i <= CELLS - ch && bx < 0; i++) {
+	for (int i = 0; i <= CELLS - ch; i++) {
 		int y = big ? CELLS - ch - i : i;
 		u32 m = 0;
+		const u32 *row = &cell_rows[y];
 		for (int k = 0; k < ch; k++)
-			m |= cell_rows[y + k];
+			m |= row[k];
 		u32 f = ~m;
 		for (int k = 1; k < cw; k++)
 			f &= ~m >> k;   // bit x: cells x..x+cw-1 are free
-		if (f) { bx = __builtin_ctz(f); by = y; }
+		if (f) { bx = __builtin_ctz(f); by = y; break; }
 	}
 	if (bx < 0) {
 		// The window whose newest occupant is oldest: each cell's value
@@ -1478,38 +1489,41 @@ static PICA_COLD tcache *take_rect(int cw, int ch)
 		// overlapping power-of-two spans), then the first smallest window.
 		// Looking up every cell's owner cw and ch times per window cost
 		// NFS ~9 ms a frame after loading, when it evicts many times.
-		static u64 m[CELLS][CELLS];
-		memset(m, 0, sizeof(m));
-		m[plain->ay >> 5][plain->ax >> 5] = ~0ull;
-		for (int lg = 0; lg < NSIZES; lg++)
-			for (int i = 0; i < nactive[lg]; i++) {
-				const tcache *o = &cache[active[lg][i]];
-				u64 v = ((u64)(o->used_seq > synced_seq) << 32) | o->lru;
-				for (int y = o->ay >> 5; y < (o->ay >> 5) + o->ch; y++)
-					for (int x = o->ax >> 5; x < (o->ax >> 5) + o->cw; x++)
-						m[y][x] = v;
+		static union { u64 u64m[CELLS][CELLS]; u32 u32m[CELLS][CELLS]; } m;
+		if (lru_clock < 0x7fffffffu) {
+			if (cw == 1 && ch == 1) {
+				u32 best = ~0u;
+				int best_pos = 0x7fffffff;
+				for (int lg = 0; lg < NSIZES; lg++)
+					for (int i = 0; i < nactive[lg]; i++) {
+						const tcache *o = &cache[active[lg][i]];
+						u32 v = ((u32)(o->used_seq > synced_seq) << 31) | o->lru;
+						int pos = ((o->ay >> 5) << 5) | (o->ax >> 5);
+						if (v < best || (v == best && pos < best_pos)) { best = v; best_pos = pos; }
+					}
+				bx = best_pos & 31; by = best_pos >> 5;
+			} else {
+				atlas_zero_free_u32(m.u32m, cell_rows);
+				m.u32m[plain->ay >> 5][plain->ax >> 5] = ~0u;
+				for (int lg = 0; lg < NSIZES; lg++)
+					for (int i = 0; i < nactive[lg]; i++) {
+						const tcache *o = &cache[active[lg][i]];
+						u32 v = ((u32)(o->used_seq > synced_seq) << 31) | o->lru;
+						atlas_fill_u32_rect(m.u32m, o->ax >> 5, o->ay >> 5, o->cw, o->ch, v);
+					}
+				atlas_select_u32(m.u32m, cw, ch, &bx, &by);
 			}
-		int p = 1;
-		for (; 2 * p <= cw; p *= 2)
-			for (int y = 0; y < CELLS; y++)
-				for (int x = 0; x + 2 * p <= CELLS; x++)
-					if (m[y][x + p] > m[y][x]) m[y][x] = m[y][x + p];
-		if (p < cw)
-			for (int y = 0; y < CELLS; y++)
-				for (int x = 0; x + cw <= CELLS; x++)
-					if (m[y][x + cw - p] > m[y][x]) m[y][x] = m[y][x + cw - p];
-		for (p = 1; 2 * p <= ch; p *= 2)
-			for (int y = 0; y + 2 * p <= CELLS; y++)
-				for (int x = 0; x + cw <= CELLS; x++)
-					if (m[y + p][x] > m[y][x]) m[y][x] = m[y + p][x];
-		if (p < ch)
-			for (int y = 0; y + ch <= CELLS; y++)
-				for (int x = 0; x + cw <= CELLS; x++)
-					if (m[y + ch - p][x] > m[y][x]) m[y][x] = m[y + ch - p][x];
-		u64 best = ~0ull;
-		for (int y = 0; y + ch <= CELLS; y++)
-			for (int x = 0; x + cw <= CELLS; x++)
-				if (m[y][x] < best) { best = m[y][x]; bx = x; by = y; }
+		} else {
+			memset(m.u64m, 0, sizeof(m.u64m));
+			m.u64m[plain->ay >> 5][plain->ax >> 5] = ~0ull;
+			for (int lg = 0; lg < NSIZES; lg++)
+				for (int i = 0; i < nactive[lg]; i++) {
+					const tcache *o = &cache[active[lg][i]];
+					u64 v = ((u64)(o->used_seq > synced_seq) << 32) | o->lru;
+					atlas_fill_u64_rect(m.u64m, o->ax >> 5, o->ay >> 5, o->cw, o->ch, v);
+				}
+			atlas_select_u64(m.u64m, cw, ch, &bx, &by);
+		}
 		for (int y = by; y < by + ch; y++)
 			for (int x = bx; x < bx + cw; x++)
 				if (cell_owner[y * CELLS + x] >= 0)
@@ -1528,6 +1542,7 @@ static PICA_COLD tcache *take_rect(int cw, int ch)
 	c->slot = nactive[lg];
 	active[lg][nactive[lg]++] = e;
 	cells_rect(bx, by, cw, ch, e);
+	PICA_CORE_PAD(208);
 	return c;
 }
 
@@ -1787,13 +1802,18 @@ static void set_area(int x1, int y1, int x2, int y2)
 #define GPU_UNIT 16
 #define POLY_SHIFT_X 8   // polygons: 1/2 pixel across, 7/16 down; see emit_tris
 #define POLY_SHIFT_Y 7
+#if defined(__3DS__) && defined(PICA_LAYOUT_SPLIT)
+static noinline __attribute__((noclone)) void to_gpu(pvtx *v, int n)
+#else
 static inline void to_gpu(pvtx *v, int n)
+#endif
 {
 	for (int i = 0; i < n; i++) {
 		int x = v[i].x * GPU_UNIT, y = v[i].y * GPU_UNIT;
 		v[i].x = x > VRAM_W * GPU_UNIT - 1 ? VRAM_W * GPU_UNIT - 1 : x;
 		v[i].y = y > VRAM_H * GPU_UNIT - 1 ? VRAM_H * GPU_UNIT - 1 : y;
 	}
+	PICA_CORE_PAD(8);
 }
 
 static void set_proj(void)
@@ -2397,9 +2417,12 @@ static int blend_of(u32 cmd)
 // Clipping deltas are finite, small signed values. VCVTR obeys FPSCR's
 // rounding mode, as lrintf does, without newlib's general exponent/bit path.
 // Keep the A/B decision in one small leaf instead of eight copies per edge.
+#define clip_round_fast(f) pica_clip_round((f), PRIM_TEST(PRIM_VFP_ROUND))
+
+#if defined(PICA_LAYOUT_SPLIT)
 static noinline int clip_round(float f)
 {
-#if defined(__arm__)
+#ifdef __3DS__
 	if (PRIM_TEST(PRIM_VFP_ROUND)) {
 		float bits;
 		int result;
@@ -2410,6 +2433,7 @@ static noinline int clip_round(float f)
 #endif
 	return (int)lrintf(f);
 }
+#endif
 
 // one textured or plain triangle list entry; two-pass modes draw it twice
 // The part of triangle t inside the drawing area x0 <= x < x1, y0 <= y < y1,
@@ -2418,63 +2442,17 @@ static noinline int clip_round(float f)
 // reach far outside its viewport (PS1 skies are huge polygons).
 static int clip_area(const pvtx *t, int x0, int y0, int x1, int y1, unsigned planes, pvtx *out)
 {
-	pvtx storage[2][9];
-	const pvtx *a = t;
-	pvtx *b = storage[0];
-	int n = 3, m;
-	for (int side = 0; side < 4; side++) {
-		// Clipping and integer rounding cannot leave the original bounds.
-		// A containing plane would only copy every vertex back unchanged.
-		if (!(planes & (1u << side))) continue;
-		m = 0;
-		const int axis = side >> 1;
-		const int bound = side == 0 ? x0 : side == 1 ? x1 : side == 2 ? y0 : y1;
-		int pc = (axis ? a[0].y : a[0].x) - bound;
-		if (side & 1) pc = -pc;
-		for (int i = 0; i < n; i++) {
-			const pvtx *p = &a[i], *q = i + 1 < n ? p + 1 : a;
-			int qc = (axis ? q->y : q->x) - bound;
-			if (side & 1) qc = -qc;
-			if (pc >= 0)
-				b[m++] = *p;
-			if ((pc >= 0) != (qc >= 0)) {   // the edge crosses this side
-				float f = (float)pc / (pc - qc);
-				pvtx *o = &b[m++];
-				for (int k = 0; k < 4; k++) {
-					if (k == axis) continue;
-					s16 cp, cq, co;
-					memcpy(&cp, (const char *)p + 2 * k, sizeof(cp));
-					memcpy(&cq, (const char *)q + 2 * k, sizeof(cq));
-					co = cp == cq ? cp : cp + clip_round((cq - cp) * f);
-					memcpy((char *)o + 2 * k, &co, sizeof(co));
-				}
-				if (side < 2) o->x = side == 0 ? x0 : x1;
-				else o->y = side == 2 ? y0 : y1;
-				u32 c = 0;
-				for (int k = 0; k < 32; k += 8) {
-					int cp = (p->rgba >> k) & 0xff, cq = (q->rgba >> k) & 0xff;
-					c |= (u32)(cp == cq ? cp : cp + clip_round((cq - cp) * f)) << k;
-				}
-				o->rgba = c;
-			}
-			pc = qc;
-		}
-		if (m < 3)
-			return 0;
-		a = b; b = b == storage[0] ? storage[1] : storage[0];
-		n = m;
-	}
-	for (int i = 1; i + 1 < n; i++) {
-		out[(i - 1) * 3] = a[0];
-		out[(i - 1) * 3 + 1] = a[i];
-		out[(i - 1) * 3 + 2] = a[i + 1];
-	}
-	return n - 2;
+	return pica_clip_area(t, x0, y0, x1, y1, planes, PRIM_TEST(PRIM_VFP_ROUND), out);
 }
 
 #ifdef PICA_LAYOUT_SPLIT
 static PICA_COLD int clip_tris(const pvtx *v, int ntri, int x0, int y0, int x1, int y1, pvtx *clipped)
 {
+		if (__builtin_expect(x1 < x0, 0)) {
+			int r = clip_round((float)x1);
+			__asm__ volatile("" :: "r"(r));
+			return 0;
+		}
 		int n = 0;
 		for (int t = 0; t < ntri; t++) {
 			const pvtx *tv = &v[t * 3];
@@ -2491,6 +2469,7 @@ static PICA_COLD int clip_tris(const pvtx *v, int ntri, int x0, int y0, int x1, 
 						(lx < x0) | ((hx > x1) << 1) | ((ly < y0) << 2) | ((hy > y1) << 3) : 15,
 					&clipped[n * 3]);
 		}
+ PICA_CORE_PAD(748);
  return n;
 }
 #endif
@@ -2503,27 +2482,26 @@ static void noinline PICA_HOT(emit_tris) emit_tris(const pvtx *v, int ntri, int 
 	// anything reaching outside the drawing area is cut to it here
 	pvtx clipped[2 * 3 * 7];
 	int x0 = ps.dx1, x1 = ps.dx2, y0 = ps.dy1, y1 = ps.dy2;
-	bool cut = false;
-	for (int i = 0; i < ntri * 3; i++)
-		if (v[i].x < x0 || v[i].x > x1 || v[i].y < y0 || v[i].y > y1) { cut = true; break; }
-	if (cut) {
+	int bb[4];
+	pica_vert_bounds((const int16_t *)v, ntri * 3, bb);
+	if (bb[0] < x0 || bb[1] > x1 || bb[2] < y0 || bb[3] > y1) {
 #ifdef PICA_LAYOUT_SPLIT
   int n = clip_tris(v, ntri, x0, y0, x1, y1, clipped);
 #else
 		int n = 0;
 		for (int t = 0; t < ntri; t++) {
 			const pvtx *tv = &v[t * 3];
-			int lx = MIN3(tv[0].x, tv[1].x, tv[2].x), hx = MAX3(tv[0].x, tv[1].x, tv[2].x);
-			int ly = MIN3(tv[0].y, tv[1].y, tv[2].y), hy = MAX3(tv[0].y, tv[1].y, tv[2].y);
-			if (hx <= x0 || lx >= x1 || hy <= y0 || ly >= y1)
+			int clx = MIN3(tv[0].x, tv[1].x, tv[2].x), chx = MAX3(tv[0].x, tv[1].x, tv[2].x);
+			int cly = MIN3(tv[0].y, tv[1].y, tv[2].y), chy = MAX3(tv[0].y, tv[1].y, tv[2].y);
+			if (chx <= x0 || clx >= x1 || chy <= y0 || cly >= y1)
 				continue;   // entirely outside
-			if (lx >= x0 && hx <= x1 && ly >= y0 && hy <= y1) {
+			if (clx >= x0 && chx <= x1 && cly >= y0 && chy <= y1) {
 				memcpy(&clipped[n * 3], tv, 3 * sizeof(pvtx));
 				n++;
 			} else
 				n += clip_area(tv, x0, y0, x1, y1,
 					(PRIM_TEST(PRIM_CLIP_PLANES)) ?
-						(lx < x0) | ((hx > x1) << 1) | ((ly < y0) << 2) | ((hy > y1) << 3) : 15,
+						(clx < x0) | ((chx > x1) << 1) | ((cly < y0) << 2) | ((chy > y1) << 3) : 15,
 					&clipped[n * 3]);
 		}
 #endif
@@ -2531,12 +2509,9 @@ static void noinline PICA_HOT(emit_tris) emit_tris(const pvtx *v, int ntri, int 
 			return;
 		v = clipped;
 		ntri = n;
+		pica_vert_bounds((const int16_t *)v, ntri * 3, bb);
 	}
-	int lx = 0x7fff, hx = -0x8000, ly = 0x7fff, hy = -0x8000;
-	for (int i = 0; i < ntri * 3; i++) {
-		lx = v[i].x < lx ? v[i].x : lx; hx = v[i].x > hx ? v[i].x : hx;
-		ly = v[i].y < ly ? v[i].y : ly; hy = v[i].y > hy ? v[i].y : hy;
-	}
+	int lx = bb[0], hx = bb[1], ly = bb[2], hy = bb[3];
 	const int qx0 = lx, qy0 = ly, qx1 = hx, qy1 = hy;   // bounds against queued passes
 	// (an additive primitive that will wait in the queue itself is checked there)
 	if (addq.n && ((ps.mask & 2) || ps.area_gen != addq.area_gen ||
@@ -2575,41 +2550,13 @@ static void noinline PICA_HOT(emit_tris) emit_tris(const pvtx *v, int ntri, int 
 	} else if (untex) {
 		col_and &= 0x00ffffff;   // mask pass: plain texel has no STP
 	}
-	// finish the vertices here (in cache) and write them out once: reading
-	// back from the vertex buffer missed the cache every time (the Old
-	// 3DS's cache only fills on reads; its memory reads are slow)
-	int nv = ntri * 3;
+	int nv = ntri * 3, passes = (blend == BL_SUB || blend == BL_QUARTER) ? 2 : 1;
+	const int sx = polygon ? POLY_SHIFT_X : 0, sy = polygon ? POLY_SHIFT_Y : 0;
+	const u32 plain_uv = (u32)(u16)(plain->ax + (blend == BL_HALF ? 8 : 24)) | ((u32)(u16)(plain->ay + 8) << 16);
+	const bool need_clamp = qx1 >= VRAM_W || qy1 >= VRAM_H;
 	pvtx fin[2 * 3 * 7];
-	memcpy(fin, v, nv * sizeof(pvtx));
-	to_gpu(fin, nv);
-	// PS1 polygons interpolate at integer pixel positions; PICA samples at
-	// pixel centres. Half a pixel of translation aligns those samples, which
-	// keeps 1:1 sprites (also mirrored ones) on exact texels. In y exactly
-	// half a pixel put every PS1 row edge on a sample point, and real PICA
-	// breaks those ties its own way (rows are flipped in the target):
-	// polygons lost their first row and gained one below (Crash: the sky
-	// fill showed as a blue line at the top). 7/16 keeps row edges off the
-	// sample points; interpolation moves by only 1/16 pixel.
-	// Rectangles/uploads already map their pixel centres to texel centres.
-	if (polygon)
-		for (int i = 0; i < nv; i++) {
-			fin[i].x = fin[i].x < VRAM_W * GPU_UNIT - POLY_SHIFT_X ? fin[i].x + POLY_SHIFT_X : VRAM_W * GPU_UNIT - 1;
-			fin[i].y = fin[i].y < VRAM_H * GPU_UNIT - POLY_SHIFT_Y ? fin[i].y + POLY_SHIFT_Y : VRAM_H * GPU_UNIT - 1;
-		}
-	if (col_and != ~0u || col_or)
-		for (int i = 0; i < nv; i++)
-			fin[i].rgba = (fin[i].rgba & col_and) | col_or;
-	if (untex) {
-		s16 pu = plain->ax + (blend == BL_HALF ? 8 : 24), pv = plain->ay + 8;
-		for (int i = 0; i < nv; i++) {
-			fin[i].u = pu;
-			fin[i].v = pv;
-		}
-	}
-	int passes = (blend == BL_SUB || blend == BL_QUARTER) ? 2 : 1;
 	for (int p = 0; p < passes; p++) {
 		pvtx *o;
-		// the blended pass of an effect waits for later disjoint primitives
 		if ((blend == BL_ADD || p == 1) && defer_allowed() && !batch_is(blend, p, dither))
 			o = defer_verts(blend, p, dither, tex, nv, qx0, qy0, qx1, qy1);
 		else {
@@ -2618,12 +2565,18 @@ static void noinline PICA_HOT(emit_tris) emit_tris(const pvtx *v, int ntri, int 
 		}
 		if (!o)
 			return;
-		memcpy(o, fin, nv * sizeof(pvtx));
+		if (p == 0)
+			pica_pack_emit_verts((const int16_t *)v, (u32 *)(passes == 1 ? o : fin), nv, sx, sy,
+				col_and, col_or, plain_uv, untex, need_clamp,
+				VRAM_W * GPU_UNIT - 1, VRAM_H * GPU_UNIT - 1);
+		if (passes > 1)
+			memcpy(o, fin, nv * sizeof(pvtx));
 		batch_semi |= semi;
 		batch_untex |= untex;
 	}
 	tex->used_seq = seq + 1;   // the batch it is in: seq + 1 once sent
 	st_prims++; psx3d_skip.render_prims++;
+	PICA_CORE_PAD(16);
 }
 
 // Sprites, lines and fills: four corners drawn as triangles 0,1,2 and
@@ -2764,22 +2717,34 @@ static void PICA_HOT(draw_poly_impl) draw_poly_impl(const u32 *w, u32 cmd)
 		o = alloc_verts(quad ? 6 : 3);
 		if (o) batch_semi |= blend != BL_OPAQUE;
 	}
-	if (!o)
+	if (!o) {
+#if defined(__3DS__) && defined(PICA_LAYOUT_SPLIT)
+		static const u32 no_uv;
+		static const u8 order[6] = { 0, 1, 2, 1, 3, 2 };
+		__asm__ volatile("" :: "r"(&no_uv), "r"(order));
+#endif
 		return;
+	}
 	// finished vertices as three words each, built in cache and stored once
 	// (never read back from the buffer: the Old 3DS cache fills on reads only).
 	// Exact target edges need the same sub-pixel clamp as to_gpu:
 	// PICA cannot represent screen x=1024 or y=512 reliably.
 	u64 vertex_start = phase_begin(7);
+	const u32 colmask = rawcol ? 0 : 0xffffff, colbits = rawcol | a;
+	if (!textured)
+		du = plain->ax + (blend == BL_ADD ? 24 : 8), dv = plain->ay + 8;
+#if (defined(__3DS__) && defined(PICA_LAYOUT_SPLIT)) || defined(PICA_SIM_PACK_VERTS)
+	pica_pack_poly_fast(w, (u32 *)o, quad, textured, gouraud, rawcol != 0,
+		bx1 >= VRAM_W || by1 >= VRAM_H,
+		ps.ox * GPU_UNIT + POLY_SHIFT_X, ps.oy * GPU_UNIT + POLY_SHIFT_Y,
+		du, dv, a, colmask, colbits);
+#else
 	u32 q[4][3];
 	// Choose every per-vertex source once: untextured vertices read a zero
 	// texel word, flat and raw colours a fixed one.
 	static const u32 no_uv;
 	const u32 *uvword = textured ? w + 2 : &no_uv, *colword = w;
 	const int uvstep = textured ? stride : 0, colstep = gouraud ? stride : 0;
-	const u32 colmask = rawcol ? 0 : 0xffffff, colbits = rawcol | a;
-	if (!textured)
-		du = plain->ax + (blend == BL_ADD ? 24 : 8), dv = plain->ay + 8;
 	xyword = w + 1;
 	for (int k = 0; k < n; k++, xyword += stride, uvword += uvstep, colword += colstep) {
 		u32 xy = *xyword, uv = *uvword;
@@ -2809,9 +2774,11 @@ static void PICA_HOT(draw_poly_impl) draw_poly_impl(const u32 *w, u32 cmd)
 		ow[k * 3 + 2] = q[order[k]][2];
 	}
 	}
+#endif
 	phase_end(7, vertex_start);
 	tex->used_seq = seq + 1;
 	st_prims++; psx3d_skip.render_prims++;
+	PICA_CORE_PAD(548);
 }
 
 static void draw_poly(const u32 *w, u32 cmd)

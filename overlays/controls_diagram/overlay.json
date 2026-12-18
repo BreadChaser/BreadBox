@@ -1,0 +1,12 @@
+{
+  "name": "controls_diagram",
+  "tag": 4,
+  "abi": 5,
+  "import_bytes": 64,
+  "sdk_headers": true,
+  "entry": "bb_controls_diagram_entry",
+  "max_bytes": 65536,
+  "include_dirs": ["app/ui", "core/deps/libretro-common/include"],
+  "sources": ["controls_diagram_overlay.c", "cd_screen.c", "cd_model.c", "cd_layout.c", "../../app/ui/components/r15_picker.c", "cd_view.c", "cd_retro.c", "cd_ps1.c", "../../modules/resident/mod_libc.c"],
+  "allowed_app_imports": []
+}

@@ -3,6 +3,8 @@
 #include <string.h>
 #include <strings.h>
 #include "shelf_geometry.h"
+#include "shelf_frame.h"
+#include "bb_packages.h"
 #include "cold_code.h"
 // A PlayStation product code in the file name ("Game [SLUS-00594]", "SLPS_012.34",
 // "SCES 01234"): out "SLUS-00594", false when there is none. No file is read.
@@ -79,10 +81,10 @@ static PSX3D_COLD float case_depth(const shelf_box *b)
 
 PSX3D_COLD void shelf_geometry_fill(shelf_box *b, const bb_system_t *s, int row, const bb_catalog_item *item, int number)
 {
-	static const bb_package plain = { .width = 130, .height = 180, .depth = 16, .style = BB_PACKAGE_CARTON,
-		.spine_head = 0xff2a2a2a, .band = 0xff2a2a2a };
-	const bb_package *p = s->package ? s->package : &plain;
+	static const bb_package plain = BB_PACKAGE_PLAIN_CARTON;
 	bb_library_fill(b, s, row, item);
+	shelf_frame_title(b->title, sizeof(b->title), s->extensions);   // no dump tags on a box
+	const bb_package *p = s->package ? s->package : &plain;
  b->w=p->width; b->h=p->height; b->t=p->depth;
 	b->region = region_of(item->path);
 	if (p->style == BB_PACKAGE_CASE) {   // a jewel case: the product code's region, the case for its discs

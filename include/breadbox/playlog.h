@@ -6,6 +6,7 @@
 // playlog.c - play history and favourites, keyed by save name
 void playlog_init(void);
 bool playlog_pending(void);
+void playlog_flush_now(void);           // exit worker, after other play-log jobs have ended
 void playlog_flush(void);                // BreadBox: what a failed write left asked for, asked again                 // at start, before any game (heap layout)
 u32 playlog_last(const char *name);      // unix time, 0 = never played
 u32 playlog_seconds(const char *name);

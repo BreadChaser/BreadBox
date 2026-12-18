@@ -36,6 +36,9 @@ void covers_fit(int w, int h, int max, int *ow, int *oh);
 // out: COVER_PACK_BYTES. Transparent pixels must already be flattened.
 void covers_pack(const uint32_t *rgba, int w, int h, uint8_t *out);
 
+// Read only the image area back from its tiled RGB565 texture.
+void covers_unpack(const uint8_t *packed, int w, int h, uint32_t *rgba);
+
 // A packed cover (w x h picture) -> its COVER_THUMB copy (4x4 texels
 // averaged in linear light): COVER_THUMB_BYTES, the picture (*tw x *th) in
 // its top left like the full one.

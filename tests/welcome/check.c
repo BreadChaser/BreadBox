@@ -7,6 +7,7 @@
 #include "welcome.h"
 #include "breadbox_import.h"
 #include "ui_style.h"
+#include "whatsnew.h"
 
 int config_welcome = -1;
 static int saves;
@@ -34,8 +35,25 @@ static void boot(bool had_config, int key, int want, bool written)
 	assert(config_welcome == want && saves == (written ? 1 : 0));
 }
 
+static void first_boot_order(void)
+{
+	char seen[BB_SEEN_VERSION_CAP] = "";
+	config_welcome = -1; saves = 0;
+	bb_welcome_boot(false, 0);
+	assert(bb_welcome_due());
+	bool notes_due = bb_whatsnew_changed(false, seen, "0.9.5", true);
+	assert(notes_due && bb_welcome_due()); /* Welcome keeps the first room card in front of What's new. */
+	assert(bb_welcome_step(0, 2, BB_WELCOME_KEY_A) == BB_WELCOME_NEXT);
+	assert(bb_welcome_step(1, 2, BB_WELCOME_KEY_A) == BB_WELCOME_DONE);
+	bb_welcome_seen();
+	assert(!bb_welcome_due() && notes_due);
+	snprintf(seen, sizeof(seen), "%s", "0.9.5");
+	assert(!bb_whatsnew_changed(true, seen, "0.9.5", true));
+}
+
 int main(void)
 {
+	first_boot_order();
 	/* the flag: a first start shows it (written as 0 at once, so a start cut short shows it again); an update from
 	 * a BreadBox without the key never shows it (written as seen); finish or skip writes 1; re-open changes nothing */
 	boot(false, -1, 0, true);

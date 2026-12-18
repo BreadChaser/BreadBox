@@ -13,7 +13,7 @@ import time
 CONSOLES = {"old": os.environ.get("PSX3D_OLD_HOST", ""), "new": os.environ.get("PSX3D_NEW_HOST", "")}
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_PUT = 8 * 1024 * 1024
-TOKEN_FILE = Path(__file__).resolve().parent / "fastloop" / "token"
+TOKEN_FILE = Path(__file__).resolve().parent / "token"
 
 class ControlError(RuntimeError):
     pass

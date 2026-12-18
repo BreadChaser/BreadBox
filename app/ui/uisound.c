@@ -17,6 +17,7 @@
 #include "ui_trace.h"
 #include "app_main.h"
 #include "bb_save.h"
+#include "cold_code.h"
 
 #define CH_MUSIC 1
 #define CH_SFX0  2
@@ -26,7 +27,7 @@
 typedef struct { s16 *data; u32 frames; } clip_t;
 
 // The sound files (romfs:/sfx/<name>.pcm, mono PCM16 at SFX_RATE) and which one each event plays. The paper set
-// (CC0 recordings, CREDITS) the owner picked on 2026-11-11; swap a pick by changing its file here.
+// (CC0 recordings, CREDITS); swap a pick by changing its file here.
 static const char *const sfx_files[] = { "move_1", "move_2", "move_3", "value_1", "value_2", "value_3", "select", "back",
 	"launch", "tab", "toggle", "dialog", "confirm", "deny", "save", "toss", "load", "pause_open", "pause_close", "jump", "error" };
 #define SFX_FILES (int)(sizeof(sfx_files) / sizeof(sfx_files[0]))
@@ -133,6 +134,12 @@ void uisound_init(void)
 	music_reload_later(false);   // cold start: the music's memory now (the heap's order stays), its 3 MB read after the first frame (music_stream)
 }
 
+// True when the UI got a sound path (NDSP with the DSP firmware, or CSND).
+bool uisound_ready(void)
+{
+	return ok;
+}
+
 // After a self-update's commit (main.c): the music is read back on the later thread.
 // Wait for that thread a bounded time and drop a read it has not started; nothing is
 // read here. uisound_exit then stops the hardware without touching ROMFS.
@@ -212,8 +219,20 @@ void sfx_now(int event)
 
 // The frame's one sound (see uisound.h). Explicit sounds replace the gate's default; the latest explicit wins.
 static int pending = -1;
+static bool turn_arm, turn_hold;
+static int arm_frames;   // a page turn is asked for (its own sound plays when it starts, and the press's waits) / has taken this press's sound
+void sfx_turn_arm(bool on) { turn_arm = on; arm_frames = on ? 3 : 0; }
+void sfx_page_turn(void)
+{
+	turn_arm = false;
+	pending = -1;
+	sfx_now(SFX_TAB);
+	turn_hold = true;
+}
+void sfx_new_frame(void) { turn_hold = false; if (turn_arm && --arm_frames <= 0) turn_arm = false; }   // a turn that never started (a page presented another way) must not keep the sounds waiting
 void sfx_play(int event)
 {
+ if (turn_hold && event != SFX_LAUNCH) return;
  ui_trace_request(event);
 	if (event == SFX_LAUNCH) {   // the game takes over right after: never deferred
 		pending = -1;
@@ -224,7 +243,7 @@ void sfx_play(int event)
 }
 void sfx_default(int event)
 {
-	if (pending < 0) {
+	if (pending < 0 && !turn_hold) {
   ui_trace_request(event);
 		pending = event;
  }
@@ -240,6 +259,7 @@ bool sfx_close_said(void)
 }
 void sfx_flush(void)
 {
+	if (turn_arm) return;   // the turn that comes starts with its own sound; if it never starts, turn_arm goes and the press's own plays at the next flush
 	int event = pending;
 	pending = -1;
 	if (event >= 0)
@@ -323,14 +343,14 @@ static void music_reload_later(bool start)
 		return;
 	back.job = (bb_later_file){ "romfs:/sfx/music.pcm", back.buf, (size_t)size, 0, flush_music };
 	if (start)
-		bb_later_read(&back.job);
+		bb_later_read(BB_JOB_MUSIC, &back.job);
 }
 // The cold start's music: its memory was made in uisound_init, the later thread reads it from here
 // (called once the first room frame is on the screen, so the SD card is the room's until then).
 void music_stream(void)
 {
 	if (back.buf && bb_later_state(&back.job) == BB_LATER_IDLE)
-		bb_later_read(&back.job);
+		bb_later_read(BB_JOB_MUSIC, &back.job);
 }
 void music_reload_step(void)
 {
@@ -350,7 +370,7 @@ void music_reload_step(void)
 }
 void music_reload(void)
 {
-	music_reload_later(true);
+	music_reload_later(false);
 }
 
 // call once per UI frame: eases the music volume

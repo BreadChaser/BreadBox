@@ -117,6 +117,7 @@ int main(void)
 	mkdir("sdmc:/3ds", 0700);
 	game_presets_init(PSX3D_TEST_PRESETS, PSX3D_DIR "/presets");
 	mkdir(PSX3D_DIR, 0700);
+	assert(config_load() == CONFIG_MISSING);
 	assert(!FT_Init_FreeType(&ft));
 	assert(!FT_New_Face(ft, getenv("PSX3D_TITLE_FONT"), 0, &title_face));
 	assert(!FT_New_Face(ft, getenv("PSX3D_BODY_FONT"), 0, &body_face));
@@ -258,13 +259,13 @@ int main(void)
 	assert(config_game_clear("controller") && config_controller() == 1);
 	assert(config_game_reset());
 	config_game_end();
-	// Rewind is on by default on New, a per-game choice.
+	// Rewind is off by default on New, a per-game opt-in choice.
 	config_game_begin("rewind");
-	assert(config_rewind_on());
+	assert(!config_rewind_on());
 	settings_ui_t rw = {.game = true};
 	change(&rw, F_REWIND, 1);
-	assert(!config_rewind_on() && gamecfg_int("rewind", 1) == 0);
-	assert(config_game_reset() && config_rewind_on());
+	assert(config_rewind_on() && gamecfg_int("rewind", 0) == 1);
+	assert(config_game_reset() && !config_rewind_on());
 	config_game_end();
 	g_new3ds = false;
 	config_game_begin("rewind-old");
@@ -325,7 +326,6 @@ int main(void)
 	active = false;
 	options_clear();
 	clear_overrides();
-	FT_Done_Face(title_face);
     // Live previews must never commit accidentally; A keeps the cursor and B
     // restores the entry theme. Reopening starts on the committed selection.
     for (int model=0;model<2;model++) {
@@ -353,6 +353,7 @@ int main(void)
         theme_finish(&picker,false);
     }
     puts("PASS: whole room style list, both models, live preview, A commit, B restore, reopen, style-7 bar");
+	FT_Done_Face(title_face);
 	FT_Done_Face(body_face);
 	FT_Done_FreeType(ft);
 	screen_note_checks();

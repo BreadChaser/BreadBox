@@ -3,9 +3,11 @@
 #include <cstdio>
 #include <cstring>
 #define GBA_STEREO_DEBUG
+#define BB_GBA_HOLE_FILL_SWITCH   // this suite compares rows with trunk's two plain passes: the fill is off
 #include "../../gba-core/video.cc"
 extern "C" {
 void gba_journal_row(unsigned, int) {}
+void reload_timing_info(void) {}   /* video_reload_counters rebuilds the wait states (gba_memory.c) */
 const GixFrame *gba_index_frame(void){return NULL;}
 int gba_index_row(unsigned,const int*,int){return 0;}
 unsigned gba_index_enabled,gba_journal_enabled;
@@ -57,6 +59,7 @@ static void reference_row(unsigned y) {
  memcpy(affine_reference_x,afterx,sizeof(afterx));memcpy(affine_reference_y,aftery,sizeof(aftery));
 }
 int main() {
+ gba_stereo_hole_fill_off=1;
  gba_screen_pixels=left;
  // Reverse BG numbering: BG3 at front, BG0 farthest. Equal priority tie BG1/BG2.
  const int p[4]={3,1,1,0};

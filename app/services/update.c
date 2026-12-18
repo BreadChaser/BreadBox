@@ -1,3 +1,6 @@
+#include "bb_text.h"
+#include "page_turn.h"
+#include "look_theme.h"
 /* Player updater. Main owns policy/presentation; low lane owns network/staging.
  * A dedicated worker owns verification/AM, with a between-frame commit barrier.
  * A handoff flag publishes the worker's complete result with release/acquire. */
@@ -13,8 +16,12 @@
 #include "ui_list.h"
 #include "ui_pause.h"
 #include "ui.h"
+#ifdef __3DS__
+#include "r15_screens.h"
+#endif
 #include "ui_fixture.h"
 #include "whatsnew.h"
+#include "app_version.h"
 #include "covers.h"
 #include "uisound.h"
 #include "playlog.h"
@@ -28,16 +35,18 @@
 #include "safefile.h"
 #include "devtools.h"
 #include <curl/curl.h>
+#include "bb_dns.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#define UPDATE_ROOT APP_SD_ROOT "/updates"
-#define STAGE UPDATE_ROOT "/BreadBox.cia.part"
-#define PREF APP_SD_ROOT "/updates.txt"
-#define RECEIPT UPDATE_ROOT "/updated.txt"
-#define STATUS UPDATE_ROOT "/status.txt"
-#define ACCEPTED UPDATE_ROOT "/accepted.json"
+#include "bb_paths.h"
+#define UPDATE_ROOT BBP_UPDATES_DIR
+#define STAGE BBP_UPDATE_STAGE_FILE
+#define PREF BBP_UPDATES_PREF_FILE
+#define RECEIPT BBP_UPDATE_RECEIPT_FILE
+#define STATUS BBP_UPDATE_STATUS_FILE
+#define ACCEPTED BBP_UPDATE_ACCEPTED_FILE
 #if (defined(BB_UPDATE_TEST_REMOTE) || defined(BB_UPDATE_TEST_FREE_BYTES)) && !defined(BB_UPDATE_DEV_URL)
 #error Update fixtures require a development URL
 #endif
@@ -108,12 +117,12 @@ static _Atomic unsigned update_status;
  * reason of a failed install stays in status.txt and the log. */
 static const char *const update_status_text[]={"Not checked yet","Checking for updates...","Update found","No connection. Check Wi-Fi",
  "Bad update info. Try later","Bad download. Will retry","Install failed. Reopen app","BreadBox is up to date",
- "Try the update tomorrow","Check the SD card. Retry","Battery low. Plug in","Restart or install by hand",
+ "Try the update tomorrow","Check the SD card. Retry","Plug in","Restart or install by hand",
  "Unfinished update removed","Restart or install by hand","Check the date and time","Reopen to retry update",
  "Try again later","Free %u MB on SD card","Needs the installed app"};   /* 16: the server answered, without the update file (404, 503 ...): not Wi-Fi */
 /* Results that are good news are written in ink, not red. */
 static bool update_status_good(unsigned status){return status==0 || status==1 || status==2 || status==7 || status==12;}
-#define BACKOFF UPDATE_ROOT "/failed.txt"
+#define BACKOFF BBP_UPDATE_BACKOFF_FILE
 static char update_failed_sha[65];
 static unsigned update_failed_count;
 static u64 update_failed_time;
@@ -122,6 +131,7 @@ static void update_network_close(void)
 static bb_update_manifest update_manifest;
 static int update_preference=1; /* 0 Automatic, 1 Ask first (the default), 2 Off */
 static bool update_initialized,update_checked,update_install_attempted;
+static bool update_settings_asked;   /* this attempt asked for the settings write (menu thread, bb_update_tick) */
 static _Atomic bool update_check_now,update_explicit_check,update_approved;
 static unsigned update_job_busy,update_net_busy,update_net_abort,update_prefs_loaded;
 bool bb_update_net_busy(void){return (__atomic_load_n(&update_net_busy,__ATOMIC_ACQUIRE)&1)!=0;}
@@ -129,7 +139,7 @@ bool bb_update_net_stop(void){unsigned old=__atomic_fetch_or(&update_net_busy,2,
 static unsigned update_installed_version;
 static char update_notice[64];
 static u64 update_notice_until;
-static bool PSX3D_COLD update_require_space(uint64_t bytes)
+BB_COLD_SIZE static bool PSX3D_COLD update_require_space(uint64_t bytes)
 {
  FS_ArchiveResource r;
  if(R_FAILED(FSUSER_GetSdmcArchiveResource(&r))){update_status=9;return false;}
@@ -145,7 +155,7 @@ static bool update_cancelled(void)
 {return (__atomic_load_n(&update_net_busy,__ATOMIC_ACQUIRE)&2) || __atomic_load_n(&update_net_abort,__ATOMIC_ACQUIRE) || bb_index_cancelled() || aptShouldClose() || !gspHasGpuRight();}
 typedef struct {char *data;FILE *file;size_t used,limit,space_checked,base;long response;bool ranged;} sink;
 static size_t update_dl_bytes; /* the staged file's bytes so far: "Downloading update NN%" */
-static size_t update_header(char *p,size_t a,size_t b,void *ud)
+BB_COLD_SIZE static size_t update_header(char *p,size_t a,size_t b,void *ud)
 {
  if(a && b>SIZE_MAX/a)return 0;size_t n=a*b;sink *s=ud;
  if(n>=12 && !memcmp(p,"HTTP/",5)){
@@ -155,7 +165,7 @@ static size_t update_header(char *p,size_t a,size_t b,void *ud)
  }
  return n;
 }
-static size_t update_receive(char *p,size_t a,size_t b,void *ud)
+BB_COLD_SIZE static size_t update_receive(char *p,size_t a,size_t b,void *ud)
 {
  sink *s=ud;if(a && b>SIZE_MAX/a)return 0;size_t n=a*b;
  if(update_cancelled())return 0;
@@ -169,7 +179,7 @@ static size_t update_receive(char *p,size_t a,size_t b,void *ud)
 }
 /* Inspect the literal authority, without accepting userinfo, ports, suffixes or
  * subdomains. CDN query strings are opaque signed GitHub release links. */
-static bool update_transport_url(const char *url)
+BB_COLD_SIZE static bool update_transport_url(const char *url)
 {
 #ifdef BB_UPDATE_DEV_URL
  (void)url;return true; /* Explicit private fixtures retain local HTTP transport. */
@@ -180,7 +190,20 @@ static bool update_transport_url(const char *url)
  return false;
 #endif
 }
-static bool update_fetch(const char *url,sink *s,const char *range,long *status)
+/* Name lookups never run inside curl or through the system's resolver (bb_dns.h): on a dead or captive network a
+ * lookup held the worker, and a launch, HOME, sleep or exit waited for it (up to the 65 s stop deadline). */
+static BB_MENU_CODE int update_progress_stop(void *unused,curl_off_t a,curl_off_t b,curl_off_t c,curl_off_t d)
+{(void)unused;(void)a;(void)b;(void)c;(void)d;return update_cancelled();}
+static BB_MENU_CODE bool update_fetch_stop(void *unused){(void)unused;return update_cancelled();}
+static BB_MENU_CODE void update_fetch_checkpoint(void){bb_index_visible_checkpoint();}
+#ifndef BB_UPDATE_DEV_URL
+/* Hosts a release redirect may lead to (looked up with the request's own; private fixtures redirect nowhere else). */
+BB_MENU_CONST static const char *const update_redirect_hosts[]={"release-assets.githubusercontent.com","github.com","objects.githubusercontent.com"};
+#define UPDATE_REDIRECTS update_redirect_hosts,sizeof(update_redirect_hosts)/sizeof(*update_redirect_hosts)
+#else
+#define UPDATE_REDIRECTS NULL,0
+#endif
+BB_COLD_SIZE static BB_MENU_CODE bool update_fetch(const char *url,sink *s,const char *range,long *status)
 {
  if(update_cancelled() || sw_nonet || sw_nocovers)return false;
  unsigned expected=0;
@@ -190,14 +213,21 @@ static bool update_fetch(const char *url,sink *s,const char *range,long *status)
  if(!update_transport_url(request)){update_asset_url[0]=0;__atomic_fetch_and(&update_net_busy,~1u,__ATOMIC_RELEASE);return false;}
  CURL *c=curl_easy_init();if(!update_multi)update_multi=curl_multi_init();CURLM *multi=update_multi;
  if(!c || !multi){if(c)curl_easy_cleanup(c);__atomic_fetch_and(&update_net_busy,~1u,__ATOMIC_RELEASE);return false;}
+ /* Fail closed: without an address for every name the transfer may meet, it is not performed (tried again later). */
+ struct curl_slist *addresses=NULL;bb_dns_result found;
+ if(!bb_dns_curl(c,request,UPDATE_REDIRECTS,update_fetch_stop,NULL,&addresses,&found)){
+  log_printf("update: no address for %s (%d)\n",request,(int)found);
+  curl_easy_cleanup(c);__atomic_fetch_and(&update_net_busy,~1u,__ATOMIC_RELEASE);return false;}
  curl_easy_setopt(c,CURLOPT_URL,request);
+ curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,update_progress_stop);   /* a stop is seen inside long transfers too */
+ curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);
  s->ranged=range!=NULL;
  curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,update_header);
  curl_easy_setopt(c,CURLOPT_HEADERDATA,s);
  curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);
  curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
  curl_easy_setopt(c,CURLOPT_CAINFO,"romfs:/certs.pem");
- curl_easy_setopt(c,CURLOPT_USERAGENT,"BreadBox updater/1");
+ curl_easy_setopt(c,CURLOPT_USERAGENT,"BreadBox updater/1 BreadBox/" BB_VERSION);
  curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,1L);
  curl_easy_setopt(c,CURLOPT_MAXREDIRS,5L);
 #ifndef BB_UPDATE_DEV_URL
@@ -205,27 +235,21 @@ static bool update_fetch(const char *url,sink *s,const char *range,long *status)
  curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS_STR,"https");
 #endif
  curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,10L);
- curl_easy_setopt(c,CURLOPT_TIMEOUT,45L);
+ curl_easy_setopt(c,CURLOPT_TIMEOUT,s->file && !range ? 600L : 45L);
  curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
  curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,update_receive);
  curl_easy_setopt(c,CURLOPT_WRITEDATA,s);
  if(range)curl_easy_setopt(c,CURLOPT_RANGE,range);
- else if(s->file){curl_easy_setopt(c,CURLOPT_TIMEOUT,0L);curl_easy_setopt(c,CURLOPT_LOW_SPEED_LIMIT,1024L);curl_easy_setopt(c,CURLOPT_LOW_SPEED_TIME,60L);}
- bool ok=false;CURLcode error=CURLE_OK;int running=1,left;
- curl_multi_add_handle(multi,c);
- while(!update_cancelled()){
-  if(curl_multi_perform(multi,&running)!=CURLM_OK)break;
-  if(!running){CURLMsg *msg;while((msg=curl_multi_info_read(multi,&left)))if(msg->msg==CURLMSG_DONE){error=msg->data.result;ok=error==CURLE_OK;}break;}
-  curl_multi_poll(multi,NULL,0,0,NULL); /* never block the shared SOC IPC session */
-  bb_index_visible_checkpoint();svcSleepThread(10000000);
- }
+ else if(s->file){curl_easy_setopt(c,CURLOPT_LOW_SPEED_LIMIT,1024L);curl_easy_setopt(c,CURLOPT_LOW_SPEED_TIME,60L);}
+ CURLcode error=bb_fetch_run(multi,c,update_fetch_stop,NULL,update_fetch_checkpoint);
+ bool ok=error==CURLE_OK;
  if(error==CURLE_PEER_FAILED_VERIFICATION)update_status=14;
  curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,status);
  char *final=NULL;
  if(curl_easy_getinfo(c,CURLINFO_EFFECTIVE_URL,&final)!=CURLE_OK || !update_transport_url(final)){ok=false;update_asset_url[0]=0;}
  if(ok && s->file && (*status==200 || *status==206) && final && strlen(final)<sizeof(update_asset_url) && strlen(url)<sizeof(update_asset_source)){strcpy(update_asset_url,final);strcpy(update_asset_source,url);}
  if(*status==403 || *status==410)update_asset_url[0]=0;
- curl_multi_remove_handle(multi,c);curl_easy_cleanup(c);
+ bb_dns_curl_done(c,addresses,error);curl_easy_cleanup(c);
  __atomic_fetch_and(&update_net_busy,~1u,__ATOMIC_RELEASE);
 #ifdef BB_UPDATE_DEV_URL
  log_printf("update: fixture transport code=%d (%s) cancel=%d\n",(int)error,curl_easy_strerror(error),update_cancelled());
@@ -234,12 +258,12 @@ static bool update_fetch(const char *url,sink *s,const char *range,long *status)
  if(resolved && (*status==403 || *status==410)){s->response=0;return update_fetch(url,s,range,status);}
  return ok;
 }
-static bool update_memory_fetch(const char *url,void *data,size_t cap,size_t *size,long *code)
+BB_COLD_SIZE static bool update_memory_fetch(const char *url,void *data,size_t cap,size_t *size,long *code)
 {
  sink s={.data=data,.limit=cap};*code=0;
  bool ok=update_fetch(url,&s,NULL,code) && *code==200;*size=s.used;return ok;
 }
-static bool update_title_version(void)
+BB_COLD_SIZE static bool update_title_version(void)
 {
  u64 self=0;AM_TitleInfo installed;FS_ProgramInfo launch;u32 process;
  update_identity_unavailable=true;
@@ -256,23 +280,23 @@ static bool update_title_version(void)
  if(R_FAILED(rc)){update_identity_unavailable=true;update_status=18;log_printf("update: installed version unavailable rc=%08lx\n",(unsigned long)rc);return false;}
  update_installed_version=installed.version;return true;
 }
-/* Percentage is preferred; unavailable telemetry must not strand an update. */
+/* Require a confirmed charger or adequate battery before starting AM. */
 static bool update_power_ready(void)
 {
  bool adapter=false;u8 level=0,percent=0;
  Result init=ptmuInit(),power=init,battery=init;
  if(R_SUCCEEDED(init)){power=PTMU_GetAdapterState(&adapter);battery=PTMU_GetBatteryLevel(&level);ptmuExit();}
- if(R_FAILED(power) || adapter){log_printf("update: power charger=%d rc=%08lx ready=1\n",adapter,(unsigned long)power);return true;}
+ if(R_SUCCEEDED(power) && adapter){log_printf("update: power charger=1 rc=%08lx ready=1\n",(unsigned long)power);return true;}
  Result rc=mcuHwcInit();
  if(R_SUCCEEDED(rc)){rc=MCUHWC_GetBatteryLevel(&percent);mcuHwcExit();}
  bool percentage=R_SUCCEEDED(rc) && percent<=100;
- bool ready=percentage?percent>=10:R_FAILED(battery) || level!=0;
- if(percentage)log_printf("update: power charger=0 battery=%u rc=%08lx ready=%d\n",percent,(unsigned long)rc,ready);
- else log_printf("update: power charger=0 level=%u rc=%08lx level-rc=%08lx ready=%d\n",level,(unsigned long)rc,(unsigned long)battery,ready);
+ bool ready=percentage?percent>=10:R_SUCCEEDED(battery) && level>=2 && level<=5;
+ if(percentage)log_printf("update: power charger-rc=%08lx battery=%u ready=%d\n",(unsigned long)power,percent,ready);
+ else log_printf("update: power charger-rc=%08lx level=%u rc=%08lx level-rc=%08lx ready=%d\n",(unsigned long)power,level,(unsigned long)rc,(unsigned long)battery,ready);
  if(!ready)update_status=10;
  return ready;
 }
-static bool update_recover_pending(void)
+BB_COLD_SIZE static bool update_recover_pending(void)
 {
  if(envIsHomebrew())return true;
  u64 self=0;if(R_FAILED(APT_GetProgramID(&self)) || self!=BB_UPDATE_TITLE)return false;
@@ -290,7 +314,7 @@ static bool update_recover_pending(void)
  }
  done:log_printf("update: pending titles count=%lu enumerated=%lu ready=%d\n",(unsigned long)count,(unsigned long)got,ok);free(ids);amExit();return ok;
 }
-static void update_save_status(void)
+BB_COLD_SIZE static void update_save_status(void)
 {
  if(update_failure_reason[0])log_printf("update: status %u: %s\n",(unsigned)update_status,update_failure_reason);
  FILE *f=safe_begin(STATUS);if(f){bool ok=fprintf(f,"%u %s\n",(unsigned)update_status,update_failure_reason)>0;safe_finish(f,STATUS,ok);}
@@ -298,9 +322,13 @@ static void update_save_status(void)
 /* RTC subtraction never wraps. Backwards jumps restart the minimum interval. */
 static u64 update_elapsed(u64 now,u64 *since)
 {if(now<*since)*since=now;return now-*since;}
-static void update_initialize_job(void *unused)
+BB_COLD_SIZE static void update_initialize_job(void *unused)
 {
  (void)unused;
+ bool adapter;
+ Result power=ptmuInit();
+ if(R_SUCCEEDED(power)){power=PTMU_GetAdapterState(&adapter);ptmuExit();}
+ if(R_FAILED(power))log_printf("update: startup charger state unavailable (ptm:u, rc=%08lx)\n",(unsigned long)power);
  update_crypto_disabled=!bb_update_known_answer();
  log_printf("update: SHA-256/manifest known-answer %s\n",update_crypto_disabled?"FAIL":"PASS");
  mkdir(UPDATE_ROOT,0777);
@@ -337,7 +365,7 @@ static void update_initialize_job(void *unused)
  __atomic_store_n(&update_prefs_loaded,1,__ATOMIC_RELEASE);
  __atomic_store_n(&update_job_busy,0,__ATOMIC_RELEASE);
 }
-static bool update_hash_backoff(void)
+BB_COLD_SIZE static bool update_hash_backoff(void)
 {
  if(strcmp(update_failed_sha,update_manifest.sha256) || update_failed_count<2)return false;
  u64 now=osGetTime();if(now<update_failed_time){update_failed_time=now;
@@ -345,7 +373,7 @@ static bool update_hash_backoff(void)
  return now-update_failed_time<86400000;
 }
 static u64 update_now(void){return svcGetSystemTick()/(SYSCLOCK_ARM11/1000);} /* monotonic ms */
-static void update_discover_job(void *unused)
+BB_COLD_SIZE static void update_discover_job(void *unused)
 {
  (void)unused;update_status=3;__atomic_store_n(&update_dl_bytes,0,__ATOMIC_RELAXED);
  if(update_cancelled() || !update_title_version())goto done;
@@ -377,7 +405,7 @@ static void update_discover_job(void *unused)
  else if(update_status==2 || update_status==7)update_check_failures=0;else if(update_check_failures<3)update_check_failures++;
  __atomic_store_n(&update_job_busy,0,__ATOMIC_RELEASE);
 }
-static bool update_download(void *unused)
+BB_COLD_SIZE static bool update_download(void *unused)
 {
  (void)unused;struct stat st;size_t offset=stat(STAGE,&st)?0:(size_t)st.st_size;
  if(offset>update_manifest.size){remove(STAGE);offset=0;}
@@ -410,7 +438,7 @@ static bool update_download(void *unused)
 }
 static bool update_hash_cancelled(void *unused)
 {if(unused && bb_update_installing()){size_t *hashed=unused;__atomic_store_n(&update_progress,(unsigned)((uint64_t)*hashed*9/update_manifest.size),__ATOMIC_RELEASE);if(*hashed<update_manifest.size)*hashed+=16384;}return bb_update_installing()?(__atomic_load_n(&update_install_abort,__ATOMIC_ACQUIRE) || aptShouldClose() || !gspHasGpuRight()):update_cancelled();}
-static bool update_verify(void *unused)
+BB_COLD_SIZE static bool update_verify(void *unused)
 {(void)unused;size_t hashed=0;bb_update_hash_result result=bb_update_hash_check_cancel(STAGE,&update_manifest,update_hash_cancelled,&hashed);
  if(result==BB_UPDATE_HASH_IO){update_status=9;return false;}
  bool ok=result==BB_UPDATE_HASH_OK;if(!ok){
@@ -422,7 +450,7 @@ static bool update_verify(void *unused)
  }return ok;}
 #include "update_pending.inc"
 
-static bool update_flush(void *unused)
+BB_COLD_SIZE static bool update_flush(void *unused)
 {
  (void)unused;if(bb_session_active() || aptShouldClose() || !gspHasGpuRight())return false;
  if(!covers_stop())return false;
@@ -433,10 +461,11 @@ static bool update_flush(void *unused)
   if(__atomic_load_n(&update_install_abort,__ATOMIC_ACQUIRE) || update_now()-start>=UPDATE_SAVE_MS){log_printf("update: save writer did not finish\n");return false;}
   svcSleepThread(1000000);
  }
- config_save();
+ /* The settings were asked for on the menu thread before this worker started (bb_update_tick); the bounded wait above
+  * covered their write. Only the result is read here. */
  return !bb_save_final_failed() && !playlog_pending() && config_last_save_ok();
 }
-static bool update_install(void *unused)
+BB_COLD_SIZE static bool update_install(void *unused)
 {
  (void)unused;bool ok=false,started=false;Handle source=0,dest=0;
  strcpy(update_failure_reason,"Install preflight or second SHA failed");
@@ -447,7 +476,7 @@ static bool update_install(void *unused)
  unsigned char *buf=malloc(16384);AM_TitleInfo info;
  if(!buf){strcpy(update_failure_reason,"Not enough memory");goto done;}
  strcpy(update_failure_reason,"CIA identity or SD read failed");
- if(R_FAILED(FSUSER_OpenFileDirectly(&source,ARCHIVE_SDMC,fsMakePath(PATH_EMPTY,""),fsMakePath(PATH_ASCII,APP_SD_PATH "/updates/BreadBox.cia.part"),FS_OPEN_READ,0)) ||
+ if(R_FAILED(FSUSER_OpenFileDirectly(&source,ARCHIVE_SDMC,fsMakePath(PATH_EMPTY,""),fsMakePath(PATH_ASCII,BBP_NO_SDMC(BBP_UPDATE_STAGE_FILE)),FS_OPEN_READ,0)) ||
  R_FAILED(AM_GetCiaFileInfo(MEDIATYPE_SD,&info,source)) || info.titleID!=BB_UPDATE_TITLE || info.version!=update_manifest.version ||
  !bb_update_newer(info.titleID,info.version,update_installed_version))goto done;
  if(!update_recover_pending())goto done;
@@ -493,7 +522,7 @@ static bool update_install(void *unused)
  if(!ok){log_printf("update: install version=%u failed\n",update_manifest.version);remove(RECEIPT);}return ok;
 }
 static const bb_update_ops update_ops={update_download,update_verify,update_flush,update_install,NULL};
-static void update_stage_job(void *unused)
+BB_COLD_SIZE static void update_stage_job(void *unused)
 {
  (void)unused;
  /* Only the staging phases: a job queued from a stale phase read must never flush or install. */
@@ -519,7 +548,7 @@ static bool update_enqueue(void (*fn)(void *))
 }
 /* Before AM, cancellation/deadline may stop waiting but cannot free a live
  * consumer. An unresponsive consumer selects the shell's process-only exit. */
-static bool update_prepare(void)
+BB_COLD_SIZE static bool update_prepare(void)
 {
  u64 start=update_now();bool covers=false;
  for(;;){
@@ -540,7 +569,7 @@ static bool update_prepare(void)
   svcSleepThread(1000000);
  }
 }
-static void update_install_job(void *unused)
+BB_COLD_SIZE static void update_install_job(void *unused)
 {
  (void)unused;bool exclusive=false;char previous_reason[sizeof(update_failure_reason)];strcpy(previous_reason,update_failure_reason);
  /* Import retirement needs the index worker until all handles are closed. */
@@ -561,7 +590,7 @@ static void update_install_job(void *unused)
   }
   bb_update_record(BB_UP_LOG_CLOSE,closed);
   if(!closed){ok=false;strcpy(update_failure_reason,"Log writer did not stop");}
-  else if(!bb_writers_try_exclusive()){strcpy(update_failure_reason,previous_reason);update_install_attempted=false;update_machine.state=BB_UPDATE_READY;__atomic_store_n(&update_install_busy,0,__ATOMIC_RELEASE);return;}
+  else if(!bb_writers_try_exclusive()){strcpy(update_failure_reason,previous_reason);update_install_attempted=false;update_settings_asked=false;update_machine.state=BB_UPDATE_READY;__atomic_store_n(&update_install_busy,0,__ATOMIC_RELEASE);return;}
   else exclusive=true;
  }
  if(__atomic_load_n(&update_install_abort,__ATOMIC_ACQUIRE))ok=false;
@@ -573,7 +602,7 @@ static void update_install_job(void *unused)
   bb_update_record(BB_UP_FAILURE,update_status);update_save_status();
   /* Power/space checks run before AM starts; keep those gates live in the room. */
   bool blocked=update_status==10 || update_status==17;
-  if(blocked){update_install_attempted=false;update_power_checked=0;}
+  if(blocked){update_install_attempted=false;update_settings_asked=false;update_power_checked=0;}
   update_machine.state=blocked?BB_UPDATE_READY:BB_UPDATE_FAILED;
  }
  else update_machine.state=BB_UPDATE_RELAUNCH;
@@ -621,6 +650,7 @@ static void update_apt(APT_HookType type,void *unused)
   /* After the commit there is nothing left to cancel. Main has already joined the
    * installer or given up on it (bounded), and its tail may be stuck with busy still
    * set: waiting for it here would be the unbounded wait the join timeout removed. */
+  __atomic_store_n(&update_net_abort,1,__ATOMIC_RELEASE);
   if(type==APTHOOK_ONEXIT && bb_update_committed())return;
   __atomic_store_n(&update_install_abort,1,__ATOMIC_RELEASE);
   /* Worker cancellation closes the staging/AM handles before APT hands off SD. */
@@ -689,8 +719,8 @@ static bool update_explicit_result(void)
  update_explicit_pending=false;
  if(update_view.state==BB_UPDATE_DOWNLOAD){
   char text[160];snprintf(text,sizeof(text),"BreadBox %s is ready to download and install. Your saved games will be kept.",update_view.display);
-  if(!ui_confirm_choice("Update available",text,"A  Update","B  Later",false)){update_machine.state=BB_UPDATE_IDLE;update_view.state=BB_UPDATE_IDLE;update_explicit_check=false;return false;}
-  update_approved=true;update_postponed=false;update_countdown_since=0;update_install_attempted=false;update_pending_saved=false;log_printf("update: explicit acceptance version=%u\n",update_manifest.version);return true;
+  if(!ui_confirm_notice("Update available",text,"A  Update","B  Later",false)){update_machine.state=BB_UPDATE_IDLE;update_view.state=BB_UPDATE_IDLE;update_explicit_check=false;return false;}
+  update_approved=true;update_postponed=false;update_countdown_since=0;update_install_attempted=false;update_settings_asked=false;update_pending_saved=false;log_printf("update: explicit acceptance version=%u\n",update_manifest.version);return true;
  }
  update_say(update_status==7?"BreadBox is up to date":update_settings_status(),4000);return true;
 }
@@ -767,13 +797,16 @@ bool bb_update_tick(void)
   if(!update_space_cached){update_status=update_space_status;return false;}
   if(update_status==10 || update_status==17)update_status=2;
   if(update_preference==2 && !update_explicit_check)return false;
-  if(!update_approved && (update_preference==1 || update_explicit_check) && !ui_confirm_choice("Update available","BreadBox can update now. Your saved games will be kept.","A  Update","B  Later",false)){update_machine.state=BB_UPDATE_IDLE;return false;}
+  if(!update_approved && (update_preference==1 || update_explicit_check) && !ui_confirm_notice("Update available","BreadBox can update now. Your saved games will be kept.","A  Update","B  Later",false)){update_machine.state=BB_UPDATE_IDLE;return false;}
   if(!update_approved && update_preference==0 && !update_explicit_check){
    if(update_elapsed(now,&update_idle_since)<5000)return false;
    if(!update_countdown_since){update_countdown_since=now;log_printf("update: automatic countdown started\n");}
    u64 countdown=update_elapsed(now,&update_countdown_since);
    if(countdown<3000){snprintf(update_notice,sizeof(update_notice),"Updating in %us. Any key: later",3-(unsigned)(countdown/1000));update_notice_until=osGetTime()+100;return false;}
   }
+  /* The settings go to the card first, on this (the menu) thread: their writer holds a reservation, so the checks below
+   * wait for it frame by frame; the worker then only reads the result (update_flush). */
+  if(!update_settings_asked){config_save();update_settings_asked=true;}
   update_approved=true;
   /* covers_stop cancels LOW import work. Let a reserved writer finish before
    * pausing consumers; retain the second check for a writer starting meanwhile. */
@@ -789,7 +822,7 @@ bool bb_update_tick(void)
   __atomic_store_n(&update_finish_allowed,0,__ATOMIC_RELEASE);
   update_ack_since=0;
   update_machine.state=BB_UPDATE_INSTALL;
-  update_install_attempted=true;
+  update_install_attempted=true;update_settings_asked=false;   /* a later attempt asks again */
   update_thread=threadCreate(update_install_job,NULL,96*1024,0x31,g_new3ds?2:0,false);
   if(!update_thread){__atomic_store_n(&update_install_busy,0,__ATOMIC_RELEASE);update_status=6;strcpy(update_failure_reason,"Could not start update worker");update_save_status();update_machine.state=BB_UPDATE_FAILED;}
  }
@@ -804,12 +837,6 @@ static bool update_progress_text(char *text,size_t cap)
  else if(update_view.state==BB_UPDATE_DOWNLOAD)snprintf(text,cap,"Downloading update %u%%",update_download_percent());
  else return false;
  return true;
-}
-PSX3D_COLD bool bb_update_startup_ready(void)
-{
- if(update_developer_busy())return true;
- return __atomic_load_n(&update_prefs_loaded,__ATOMIC_ACQUIRE) &&
-  (!update_notice[0] || (update_notice_until && osGetTime()>=update_notice_until));
 }
 void bb_update_draw_notice(void)
 {
@@ -873,18 +900,38 @@ static const char *update_card_notice(void)
 static int update_bar(ui_button_t *bar)
 {bar[0]=(ui_button_t){KEY_B,"Back",UI_ICON_BACK,false};bar[1]=(ui_button_t){KEY_A,update_selected==BB_UPDATE_NOTES_ROW?"Open":update_selected?"Check":"Change",update_selected==BB_UPDATE_NOTES_ROW?UI_ICON_OPEN:UI_ICON_CHANGE,false};return 2;}
 static void update_bottom(void *unused);
+/* The focused row's description on the top screen, as on the other Settings pages. */
+BB_MENU_CODE static void update_box(void *unused)
+{
+ (void)unused;
+ ui_desc_t desc={.text=update_selected==BB_UPDATE_NOTES_ROW?bb_text("app.update_notes"):update_selected?bb_text("app.update_check"):bb_text_value("app.update_install",bb_update_preference()),.lines=UI_DESC_LINES-1};
+ ui_desc_box(&desc);
+}
+BB_LATE_COLD static void update_top(void *unused)
+{
+ static const ui_destination scene={.draw_top=ui_menu_top};
+ (void)unused;
+ ui_destination_draw_top(&scene,update_box,NULL);
+}
 
 void bb_update_settings(void)
 {
  /* Called only from the app Settings update_row, never while a game is active. */
  if(bb_session_active())return;
- update_selected=0;update_list=(flist_t){0};ui_swap_enter();
+ update_selected=0;update_list=(flist_t){0};ui_page_navigate(PAGE_UPDATES_OPEN);ui_swap_enter();
+ bool back=false;
  while(aptMainLoop()){
   if(dev_tick(false) || dev_ui_pending())break;
   if(!update_initialized && !update_developer_busy() && !__atomic_load_n(&update_job_busy,__ATOMIC_ACQUIRE))update_begin();   /* the room's tick has not started the updater yet */
   ui_button_t bar[2];int nbar=update_bar(bar);
-  input_poll();u32 k=ui_card_input(&update_list,BB_UPDATE_ROWS,&update_selected,ui_bar_input(bar,nbar,input_keys_down()));k=ui_swap_keys(k,UI_SWAP_MENU);
-  if(k&KEY_B)break;
+  input_poll();
+#ifdef __3DS__
+  u32 k=ui_card_input(&update_list,BB_UPDATE_ROWS,&update_selected,r15_bar_card_touch(bar,nbar,update_card_notice()[0]!='\0',BB_UPDATE_ROWS,&update_selected,input_keys_down()));
+#else
+  u32 k=ui_card_input(&update_list,BB_UPDATE_ROWS,&update_selected,ui_bar_input(bar,nbar,input_keys_down()));
+#endif
+  k=ui_swap_keys(k,UI_SWAP_MENU);
+  if(k&KEY_B){back=true;break;}
   if(!update_selected && (k&(KEY_A|KEY_LEFT|KEY_RIGHT)) && !update_prefs_ready())sfx_play(SFX_ERROR);   /* a preference that was not loaded is never written */
   else if(!update_selected && (k&(KEY_A|KEY_LEFT|KEY_RIGHT))){int next=(update_preference+((k&KEY_LEFT)?2:1))%3;
    FILE *f=safe_begin(PREF);if(f){bool wrote=fprintf(f,"%d\n",next)>0;if(safe_finish(f,PREF,wrote)){__atomic_store_n(&update_preference,next,__ATOMIC_RELEASE);if(next==2)bb_update_net_stop();sfx_play(SFX_VALUE);}}
@@ -895,12 +942,14 @@ void bb_update_settings(void)
   else if(k&KEY_A)sfx_cancel();   /* a check is already running: nothing new */   /* "Checking..." at once, even while the library scans */
   /* the room's tick is not running: the same policy runs here, never past READY */
   update_poll(false);
-  ui_card_update(&update_list,update_selected,BB_UPDATE_ROWS);music_update();ui_begin();video_present_vsync(false,ui_menu_top,update_bottom,NULL);
+  ui_card_update(&update_list,update_selected,BB_UPDATE_ROWS);music_update();ui_begin();ui_page_present(false,update_top,update_bottom,NULL);
  }
+ if(back && aptMainLoop())ui_page_navigate(PAGE_UPDATES_BACK);
  ui_swap_enter();
 }
 
 static void update_progress_bottom(void *unused);
+static void update_progress_top(void *unused);
 void bb_update_install_frame(void)
 {
  /* Main acknowledges only between completed frames. From this point even the
@@ -922,7 +971,7 @@ void bb_update_install_frame(void)
   svcSleepThread(1000000);return;
  }
  if(!gspHasGpuRight()){svcSleepThread(1000000);return;}
- input_poll();ui_begin();video_present_vsync(false,update_progress_bottom,update_progress_bottom,NULL);
+ input_poll();ui_begin();video_present_vsync(false,update_progress_top,update_progress_bottom,NULL);
 }
 
 #include "components/update.inc"

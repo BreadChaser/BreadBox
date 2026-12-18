@@ -4,16 +4,18 @@ instruction words (relocation-aware, tools/layout/hotcode.py). Covers the frame 
 listed in systems/*/frame-pins.txt and each system's core blob (the GBA core).
 check-system-pinned.py BASE.elf NEW.elf BUILD_DIR [--record]
 
-The required systems, objects and function names are the UNION of what the candidate
-lists (frame-pins.txt, its objects) and system-pinned-names.json, frozen from the accepted
-baseline (--record, only from the accepted ELF): deleting a frame-pins.txt row, an object
-or a function cannot hide a change. Intended changes need an entry in accepted-changes.json
-(gate "system"): reason, evidence and the exact before/after fingerprints."""
+The required systems, objects and function names are the UNION of the candidate's
+frame-pins.txt objects' non-gap functions and system-pinned-names.json, frozen from the
+accepted baseline (--record, only from the accepted ELF). Deleting a frame-pins.txt row,
+an object or a function cannot hide a change to a frozen pin. Intended changes need an
+entry in accepted-changes.json (gate "system"): reason, evidence and the exact before/after fingerprints."""
 from pathlib import Path
 import collections,json,os,subprocess,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import accepted,baseline_guard,hotcode
+from system_literals import SystemLiterals
 NM='/opt/devkitpro/devkitARM/bin/arm-none-eabi-nm'
+OBJDUMP='/opt/devkitpro/devkitARM/bin/arm-none-eabi-objdump'
 record='--record' in sys.argv
 args=[a for a in sys.argv[1:] if not a.startswith('--')]
 base,new,build=map(Path,args[:3]);root=Path(os.environ.get('LAYOUT_ROOT') or Path(__file__).resolve().parents[2])   # LAYOUT_ROOT: test fixtures only
@@ -30,10 +32,20 @@ def syms(path):
   p=line.split()
   if len(p)==4 and p[2] in 'tT':out[p[3]].add((int(p[0],16)&4095,int(p[1],16)))
  return out
+def gap_functions(path):
+ # A frame object can also contain helpers that the linker packs into menu gaps.
+ # Keep every frozen pin even if its section changes in the candidate.
+ names=set()
+ for line in subprocess.check_output([OBJDUMP,'-t',str(path)],text=True).splitlines():
+  fields=line.split()
+  if len(fields)==6 and fields[2]=='F' and fields[3].startswith('.bb_menu.text.'):
+   names.add(fields[-1])
+ return names
 b,n=syms(base),syms(new);count=words=0
 bdefs,ndefs=hotcode.defs(str(base)),hotcode.defs(str(new))
 bimage=subprocess.check_output([NM,str(base)],text=True);nimage=subprocess.check_output([NM,str(new)],text=True)
 img=None
+literals=SystemLiterals()
 used=set();recorded={}
 rows={}   # system -> candidate object names (frame-pins.txt rows + its blob)
 for pins in sorted((root/'systems').glob('*/frame-pins.txt')):
@@ -51,12 +63,13 @@ for system in sorted(set(rows)|set(frozen)):
  for oname in sorted(set(rows.get(system,()))|required):
   obj=(root/'build/systems'/system/oname) if oname.endswith('_core_blob.o') else build/oname
   names=syms(obj) if obj.exists() else {}
+  gap=gap_functions(obj) if names else set()
   if record:
    if not names:raise SystemExit('no functions in '+str(obj))
-   recorded.setdefault(system,{})[oname]=sorted(x for x in names if x in b);continue
+   recorded.setdefault(system,{})[oname]=sorted(x for x in names if x in b and x not in gap);continue
   if oname in rows.get(system,()) and not names:raise SystemExit('no functions in '+str(obj))
   checked=0
-  for name in sorted(set(names)|set(frozen.get(system,{}).get(oname,()))):
+  for name in sorted((set(names)-gap)|set(frozen.get(system,{}).get(oname,()))):
    # Garbage-collected functions are not part of the image; surviving baseline
    # names must exist with the same size and page offset in the grown image.
    if name not in b:continue
@@ -70,7 +83,12 @@ for system in sorted(set(rows)|set(frozen)):
     bd=next((d for d in bdefs.get(name,()) if d[1]==entry['base']['size']),None)
     nd=next((d for d in ndefs.get(name,()) if d[1]==entry['new']['size'] and d[0]&4095==entry.get('new_page_offset',(bd or (0,0))[0]&4095)),None) or next(iter(ndefs.get(name,())),None)
     if bd is None or nd is None:print('FAIL accepted change',name,'has no matching definition in',('the baseline' if bd is None else 'NEW'));bad+=1;continue
-    why=accepted.judge(name,entry,(bd[0],bd[1],img.fingerprint('base',*bd)),(nd[0],nd[1],img.fingerprint('new',*nd)),{nd[0]&4095})
+    try:
+     literal_tokens=literals.words(img.b,name,nd[0],entry['new']['fingerprint'])
+     why=accepted.judge(name,entry,(bd[0],bd[1],img.fingerprint('base',*bd)),
+                        (nd[0],nd[1],img.fingerprint('new',*nd,literal_tokens)),{nd[0]&4095})
+    except ValueError as error:
+     why=str(error)
     print('FAIL' if why else 'ok  ','accepted change',oname,name,why or f'{bd[1]} -> {nd[1]} bytes, {entry["reason"][:70]}');bad+=bool(why)
     continue
    if not b[name]&n.get(name,set()):print('MOVED/MISSING',oname,name,b[name],n.get(name));bad+=1;continue
@@ -84,6 +102,7 @@ for system in sorted(set(rows)|set(frozen)):
     free.remove(cand)
     img=img or hotcode.Images(str(base),str(new))
     refs,changed=img.words(aa,cand[0],size);words+=size//4
+    changed=[off for off in changed if not literals.same_predecrement_base(img.a,img.b,name,off,aa+off,cand[0]+off)]
     if changed:
      print('CHANGED',oname,name,size,'bytes,',len(changed),'changed words, first at +%#x'%changed[0]);bad+=1
   print(oname,checked,'functions')

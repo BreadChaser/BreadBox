@@ -38,10 +38,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA */
 #include "blargg_source.h"
 
 
-// Registered (savestated) MMC5 state. All bytes, so no padding; kept well
-// under max_mapper_state_size (512). ExRAM is deliberately NOT part of this
-// struct: at 1 KiB it would blow the state budget, and the games that read it
-// back are the ExGrafix titles this core can't fully render regardless.
+// Registered (savestated) MMC5 registers. All bytes, so no padding.
 struct mmc5_state_t
 {
 	uint8_t prg_mode;         // $5100 & 3
@@ -62,13 +59,19 @@ struct mmc5_state_t
 };
 BOOST_STATIC_ASSERT( sizeof (mmc5_state_t) == 30 );
 
+// What is saved: the registers and the 1 KiB of extended RAM
+struct mmc5_saved_t : mmc5_state_t
+{
+	uint8_t exram [0x400];
+};
+
 // MMC5
 
-class Mapper005 : public Nes_Mapper, mmc5_state_t {
+class Mapper005 : public Nes_Mapper, mmc5_saved_t {
 public:
 	Mapper005()
 	{
-		mmc5_state_t* state = this;
+		mmc5_saved_t* state = this;
 		register_state( state, sizeof *state );
 	}
 
@@ -104,17 +107,25 @@ public:
 	virtual void read_state( mapper_state_t const& in )
 	{
 		Nes_Mapper::read_state( in );
-		irq_time = no_irq;
+		// the counter re-arms at every frame start (end_frame), where a state is taken
+		irq_time = irq_compare_time( irq_scanline );
 	}
 
 	enum { regs_addr = 0x5100 };
+
+	nes_time_t visible_scanline_time( int line ) const
+	{
+		long dots = 341 * (21 + line) + 128;
+		long pal_offset = emu().ppu.pal_line_offset();
+		return pal_offset ? (dots + pal_offset) * 5 / 16 : dots / 3;
+	}
 
 	// CPU time at which the scanline IRQ counter reaches compare scanline 'sl'.
 	// Returns no_irq for compares that never occur within visible rendering.
 	nes_time_t irq_compare_time( int sl ) const
 	{
 		if ( sl && sl < 240 )
-			return (341 * 21 + 128 + (sl * 341)) / 3;
+			return visible_scanline_time( sl );
 		return no_irq;
 	}
 
@@ -260,7 +271,7 @@ public:
 	virtual bool write_intercepted( nes_time_t time, nes_addr_t addr, int data )
 	{
 		unsigned reg = addr - regs_addr;
-		if ( reg < 0x30 )
+		if ( reg <= 0x30 )
 		{
 			switch ( reg )
 			{
@@ -299,7 +310,7 @@ public:
 			irq_time = no_irq;
 			if ( data && data < 240 )
 			{
-				irq_time = (341 * 21 + 128 + (data * 341)) / 3;
+				irq_time = irq_compare_time( data );
 				if ( irq_time < time )
 					irq_time = no_irq;
 			}
@@ -342,11 +353,9 @@ public:
 			// scanline programmed at $5203 (while enabled).
 			int status = 0;
 
-			// Mapper time is in CPU cycles; a PPU scanline is 341/3 cycles and
-			// visible rendering starts after the 21 pre-render/vblank lines
-			// (matching the $5203 -> irq_time conversion above).
-			nes_time_t frame_start = (341 * 21 + 128) / 3;
-			nes_time_t frame_end   = (341 * 21 + 128 + 240 * 341) / 3;
+			// Use the same regional clock and visible window as the IRQ counter.
+			nes_time_t frame_start = visible_scanline_time( 0 );
+			nes_time_t frame_end   = visible_scanline_time( 240 );
 			if ( ppu_enabled() && time >= frame_start && time < frame_end )
 				status |= 0x40; // in frame
 
@@ -397,8 +406,6 @@ public:
 	nes_time_t irq_time;
 
 private:
-	uint8_t exram [0x400]; // 1 KiB extended RAM (not savestated; see above)
-
 	bool ram_write_protected() const
 	{
 		// $5102 must hold %10 and $5103 must hold %01 to allow PRG-RAM writes.

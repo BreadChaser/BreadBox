@@ -1,0 +1,26 @@
+{
+  "name": "storage_boot",
+  "headers": [
+    "bb_storage_module.h"
+  ],
+  "sources": [
+    "../../app/services/bb_storage.c"
+  ],
+  "trampoline_ofiles": [
+    "bb_storage.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_storage_prepare",
+    "mod_storage_pending",
+    "mod_storage_finish_bg"
+  ],
+  "direct_exports": [
+    {
+      "field": "storage_prepare",
+      "decl": "bb_storage_prepare_fn storage_prepare;",
+      "impl": "mod_storage_prepare"
+    }
+  ],
+  "runtime_inc": "storage_boot_runtime.inc",
+  "host_test": "storage_boot_test.inc"
+}

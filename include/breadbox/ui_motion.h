@@ -7,6 +7,10 @@ static inline float ui_motion_ease(float t)
     t = t < 0 ? 0 : t > 1 ? 1 : t;
     return t * t * (3 - 2 * t);
 }
+static inline float ui_motion_boot_progress(float seconds)
+{
+    return ui_motion_ease(seconds / UI_MOTION_INTRO_S);
+}
 // Exact critically damped spring, stable at either 30 or 60 Hz and after a stall.
 static inline void ui_motion_settle(float *x, float *v, float target, float rate, float dt)
 {

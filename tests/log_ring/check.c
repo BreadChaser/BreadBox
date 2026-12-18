@@ -59,9 +59,56 @@ static void *consumer(void *arg)
 	return NULL;
 }
 
+/* The kept store: one thread puts reason lines while another drains, both at full speed. Every line
+ * that comes out is byte-identical to one that went in, none twice, and out + counted losses = in. */
+#define KEPT_ROUNDS 5000
+static volatile bool kept_stop;
+static unsigned char kept_seen[KEPT_ROUNDS];
+static unsigned long kept_out, kept_bad;
+static bool kept_write(const char *p, unsigned n, void *ctx)
+{
+	(void)ctx;
+	unsigned id;
+	char want[LOG_RING_KEPT_LINE];
+	if (sscanf(p, "kept %u ", &id) != 1 || id >= KEPT_ROUNDS) { kept_bad++; return true; }
+	int m = snprintf(want, sizeof(want), "kept %u forwarder: add gba failed: result 5 at step %u\n", id, id % 25);
+	if ((unsigned)m != n || memcmp(p, want, n) || kept_seen[id]++) kept_bad++;
+	kept_out++;
+	return true;
+}
+static void *kept_putter(void *arg)
+{
+	(void)arg;
+	char line[LOG_RING_KEPT_LINE];
+	for (unsigned i = 0; i < KEPT_ROUNDS; ++i) {
+		int n = snprintf(line, sizeof(line), "kept %u forwarder: add gba failed: result 5 at step %u\n", i, i % 25);
+		log_ring_put_kept(line, (unsigned)n);
+	}
+	return NULL;
+}
+static void *kept_drainer(void *arg)
+{
+	(void)arg;
+	while (!__atomic_load_n(&kept_stop, __ATOMIC_ACQUIRE))
+		log_ring_drain(kept_write, NULL);
+	return NULL;
+}
+
 int main(void)
 {
 	log_ring_init();
+	{
+		pthread_t a, b;
+		assert(!pthread_create(&b, NULL, kept_drainer, NULL) && !pthread_create(&a, NULL, kept_putter, NULL));
+		pthread_join(a, NULL);
+		__atomic_store_n(&kept_stop, true, __ATOMIC_RELEASE);
+		pthread_join(b, NULL);
+		log_ring_drain(kept_write, NULL);
+		unsigned long lost = log_ring_take_dropped();
+		printf("kept store threads: %lu out, %lu lost, %lu bad\n", kept_out, lost, kept_bad);
+		assert(!kept_bad && kept_out + lost == KEPT_ROUNDS && kept_out > 0);
+		log_ring_init();
+	}
 	char line[64];
 	assert(log_ring_put("a\n", 2) && log_ring_drain(to_out, NULL) == 2 && outn == 2);
 	/* shut: nothing leaves the ring, new lines wait */

@@ -2,6 +2,7 @@
 #define BB_SHARE_EQ
 #include "dialogs.c"
 #include "qrcode.h"
+#include "page_turn.h"
 #define RELEASE_URL "https://github.com/BreadChaser/BreadBox/releases/latest/download/BreadBox.cia"
 static bool serving,server_stop,local_available;
 static unsigned starts,stops,help,credits;
@@ -19,10 +20,11 @@ int main(int argc,char **argv)
 {
  assert(argc==2&&!FT_Init_FreeType(&ft));assert(!FT_New_Face(ft,getenv("PSX3D_TITLE_FONT"),0,&title_face));assert(!FT_New_Face(ft,getenv("PSX3D_BODY_FONT"),0,&body_face));
  config_reset_defaults();g_cfg.theme=theme_from_saved_id(argv[1]);
- setup("share-qr","....a....b....b....");share_about_run(false);outcome();
- setup("share-local-missing","....d....a....b....");share_about_run(false);outcome();
- local_available=true;setup("share-local","....d....a....b....a....x....b....");share_about_run(false);outcome();
- setup("share-help-credits","....d....d....a....a....d....a....b....b....");share_about_run(false);outcome();
- setup("share-touch","....t....a....b....");fake_touch=(touchPosition){100,UI_CARD_ROWS_Y+UI_CARD_ROW+UI_CARD_ROW/2};share_about_run(false);outcome();
+ setup("share-qr","....a....b....b....");share_about_run(false);caller_frames();outcome();
+ setup("share-local-missing","....d....a....b....");share_about_run(false);caller_frames();outcome();
+ local_available=true;setup("share-local","....d....a....b....a....x....b....");share_about_run(false);caller_frames();outcome();
+ setup("share-help-credits","....d....d....a....a....d....a....b....b....");share_about_run(false);caller_frames();outcome();
+ int rows_y=theme_is_room()?UI_ROOM_CARD_ROWS_Y:UI_CARD_ROWS_Y;
+ setup("share-touch","....t....a....b....");fake_touch=(touchPosition){100,rows_y+UI_CARD_ROW+UI_CARD_ROW/2};share_about_run(false);outcome();
  assert(starts>=2 && stops>=1 && help>=1 && credits>=1);return 0;
 }

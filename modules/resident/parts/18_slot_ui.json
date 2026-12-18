@@ -1,0 +1,45 @@
+{
+  "name": "slot_ui",
+  "sources": [
+    "bb_slot_ui.c"
+  ],
+  "headers": [
+    "bb_slot_ui.h",
+    "bb_slot_ui_io.h"
+  ],
+  "dependencies": [
+    "../../app/ui/components/bb_slot_ui.inc"
+  ],
+  "trampoline_ofiles": [
+    "bb_slot_ui.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_slot_ui_bind",
+    "mod_slot_ui_init",
+    "mod_slot_ui_build_rows",
+    "mod_slot_ui_handle_key",
+    "mod_slot_ui_handle_touch",
+    "mod_slot_ui_run",
+    "mod_slot_ui_probe_cached",
+    "mod_slot_ui_open_game",
+    "mod_slot_ui_failure"
+  ],
+  "api_header": "18_slot_ui.h",
+  "export": {
+    "field": "slot_ui",
+    "type": "bb_slot_ui_api",
+    "table": "slot_ui_api",
+    "methods": [
+      "bind",
+      "probe_cached",
+      "open_game"
+    ],
+    "conditional_methods": {
+      "BB_NEW_GAME_FOLDERS": [
+        "failure"
+      ]
+    }
+  },
+  "runtime_inc": "18_slot_ui_runtime.inc",
+  "host_test": "18_slot_ui_test.inc"
+}

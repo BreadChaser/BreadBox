@@ -1,0 +1,14 @@
+{
+  "shipping": {
+    "text": -23701,
+    "rodata": -76,
+    "data": 0,
+    "late_bss": 0
+  },
+  "folders_on": {
+    "text": -23744,
+    "rodata": -73,
+    "data": 0,
+    "late_bss": 0
+  }
+}

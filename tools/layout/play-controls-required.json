@@ -1,5 +1,5 @@
 {
- "comment": "Explicit reviewed extracted-control contract, added with the play-controls implementation. Build 2650 has no bodies for the new names. Literal-aware v2: opcode words stay raw except branch targets; only disassembler-marked literal pools normalize named pointers/anonymous string or gap identities. Size, normalized instructions and cache offsets must match; --record never rewrites this file. Inlined touch_update is covered by ps1_controls_poll. Drawing is retained/dirty-only, not idle frame work. ui/v1-polish-r8 (owner design rules 2026-11-05): the panel draws icons for its actions (the menu button's pause mark, fast forward, rewind) instead of the words MENU / FF / REW; play_render_button_ink.part.0, play_render_touch_mark, play_render_touch_panel_draw.isra.0, play_render_touch_rect_draw, ui_play_begin, ui_play_draw, ui_play_geometry, ui_play_reset, ui_play_speed, ui_play_take_menu, ui_play_take_stats, gba_touch_begin, gba_touch_descriptor, gba_touch_dispatch, gba_touch_draw, gba_touch_keys, gba_touch_lit, gba_touch_reset re-recorded after review (drawing is still retained/dirty-only; private validation archive/UI-POLISH-REPORT.md). ui/v1-polish-r8 (owner design rules 2026-11-05): the panel draws icons for its actions (the menu button's pause mark, fast forward, rewind) instead of the words MENU / FF / REW; play_render_button_ink.part.0, play_render_touch_mark, play_render_touch_panel_draw.isra.0, play_render_touch_rect_draw, ui_play_begin, ui_play_draw, ui_play_geometry, ui_play_reset, ui_play_speed, ui_play_take_menu, ui_play_take_stats, gba_touch_begin, gba_touch_descriptor, gba_touch_dispatch, gba_touch_draw, gba_touch_keys, gba_touch_lit, gba_touch_reset re-recorded after review (drawing is still retained/dirty-only; private validation archive/UI-POLISH-REPORT.md).",
+ "comment": "Explicit reviewed extracted-control contract, added with the play-controls implementation. Build 2650 has no bodies for the new names. Literal-aware v2: opcode words stay raw except branch targets; only disassembler-marked literal pools normalize named pointers/anonymous string or gap identities. Size, normalized instructions and cache offsets must match; --record never rewrites this file. Inlined touch_update is covered by ps1_controls_poll. Drawing is retained/dirty-only, not idle frame work. ui/v1-polish-r8 (owner design rules 2026-11-05): the panel draws icons for its actions (the menu button's pause mark, fast forward, rewind) instead of the words MENU / FF / REW; play_render_button_ink.part.0, play_render_touch_mark, play_render_touch_panel_draw.isra.0, play_render_touch_rect_draw, ui_play_begin, ui_play_draw, ui_play_geometry, ui_play_reset, ui_play_speed, ui_play_take_menu, ui_play_take_stats, gba_touch_begin, gba_touch_descriptor, gba_touch_dispatch, gba_touch_draw, gba_touch_keys, gba_touch_lit, gba_touch_reset re-recorded after review (drawing is still retained/dirty-only; the validation archive). ui/v1-polish-r8 (owner design rules 2026-11-05): the panel draws icons for its actions (the menu button's pause mark, fast forward, rewind) instead of the words MENU / FF / REW; play_render_button_ink.part.0, play_render_touch_mark, play_render_touch_panel_draw.isra.0, play_render_touch_rect_draw, ui_play_begin, ui_play_draw, ui_play_geometry, ui_play_reset, ui_play_speed, ui_play_take_menu, ui_play_take_stats, gba_touch_begin, gba_touch_descriptor, gba_touch_dispatch, gba_touch_draw, gba_touch_keys, gba_touch_lit, gba_touch_reset re-recorded after review (drawing is still retained/dirty-only; the validation archive).",
  "functions": {
   "input_contact": {
    "size": 28,
@@ -48,7 +48,7 @@
   },
   "ps1_controls_poll": {
    "size": 692,
-   "fingerprint": "feee3da4239a33f41ad654f57cc17651f1c09d5ea852a93a65c811e2d6141f97",
+   "fingerprint": "00d22de443769e967f6e0e6e81c23b2948ea06d7386bae83c8abd3b253289888",
    "page_offset": 1176
   },
   "ps1_mark": {
@@ -58,7 +58,7 @@
   },
   "ps1_panel_prepare": {
    "size": 636,
-   "fingerprint": "e2c0c901fa342cd53a17e36af17f0dae48f1efb77d654056ff91dc468a14add6",
+   "fingerprint": "e3a67948686849d59b919dc6a4259f3640f338596f5622bd198b1bb6fe26dd85",
    "page_offset": 540
   },
   "ps1_touch_descriptor": {
@@ -151,12 +151,12 @@
   },
   "gba_touch_dispatch": {
    "size": 276,
-   "fingerprint": "c3632340901b75398a7812c6ed2f80b157239f7d60811f3e3bbf3a5bd024fded",
+   "fingerprint": "e2e578279de51e37d3810d3d78001f7db81a177b2fa27fb300058702a7e29d71",
    "page_offset": 728
   },
   "gba_touch_draw": {
    "size": 12,
-   "fingerprint": "ba8a920bd281cd3e69d54496af63d8c06d445227b849ceeb97ae766cbb540869",
+   "fingerprint": "ee89b3ece678c47a33320a7922b5d93fbe8bfb200a697c9309c8a8c78f82a37c",
    "page_offset": 340
   },
   "gba_touch_keys": {

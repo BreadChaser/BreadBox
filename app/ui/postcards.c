@@ -7,6 +7,9 @@
 #include <time.h>
 #include "postcards.h"
 #include "postcard_palette.h"
+#include "look_style.h"
+#include "ui_format.h"
+#include "ui_words.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <sys/types.h>
@@ -15,8 +18,13 @@
 #include "platform_video.h"
 #include "app_input.h"
 #include "ui_motion.h"
+#include "ui_pause.h"
+#include "ui_card_slide.h"
+#include "ui_mark.h"
 #include "uisound.h"
 #include "shelf.h"
+#include "r15_chrome.h"
+#include "r15_screens.h"
 
 #define CARD_TEX 128         // a card's picture: at most 128 x 128 texels
 #define BIG_TEX 256          // the top screen's picture
@@ -133,14 +141,16 @@ void pc_animate(pc_view *v, int anim, int card)
 
 bool pc_animating(const pc_view *v) { return v->anim != PC_ANIM_NONE; }
 
+__attribute__((noinline)) static bool pc_strip_shown(const pc_view *v); /* components/postcards.inc */
 static bool selectable(const pc_view *v, int i)
 {
 	if (i == PC_CONTINUE)
-		return v->has_continue && !v->saving;   // Continue writes itself when you leave
+		return (v->card[PC_CONTINUE].used) && v->has_continue && !v->saving;   // Continue writes itself when you leave; no Continue point, no card (a question up never makes the hidden strip a target)
 	return i >= 0 && i < PC_SLOTS;
 }
 
 static void pc_layout(const pc_view *v, int i, float *x, float *y, float *w, float *h, float *tilt); /* components/postcards.inc */
+static int pc_hit(const pc_view *v, float x, float y); /* components/postcards.inc */
 
 // the nearest card in a direction (dx, dy), favouring cards in line with it
 static int neighbour(const pc_view *v, int from, float dx, float dy)
@@ -165,6 +175,28 @@ static int neighbour(const pc_view *v, int from, float dx, float dy)
 	return pick;
 }
 
+int pc_bar_build(ui_button_t *out, bool saving, bool confirm, bool used, bool slot, bool backups)
+{
+	int n = 0;
+	out[n++] = (ui_button_t){KEY_B, confirm ? "Cancel" : "Back", confirm ? UI_ICON_CROSS : UI_ICON_BACK, false};
+	out[n++] = (ui_button_t){KEY_X, "Toss", UI_ICON_TRASH, used && slot ? 0 : R15_BAR_DISABLED};
+	if (saving && slot)
+		out[n++] = (ui_button_t){KEY_A, "Save", UI_ICON_SAVE, false};
+	else if (!saving)
+		out[n++] = (ui_button_t){KEY_A, "Load", UI_ICON_LOAD, used ? 0 : R15_BAR_DISABLED};
+ if (backups && !saving && !confirm)
+  out[n++] = (ui_button_t){KEY_R, "Backups", UI_ICON_RIGHT, false};
+	return n;
+}
+
+u32 pc_bar_keys(const pc_view *v, u32 edges)
+{
+	u32 k = r15_bar_card_touch(v->bar, v->nbar, false, 0, NULL, edges);   // a press on the side bar is its key; the touch is consumed
+	if (!(k & ~edges))
+		k |= edges & KEY_TOUCH;   // the side bar was not hit: the board may be
+	return k;
+}
+
 bool pc_input(pc_view *v, u32 *keys)
 {
 	static u32 previous;
@@ -185,22 +217,22 @@ bool pc_input(pc_view *v, u32 *keys)
 	if (k & KEY_TOUCH) {
 		touchPosition tp;
 		hidTouchRead(&tp);
-		for (int i = 0; i < PC_CARDS; i++) {
-			float x, y, w, h, t;
-			if (!selectable(v, i))
-				continue;
-			pc_layout(v, i, &x, &y, &w, &h, &t);
-			if (fabsf(tp.px - x) <= w / 2 && fabsf(tp.py - y) <= h / 2) {
-				if (i == v->sel)
-					pick = true;   // tap the chosen card again to use it
-				v->sel = i;
-				break;
-			}
+		const float tx = tp.px, ty = tp.py;
+		int i = pc_hit(v, tx, ty);
+		if (i >= 0 && !selectable(v, i)) {
+			i = -1;
+		}
+		if (i >= 0) {
+			if (i == before)
+				pick = true;   // tap the card the last frame showed chosen again to use it
+			v->sel = i;
 		}
 	}
-	if (v->sel != before) {
+	if (v->sel != before) {   // moved (a step, a held key's repeat, a tap on another card): the move only
 		v->confirm_replace = v->confirm_delete = false;
 		sfx_now(SFX_MOVE);
+		pick = false;
+		k = ui_moved(k) & ~KEY_X;   // nor a delete (X) on the card just reached
 	}
 	*keys = k;
 	return pick;
@@ -245,4 +277,6 @@ void pc_tick(pc_view *v, float dt)
 	v->t += dt;
 	big_update(v);
 }
+// Keep the cold board renderer small enough for the Game Boy input fixture.
+#pragma GCC optimize("Os")
 #include "components/postcards.inc"

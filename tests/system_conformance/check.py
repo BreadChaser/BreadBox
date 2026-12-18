@@ -13,6 +13,7 @@ root = pathlib.Path(__file__).resolve().parents[2]
 abi = re.search(r'#define BB_SYSTEM_ABI (\d+)', (root / 'include/breadbox/bb_system.h').read_text())[1]
 CORE_KEYS = ('DIR', 'MAKE', 'ARCHIVE', 'PREFIX')
 JIT_KEYS = ('JIT_HEADER', 'JIT_EXPR')
+BEHAVIORAL = ('gba', 'nes', 'gb', 'snes')
 
 
 def strip(text):
@@ -91,11 +92,16 @@ for sid in ids:
         for suite in ('gba_cart', 'gba_identity'):
             if subprocess.run(['bash',str(root / 'tests' / suite / 'run.sh')]).returncode:
                 problems.append(sid + ': ' + suite + ' failed')
-    if sid in ('gba', 'nes'):
-        for driver in ('descriptor.py', 'runtime.py'):
+    if sid in BEHAVIORAL:
+        drivers = ('runtime.py',) if sid == 'snes' else ('descriptor.py', 'runtime.py')
+        for driver in drivers:
             if subprocess.run([sys.executable, str(root / 'tests/system_conformance' / driver), sid]).returncode:
                 problems.append(sid + ': ' + driver + ' failed')
     elif sid == 'ps1':
+        import re
+        adapter = (root / 'systems/ps1/sys_ps1.c').read_text()   # its box row from the shared table, wired into the descriptor
+        if not (re.search(r'static const bb_package package\s*=\s*BB_PACKAGE_JEWEL_CASE\s*;', adapter) and re.search(r'\.package\s*=\s*&package\b', adapter)):
+            problems.append('ps1: the descriptor does not point at its box row (bb_packages.h)')
         print('ps1 PARTIAL: synthetic ARM HLE state replay; legacy shell/AV/card/Continue driver missing (README.md)', flush=True)
         if subprocess.run(['bash', str(root / 'tests/core/run.sh'), 'determinism']).returncode:
             problems.append('ps1: synthetic ARM HLE state replay failed (requires ARM Linux GCC and qemu-arm)')
@@ -106,7 +112,8 @@ with tempfile.TemporaryDirectory(prefix='bb-conformance-') as tmp:
     tmp = pathlib.Path(tmp)
     (tmp / 'psx3d').mkdir(parents=True)   # the scaffold's --core folder
     (tmp / 'include/breadbox').mkdir(parents=True)
-    shutil.copy(root / 'include/breadbox/bb_system.h', tmp / 'include/breadbox/bb_system.h')
+    for header in ('bb_system.h', 'bb_progress_build.h'):
+        shutil.copy(root / 'include/breadbox' / header, tmp / 'include/breadbox' / header)
     # Compile the scaffold against the real host contract; only SDK key constants
     # and the app root are faked for this native syntax check.
     (tmp / 'include/breadbox/app_policy.h').write_text('#include "bb_system.h"\n'
@@ -120,5 +127,5 @@ for p in problems:
 if problems:
     sys.exit('%d conformance problems' % len(problems))
 print('system conformance implemented gates PASS: %s (ABI %s); behavioral: %s; partial: %s' %
-      (', '.join(ids), abi, ', '.join(s for s in ids if s in ('gba','nes')) or 'none',
+      (', '.join(ids), abi, ', '.join(s for s in ids if s in BEHAVIORAL) or 'none',
        'ps1 (synthetic HLE core only)' if 'ps1' in ids else 'none'))

@@ -316,8 +316,8 @@ static const short dmc_period_table [2] [16] = {
 	{0x1ac, 0x17c, 0x154, 0x140, 0x11e, 0x0fe, 0x0e2, 0x0d6, // NTSC
 	 0x0be, 0x0a0, 0x08e, 0x080, 0x06a, 0x054, 0x048, 0x036},
 	
-	{0x18e, 0x161, 0x13c, 0x129, 0x10a, 0x0ec, 0x0d2, 0x0c7, // PAL (totally untested)
-	 0x0b1, 0x095, 0x084, 0x077, 0x062, 0x04e, 0x043, 0x032} // to do: verify PAL periods
+	{398, 354, 316, 298, 276, 236, 210, 198, // RP2A07, https://www.nesdev.org/wiki/APU_DMC
+	 176, 148, 132, 118, 98, 78, 66, 50}
 };
 
 inline void Nes_Dmc::reload_sample()
@@ -461,10 +461,13 @@ static const short noise_period_table [16] = {
 	0x004, 0x008, 0x010, 0x020, 0x040, 0x060, 0x080, 0x0A0,
 	0x0CA, 0x0FE, 0x17C, 0x1FC, 0x2FA, 0x3F8, 0x7F2, 0xFE4
 };
+static const short pal_noise_period_table [16] = {
+	4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778
+};
 
 void Nes_Noise::run( nes_time_t time, nes_time_t end_time )
 {
-	int period = noise_period_table [regs [2] & 15];
+	int period = (pal_mode ? pal_noise_period_table : noise_period_table) [regs [2] & 15];
 	#if NES_APU_NOISE_LOW_CPU
 		if ( period < 8 )
 		{

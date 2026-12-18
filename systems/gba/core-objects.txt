@@ -30,3 +30,4 @@ cpu.o
 3ds_cache_utils.o
 indexed.o
 journal.o
+sram_timing.o

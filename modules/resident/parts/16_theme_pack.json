@@ -1,0 +1,54 @@
+{
+  "name": "theme_pack",
+  "sources": [
+    "theme_pack.c"
+  ],
+  "headers": [
+    "theme_pack.h",
+    "theme_pack_io.h"
+  ],
+  "trampoline_ofiles": [
+    "theme_pack.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_theme_pack_bind",
+    "mod_theme_pack_parse_ini",
+    "mod_theme_pack_load_dir",
+    "mod_theme_pack_scan_dirs",
+    "mod_theme_pack_scan_sd",
+    "mod_theme_pack_builtin",
+    "mod_theme_pack_active"
+  ],
+  "api_header": "16_theme_pack.h",
+  "export": {
+    "field": "theme_pack",
+    "type": "bb_theme_pack_api",
+    "table": "theme_pack_api",
+    "methods": [
+      "bind",
+      "room_style_id",
+      "room_path",
+      "poster_path",
+      "props_path",
+      "font_path",
+      "load_builtins",
+      "scan_sd",
+      "scan_extras",
+      "sd_font_count",
+      "sd_font_name",
+      "sd_icons_count",
+      "sd_icons_name",
+      "sd_font_path",
+      "sd_icon_path",
+      "registry_clear",
+      "sd_count",
+      "sd_generation",
+      "sd_get",
+      "sd_find",
+      "get",
+      "active"
+    ]
+  },
+  "runtime_inc": "16_theme_pack_runtime.inc",
+  "host_test": "16_theme_pack_test.inc"
+}

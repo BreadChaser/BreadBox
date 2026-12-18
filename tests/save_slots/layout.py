@@ -20,8 +20,14 @@ program=r'''#include <assert.h>
 #include "ui_style.h"
 #include "bb_slots.h"
 '''+defs+r'''
-typedef struct {bool saving,has_continue;} pc_view;
-'''+function(inc,'pc_layout')+'\n'+function(ctl,'selectable')+'\n'+function(ctl,'neighbour')+r'''
+typedef struct {bool used;} pc_card;
+typedef struct {bool saving,has_continue,auto_saves,confirm_replace,confirm_delete;pc_card card[PC_CARDS];} pc_view;
+'''+function(inc,'pc_strip_shown')+r'''
+static bool room;
+static bool theme_is_room(void){return room;}
+typedef struct {struct {float x,y,w,h;} content;} r15_frame_geo;
+static void r15_frame_active(r15_frame_geo *f){f->content.x=72;f->content.y=2;f->content.w=246;f->content.h=236;}   /* the side-bar page's content area */
+'''+function(inc,'pc_board')+'\n'+function(inc,'pc_layout')+'\n'+function(ctl,'selectable')+'\n'+function(ctl,'neighbour')+r'''
 static int hit(const pc_view *v,float px,float py)
 {
  for(int i=0;i<PC_CARDS;i++){float x,y,w,h,t;if(!selectable(v,i))continue;pc_layout(v,i,&x,&y,&w,&h,&t);
@@ -31,8 +37,9 @@ static int hit(const pc_view *v,float px,float py)
 int main(void)
 {
  const float dirs[4][2]={{-1,0},{1,0},{0,-1},{0,1}};
- for(int c=0;c<2;c++)for(int s=0;s<2;s++){
-  pc_view v={s,c};bool seen[PC_CARDS]={0};int queue[PC_CARDS],head=0,tail=0;
+ for(int theme=0;theme<2;theme++)for(int c=0;c<2;c++)for(int s=0;s<2;s++){
+  room=theme!=0;
+  pc_view v={.saving=s,.has_continue=c,.auto_saves=false};v.card[PC_CONTINUE].used=c;bool seen[PC_CARDS]={0};int queue[PC_CARDS],head=0,tail=0;
   queue[tail++]=0;seen[0]=true;
   while(head<tail){int at=queue[head++];for(int d=0;d<4;d++){int n=neighbour(&v,at,dirs[d][0],dirs[d][1]);
    assert(selectable(&v,n));if(!seen[n]){seen[n]=true;queue[tail++]=n;}}}
@@ -40,8 +47,8 @@ int main(void)
    assert(seen[i]==selectable(&v,i));            /* every card the d-pad can reach, and only those */
    if(!selectable(&v,i))continue;
    float x,y,w,h,t;pc_layout(&v,i,&x,&y,&w,&h,&t);
-   assert(x-w/2>=UI_PC_BOARD_X && x+w/2<=UI_PC_BOARD_X+UI_PC_BOARD_W);   /* on the board */
-   assert(y-h/2>=UI_PC_BOARD_Y && y+h/2<=UI_PC_BOARD_Y+UI_PC_BOARD_H);
+   float bx,by,bw,bh;pc_board(&bx,&by,&bw,&bh);
+   assert(x-w/2>=bx && x+w/2<=bx+bw && y-h/2>=by && y+h/2<=by+bh);   /* on the board */
    assert(hit(&v,x,y)==i);                       /* a tap on a card picks that card */
    for(int j=0;j<i;j++){float x2,y2,w2,h2,t2;if(!selectable(&v,j))continue;pc_layout(&v,j,&x2,&y2,&w2,&h2,&t2);
     /* lifted (scaled) cards still keep clear of their neighbours */

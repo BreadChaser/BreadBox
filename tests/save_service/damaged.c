@@ -206,7 +206,10 @@ static void restore_cuts(void)
   choice=BB_DAMAGE_RESTORE;memset(ram,0,128);
   safe_test_crash_after=cut;bool ok=bb_save_begin(&config,e,sizeof(e));bool cut_off=safe_test_crash_after==-2;safe_test_crash_after=-1;
   if(!cut_off){assert(ok && ram[0]==0x77);disk(0x77);assert(bb_save_end(false) && bytes("battery.sav.bad")==10);leave();assert(cut>3);break;}
-  assert(!ok && e[0]);
+  /* Session and daily copies are best effort, after Restore has committed.
+   * A cut there must leave the exact restored image on disk and in RAM. */
+  if(ok){assert(ram[0]==0x77 && ram[127]==0x77);disk(0x77);assert(bb_save_end(false));}
+  else assert(e[0]);
   calls=0;choice=BB_DAMAGE_BACK;memset(ram,0,128);   /* relaunch */
   ok=bb_save_begin(&config,e,sizeof(e));
   assert(ok?(!calls && ram[0]==0x77 && ram[127]==0x77):(calls==1 && bytes("battery.sav")==7));

@@ -49,6 +49,7 @@ void __wrap_LoadMcd(int mcd, char *str);
 // an SD card error on one file (run.sh links -Wl,--wrap=stat,--wrap=fopen)
 enum { ON_STAT = 1, ON_OPEN = 2, ON_READ = 4 };
 static struct { const char *name; int error; unsigned on; } sd_err;
+static const char *write_open_failure;
 static bool open_fail;   // every open for writing fails (cards_ownership.c)
 static bool fd_is(FILE *f, const char *name)
 {
@@ -70,7 +71,7 @@ FILE *__real_fopen(const char *path, const char *mode);
 FILE *__wrap_fopen(const char *path, const char *mode)
 {
 	if (sd_err.name && (sd_err.on & ON_OPEN) && mode[0] == 'r' && !strcmp(path, sd_err.name)) { errno = sd_err.error; return NULL; }
-	if (open_fail && strchr(mode, 'w')) { errno = ENOSPC; return NULL; }
+	if (strchr(mode, 'w') && (open_fail || (write_open_failure && !strcmp(path, write_open_failure)))) { errno = ENOSPC; return NULL; }
 	return __real_fopen(path, mode);
 }
 
@@ -163,6 +164,15 @@ static bool file_is(const char *path, const void *want)
 	fclose(f);
 	return n == CARD && !memcmp(buf, want, CARD);
 }
+// the core names a card while it loads; cards_begin (after the save owner is decided) reads it
+static void core_names(int mcd, char *path)
+{
+	__wrap_LoadMcd(mcd, path);
+	cards_begin("game.srm");
+	cards_session_started();
+}
+// before cards_begin a named card is not read, copied to Backups or written; a refused start never reads it
+static void core_card_waits(void);
 static void reset(void)
 {
 	cards_end();
@@ -366,11 +376,19 @@ static void card1(void)
 	put("game.srm", a, CARD);
 	snprintf(ctx, sizeof(ctx), "card copies");
 	cards_begin("game.srm");
+	CHECK(history_count("game", ".srm") == 0);
+	cards_end();   // Back at Continue
+	CHECK(history_count("game", ".srm") == 0);
+	cards_begin("game.srm");
+	cards_session_started();
+	cards_session_started();   // accepting twice cannot snapshot again
 	CHECK(history_count("game", ".srm") == 2);   // session + today
 	cards_end();
 	pattern(b, 5);
 	put("game.srm", b, CARD);
 	cards_begin("game.srm");
+	memcpy(ram, a, CARD);   // the loaded card shadow, even if a restore applied before acceptance
+	cards_session_started();
 	{
 		hist_entry_t e[8];
 		int n = history_list("game", true, e, 8);
@@ -380,6 +398,7 @@ static void card1(void)
 	cards_end();
 	history_fake_now = time(NULL) + 2 * 86400;   // two days later
 	cards_begin("game.srm");
+	cards_session_started();
 	CHECK(count_kind("game", HIST_CARD_DAY) == 2 && count_kind("game", HIST_CARD_SESSION) == 1);
 	// formatted by the game: the SD card's version is pinned first
 	unsigned char saves[CARD];
@@ -395,9 +414,21 @@ static void card1(void)
 		hist_entry_t e[16];
 		int n = history_list("game", true, e, 16);
 		CHECK(n >= 1 && e[0].kind == HIST_CARD_PIN && file_is(e[0].path, saves) && card_saves(saves, CARD) == 4);
-		// put it back: the card now is pinned too, the copy written and in memory
-		CHECK(cards_put_back(&e[0]));
+		// The running card has changed since its last write. A failed pin must leave both versions alone.
+		unsigned char before[CARD];
+		memcpy(before, ram, CARD);
+		memcpy(ram, b, CARD);
+		open_fail = true;
+		CHECK(cards_put_back(&e[0]) == CARD_RESTORE_REFUSED);
+		open_fail = false;
+		CHECK(!memcmp(ram, b, CARD));
+		CHECK(file_is("game.srm", before) && count_kind("game", HIST_CARD_PIN) == 1);
+		CHECK(!strcmp(last_osd, "Could not keep a copy of the memory card as it is now"));
+		// Put it back: the newest RAM card is pinned, never the older file.
+		CHECK(cards_put_back(&e[0]) == CARD_RESTORE_DONE);
 		CHECK(!memcmp(ram, saves, CARD) && file_is("game.srm", saves) && count_kind("game", HIST_CARD_PIN) == 2);
+		n = history_list("game", true, e, 16);
+		CHECK(n > 0 && e[0].kind == HIST_CARD_PIN && file_is(e[0].path, b));
 		CHECK(!cards_check());   // the card in memory is what the SD card holds
 	}
 	history_fake_now = 0;
@@ -406,6 +437,7 @@ static void card1(void)
 	put("game.srm", a, CARD);
 	clip_replay_session = true;
 	cards_begin("game.srm");
+	cards_session_started();
 	CHECK(history_count("game", ".srm") == 0);
 
 	// cut-off card, good backup: the backup is loaded and put back
@@ -474,7 +506,7 @@ static void card2(void)
 	snprintf(ctx, sizeof(ctx), "card 2 new");
 	cards_begin("game.srm");
 	snprintf(path, sizeof(path), "card2.mcd");
-	__wrap_LoadMcd(2, path);
+	core_names(2, path);
 	CHECK(path[0] == 0 && real_loads == 1 && real_path[0] == 0);
 	CHECK(!memcmp(Mcd2Data, empty, CARD) && size_of("card2.mcd") < 0);
 	CHECK(!cards_check());
@@ -489,13 +521,13 @@ static void card2(void)
 	put("card2.mcd", a, CARD);
 	snprintf(ctx, sizeof(ctx), "card 2 load");
 	snprintf(path, sizeof(path), "card2.mcd");
-	__wrap_LoadMcd(2, path);
+	core_names(2, path);
 	CHECK(!memcmp(Mcd2Data, a, CARD));
 	reset();
 	put("card2.mcd", a, 100);
 	put("card2.mcd.bak", b, CARD);
 	snprintf(path, sizeof(path), "card2.mcd");
-	__wrap_LoadMcd(2, path);
+	core_names(2, path);
 	CHECK(!memcmp(Mcd2Data, b, CARD) && file_is("card2.mcd", b) && size_of("card2.mcd.bad") == 100);
 
 	// a damaged card without a backup is not read (empty card), reported,
@@ -504,7 +536,7 @@ static void card2(void)
 	put("card2.mcd", a, 5000);
 	snprintf(ctx, sizeof(ctx), "card 2 damaged");
 	snprintf(path, sizeof(path), "card2.mcd");
-	__wrap_LoadMcd(2, path);
+	core_names(2, path);
 	char label[600];
 	CHECK(!memcmp(Mcd2Data, empty, CARD) && size_of("card2.mcd") == 5000);
 	CHECK(cards_trouble(label, sizeof(label)) == CARD_TROUBLE_DAMAGED && !strcmp(label, "card2.mcd"));
@@ -515,7 +547,7 @@ static void card2(void)
 	// its copies live under the card's own name
 	cards_end();
 	snprintf(path, sizeof(path), "card2.mcd");
-	__wrap_LoadMcd(2, path);
+	core_names(2, path);
 	CHECK(history_count("card2", ".mcd") == 2 && history_count("game", ".mcd") == 0);
 
 	// Header-bearing files use the same atomic owner and retain their prefix.
@@ -525,12 +557,12 @@ static void card2(void)
 	free(gme);
 	snprintf(ctx, sizeof(ctx), "card 2 header file");
 	snprintf(path, sizeof(path), "card2.mcd");
-	__wrap_LoadMcd(2, path);
+	core_names(2, path);
 	CHECK(!path[0] && !real_path[0]);
 	memcpy(Mcd2Data, a, CARD);
 	CHECK(cards_check() && size_of("card2.mcd") == CARD + 3904);
 	snprintf(path, sizeof(path), "none");
-	__wrap_LoadMcd(2, path);
+	core_names(2, path);
 	CHECK(!strcmp(real_path, "none"));
 }
 
@@ -571,7 +603,7 @@ static void sd_errors(void)
 			cards_begin("game.srm");
 			sd_err.name = "card2.mcd"; sd_err.error = errors[e]; sd_err.on = kinds[k];
 			snprintf(path, sizeof(path), "card2.mcd");
-			__wrap_LoadMcd(2, path);
+			core_names(2, path);
 			CHECK(cards_trouble(label, sizeof(label)) == CARD_TROUBLE_MEMORY && !memcmp(Mcd2Data, empty, CARD));
 			memcpy(Mcd2Data, b, CARD);
 			CHECK(!cards_check());
@@ -616,7 +648,7 @@ static void card_formats(void)
 			cards_begin("game.srm");
 			sd_err.name = "card2.mcd"; sd_err.error = EIO; sd_err.on = ON_OPEN;
 			snprintf(path, sizeof(path), "card2.mcd");
-			__wrap_LoadMcd(2, path);
+			core_names(2, path);
 			CHECK(cards_trouble(label, sizeof(label)) == CARD_TROUBLE_MEMORY);
 			sd_err.name = NULL;
 			put_card("card2.mcd", prefixes[to], 21);
@@ -641,7 +673,7 @@ static void card_formats(void)
 		cards_begin("game.srm");
 		sd_err.name = "card2.mcd.bak"; sd_err.error = EIO; sd_err.on = ON_STAT;
 		snprintf(path, sizeof(path), "card2.mcd");
-		__wrap_LoadMcd(2, path);
+		core_names(2, path);
 		sd_err.name = NULL;
 		CHECK(cards_trouble(label, sizeof(label)) == CARD_TROUBLE_NONE && !memcmp(Mcd2Data, want, CARD));
 		// a card file the SD card cannot stat beside a valid backup: the backup loads, the file
@@ -653,7 +685,7 @@ static void card_formats(void)
 		cards_begin("game.srm");
 		sd_err.name = "card2.mcd"; sd_err.error = EIO; sd_err.on = ON_STAT;
 		snprintf(path, sizeof(path), "card2.mcd");
-		__wrap_LoadMcd(2, path);
+		core_names(2, path);
 		CHECK(cards_trouble(label, sizeof(label)) == CARD_TROUBLE_NONE && !memcmp(Mcd2Data, want, CARD));
 		sd_err.name = NULL;
 		unsigned char *expect = card_file(prefixes[p], 23);
@@ -667,6 +699,138 @@ static void card_formats(void)
 	}
 }
 
+static void oldest_pin_survives_failed_live_write(void)
+{
+	static unsigned char current[CARD], selected[CARD], live[CARD];
+	reset();
+	snprintf(ctx, sizeof(ctx), "oldest pin, live write fails");
+	pattern(current, 17);
+	pattern(selected, 19);
+	pattern(live, 23);
+	put("game.srm", current, CARD);
+	cards_begin("game.srm");
+	memcpy(ram, live, CARD);
+	for (int i = 0; i < HIST_CARD_PINS; i++)
+		CHECK(history_add("game", HIST_CARD_PIN, ".srm", selected, CARD));
+	hist_entry_t pins[HIST_CARD_PINS + 1];
+	int n = history_list("game", true, pins, HIST_CARD_PINS + 1);
+	if (n != HIST_CARD_PINS) { CHECK(n == HIST_CARD_PINS); return; }
+	hist_entry_t chosen = pins[n - 1];
+
+	write_open_failure = "game.srm.tmp";
+	CHECK(cards_put_back(&chosen) == CARD_RESTORE_WRITE_FAILED);
+	write_open_failure = NULL;
+	CHECK(file_is(chosen.path, selected) && file_is("game.srm", current) && !memcmp(ram, live, CARD));
+	CHECK(!strcmp(last_osd, "Could not put that memory card back"));
+	CHECK(history_list("game", true, pins, HIST_CARD_PINS + 1) > 0 && file_is(pins[0].path, live));
+}
+
+static void card_restore_formats(void)
+{
+	const size_t prefixes[] = { 0, 64, 3904 };
+	for (size_t i = 0; i < sizeof(prefixes) / sizeof(*prefixes); i++) {
+		reset();
+		size_t prefix = prefixes[i], size = CARD + prefix;
+		snprintf(ctx, sizeof(ctx), "manual restore, prefix %zu", prefix);
+		unsigned char *current = card_file(prefix, 21);
+		unsigned char *selected = card_file(prefix, 23);
+		unsigned char *disk = malloc(size);
+		char path[] = "card2.mcd";
+		hist_entry_t copy = { .path = "card2-restore.mcd", .ext = ".mcd" };
+		put(path, current, size);
+		core_names(2, path);
+		pattern(Mcd2Data, 31);
+		weaken(selected + prefix);
+		put(copy.path, selected, size);
+		CHECK(cards_put_back(&copy) == CARD_RESTORE_REFUSED && !strcmp(last_osd, "This copy could not be read"));
+		FILE *f = fopen("card2.mcd", "rb");
+		CHECK(f && fread(disk, 1, size, f) == size && fgetc(f) == EOF && !memcmp(disk, current, size));
+		if (f) fclose(f);
+		pattern(current + prefix, 31);
+		CHECK(!memcmp(Mcd2Data, current + prefix, CARD) && count_kind("card2", HIST_CARD_PIN) == 0);
+
+		weaken(selected + prefix);
+		put(copy.path, selected, size);
+		CHECK(cards_put_back(&copy) == CARD_RESTORE_DONE && !memcmp(Mcd2Data, selected + prefix, CARD));
+		f = fopen("card2.mcd", "rb");
+		CHECK(f && fread(disk, 1, size, f) == size && fgetc(f) == EOF && !memcmp(disk, selected, size));
+		if (f) fclose(f);
+		CHECK(count_kind("card2", HIST_CARD_PIN) == 1);
+		remove(copy.path);
+		free(disk);
+		free(selected);
+		free(current);
+	}
+}
+
+static void core_card_waits(void)
+{
+	static unsigned char a[CARD], b[CARD], zero[CARD];
+	pattern(a, 3);
+	pattern(b, 4);
+	char path[64];
+	reset();
+	snprintf(ctx, sizeof(ctx), "core card waits for the owner");
+	put("card2.mcd", a, CARD);
+	memset(Mcd2Data, 0, CARD);
+	snprintf(path, sizeof(path), "card2.mcd");
+	__wrap_LoadMcd(2, path);
+	CHECK(!memcmp(Mcd2Data, zero, CARD) && history_count("card2", ".mcd") == 0);
+	memcpy(Mcd2Data, b, CARD);
+	CHECK(!cards_check() && file_is("card2.mcd", a) && size_of("card2.mcd.bak") < 0);   // never written unread
+	cards_begin("game.srm");
+	CHECK(!memcmp(Mcd2Data, a, CARD) && history_count("card2", ".mcd") == 0);
+	cards_session_started();
+	CHECK(!memcmp(Mcd2Data, a, CARD) && history_count("card2", ".mcd") == 2);
+	reset();
+	snprintf(ctx, sizeof(ctx), "refused start: no card read");
+	put("card2.mcd", a, CARD);
+	put("game.srm", b, CARD);
+	memset(Mcd2Data, 0, CARD);
+	snprintf(path, sizeof(path), "card2.mcd");
+	__wrap_LoadMcd(2, path);
+	saveid_unreadable = true;
+	cards_begin("game.srm");
+	saveid_unreadable = false;
+	CHECK(!memcmp(Mcd2Data, zero, CARD) && history_count("card2", ".mcd") == 0 && history_count("game", ".srm") == 0);
+	memcpy(Mcd2Data, b, CARD);
+	cards_save_now();
+	CHECK(file_is("card2.mcd", a) && size_of("card2.mcd.bak") < 0 && file_is("game.srm", b) && size_of("game.srm.bak") < 0);
+	reset();
+}
+
+static void refused_continue_keeps_older_backup(void)
+{
+	reset();
+	history_set_root("hist");
+	pattern(ram, 3);
+	put("game.srm", ram, CARD);
+	put("game.sta", "damaged", 7);
+	CHECK(!mkdir("hist", 0700) || errno == EEXIST);
+	CHECK(!mkdir("hist/other", 0700));
+	const char *older = "hist/other/00000001-exit-1700000000.sta";
+	const char *newer = "hist/other/00000002-exit-1700000001.sta";
+	/* Another game’s sparse files put Backups over the shared budget. */
+	FILE *file = fopen(older, "wb");
+	CHECK(file && !ftruncate(fileno(file), HIST_BUDGET / 2) && !fclose(file));
+	file = fopen(newer, "wb");
+	CHECK(file && !ftruncate(fileno(file), HIST_BUDGET - HIST_BUDGET / 2 + 1) && !fclose(file));
+	snprintf(ctx, sizeof(ctx), "damaged Continue with over-budget Backups");
+	cards_begin("game.srm");
+	cards_end();   // the launch dispatcher refused the damaged point
+	CHECK(size_of("game.sta") == 7 && size_of(older) == HIST_BUDGET / 2);
+	CHECK(history_count("game", ".srm") == 0);
+
+	cards_begin("game.srm");
+	cards_session_started();
+	CHECK(history_count("game", ".srm") == 2 && size_of(older) == HIST_BUDGET / 2);
+	/* Only a state addition needs to enforce the global state budget. */
+	CHECK(history_add("game", HIST_EXIT, ".sta", "state", 5));
+	CHECK(size_of(older) < 0 && size_of(newer) == HIST_BUDGET - HIST_BUDGET / 2 + 1);
+	cards_end();
+	CHECK(!unlink("game.sta"));
+}
+
 int main(void)
 {
 	char dir[4096];
@@ -674,8 +838,12 @@ int main(void)
 	history_set_root("hist");
 	card1();
 	card2();
+	core_card_waits();
 	sd_errors();
 	card_formats();
+	card_restore_formats();
+	oldest_pin_survives_failed_live_write();
+	refused_continue_keeps_older_backup();
 	reset();
 	remove("game.srm.bad");
 	rmdir("hist");

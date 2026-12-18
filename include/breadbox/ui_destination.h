@@ -17,6 +17,7 @@ typedef struct ui_destination {
 /* Scoped dialog backdrop; restore the returned pointer before its lifetime ends.
  * NULL restores the usual menu backdrop. Gameplay dialogs retain their game. */
 const ui_destination *ui_dialog_scene_set(const ui_destination *scene);
+void ui_dialog_scene_tick(float dt);
 
 /* Compose a scene and a shared 2D overlay without exposing scene GPU state. */
 void ui_destination_draw_top(const ui_destination *scene, void (*overlay)(void *), void *userdata);

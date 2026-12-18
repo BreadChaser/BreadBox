@@ -1,0 +1,13 @@
+{
+  "name": "restore",
+  "tag": 6,
+  "abi": 1,
+  "import_bytes": 76,
+  "sdk_headers": true,
+  "defines": ["__3DS__"],
+  "entry": "restore_entry",
+  "max_bytes": 8192,
+  "sources": ["restore.c", "../../modules/resident/mod_libc.c"],
+  "dependencies": ["../../include/breadbox/restore_internal.h", "../../include/breadbox/backup_sheet.h", "../../include/breadbox/history.h"],
+  "allowed_app_imports": []
+}

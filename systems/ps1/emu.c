@@ -1,3 +1,4 @@
+#include "ps1_bios.h"
 #include "disc_timing_front.h"
 #include "ht_trace.h"
 #include "app_policy.h"
@@ -14,6 +15,7 @@
 #include <sys/types.h>
 #include "theme.h"
 #include "app_paths.h"
+#include "ps1_paths.h"
 #include "cold_code.h"
 #include "app_log.h"
 #include "app_config.h"
@@ -28,6 +30,7 @@
 #include "memory_cards.h"
 #include "emu.h"
 #include "saveid.h"
+#include "ps1_launch_routes.h"
 #include "savestates.h"
 #include "audio.h"
 #include "app_input.h"
@@ -36,6 +39,7 @@
 #include "ui_pause.h"
 #include "ui.h"
 #include "ui_format.h"
+#include "ui_words.h"
 #include "library.h"
 #include "covers.h"
 #include "uisound.h"
@@ -49,11 +53,13 @@
 #include "devtools.h"
 #include "clip.h"
 #include "safefile.h"
+#include "postcard_files.h"
 #include "statefile.h"
 #include "bb_save.h"
 #include "bb_final.h"
 #include "bb_pause.h"
-#include "ui_words.h"
+#include "ps1_pause_save.h"
+#include "page_turn.h"
 #include "gpustereo.h"
 #include <sys/stat.h>
 #include <strings.h>
@@ -99,7 +105,7 @@ static void clip_game_path(char *out, size_t size)
         title[n++] = ((*p>='A'&&*p<='Z')||(*p>='a'&&*p<='z')||(*p>='0'&&*p<='9')||*p=='-') ? *p : '_';
     if (!n) title[n++]='_';
     title[n]=0;
-    snprintf(out,size,PSX3D_DIR "/recordings/%s",title);
+    snprintf(out,size,BBP_RECORDING_FMT,title);
 }
 static bool clip_start(void);
 static void osd(const char *fmt, ...);
@@ -125,7 +131,7 @@ static bool clip_start(void)
         return false;
     }
     clip_game_path(dir,sizeof(dir));
-    mkdir(PSX3D_DIR "/recordings",0777); mkdir(dir,0777);
+    mkdir(BBP_RECORDINGS_DIR,0777); mkdir(dir,0777);
     unsigned id;
     for (id=1;id<=999999;id++) {
         struct stat st;
@@ -200,7 +206,7 @@ static inline __attribute__((always_inline)) void osd_drop_saved(void)
 	}
 }
 
-PSX3D_COLD static void osd_push(const char *text, bool alert)
+PSX3D_COLD_FN(osd_push) static void osd_push(const char *text, bool alert)
 {
 	if (osd_n && !strcmp(osd_q[osd_n - 1].text, text))
 		return;   // the same message again: once is enough
@@ -252,11 +258,11 @@ void emu_osd(const char *text)
 
 PSX3D_COLD_FN(emu_osd_alert) void emu_osd_alert(const char *text)
 {
-	osd_push(text, true);
+	bottom_dim_activity(); osd_push(text, true);   // an alert is raised: it is drawn without ui_game_notice, so wake the bottom screen here
 }
 
 // the clip countdown replaces its own previous line instead of queueing
-PSX3D_COLD static void clip_osd(const char *text)
+PSX3D_COLD_FN(clip_osd) static void clip_osd(const char *text)
 {
     if (osd_n && osd_q[osd_n-1].clip) {
         snprintf(osd_q[osd_n-1].text,sizeof(osd_q[0].text),"%s",text);
@@ -455,7 +461,7 @@ static void make_path(char *out, size_t len, const char *dir, const char *ext)
 /* Bounded truncation is intentional; preserve the validated release code layout. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-truncation"
-	snprintf(out, len, "%s/%s%s", dir, game_name, ext);
+	PS1_ROUTE_PATH(out, len, dir, game_name, ext);
 #pragma GCC diagnostic pop
 }
 
@@ -483,13 +489,13 @@ safe_format_t emu_state_format(void)
 static char disc_names[DISC_NAMES][128];
 static unsigned disc_names_n;
 
-PSX3D_COLD static const char *base_name(const char *path)
+PSX3D_COLD_FN(base_name) static const char *base_name(const char *path)
 {
 	const char *b = strrchr(path, '/');
 	return b ? b + 1 : path;
 }
 
-PSX3D_COLD static void disc_names_init(const char *path)
+PSX3D_COLD_FN(disc_names_init) static void disc_names_init(const char *path)
 {
 	disc_names_n = 0;
 	size_t len = strlen(path);
@@ -513,12 +519,12 @@ PSX3D_COLD static void disc_names_init(const char *path)
 		fclose(f);
 }
 
-PSX3D_COLD static unsigned disc_count(void)
+PSX3D_COLD_FN(disc_count) static unsigned disc_count(void)
 {
 	return have_disk && disk.get_num_images ? disk.get_num_images() : 1;
 }
 
-PSX3D_COLD static void disc_query(char *name, size_t len, unsigned *index, unsigned *count)
+PSX3D_COLD_FN(disc_query) static void disc_query(char *name, size_t len, unsigned *index, unsigned *count)
 {
 	unsigned i = have_disk && disk.get_image_index ? disk.get_image_index() : 0;
 	*index = i;
@@ -527,7 +533,7 @@ PSX3D_COLD static void disc_query(char *name, size_t len, unsigned *index, unsig
 }
 
 // -1: the state's disc is not in this launch; -2: can't tell (use its index)
-PSX3D_COLD static int disc_map(const char *name, unsigned index, unsigned count)
+PSX3D_COLD_FN(disc_map) static int disc_map(const char *name, unsigned index, unsigned count)
 {
 	(void)index; (void)count;
 	if (!disc_names_n || disc_names_n != disc_count())
@@ -545,7 +551,7 @@ static void sta_retire(const char *bak, void *ctx);
 // States: written crash-safe, the previous version kept as .bak, with the
 // checksum sealed into the trailer first (statefile.h). The Continue
 // point's older versions go into the save backups (history.h).
-PSX3D_COLD static bool write_file(const char *path, void *data, size_t size, bool continue_point)
+PSX3D_COLD_FN(write_file) static bool write_file(const char *path, void *data, size_t size, bool continue_point)
 {
 	safe_format_t fmt = emu_state_format();
 	if (continue_point)
@@ -562,14 +568,15 @@ static int game_frames;      // frames since the game (re)started showing   // d
 static void state_ext(char *ext, size_t len, int slot)
 {
 	if (slot == STATE_AUTO)
-		snprintf(ext, len, ".sta");
+		snprintf(ext, len, BBP_LOOSE_AUTO_EXT);
 	else
-		snprintf(ext, len, ".st%d", slot);
+		snprintf(ext, len, BBP_LOOSE_STATE_EXT_FMT, slot);
 }
 
 // The Continue point could not be kept when the player chose Start game:
 // it is never written over this session (the player's old spot wins).
 static bool continue_frozen;
+extern bool bb_save_continue_held __attribute__((alias("continue_frozen")));
 
 static bool state_save_to(int slot)
 {
@@ -609,7 +616,7 @@ static bool state_save_to(int slot)
 // on the New 3DS, 2.4 s on the Old, between the game and the shelf). A game start, a state
 // read and the exit wait for it first (bb_save_settle); a cut-off write leaves the last one.
 typedef struct { char path[PATH_LEN], prefix[PATH_LEN], group[PATH_LEN]; safe_format_t fmt; void *buf; u16 *px; u32 saved; int ticket; } auto_job;
-PSX3D_COLD static void auto_retire(const char *bak,void *arg)
+PSX3D_COLD_FN(auto_retire) static void auto_retire(const char *bak,void *arg)
 {
  auto_job *j=arg;char thm[PATH_LEN+16];unsigned reason,saved,id;
  size_t len=strlen(bak);if(len<4)return;
@@ -617,21 +624,21 @@ PSX3D_COLD static void auto_retire(const char *bak,void *arg)
  state_file_info(bak,&reason,&saved,&id);
  history_adopt(j->group,reason==STATE_WHY_TIMER?HIST_TIMER:HIST_EXIT,".sta",bak,thm,saved,NULL);
 }
-PSX3D_COLD static void auto_done(void *arg,bool ok)
+PSX3D_COLD_FN(auto_done) static void auto_done(void *arg,bool ok)
 {
  auto_job *j=arg;
  if(ok && !(j->px && state_thumb_save_at(j->prefix,STATE_AUTO,j->px,j->saved)))
   log_printf("state: saved slot %d without a thumbnail\n",STATE_AUTO);
  free(j->px);memset(j,0,sizeof(*j));
 }
-PSX3D_COLD static void auto_write(void *arg)
+PSX3D_COLD_FN(auto_write) static void auto_write(void *arg)
 {auto_job *j=arg;(void)bb_final_write(j->ticket);}
-PSX3D_COLD static bool state_save_auto_later(void)
+PSX3D_COLD_FN(state_save_auto_later) static bool state_save_auto_later(void)
 {
 	size_t size = retro_serialize_size();
  /* One final Continue can be outstanding; its context lives until the shell
   * resolves it. No metadata allocation may send failed bytes down a free path. */
- static auto_job final_job;
+ static auto_job final_job __asm__("final_job.0");   /* Keep pinned frame literals on the same symbol. */
  auto_job *j=&final_job;
  if(j->buf){bb_final_capture_failed();return false;}
  void *buf=size?malloc(size):NULL;
@@ -649,7 +656,7 @@ PSX3D_COLD static bool state_save_auto_later(void)
 	make_path(j->path, sizeof(j->path), PSX3D_STATE_DIR, ext);
 	make_path(j->prefix, sizeof(j->prefix), PSX3D_STATE_DIR, "");
 	j->fmt = emu_state_format();
-	j->fmt.retire = auto_retire;j->fmt.ctx=j;snprintf(j->group,sizeof(j->group),"%s",game_name);
+	j->fmt.retire = auto_retire;j->fmt.ctx=j;PS1_FORMAT_GROUP(j->group,sizeof(j->group),"%s",game_name);
 	state_seal(buf, size);
 	j->buf = buf;
 	j->px = state_thumb_take();   // the picture now, while the renderer has it
@@ -657,78 +664,33 @@ PSX3D_COLD static bool state_save_auto_later(void)
 	j->ticket=bb_final_take(j->path,&j->fmt,buf,j->saved,0);
  if(j->ticket<0){free(buf);free(j->px);memset(j,0,sizeof(*j));bb_final_capture_failed();return false;}
  bb_final_after(j->ticket,auto_done,j);
- bb_later(auto_write, j);
+ bb_later(BB_JOB_PS1_AUTO, auto_write, j);
 	return true;
 }
 
 #define NO_SLOT (-99)   // a backup file: no slot thumbnail to repair
-
 // Load the state file path (or its backup, or an unfinished copy); slot:
 // whose thumbnail to bring back with a repaired backup (NO_SLOT: none)
-PSX3D_COLD_FN(state_load_file) static bool state_load_file(const char *path, int slot)
+static BB_MENU_CODE bool state_load_impl(const char *path, int slot, const states_token_t *expected,
+	bool (*take_undo)(void *), void *undo_ctx, bool *kept_out, bool playing, bool *partly_out)
 {
-	safe_format_t fmt = emu_state_format();
-	safe_info_t info;
-	unsigned skip = 0;
-	bool ok = false, found = false, version = false, changed = false, no_memory = false, other_disc = false;
-
-	// the newest good copy the core accepts; one buffer at a time (Old 3DS)
-	for (;;) {
-		void *buf = safe_load(path, &fmt, skip, &info);
-		found |= info.rejected;
-		no_memory |= info.failed;
-		if (!buf)
-			break;
-		found = true;
-		skip |= (2u << info.from) - 1;   // this copy and the ones before it
-		ok = retro_unserialize(buf, fmt.size);
-		if (!ok) {
-			log_printf("state: %s (%s) not loaded (%d)\n", path, info.from == SAFE_CURRENT ? "file" :
-				info.from == SAFE_BACKUP ? "backup" : "unfinished copy", state_last_result);
-			version |= state_last_result == STATE_VERSION;
-			changed |= state_last_result == STATE_PARTLY;
-			other_disc |= state_last_result == STATE_OTHER_DISC;
-			free(buf);
-			if (changed || other_disc)
-				break;   // the backup is from the same disc, and the game must restart now
-			continue;
-		}
-		if (info.from != SAFE_CURRENT) {
-			log_printf("state: %s damaged, loaded the %s\n", path, info.from == SAFE_BACKUP ? "backup" : "unfinished copy");
-			bool fixed = safe_repair(path, &fmt, buf, info.from);
-			if (!fixed)
-				log_printf("state: could not repair %s\n", path);
-			if (slot != NO_SLOT) {
-				char prefix[PATH_LEN];
-				make_path(prefix, sizeof(prefix), PSX3D_STATE_DIR, "");
-				state_thumb_restore(prefix, slot);
-			}
-			emu_osd_alert(fixed ? "That save was damaged: loaded its backup and repaired the file" :
-				"That save was damaged: loaded its backup, could not fix the file");
-		}
-		free(buf);
-		break;
-	}
-	if (ok)
-		rewind_reset();
-	else if (changed) {
-		// never play on in a half-restored game (it could save its card)
-		log_printf("state: game was partly restored, restarting it\n");
-		retro_reset();
-		rewind_reset();
-		emu_osd_alert("That save is damaged: the game was restarted");
-	} else if (other_disc)
-		emu_osd_alert("That save is for a disc that is not part of this game here");
-	else if (no_memory)
-		osd("Not enough memory to load a postcard");
-	else if (!found)
-		osd(slot >= 0 ? "Postcard %d is empty" : "That postcard is gone", SLOT_NO(slot));
-	else if (version)
-		osd("That save is from an incompatible version");
-	else
-		emu_osd_alert("That save is damaged and has no good backup");
+	const char *alert = NULL, *msg = NULL; bool partly = false;
+	bool archive_pending = slot == STATE_AUTO && history_archive_pending(game_name);
+	bool ok = states_load_expected(path, slot, archive_pending, expected, take_undo, undo_ctx, kept_out, retro_unserialize, &alert, &msg, &partly);
+	if (partly_out) *partly_out = partly;
+	/* Only an active session recovers from a partial restore with a reset. */
+	if (!playing) return ok;
+	if (ok) rewind_reset();
+	else if (partly) { retro_reset(); rewind_reset(); }
+	if (alert) emu_osd_alert(alert);
+	else if (msg) osd(msg, SLOT_NO(slot));
 	return ok;
 }
+PSX3D_COLD_FN(state_load_run) static bool state_load_run(const char *path, int slot,
+	const states_token_t *expected, bool (*take_undo)(void *), void *undo_ctx, bool *kept_out, bool *partly_out)
+{ return state_load_impl(path, slot, expected, take_undo, undo_ctx, kept_out, true, partly_out); }
+PSX3D_COLD_FN(state_load_file) static bool state_load_file(const char *path, int slot)
+{ return state_load_run(path, slot, NULL, NULL, NULL, NULL, NULL); }
 
 static bool state_load_from(int slot)
 {
@@ -738,29 +700,30 @@ static bool state_load_from(int slot)
 	return state_load_file(path, slot);
 }
 
+static BB_MENU_CODE bool state_load_at_launch(int slot)
+{
+	char path[PATH_LEN], ext[16];
+	state_ext(ext, sizeof(ext), slot);
+	make_path(path, sizeof(path), PSX3D_STATE_DIR, ext);
+	return state_load_impl(path, slot, NULL, NULL, NULL, NULL, false, NULL);
+}
+
 // ---------------------------------------------------------------- save backups
 
-// Recommended save recovery:
-// every risky action first puts the game (or the slot) it would destroy into
-// the ring of automatic saves (history.h), and the pause menu offers one
-// Undo / Redo of the latest one.
 static void autosave_wait(void);
 static bool save_take(const char *who, void **state, size_t *state_size, u16 **thumb, u64 *thumb_ms);
-
-// A state file and how to find it again: the 3DS can't read file times, so
-// a state is known by its trailer's time and id (0 for states made before)
+// A state file and how to find it again: the 3DS can't read file times, so a state is known by its trailer's time and id (0 for states made before)
 typedef struct { hist_entry_t e; unsigned id; } save_ref_t;
 
-PSX3D_COLD static unsigned file_id(const char *path, unsigned *saved)
+PSX3D_COLD_FN(file_id) static unsigned file_id(const char *path, unsigned *saved)
 {
 	unsigned reason, when, id;
 	state_file_info(path, &reason, &when, &id);
-	if (saved)
-		*saved = when;
+	if (saved) *saved = when;
 	return id;
 }
 
-PSX3D_COLD static bool ref_of(const char *path, hist_kind_t kind, save_ref_t *r)
+PSX3D_COLD_FN(ref_of) static bool ref_of(const char *path, hist_kind_t kind, save_ref_t *r)
 {
 	struct stat st;
 	unsigned saved;
@@ -773,48 +736,42 @@ PSX3D_COLD static bool ref_of(const char *path, hist_kind_t kind, save_ref_t *r)
 	r->e.when = saved;
 	return true;
 }
-
 // a ring entry as a reference (moved there just now)
-PSX3D_COLD static save_ref_t ref_entry(const hist_entry_t *e)
+PSX3D_COLD_FN(ref_entry) static save_ref_t ref_entry(const hist_entry_t *e)
 {
 	save_ref_t r = { *e, file_id(e->path, NULL) };
 	return r;
 }
-
 // the time a state file was saved (0: unknown, the entry gets "now")
-PSX3D_COLD static time_t saved_at(const char *path)
+PSX3D_COLD_FN(saved_at) static time_t saved_at(const char *path)
 {
 	unsigned saved = 0;
 	file_id(path, &saved);
 	return saved;
 }
-
-// The Continue point's version falling off its backup joins the ring
-// ("timer" or "exit" from its trailer), with its thumbnail.
-PSX3D_COLD static void sta_retire(const char *bak, void *ctx)
+// The Continue point's version falling off its backup joins the ring ("timer" or "exit" from its trailer), with its thumbnail.
+PSX3D_COLD_FN(sta_retire) static void sta_retire(const char *bak, void *ctx)
 {
 	(void)ctx;
 	char thm[PATH_LEN + 16];
 	size_t len = strlen(bak);
-	if (len < 4 || continue_frozen)
-		return;
+	if (len < 4 || continue_frozen) return;
 	snprintf(thm, sizeof(thm), "%.*s.thm.bak", (int)(len - 4), bak);
 	unsigned reason, saved, id;
 	state_file_info(bak, &reason, &saved, &id);
 	history_adopt(game_name, reason == STATE_WHY_TIMER ? HIST_TIMER : HIST_EXIT, ".sta", bak, thm, saved, NULL);
 }
-
-// The game as it is now, into the ring before a risky action. On Old 3DS a
-// Continue auto-save up to REUSE_SECONDS old is used instead of waiting
-// 2-3 s for a fresh one, unless it is not_this.
+// Old 3DS reuses a recent Continue point for a safety copy unless the action needs the exact moment.
 #define REUSE_SECONDS (5 * 60)
-PSX3D_COLD static bool safety_copy(hist_kind_t kind, const save_ref_t *not_this, save_ref_t *out)
+// fresh: the path of a copy written just now that has not joined the ring's retention yet (empty: none; a reused
+// Continue point is not a new file). The ring may hold one entry above its limit until the caller settles it.
+PSX3D_COLD_FN(safety_take) static bool safety_take(hist_kind_t kind, const save_ref_t *not_this, save_ref_t *out, char fresh[PATH_LEN], bool exact)
 {
 	char path[PATH_LEN];
-	if (clip_replay_session || dev_remote_game())
-		return false;
+	fresh[0] = 0;
+	if (clip_replay_session || dev_remote_game()) return false;
 	autosave_wait();
-	if (!g_new3ds) {
+	if (!exact && !g_new3ds) {
 		save_ref_t sta;
 		time_t now = time(NULL);
 		make_path(path, sizeof(path), PSX3D_STATE_DIR, ".sta");
@@ -830,9 +787,12 @@ PSX3D_COLD static bool safety_copy(hist_kind_t kind, const save_ref_t *not_this,
 	size_t size;
 	u16 *thumb;
 	u64 t0 = osGetTime();
-	if (!save_take("safety copy", &state, &size, &thumb, NULL))
-		return false;
+	if (!save_take("safety copy", &state, &size, &thumb, NULL)) return false;
 	bool ok = history_next(game_name, kind, ".sta", 0, path, sizeof(out->e.path)) && write_file(path, state, size, false);
+	if (ok && exact && !safe_verify(path, state, size)) {
+		history_discard(path);
+		ok = false;
+	}
 	free(state);
 	if (ok && thumb) {
 		char thm[PATH_LEN + 8];
@@ -841,11 +801,18 @@ PSX3D_COLD static bool safety_copy(hist_kind_t kind, const save_ref_t *not_this,
 	}
 	free(thumb);
 	if (ok) {
-		history_added(game_name, path);
+		snprintf(fresh, PATH_LEN, "%s", path);
 		ok = ref_of(path, kind, out);
 	}
 	log_printf("backups: safety copy (%s) %s in %llu ms\n", history_kind_name(kind), ok ? "written" : "FAILED",
 		osGetTime() - t0);
+	return ok;
+}
+// The copy joins the ring at once (a restore reads its target after this: a full ring must not drop it)
+PSX3D_COLD_FN(safety_copy) static bool safety_copy(hist_kind_t kind, const save_ref_t *not_this, save_ref_t *out)
+{
+	char fresh[PATH_LEN]; bool ok = safety_take(kind, not_this, out, fresh, false);
+	if (fresh[0]) history_added_sparing(game_name, fresh, not_this ? not_this->e.path : NULL);
 	return ok;
 }
 
@@ -859,7 +826,7 @@ static struct {
 	u64 at;                // when the action happened
 } undo;
 
-PSX3D_COLD static void undo_set(undo_what_t what, int slot, const save_ref_t *target)
+PSX3D_COLD_FN(undo_set) static void undo_set(undo_what_t what, int slot, const save_ref_t *target)
 {
 	undo.what = what;
 	undo.redo = false;
@@ -867,17 +834,14 @@ PSX3D_COLD static void undo_set(undo_what_t what, int slot, const save_ref_t *ta
 	undo.target = *target;
 	undo.at = osGetTime();
 }
-
 // where the target is now: the Continue point may have moved on since
 // (to its backup, then into the ring); found by its trailer's id
-PSX3D_COLD static bool undo_resolve(save_ref_t *r)
+PSX3D_COLD_FN(undo_resolve) static bool undo_resolve(save_ref_t *r)
 {
 	char bak[sizeof(r->e.path) + 8];
 	*r = undo.target;
-	if (!access(r->e.path, F_OK) && (!r->id || file_id(r->e.path, NULL) == r->id))
-		return true;
-	if (!r->id)
-		return false;
+	if (!access(r->e.path, F_OK) && (!r->id || file_id(r->e.path, NULL) == r->id)) return true;
+	if (!r->id) return false;
 	snprintf(bak, sizeof(bak), "%s.bak", r->e.path);
 	if (!access(bak, F_OK) && file_id(bak, NULL) == r->id &&
 	    snprintf(r->e.path, sizeof(r->e.path), "%s", bak) < (int)sizeof(r->e.path))
@@ -901,18 +865,17 @@ PSX3D_COLD_FN(slot_paths) static void slot_paths(int slot, char *path, char *thm
 	make_path(path, len, PSX3D_STATE_DIR, ext);
 	snprintf(thm, len + 8, "%s.thm", path);
 }
-
 // a slot's own backup and temp files: an older version would show through
-PSX3D_COLD static void slot_leftovers(const char *path)
+PSX3D_COLD_FN(slot_leftovers) static void slot_leftovers(const char *path)
 {
-	static const char *const ext[] = { ".bak", ".tmp", ".rep", ".thm.bak", ".thm.tmp" };
+	static const char *const ext[] BB_MENU_CONST = { ".bak", ".tmp", ".rep", ".thm.bak", ".thm.tmp" };
 	char other[PATH_LEN + 16];
 	for (size_t i = 0; i < sizeof(ext) / sizeof(ext[0]); i++) {
 		snprintf(other, sizeof(other), "%s%s", path, ext[i]);
 		remove(other);
 	}
 }
-
+static const char earlier_continue[] BB_MENU_CONST = " goes back to the earlier Continue point";
 // Undo (or Redo) the latest risky action; true when the game changed
 PSX3D_COLD_FN(undo_run) static bool undo_run(void)
 {
@@ -927,160 +890,144 @@ PSX3D_COLD_FN(undo_run) static bool undo_run(void)
 		undo.what = UNDO_NONE;
 		return false;
 	}
-	if (undo.what == UNDO_SAVE || undo.what == UNDO_DELETE) {
+	if (undo.what == UNDO_DELETE) {
 		slot_paths(undo.slot, path, thm, sizeof(path));
-		bool slot_used = !access(path, F_OK);
-		// the slot's current file swaps places with the kept one
-		if (slot_used && !history_adopt(game_name, undo.what == UNDO_SAVE ? HIST_SAVE : HIST_DELETE,
-				strrchr(path, '.'), path, thm, saved_at(path), &moved)) {
-			osd("Can't %s %s: could not keep the postcard there now", redo ? "redo" : "undo", what);
-			return false;
-		}
-		if (slot_used)
-			now = ref_entry(&moved);
-		bool back = !(undo.what == UNDO_DELETE && redo);   // redo delete: the slot stays empty
-		if (back && !history_take(&target.e, path)) {
-			if (slot_used)
-				history_take(&moved, path);
-			osd("Can't %s %s", redo ? "redo" : "undo", what);
-			return false;
-		}
+		if (!states_undo_delete(path, game_name, redo, &target.e)) return false;
+		undo.target = ref_entry(&target.e);
+		undo.redo = !redo;
+		osd("%s %s of postcard %d", redo ? "Redid" : "Undid", what, SLOT_NO(undo.slot));
+		return false;
+	}
+	if (undo.what == UNDO_SAVE) {
+		slot_paths(undo.slot, path, thm, sizeof(path));
+		int swapped = states_swap_slot(path, thm, game_name, &target.e, &moved);
+		if (swapped < 0) { osd("Can't %s %s", redo ? "redo" : "undo", what); return false; }
 		slot_leftovers(path);
-		// what Redo brings back: the slot's previous file (now in the ring),
-		// or the file that just came back into the empty slot
-		if (!slot_used && !ref_of(path, undo.what == UNDO_SAVE ? HIST_SAVE : HIST_DELETE, &now))
-			now = target;
+		if (swapped) now = ref_entry(&moved);
+		else if (!ref_of(path, HIST_SAVE, &now)) now = target;
 		undo.target = now;
 		undo.redo = !redo;
 		osd("%s %s of postcard %d", redo ? "Redid" : "Undid", what, SLOT_NO(undo.slot));
 		return false;
 	}
 	bool have_now = safety_copy(HIST_RESTORE, &target, &now);
-	if (!have_now)
-		emu_osd_alert("Could not keep a copy of the game as it is now");
-	if (!state_load_file(target.e.path, NO_SLOT))
-		return false;
-	if (have_now)
-		undo.target = now;
+	if (!have_now) emu_osd_alert("Could not keep a copy of the game as it is now");
+	if (!state_load_file(target.e.path, NO_SLOT)) return false;
+	if (have_now) undo.target = now;
 	else
 		undo.what = UNDO_NONE;
 	undo.redo = !redo;
-	osd(redo ? "Redid %s" : "Undid %s. Redo it in the menu", what);
+	bool older = have_now && now.e.kind == HIST_TIMER;
+	osd("%s %s%s%s", redo ? "Redid" : "Undid", what, older ? (redo ? ". Undo" : ". Redo") : (have_now && !redo ? ". Redo it in the menu" : ""), older ? earlier_continue : "");
 	return true;
 }
 
-// Load slot state_slot: the game as it is now goes into the ring first
-PSX3D_COLD_FN(state_load) static void state_load(void)
+typedef struct { save_ref_t copy; char fresh[PATH_LEN]; } load_copy_t;
+PSX3D_COLD_FN(load_safety) static bool load_safety(void *ctx) { load_copy_t *c = ctx; return safety_take(HIST_LOAD, NULL, &c->copy, c->fresh, false); }
+// Load slot state_slot: the game as it is now is kept first, provisionally: it joins the ring (and its trim) only
+// when the load went ahead; a refused postcard leaves the ring and the Undo as they were
+PSX3D_COLD_FN(state_load) static void state_load(const states_token_t *expected)
 {
-	save_ref_t copy;
-	bool kept = safety_copy(HIST_LOAD, NULL, &copy);
-	if (!state_load_from(state_slot))
-		return;
+	char path[PATH_LEN], ext[16]; load_copy_t c = { 0 }; bool kept = false, partly = false;
+	state_ext(ext, sizeof(ext), state_slot); make_path(path, sizeof(path), PSX3D_STATE_DIR, ext);
+	bool ok = state_load_run(path, state_slot, expected, load_safety, &c, &kept, &partly);
+	if (c.fresh[0]) { if (ok || partly) history_added_sparing(game_name, c.fresh, NULL); else history_discard(c.fresh); }
+	if (!ok && !partly) return;
+	undo.what = UNDO_NONE;
+	if (!ok) return;
 	if (kept) {
-		undo_set(UNDO_LOAD, -1, &copy);
-		osd(UI_PC_LOADED ". Undo it in the menu", SLOT_NO(state_slot));
-	} else
-		osd(UI_PC_LOADED, SLOT_NO(state_slot));
+		undo_set(UNDO_LOAD, -1, &c.copy);
+		osd(UI_PC_LOADED ". Undo%s", SLOT_NO(state_slot), c.fresh[0] ? " it in the menu" : earlier_continue);
+	} else osd(UI_PC_LOADED, SLOT_NO(state_slot));
 }
-
 // Save to slot state_slot: a save already there goes into the ring first
-PSX3D_COLD_FN(slot_save_over) static void slot_save_over(void)
+PSX3D_COLD_FN(slot_save_over) static void slot_save_over(const states_token_t *expected)
 {
 	char path[PATH_LEN], thm[PATH_LEN + 8];
 	hist_entry_t old;
 	autosave_wait();
 	slot_paths(state_slot, path, thm, sizeof(path));
-	bool kept = !access(path, F_OK) && !clip_replay_session && !dev_remote_game() &&
-		history_adopt(game_name, HIST_SAVE, strrchr(path, '.'), path, thm, saved_at(path), &old);
-	if (!state_save_to(state_slot)) {
-		if (kept)
-			history_take(&old, path);   // the old save back where it was
-		osd(UI_PC_SAVE_FAILED);
-		return;
+	bool kept = false;
+	if (!clip_replay_session && !dev_remote_game()) {
+		int result = states_backup_slot_expected(path, game_name, &old, expected);
+		if (result < 0) { osd(result == -2 ? states_stale_save_osd : UI_PC_SAVE_FAILED); return; }
+		kept = result > 0;
 	}
-	if (kept) {
-		save_ref_t r = ref_entry(&old);
-		undo_set(UNDO_SAVE, state_slot, &r);
-		osd(UI_PC_SAVED_OVER, SLOT_NO(state_slot));
-	} else
-		osd(UI_PC_SAVED, SLOT_NO(state_slot));
+	if (!state_save_to(state_slot)) { osd(UI_PC_SAVE_FAILED); return; }
+	if (kept) { save_ref_t r = ref_entry(&old); undo_set(UNDO_SAVE, state_slot, &r); osd(UI_PC_SAVED_OVER, SLOT_NO(state_slot)); }
+	else osd(UI_PC_SAVED, SLOT_NO(state_slot));
 }
-
 // An automatic save from the ring: the game as it is now is kept first
 PSX3D_COLD_FN(ring_restore) static void ring_restore(const hist_entry_t *e)
 {
+	if (access(e->path, F_OK)) { osd(states_gone_osd); return; }   // a stale row: no safety copy may join (and trim) the ring for a target that is gone
 	save_ref_t copy, target = ref_entry(e);
 	bool kept = safety_copy(HIST_RESTORE, &target, &copy);
-	if (!state_load_file(e->path, NO_SLOT))
-		return;
+	if (!state_load_file(e->path, NO_SLOT)) return;
+	undo.what = UNDO_NONE;
 	if (kept) {
 		undo_set(UNDO_RESTORE, -1, &copy);
-		osd("Went back to an older save. Undo it in the menu");
+		osd("Went back to an older save. Undo%s", copy.e.kind == HIST_TIMER ? earlier_continue : " it in the menu");
 	}
 }
-
 // A memory card copy back in: the game restarts (it keeps its own view of
 // the card); the card as it was is kept in the backups
 PSX3D_COLD_FN(card_put_back) static void card_put_back(const hist_entry_t *e)
 {
 	save_ref_t copy;
-	bool kept = safety_copy(HIST_RESET, NULL, &copy);
-	if (!cards_put_back(e)) {
-		emu_osd_alert("Could not put that memory card back");
+	char fresh[PATH_LEN];
+	if (!safety_take(HIST_RESET, NULL, &copy, fresh, true)) {
+		if (fresh[0]) history_discard(fresh);
+		emu_osd_alert("Could not keep a copy of the game as it is now");
 		return;
 	}
+	card_restore_result result = cards_put_back(e);
+	if (result == CARD_RESTORE_REFUSED) {
+		history_discard(fresh);
+		return;
+	}
+	history_added_sparing(game_name, fresh, result == CARD_RESTORE_WRITE_FAILED && undo.what ? undo.target.e.path : NULL);
+	if (result != CARD_RESTORE_DONE) return;
 	retro_reset();
 	rewind_reset();
-	if (kept)
-		undo_set(UNDO_RESET, -1, &copy);
+	undo_set(UNDO_RESET, -1, &copy);
 	osd("Memory card put back: the game restarted");
 }
 
-// A file there, or the SD card could not say (only "not there" counts as absent): Start over keeps it.
-PSX3D_COLD static bool maybe_there(const char *path) { return !access(path, F_OK) || errno != ENOENT; }
-
-// Start game at "Continue?": the Continue point (and its backup) go into
-// the ring, so a misclick is undone from the pause menu. false: one could not
-// be moved (or looked at): it stays (the point too when its backup does, as
-// on GBA), nothing writes the Continue point and the question stays up.
+/* Archive the complete Continue family before releasing the write hold. */
 PSX3D_COLD_FN(continue_declined) static bool continue_declined(void)
 {
 	char sta[PATH_LEN], thm[PATH_LEN + 8], bak[PATH_LEN + 8], bthm[PATH_LEN + 16], tmp[PATH_LEN + 8];
 	hist_entry_t e;
 	unsigned reason, saved, id;
-	if (clip_replay_session || dev_remote_game())
-		return true;
+	if (clip_replay_session || dev_remote_game()) return true;
 	make_path(sta, sizeof(sta), PSX3D_STATE_DIR, ".sta");
 	snprintf(thm, sizeof(thm), "%s.thm", sta);
 	snprintf(bak, sizeof(bak), "%s.bak", sta);
 	snprintf(bthm, sizeof(bthm), "%s.thm.bak", sta);
 	snprintf(tmp, sizeof(tmp), "%s.tmp", sta);
-	bool bak_left = maybe_there(bak);
-	if (!access(bak, F_OK)) {   // older first: the declined point is the newest entry
-		state_file_info(bak, &reason, &saved, &id);
-		bak_left = !history_adopt(game_name, reason == STATE_WHY_TIMER ? HIST_TIMER : HIST_EXIT, ".sta", bak, bthm, saved, NULL);
-	}
-	bool kept = !bak_left && (!access(sta, F_OK) ? history_adopt(game_name, HIST_START, ".sta", sta, thm, saved_at(sta), &e) :
-		!access(tmp, F_OK) && history_adopt(game_name, HIST_START, ".sta", tmp, NULL, saved_at(tmp), &e));
-	if (kept) {
+	state_file_info(bak, &reason, &saved, &id);
+	const hist_copy copies[] = {
+		{bak, bthm, reason == STATE_WHY_TIMER ? HIST_TIMER : HIST_EXIT, saved},
+		{tmp, NULL, HIST_EXIT, saved_at(tmp)}, {sta, thm, HIST_START, saved_at(sta)}
+	};
+	continue_frozen = true;
+	autosave_wait();
+	continue_frozen = !history_adopt_copies(game_name, ".sta", copies, 3, &e);
+	if (continue_frozen) log_printf("game: Start over NOT done: the old Continue point could not be moved (kept)\n");
+	else if (e.path[0]) {
 		save_ref_t r = ref_entry(&e);
 		undo_set(UNDO_START, -1, &r);
-	}
-	continue_frozen = bak_left || (!kept && (maybe_there(sta) || maybe_there(tmp)));   // never written over: the old spot wins
-	if (continue_frozen)
-		log_printf("game: Start over NOT done: the old Continue point could not be moved (kept)\n");
-	else if (kept)
 		osd("Started fresh. Your old spot is kept: Undo in the menu");
+	}
 	return !continue_frozen;
 }
 
 bool emu_debug_state(int slot, bool save)
 {
-	if (!core_initialized || slot < 0 || slot >= SLOT_COUNT)
-		return false;
+	if (!core_initialized || slot < 0 || slot >= SLOT_COUNT) return false;
 	bool ok = save ? state_save_to(slot) : state_load_from(slot);
-	if (ok)   // the slot in use now; the next game still starts as asked (not from this slot)
-		state_slot = slot;
+	if (ok) state_slot = slot;   // the slot in use now; the next game still starts as asked (not from this slot)
 	return ok;
 }
 
@@ -1096,14 +1043,13 @@ static const char *const menu_names[] = {"Resume", "Undo", "Record test clip", "
 										 "Cheats", "Settings",	 "Reset game", "Quit game", "Fast forward", "Rewind"};
 // the shared row an item is (BB_PAUSE_*: the row of that name on the shared card), -1 for the PS1's own rows
 // (disc, test clip, fast forward, rewind). A name lookup, not a table: emu.c gains no data.
-PSX3D_COLD static int menu_kind(int item)
+PSX3D_COLD_FN(menu_kind) static int menu_kind(int item)
 {
 	for (int k = 0; k < BB_PAUSE_KINDS; k++)
-		if (k != BB_PAUSE_SYSTEM && !strcmp(bb_pause_row_name(k), menu_names[item]))
-			return k;
+		if (k != BB_PAUSE_SYSTEM && !strcmp(bb_pause_row_name(k), menu_names[item])) return k;
 	return -1;
 }
-static const unsigned char menu_order[M_COUNT] = {M_RESUME, M_UNDO, M_SAVE, M_LOAD, M_SETTINGS, M_CHEATS, M_DISC, M_CLIP, M_FF, M_REWIND, M_RESET, M_EXIT};
+static const unsigned char menu_order[M_COUNT] = {M_RESUME, M_UNDO, M_SAVE, M_LOAD, M_RESET, M_EXIT, M_SETTINGS, M_CHEATS, M_DISC, M_CLIP, M_FF, M_REWIND};
 typedef struct {
 	int sel, items[M_COUNT], nitems;
 	flist_t fl;
@@ -1142,13 +1088,13 @@ static const char *card_title(void)
 		*dot = 0;
 	return title;
 }
-static const unsigned char menu_icon[M_COUNT] = {UI_ICON_PLAY, UI_ICON_BACK, UI_ICON_TV, UI_ICON_SAVE, UI_ICON_LOAD, UI_ICON_DISC, UI_ICON_STAR,
+/* Leave the five former suffix pointers before the frame loop's anchored constants. */
+static const unsigned char menu_icon[M_COUNT + 5 * sizeof(void *)] = {UI_ICON_PLAY, UI_ICON_BACK, UI_ICON_TV, UI_ICON_SAVE, UI_ICON_LOAD, UI_ICON_DISC, UI_ICON_STAR,
 												UI_ICON_SLIDERS, UI_ICON_RESET, UI_ICON_EXIT, UI_ICON_FF, UI_ICON_REWIND};
-// One card row (ui_card_draw): the list callbacks' words, then what the card adds.
 static void menu_card_row(int i, void *ud, ui_card_row_t *r)
 {
 	menu_t *m = ud;
-	static char text[32];   // the value as shown (kept: emu.c's statics keep their section-anchor offsets)
+	static char text[32] __asm__("text.7");   /* Name used by the pinned menu row. */
 	int item = m->items[i], kind = menu_kind(item);
 	r->label = item != M_UNDO && kind >= 0 ? bb_pause_row_name(kind) : menu_label(i, ud);
 	r->value = menu_value(i, ud);
@@ -1190,8 +1136,15 @@ static bool game_menu_open;
 static bool autosave_is_due(void);
 static void autosave_start(const char *why);
 
+static PSX3D_COLD_FN(recover_postcard_undo) void recover_postcard_undo(void)
+{
+	if (undo.what != UNDO_NONE || dev_remote_game() || clip_replay_session) return;
+	states_deleted_t deleted = states_find_deleted(game_name);
+	if (deleted.done) { save_ref_t ref = ref_entry(&deleted.entry); undo_set(UNDO_DELETE, deleted.slot, &ref); }
+}
+
 // the rows (the Undo row shows the latest risky action and its age)
-PSX3D_COLD static void menu_build(menu_t *m)
+PSX3D_COLD_FN(menu_build) static void menu_build(menu_t *m)
 {
 	m->nitems = 0;
 	for (int o = 0; o < M_COUNT; o++) {
@@ -1203,13 +1156,7 @@ PSX3D_COLD static void menu_build(menu_t *m)
 		if (i == M_UNDO) {   // the latest risky action, its age
 			if (clip_replay_session || dev_remote_game())
 				continue;
-			if (undo.what == UNDO_NONE) {   // listed anyway, so players know where it is
-				continue;   // the card lists Undo only after something could be undone
-				snprintf(m->undo, sizeof(m->undo), "Undo");
-				snprintf(m->undo_age, sizeof(m->undo_age), "nothing yet");
-				m->items[m->nitems++] = i;
-				continue;
-			}
+			if (undo.what == UNDO_NONE) continue;
 			u64 min = (osGetTime() - undo.at) / 60000;
 			snprintf(m->undo, sizeof(m->undo), "%s %s", undo.redo ? "Redo" : "Undo", undo_names[undo.what]);
 			if (min < 1)
@@ -1224,19 +1171,12 @@ PSX3D_COLD static void menu_build(menu_t *m)
 	}
 }
 
-// Slots with a save and the first empty one: read when the card opens and after a save (SLOT_COUNT stat calls).
-PSX3D_COLD static void menu_scan(menu_t *m)
+// Refresh slot counts after showing the pause card or saving a postcard.
+PSX3D_COLD_FN(menu_scan) static void menu_scan(menu_t *m)
 {
-	m->slots.used = 0;
-	m->slots.free_card = -1;
-	for (int i = 0; i < SLOT_COUNT; i++) {
-		char path[PATH_LEN], thm[PATH_LEN + 8];
-		slot_paths(i, path, thm, sizeof(path));
-		if (!access(path, F_OK))
-			m->slots.used++;
-		else if (m->slots.free_card < 0)
-			m->slots.free_card = i;
-	}
+	char prefix[PATH_LEN];
+	make_path(prefix, sizeof(prefix), PSX3D_STATE_DIR, "");
+	states_slots_scan(prefix, &m->slots.used, &m->slots.free_card);
 }
 static void menu_note(menu_t *m, const char *text)
 {
@@ -1244,17 +1184,16 @@ static void menu_note(menu_t *m, const char *text)
 	m->note_until = svcGetSystemTick() + 3ULL * SYSCLOCK_ARM11;
 }
 #define PAUSE_REWIND_STEPS 18   // about three seconds of game time: the history keeps six steps a second
-static bool continue_prompt(const char *prefix);
+static void continue_in_play(const char *prefix);
 static bool leave_unplayed(void);
 
-// Returns false when the user wants to leave the game.
 static void game_draw_bottom(void *ud); /* shared presentation, defined below */
 /* After the pause card closes the held game picture goes up and the shared 150 ms reveal plays on it, one present
  * per refresh (video_present_screens only waits for the GPU, so the vblank is waited here). Without it the screen
  * stayed dark until the next frame had been emulated and the reveal then jumped (a slow first frame was 350 ms of
  * black in the Azahar film). Cold and not inlined: run_game's code stays as it was. Ends when the reveal is over
  * (or after 400 ms); logs the presents it took. */
-__attribute__((noinline, section(".psx3d_cold.text"))) static void resume_picture(void)
+PSX3D_COLD_FN(resume_picture) static void resume_picture(void)
 {
 	u64 start = svcGetSystemTick();
 	unsigned presents = 0;
@@ -1268,7 +1207,22 @@ __attribute__((noinline, section(".psx3d_cold.text"))) static void resume_pictur
 	} while (__atomic_load_n(&ui_resume_pending, __ATOMIC_ACQUIRE) && svcGetSystemTick() - start < SYSCLOCK_ARM11 * 2 / 5);
 	log_printf("pause: reveal %u presents in %u ms\n", presents, (unsigned)((svcGetSystemTick() - start) / (SYSCLOCK_ARM11 / 1000)));
 }
-PSX3D_COLD static bool menu_run(int initial_screen)
+/* Moving onto Quit only selects it. Kept out of menu_run so its switch tables keep their reviewed layout. */
+PSX3D_COLD_FN(menu_card_input) static u32 menu_card_input(menu_t *m,u32 k)
+{if(bb_pause_closing(&m->sel,&k))return k;int prev=m->sel;k=bb_pause_panel_input(&m->fl,m->nitems,&m->sel,k);return m->sel!=prev && m->items[m->sel]==M_EXIT?k&~KEY_A:k;}
+static BB_MENU_CODE void menu_present(void *arg,const char *note)
+{
+ menu_t *m=arg;
+ if(note){menu_note(m,note);if(note==saving_postcard)m->note_until=UINT64_MAX;}
+ else if(m->note_until==UINT64_MAX)m->note_until=0;
+ bb_pause_panel_update(&m->fl,m->sel,m->nitems);
+ ui_pause_frame();ui_begin();
+ ui_page_present(false,menu_draw_top,menu_draw_bottom,m);
+}
+static BB_MENU_CODE void menu_refresh(void *arg)
+{recover_postcard_undo();menu_build(arg);menu_scan(arg);}
+
+PSX3D_COLD_FN(menu_run) static bool menu_run(int initial_screen)
 {
 	if (initial_screen == DEV_UI_RESUME)
 		return true;
@@ -1283,18 +1237,17 @@ PSX3D_COLD static bool menu_run(int initial_screen)
  ui_pause_motion(1);
 	menu_build(&m);
 	m.slots.saved_card = -1;
-	menu_scan(&m);
-	log_printf("pause: card open, %d rows, linear free %uK, heap free %uK\n", m.nitems, (unsigned)(linearSpaceFree() / 1024), (unsigned)(bb_heap_available() / 1024));
 	if (have_disk && disk.get_image_index)
 		menu_disc = disk.get_image_index();
 	audio_pause(true);
-	cards_save_now();
+	bb_pause_card_open(&m.sel);
+	if(!ui_pause_open())goto leave;
+	if(!ps1_pause_save(&m,menu_present,menu_refresh))goto leave;
+	opening_keys=input_keys_held() & (KEY_X|KEY_TOUCH|KEY_A|KEY_B);
 	if (autosave_is_due())
 		autosave_start("pause menu");
 	if (initial_screen == DEV_UI_SETTINGS && settings_ui_run(true, NULL))
 		goto resume;
- ui_card_update(&m.fl,m.sel,m.nitems);
- if (!ui_pause_open()) goto leave;
 	while (aptMainLoop()) {
 		if (dev_tick(true)) {
             if(!remote_exit)remote_edge=true;
@@ -1302,10 +1255,9 @@ PSX3D_COLD static bool menu_run(int initial_screen)
 		}
 		int screen = dev_ui_take();
 		if (screen == DEV_UI_CONTINUE || initial_screen == DEV_UI_CONTINUE) {
-			// Remote test of the continue prompt (normally shown only at game start).
 			char prefix[PATH_LEN];
 			make_path(prefix, sizeof(prefix), PSX3D_STATE_DIR, "");
-			(void)continue_prompt(prefix);   // Back: back to the game (it was running)
+			continue_in_play(prefix);   // Back: return to the game that was already running.
 			goto resume;
 		}
 		if (screen == DEV_UI_SETTINGS && settings_ui_run(true, NULL))
@@ -1327,24 +1279,23 @@ PSX3D_COLD static bool menu_run(int initial_screen)
         opening_keys &= input_keys_held();
         pending_keys |= keys & ~opening_keys;
         keys=pending_keys;pending_keys=0;
-		u32 k = LIST_BACK(ui_bar_input(bar, menu_bar(&m, bar), keys));
- k=ui_card_input(&m.fl,m.nitems,&m.sel,k);
+		u32 k = LIST_BACK(bb_pause_card_input(bar, menu_bar(&m, bar), keys));
+ k=menu_card_input(&m,k);
         k=ui_swap_pause_keys(k);
         if(remote_edge) {k|=UI_SWAP_REMOTE;remote_edge=false;}
         int picked=m.items[m.sel];
         u32 swaps=KEY_B|UI_SWAP_REMOTE;   /* back to the game, or out of it; every other row opens a menu at once */
         if(picked==M_RESUME || picked==M_DISC || picked==M_FF || picked==M_EXIT ||
            (picked==M_UNDO && undo.what!=UNDO_NONE))swaps|=KEY_A;
-        k=ui_swap_keys(k,swaps);
-        if(k&UI_SWAP_REMOTE)goto leave;
-
+        k=bb_pause_card_swap_keys(k,swaps);
+        if(k&UI_SWAP_REMOTE){bb_pause_quit_mark();goto leave;}
 		if (k & KEY_B)
 			break;
 		if (k & KEY_X) {   // one tap: a postcard in the first empty slot
 			if (m.slots.free_card >= 0) {
 				int before = m.slots.used;
 				state_slot = m.slots.free_card;
-				slot_save_over();
+				slot_save_over(NULL);
 				menu_scan(&m);
 				if (m.slots.used > before) {   // the file is there
 					bb_pause_slots_saved(&m.slots, state_slot);
@@ -1386,14 +1337,14 @@ PSX3D_COLD static bool menu_run(int initial_screen)
 			case M_SAVE:
 			case M_LOAD:
 				if (k & KEY_A) {
-					bool saving = m.items[m.sel] == M_SAVE;
+					bool saving = m.items[m.sel] == M_SAVE; autosave_wait();   // the pause's periodic writer is done before the board reads the ring
                     if(!saving && !m.slots.used) {menu_note(&m,UI_PC_NOTHING_SAVED);break;}
 					char prefix[PATH_LEN];
 					make_path(prefix, sizeof(prefix), PSX3D_STATE_DIR, "");
 					int slot = state_slot;
 					states_pick_t pick = { .page = STATES_PAGE_SLOTS };
 					states_deleted.done = false;
-					int page = states_run(saving, prefix, game_title, &slot, &pick);
+					ui_page_navigate(PAGE_POSTCARDS_OPEN); int page = states_run(saving, prefix, game_title, &slot, &pick);
 					if (states_deleted.done) {
 						save_ref_t r = ref_entry(&states_deleted.entry);
 						undo_set(UNDO_DELETE, states_deleted.slot, &r);
@@ -1401,9 +1352,9 @@ PSX3D_COLD static bool menu_run(int initial_screen)
 					if (page >= 0) {
 						state_slot = slot;
 						if (page == STATES_PAGE_SLOTS && saving)
-							slot_save_over();
+							slot_save_over(&pick.token);
 						else if (page == STATES_PAGE_SLOTS)
-							state_load();
+							state_load(&pick.token);
 						else if (page == STATES_PAGE_RING)
 							ring_restore(&pick.entry);
 						else
@@ -1411,7 +1362,7 @@ PSX3D_COLD static bool menu_run(int initial_screen)
 						goto resume;
 					}
 					state_slot = slot;
-					m.fl.init = false;
+					m.fl.init = false;   ui_page_navigate(PAGE_POSTCARDS_BACK);   // back to the card
 					if (states_deleted.done) {
 						menu_build(&m);
 						m.sel = 0;
@@ -1436,11 +1387,10 @@ PSX3D_COLD static bool menu_run(int initial_screen)
 					goto resume;
 				break;
 			case M_SETTINGS:
-				if ((k & KEY_A) && settings_ui_run(true, NULL))
-					goto resume;
+				if ((k & KEY_A) && settings_ui_run(true, NULL)) goto resume;   // Settings is the next page
 				break;
 			case M_RESET:
-				if ((k & KEY_A) && ui_confirm_action("Reset game?",
+				if ((k & KEY_A) && ui_confirm_destructive_action("Reset game?",
 						"Restart the game from the beginning. The game as it is now is kept in the backups.",
 						"A  Reset game", true)) {
 					save_ref_t copy;
@@ -1486,27 +1436,25 @@ PSX3D_COLD static bool menu_run(int initial_screen)
 				break;
 			case M_EXIT:
 				if (k & KEY_A) {
-					config_save();
+					ui_swap_cover();bb_pause_quit_mark();
+					config_game_store();   // config_game_end writes the per-game values
                     goto leave;
 				}
 				break;
 			}
-		ui_card_update(&m.fl, m.sel, m.nitems);
-        ui_pause_frame();
-		ui_begin();
-		video_present_vsync(false, menu_draw_top, menu_draw_bottom, &m);   // the CRT draws the paused picture itself
+		menu_present(&m,NULL);
 	}
 	if (!aptShouldClose())
 		goto resume;
 leave:
- bb_pause_scene_set(NULL, NULL, NULL);
+ ui_page_navigate(PAGE_GAME_RESUME); bb_pause_scene_set(NULL, NULL, NULL);
  ui_pause_close();
  ui_pause_motion(1);
  game_menu_open=false;
 	playlog_pause(false);
 	return false;
 resume:
- bb_pause_scene_set(NULL, NULL, NULL);
+ ui_page_navigate(PAGE_GAME_RESUME); bb_pause_scene_set(NULL, NULL, NULL);
  if (!ui_pause_close()) goto leave;
  ui_pause_motion(1);
 	log_printf("pause: card closed, linear free %uK, heap free %uK\n", (unsigned)(linearSpaceFree() / 1024), (unsigned)(bb_heap_available() / 1024));
@@ -1524,8 +1472,6 @@ resume:
 
 // In game the top screen shows only the game. Everything else lives on
 // the otherwise black bottom screen.
-static void game_draw_bottom(void *ud); /* rendered by the shared emu component */
-
 // Without a touch panel or FPS counter the bottom backlight can turn off.
 // Touch still works, so tapping it opens the menu.
 static bool bottom_dark;
@@ -1585,12 +1531,7 @@ static void set_game_name(const char *path)
 		*dot = 0;
 }
 
-// Close in the HOME Menu (also Power off from there) wakes us without the
-// GPU: the HOME Menu keeps it for its "Closing software" screen. A state
-// needs the GPU (its drawing is read back, the thumbnail is a GPU copy), so
-// the auto-save is taken on the way to HOME and written only if we are then
-// closed. Coming back drops it.
-static void autosave_wait(void);
+// Capture the auto-save before HOME takes the GPU. Write it only on Close.
 static void autosave_failed(const char *what);
 static void *home_state;
 static size_t home_state_size;
@@ -1895,52 +1836,108 @@ static void game_apt(APT_HookType hook, void *param)
 	}
 }
 
-// "Continue?": A loads the Continue point; Y opens the save backups (an older one); X starts over (the point
-// to the ring; when it cannot be moved the question stays up and says so); B (or Close) goes back: false, the
-// launch leaves before anything runs (leave_unplayed).
-PSX3D_COLD_FN(continue_prompt) static bool continue_prompt(const char *prefix)
+static BB_MENU_CODE const char *continue_note(bool over_failed)
+{
+	return over_failed ? bb_continue_over_failed : ps1_bios_continue_note();
+}
+/* A failed restore must be distinguishable from Back before the first frame. */
+enum { CONTINUE_BACK, CONTINUE_PLAY, CONTINUE_FAILED };
+static BB_MENU_CODE bool continue_loaded(bool playing)
+{
+	if (!(playing ? state_load_from(STATE_AUTO) : state_load_at_launch(STATE_AUTO)))
+		return false;
+	osd("Continuing where you left off");
+	return true;
+}
+BB_MENU_CODE static int continue_question(const char *prefix, bool playing)
 {
 	bool over_failed = false;
 	for (;;) {
-		int r = states_resume_prompt(prefix, game_title, over_failed);
-		continue_frozen = false;   // answered (a failed Start over kept it till now)
+		int r = aptMainLoop() && gspHasGpuRight() ?
+			states_resume_prompt(prefix, game_title, continue_note(over_failed)) : RESUME_BACK;
 		if (r == RESUME_CONTINUE) {
-			if (state_load_from(STATE_AUTO)) osd("Continuing where you left off");
-			return true;
+			if (aptMainLoop() && gspHasGpuRight())
+				return continue_loaded(playing) ? CONTINUE_PLAY : CONTINUE_FAILED;
+			r = RESUME_BACK;
 		}
 		if (r == RESUME_START) {
 			if (continue_declined())
-				return true;
+				return CONTINUE_PLAY;
 			over_failed = true;   // nothing starts over: the old spot stays, the question again
 			continue;
 		}
 		if (r == RESUME_BACK || (over_failed && r == RESUME_NONE)) {   // NONE: the SD card no longer shows it
 			log_printf("game: back at the Continue question\n");
 			bb_continue_went_back();
-			return false;
+			return CONTINUE_BACK;
 		}
 		if (r != RESUME_OLDER)
-			return true;
+			return CONTINUE_PLAY;
 		states_pick_t pick = { .page = STATES_PAGE_RING };
 		int slot = 0;
-		if (states_run(false, prefix, game_title, &slot, &pick) == STATES_PAGE_RING && state_load_file(pick.entry.path, NO_SLOT)) {
-			osd("Loaded an older auto-save");
-			return true;
+		if (states_run(false, prefix, game_title, &slot, &pick) == STATES_PAGE_RING) {
+			ui_page_game_started();
+			bool partly;
+			if (state_load_impl(pick.entry.path, NO_SLOT, NULL, NULL, NULL, NULL, playing, &partly)) {
+				osd("Loaded an older auto-save");
+				return CONTINUE_PLAY;
+			}
+			if (!playing && partly)
+				return CONTINUE_FAILED;
 		}
+		if (aptMainLoop()) ui_page_navigate(PAGE_OLDER_BACK);
 	}
 }
-
+static BB_MENU_CODE void continue_in_play(const char *prefix)
+{ (void)continue_question(prefix, true); }
 bool emu_continue_now;
-
-// Why a game didn't start, in words a player can act on (main.c shows it).
 static char load_error[320];
+BB_MENU_CODE bool emu_launch_failed(void) { return load_error[0] != 0; }
 PSX3D_COLD_FN(emu_load_error) const char *emu_load_error(void)
 {
 	return load_error[0] ? load_error : "Could not start the game\nThe disc could not be read.";
 }
+static BB_MENU_CODE bool load_requested_postcard(int slot)
+{
+	state_slot = slot;
+	bool loaded = state_load_at_launch(slot);
+	log_printf("test: slot %d %s\n", slot, loaded ? "loaded" : "failed");
+	return loaded;
+}
+static BB_MENU_CODE bool launch_continue(const char *prefix)
+{
+	if (emu_launch_home_continue || emu_launch_postcard >= 0) {
+		char path[PATH_LEN];
+		unsigned present;
+		make_path(path, sizeof(path), PSX3D_STATE_DIR, BBP_LOOSE_AUTO_EXT);
+		continue_frozen = safe_candidates(path, &present) != SAFE_NAME_ABSENT || history_archive_pending(game_name);
+	}
+	if (emu_launch_postcard >= 0) {
+		if (load_requested_postcard(emu_launch_postcard)) return true;
+		strcpy(load_error, "\n" UI_PC_LOAD_FAILED);
+		return false;
+	}
+	int answer = emu_launch_home_continue ? (continue_loaded(false) ? CONTINUE_PLAY : CONTINUE_FAILED) :
+	                                 continue_question(prefix, false);
+	if (answer == CONTINUE_FAILED) {
+		strcpy(load_error, bb_save_continue_failed);
+		bb_continue_went_back();
+	}
+	return answer == CONTINUE_PLAY;
+}
+PSX3D_COLD_FN(continue_prompt) static bool continue_prompt(const char *prefix)
+{
+	if (!aptMainLoop() || !gspHasGpuRight()) {
+		bb_continue_went_back();
+		return false;
+	}
+	if (!launch_continue(prefix)) return false;
+	cards_session_started();
+	return true;
+}
 
 // After a failed load: the likeliest reason, checked from the files.
-PSX3D_COLD static void explain_failure(const char *path)
+PSX3D_COLD_FN(explain_failure) static void explain_failure(const char *path)
 {
 	char name[160];
 	const char *ext = strrchr(path, '.');
@@ -1993,7 +1990,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 	else
 		set_game_name(path);
 	snprintf(game_title, sizeof(game_title), "%s", title ? title : game_name);
-	saveid_begin(path, save_name, game_name, sizeof(game_name));
+	PS1_SAVEID_BEGIN(path, save_name, game_name, sizeof(game_name));
 	disc_names_init(path);
 	continue_frozen = false;
 	memset(&undo, 0, sizeof(undo));
@@ -2021,7 +2018,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 		// name another game owns: no per-game settings yet ('?' never names a file)
 		char cfg[PATH_LEN + 8];
 		snprintf(cfg, sizeof(cfg), saveid_provisional ? "%s [?]" : "%s", game_name);
-		config_game_begin(cfg);
+		PS1_SETTINGS_BEGIN(cfg);
 	}
 	theme_game_begin(); // once per launch, before any gameplay drawing
 	log_printf("renderer: GPU\n");
@@ -2058,9 +2055,9 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 	{
 		// another game's saves are never read or written (saveid.c)
 		bool created;
-		if (saveid_confirm(CdromId, game_name, sizeof(game_name), &created) || saveid_provisional) {
+		if (PS1_SAVEID_CONFIRM(CdromId, game_name, sizeof(game_name), &created) || saveid_provisional) {
 			config_game_end();
-			config_game_begin(game_name);
+			PS1_SETTINGS_BEGIN(game_name);
 			options_mark_updated();
 		}
 		if (created)
@@ -2075,7 +2072,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 	}
 	if (clip_replay_session || dev_remote_game())
 		cards_accept();   // tests never wait for an answer (and never write over it)
-	else if (!cards_question()) {   // logs a Quit there
+	else if (!PS1_CARDS_QUESTION()) {   // logs a Quit there
 		core_initialized = leave_unplayed();
 		return true;
 	}
@@ -2272,7 +2269,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 				audio_hash_start(44100 * 10);
 			if (renderer_is_gpu() && sw_vramdump && --sw_vramdump == 0) {
 				void pica_dump_vram(const char *path);
-				pica_dump_vram(PSX3D_DIR "/vram.bin");
+				pica_dump_vram(BBP_VRAM_FILE);
 				log_printf("test: VRAM dumped\n");
 			}
 			if (ff)
@@ -2328,7 +2325,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
         changed = changed || swap_active;
 		static float last_slider;
 		float slider = slider_get();
-		static bool alert_was_up;
+		static bool alert_was_up __asm__("alert_was_up.8");   /* Stable symbol for the pinned literal. */
 		bool alert_up = osd_alert_up();
 		bool repaint_top = changed || game_frames < 2 || speed_icon || alert_up || alert_up != alert_was_up ||
 			speed_icon != previous_speed_icon || slider != last_slider || osd_dirty;
@@ -2515,7 +2512,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 				stalls = 0;
 			}
 			if (sw_prof) {
-				static const char *const names[6] = { "compile", "inval", "spu", "gpu", "irq", "cdr" };
+				static const char *const names[6] __asm__("names.8") = { "compile", "inval", "spu", "gpu", "irq", "cdr" };
 				char pb[200]; int n = 0;
 				for (int k = 0; k < 5; k++) {
 					n += snprintf(pb + n, sizeof(pb) - n, " %s %.2fms/%u", names[k],
@@ -2634,8 +2631,9 @@ bool emu_run_game(const char *path, const char *save_name, const char *title)
 {
 	covers_stop_prepared();
 	bool ok = run_game(path, save_name, title);
-	dev_game_ended(ok);
+	PS1_GAME_ENDED(ok);
 	return ok;
 }
 
 #include "components/emu.inc"
+BB_MENU_CODE safe_format_t emu_prepare_state_load(void) { if (!g_new3ds) autosave_wait(); return emu_state_format(); }

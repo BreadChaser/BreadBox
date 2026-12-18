@@ -132,7 +132,11 @@ void init_main(void)
 #endif
   {
     init_dynarec_caches();
+#ifdef ARM_ARCH
+    init_emitter_with_sram(gamepak_must_swap());
+#else
     init_emitter(gamepak_must_swap());
+#endif
   }
 #endif
 }
@@ -212,7 +216,11 @@ u32 function_cc update_gba(int remaining_cycles)
           for (i = 0; i < 4; i++)
           {
             if(dma[i].start_type == DMA_START_HBLANK)
+#ifdef GBA_RAM_RANGES
+              changed_pc |= smc_scheduled_dma(i, &dma_cycles);
+#else
               dma_transfer(i, &dma_cycles);
+#endif
           }
         }
 
@@ -244,7 +252,11 @@ u32 function_cc update_gba(int remaining_cycles)
           for (i = 0; i < 4; i++)
           {
             if(dma[i].start_type == DMA_START_VBLANK)
+#ifdef GBA_RAM_RANGES
+              changed_pc |= smc_scheduled_dma(i, &dma_cycles);
+#else
               dma_transfer(i, &dma_cycles);
+#endif
           }
         }
         else if (vcount == 228)
@@ -255,7 +267,11 @@ u32 function_cc update_gba(int remaining_cycles)
 
           /* If there's no cheat hook, run on vblank! */
           if (cheat_master_hook == ~0U)
+#ifdef GBA_RAM_RANGES
+             changed_pc |= smc_process_cheats();
+#else
              process_cheats();
+#endif
 
 /*        printf("frame update (%x), %d instructions total, %d RAM flushes\n",
            reg[REG_PC], instruction_count - last_frame, flush_ram_count);

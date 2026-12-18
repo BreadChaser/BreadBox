@@ -29,7 +29,7 @@ This checks that the game starts and gets to the scene below, not speed or sound
 
 - 61 of 63 reached the scene named below.
 - 2 did not: **Gran Turismo** (hangs after its loading screen with the built-in BIOS) and **Mega Man Legends 2** (black after the intro).
-- The built-in BIOS keeps memory-card saves intact.
+- These start-up checks do not establish full playthroughs, sound or general battery-save preservation.
 
 | Game (US disc) | Reached |
 |---|---|
@@ -110,7 +110,7 @@ This checks that the game starts and gets to the scene below, not speed or sound
 
 ### Not supported
 
-- Cartridges over 32 MB, such as the 64 MB Game Boy Advance Video cartridges (Shrek, Shrek 2, Shark Tale). BreadBox says why when you try to start one.
+- The 64 MB Game Boy Advance Video cartridges (Shrek, Shrek 2, Shark Tale) don't start. Other cartridges over 32 MB start with their first 32 MB mapped, as mGBA does.
 - ROMs patched for flash carts (for example SuperCard). They are not shown in the Collection; the original dumps work.
 - Gyro and tilt sensors, rumble, the link cable and the e-Reader. WarioWare: Twisted! starts, but its minigames need the gyro.
 
@@ -298,7 +298,7 @@ This checks that the game starts and gets to the scene below, not speed or sound
 | Pokemon - Sapphire Version | Starts |
 | Pokemon Mystery Dungeon - Red Rescue Team | Starts |
 | Pokemon Pinball - Ruby & Sapphire | Starts |
-| Pokemon - Adventure Red Chapter | Does not start (over 32 MB) |
+| Pokemon - Adventure Red Chapter | Starts |
 | Pokemon - Noon Version (11-11-23) | Starts |
 | Power Pro Kun Pocket 1, 2 | Starts |
 | Power Pro Kun Pocket 3 | Starts |
@@ -410,9 +410,9 @@ This checks that the game starts and gets to the scene below, not speed or sound
 | Game Boy Advance Video - Pokemon - Volume 2 | Starts |
 | Game Boy Advance Video - Pokemon - Volume 3 | Starts |
 | Game Boy Advance Video - Pokemon - Volume 4 | Starts |
-| Game Boy Advance Video - Shark Tale | Does not start (over 32 MB) |
-| Game Boy Advance Video - Shrek | Does not start (over 32 MB) |
-| Game Boy Advance Video - Shrek 2 | Does not start (over 32 MB) |
+| Game Boy Advance Video - Shark Tale | Does not start (64 MB) |
+| Game Boy Advance Video - Shrek | Does not start (64 MB) |
+| Game Boy Advance Video - Shrek 2 | Does not start (64 MB) |
 | Game Boy Advance Video - Sonic X - Volume 1 | Starts |
 | Game Boy Advance Video - SpongeBob SquarePants - Volume 1 | Starts |
 | Game Boy Advance Video - SpongeBob SquarePants - Volume 2 | Starts |
@@ -428,5 +428,5 @@ This checks that the game starts and gets to the scene below, not speed or sound
 
 ## Tell us what you find
 
-Open an issue with your console, the system, the game, its region and `log.txt`
+Open an issue with your console, the system, the game, its region and `Logs/log.txt`
 (see [CONTRIBUTING](../CONTRIBUTING.md)). The **Game report** form is the quickest way.

@@ -43,7 +43,7 @@ static u64 stretch_tick;
 
 // debug capture: what the core produced vs what we handed to the DSP
 #define CAP_FRAMES (44100 * 30)
-#define CAP_OUT_FRAMES (32728 * 35)   // DSP output runs at ~32728Hz; margin so it never wraps
+#define CAP_OUT_FRAMES (7159 * 160)   // whole 160-frame libctru capture blocks (~35 s at ~32728.5 Hz) so wrap never passes the end
 static u32 *cap_core, *cap_played, *cap_out;
 static ndspWaveBuf cap_out_wb;
 static u32 cap_core_n, cap_played_n;
@@ -282,15 +282,15 @@ static void capture_finish(void)
 	FILE *f;
 	capturing = false;
 	ndspSetCapture(NULL);
-	if ((f = fopen(PSX3D_DIR "/audio_dspout.raw", "wb"))) {
+	if ((f = fopen(BBP_DEV_FILE("audio_dspout.raw"), "wb"))) {
 		fwrite(cap_out, 4, cap_out_wb.offset, f);
 		fclose(f);
 	}
-	if ((f = fopen(PSX3D_DIR "/audio_core.raw", "wb"))) {
+	if ((f = fopen(BBP_DEV_FILE("audio_core.raw"), "wb"))) {
 		fwrite(cap_core, 4, cap_core_n, f);
 		fclose(f);
 	}
-	if ((f = fopen(PSX3D_DIR "/audio_played.raw", "wb"))) {
+	if ((f = fopen(BBP_DEV_FILE("audio_played.raw"), "wb"))) {
 		fwrite(cap_played, 4, cap_played_n, f);
 		fclose(f);
 	}

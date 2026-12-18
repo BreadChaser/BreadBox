@@ -23,7 +23,7 @@ static void play_render_label(const ui_play_slot *s,float x,float y,float spacin
 }
 static void play_render_touch_mark(int i,float x,float y,float pixels,float spacing) {
  const ui_play_slot *s=&drawing->layout.slots[i];
- /* icons, not words, for the actions (owner 2026-11-05); A / B / L / R stay the controller's own marks */
+ /* icons, not words, for the actions; A / B / L / R stay the controller's own marks */
  int icon=s->action==PLAY_ACTION_FF_TOGGLE || s->action==PLAY_ACTION_FF_HOLD?UI_ICON_FF:s->action==PLAY_ACTION_REWIND_HOLD?UI_ICON_REWIND:s->action==PLAY_ACTION_MENU?UI_ICON_PAUSE:UI_ICON_NONE;
  if(icon!=UI_ICON_NONE){ui_icon_draw(icon,x,y,pixels*UI_PLAY_ICON_SCALE,s->color,g_game_palette.panel);return;}
  if(drawing->layout.mark)drawing->layout.mark(s->symbol,x,y,pixels,spacing);

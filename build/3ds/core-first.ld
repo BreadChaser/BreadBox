@@ -1,4 +1,4 @@
-/* PSX3D link layout: emulator core first, then libraries, then the frontend.
+/* BreadBox link layout: emulator core first, then libraries, then the frontend.
  *
  * Old 3DS speed depends on code and data layout: its 16 KB 4-way caches have
  * no L2, and the cache set of an address is its offset within a 4 KiB page
@@ -60,6 +60,37 @@ SECTIONS
 		   layout tools (codecmp.py) know. */
 		. = . + ((0x4f0 - .) & 0xfff);
 		psx3d_core_align = . - 0x4f0;
+		/* Preserve the established disc reader entry points while the CUE
+		   parser and CHD refills live with the late-linked code. The
+		   following object starts at the same address in release builds.
+		   Allow diagnostic builds to grow beyond the reserved extents. */
+		__bb_disc_text_start = .;
+		*pcsx_rearmed_libretro_ctr.a:(.text.ISOgetBuffer_normal .text.ISOgetBuffer_compr .text.ISOgetBuffer_chd)
+		*pcsx_rearmed_libretro_ctr.a:(.text.cdread_sub_sub_mixed .text.cdread_sub_mixed .text.cdread_normal)
+		*pcsx_rearmed_libretro_ctr.a:(.text.cdread_sub_chd)
+		. = MAX(., __bb_disc_text_start + 0x2e8);
+		*pcsx_rearmed_libretro_ctr.a:(.text.cdread_chd)
+		. = MAX(., __bb_disc_text_start + 0x3c4);
+		*pcsx_rearmed_libretro_ctr.a:(.text.cdread_compressed .text.tok2msf .text.parsetoc .text.cdread_2048)
+		*pcsx_rearmed_libretro_ctr.a:(.text.ISOopen)
+		. = MAX(., __bb_disc_text_start + 0x3334);
+		*pcsx_rearmed_libretro_ctr.a:(.text.ISOclose)
+		. = MAX(., __bb_disc_text_start + 0x3470);
+		*pcsx_rearmed_libretro_ctr.a:(.text.ISOinit .text.ISOgetTN .text.ISOgetTD .text.ISOreadSub .text.ISOgetStatus)
+		*pcsx_rearmed_libretro_ctr.a:(.text.ISOreadCDDA)
+		. = MAX(., __bb_disc_text_start + 0x3938);
+		*pcsx_rearmed_libretro_ctr.a:(.text.ISOreadTrack)
+		. = MAX(., __bb_disc_text_start + 0x3a04);
+		/* Preserve the CD controller entry points around the seek fix. */
+		*pcsx_rearmed_libretro_ctr.a:(.text.cdrSeekTime .text.softReset)
+		*pcsx_rearmed_libretro_ctr.a:(.text.generate_subq)
+		*pcsx_rearmed_libretro_ctr.a:(.text.Find_CurTrack .text.UpdateSubq)
+		*pcsx_rearmed_libretro_ctr.a:(.text.cdrReadInterruptSetResult .text.cdrLidSeekInterrupt .text.cdrPlayReadInterrupt)
+		. = MAX(., __bb_disc_text_start + 0x4bdc);
+		*pcsx_rearmed_libretro_ctr.a:(.text.cdrInterrupt)
+		. = MAX(., __bb_disc_text_start + 0x5eb4);
+		*pcsx_rearmed_libretro_ctr.a:(.text.cdrRead0 .text.cdrWrite0 .text.cdrRead1 .text.cdrWrite1)
+		. = MAX(., __bb_disc_text_start + 0x60a0);
 		*pcsx_rearmed_libretro_ctr.a:(.text.*)
 		__psx3d_core_text_end = .;
 
@@ -98,6 +129,11 @@ SECTIONS
 		/* Reuse the existing RC4 alignment hole for cold QR generation.
 		   Fixed end + ASSERT: growth fails instead of inserting another page.
 		   No per-frame entry point or core/data address moves. */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x210);
+		/* A fixed hole starts at its reference page offset + 4. When the code
+		   before it is a little shorter (release builds without the developer
+		   remote), pad up to that offset so its fixed end and every later pin
+		   stay put. */
 		__bb_cold_hole_end = . + ((0x20c - .) & 0xfff);
 		qrcode.o(.text.qr_encode)
 		ASSERT(. <= __bb_cold_hole_end, "cold QR code outgrew existing alignment hole");
@@ -126,7 +162,19 @@ SECTIONS
 		emu.o(.text.clip_frame)
 		. = . + ((0x6ac - .) & 0xfff);
 		emu.o(.text.menu_bar)
-		. = . + ((0x734 - .) & 0xfff);
+		/* The GBA RAM flush's dispatch clear (gba-core/cpu_threaded.c) fills the
+		   existing hole before bottom_backlight, then the cold unpublish of a
+		   failed translation. Fixed end + ASSERT, like the holes below. */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x738);
+		__bb_gba_flush_hole_end = . + ((0x734 - .) & 0xfff);
+		__bb_hot_gba_flush_start = ABSOLUTE(.);
+		*(.gba_flush.text)
+		*(.gba_unpublish.text)
+		__bb_hot_gba_flush_end = ABSOLUTE(.);
+		*(.gba_fire.text)
+		*(.gba_range.hooks)
+		ASSERT(. <= __bb_gba_flush_hole_end, "GBA dispatch flush, idle and range code outgrew the alignment hole");
+		. = __bb_gba_flush_hole_end;
 		emu.o(.text.bottom_backlight)
 		. = . + ((0x7dc - .) & 0xfff);
 		emu.o(.text.state_save_to)
@@ -148,7 +196,16 @@ SECTIONS
 		emu.o(.text.autosave_start)
 		. = . + ((0x4c8 - .) & 0xfff);
 		emu.o(.text.game_apt)
-		. = . + ((0x7bc - .) & 0xfff);
+		/* GBA native translation reuse (gba-core/arm/native_reuse.h) fills the
+		   existing hole before emu_game_title. Fixed end + ASSERT: growth fails
+		   instead of moving later code, rodata and data by a page. */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x7c0);
+		__bb_gba_reuse_hole_end = . + ((0x7bc - .) & 0xfff);
+		__bb_hot_gba_reuse_start = ABSOLUTE(.);
+		*(.gba_reuse.text)
+		__bb_hot_gba_reuse_end = ABSOLUTE(.);
+		ASSERT(. <= __bb_gba_reuse_hole_end, "GBA native reuse outgrew its alignment hole");
+		. = __bb_gba_reuse_hole_end;
 		emu.o(.text.emu_game_title)
 		. = . + ((0x7c8 - .) & 0xfff);
 		emu.o(.text.emu_record_start)
@@ -239,12 +296,32 @@ SECTIONS
 		emu.o(.text .text.*)
 		. = . + ((0x3bc - .) & 0xfff);
 		__psx3d_frontend_hot_gpu = .;
-		gamecfg.o(.text .text.*)
+		/* Keep the original entries and the following GPU cache code in place. */
+		gamecfg.o(.text.save)
+		. = __psx3d_frontend_hot_gpu + 0xbc;
+		gamecfg.o(.text.gamecfg_load)
+		. = __psx3d_frontend_hot_gpu + 0x1e4;
+		gamecfg.o(.text.gamecfg_get)
+		. = __psx3d_frontend_hot_gpu + 0x250;
+		gamecfg.o(.text.gamecfg_int)
+		. = __psx3d_frontend_hot_gpu + 0x2c0;
+		gamecfg.o(.text.gamecfg_set)
+		. = __psx3d_frontend_hot_gpu + 0x3d4;
+		gamecfg.o(.text.gamecfg_set_int)
+		. = __psx3d_frontend_hot_gpu + 0x40c;
+		gamecfg.o(.text.gamecfg_end)
+		. = __psx3d_frontend_hot_gpu + 0x424;
+		gamecfg.o(.text.gamecfg_unset)
+		. = __psx3d_frontend_hot_gpu + 0x4ac;
+		gamecfg.o(.text.gamecfg_reset)
+		. = __psx3d_frontend_hot_gpu + 0x54c;
 		gpu_cache.o(.text .text.*)
 		/* gpustereo.o: the functions the Old 3DS runs every frame (gpustereo_mode
 		   to gpustereo_status) at RC9's page offsets; the rest (Real 3D's
 		   mirrored draws and copies, New 3DS only) after them. */
 		gpustereo.o(.text)
+		/* PS1 clipping uses the measured slot immediately before the GPU stereo code. */
+		*(.pica_clip.text)
 		. = . + ((0x318 - .) & 0xfff);
 		gpustereo.o(.text.gpustereo_mode .text.__wrap_psx3d_depth_cmd .text.__wrap_psx3d_stereo_set .text.gpustereo_frame .text.gpustereo_after_present .text.gpustereo_game_end .text.__wrap_C3D_DrawArrays .text.__wrap_GX_TextureCopy .text.gpustereo_frame_end .text.gpustereo_ready .text.gpustereo_flat .text.gpustereo_right_for .text.gpustereo_status)
 		gpustereo.o(.text.*)
@@ -261,7 +338,7 @@ SECTIONS
 		. = . + ((0xc8 - .) & 0xfff);
         /* Repacked from the new object bodies: transport, adapter and contact
            capture remain adjacent. No legacy body-size pads or empty pins.
-           Exact before/after cache sets are reviewed in accepted-changes.json. */
+           Exact before/after cache sets are recorded in accepted-changes.json. */
         input.o(.text .text.*)
         ps1_controls.o(.text.ps1_controls_poll .text.touch_update .text.ps1_panel_prepare)
         ui_play_controls.o(.text.ui_play_poll .text.play_slot_contains .text.ui_play_redraw)
@@ -280,17 +357,26 @@ SECTIONS
 		statsview.o(.text.statsview_collecting)
 		/* Use existing alignment space for the optional GBA presenter.
 		   Fixed ends fail on growth instead of moving frame code or constants. */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x360);
 		__bb_gba_picture_hole_end = . + ((0x35c - .) & 0xfff);
+		__bb_hot_gba_picture_start = ABSOLUTE(.);
 		gba_picture.o(.text .text.* .psx3d_cold.text .psx3d_cold.text.*)
+		__bb_hot_gba_picture_end = ABSOLUTE(.);
 		ASSERT(. <= __bb_gba_picture_hole_end, "GBA presenter outgrew alignment space");
 		. = __bb_gba_picture_hole_end;
 		statsview.o(.text.statsview_begin)
 		. = . + ((0x430 - .) & 0xfff);
 		statsview.o(.text.statsview_frame)
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x4bc);
 		__bb_gba_color_hole_end = . + ((0x4b8 - .) & 0xfff);
+		__bb_hot_gba_color_start = ABSOLUTE(.);
 		gba_color.o(.text .text.*)
+		__bb_hot_gba_color_end = ABSOLUTE(.);
 		gba_settings.o(.text .text.*)
 		ASSERT(. <= __bb_gba_color_hole_end, "GBA color settings outgrew alignment space");
+		/* Stereo row setup and repair helpers use the remaining GBA color slot. */
+		*gba_core_blob.o(.gba_hole.text.window_rows .gba_hole.text.fill_span .gba_hole.text.cover)
+		ASSERT(. <= __bb_gba_color_hole_end, "GBA stereo rows outgrew the remaining color padding");
 		. = __bb_gba_color_hole_end;
 		statsview.o(.text.statsview_emulated)
 		. = . + ((0x4c8 - .) & 0xfff);
@@ -319,21 +405,49 @@ SECTIONS
 		   none of it. */
 		uploadskip.o(.text .text.*)
 		display.o(.text .text.*)
+		/* Aligned PS1 draw template copy in the existing frontend gap.
+		   Keep its page offset even when earlier code is slightly shorter
+		   (release builds without the developer remote). */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x5a0);
+		. = ALIGN(32);
+		__bb_hot_ps1_pica_draw_copy_start = ABSOLUTE(.);
+		*(.bb_hot.text.ps1_pica_draw_copy)
+		__bb_hot_ps1_pica_draw_copy_end = ABSOLUTE(.);
+		/* Aligned PS1 Morton tile decoders in the existing frontend gap.
+		   Start at page offset 0x600 so earlier frontend gap helpers keep their addresses. */
+		. = . + ((0x600 - .) & 0xfff);
+		__bb_hot_ps1_pica_decode_start = ABSOLUTE(.);
+		*(.bb_hot.text.ps1_pica_decode)
+		__bb_hot_ps1_pica_decode_end = ABSOLUTE(.);
+		/* Aligned PS1 32-bit atlas 2x2 scan and Pass-2 vertex packer in the same gap. */
+		. = ALIGN(32);
+		__bb_hot_ps1_atlas_scan_u32_start = ABSOLUTE(.);
+		*(.bb_hot.text.ps1_atlas_scan_u32)
+		__bb_hot_ps1_atlas_scan_u32_end = ABSOLUTE(.);
+		. = ALIGN(32);
+		__bb_hot_ps1_pica_pack_start = ABSOLUTE(.);
+		*(.bb_hot.text.ps1_pica_pack)
+		__bb_hot_ps1_pica_pack_end = ABSOLUTE(.);
 		/* Shared UI primitives are also called by gameplay touch controls/FPS.
 		   Keep their rc9 cache sets when menu code grows or shrinks. */
 		. = . + ((0xfc0 - .) & 0xfff);
 		ui.o(.text.symbol_line)
 		. = . + ((0x180 - .) & 0xfff);
 		ui.o(.text.ui_begin)
-		/* Release-note code fits in this existing alignment hole. Keep its
-		   fixed end so neither frame code nor the constants after it move. */
+		/* Release notes and CD command helpers use this existing padding.
+		   Keep its fixed end so frame code and later constants stay put. */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x194);
 		__bb_notes_hole_end = . + ((0x190 - .) & 0xfff);
 		*whatsnew.o(.text .text.* .psx3d_cold.text .psx3d_cold.text.*)
 		*whatsnew_model.o(.text .text.* .psx3d_cold.text .psx3d_cold.text.*)
 		*whatsnew_ui.o(.text .text.* .psx3d_cold.text .psx3d_cold.text.*)
 		*card_scroll.o(.text .text.* .psx3d_cold.text .psx3d_cold.text.*)
 		*notice_bar.o(.text .text.* .psx3d_cold.text .psx3d_cold.text.*)
-		ASSERT(. <= __bb_notes_hole_end, "release-note code outgrew existing alignment hole");
+		*pcsx_rearmed_libretro_ctr.a:(.psx3d_cold.text.cdrom)
+		*pcsx_rearmed_libretro_ctr.a:(.psx3d_cold.text.cdrom.read_error)
+		ASSERT(. <= __bb_notes_hole_end, "release notes and CD helpers outgrew alignment space");
+		*gba_core_blob.o(.gba_hole.text.cover_indexed)
+		ASSERT(. <= __bb_notes_hole_end, "GBA stereo indexed coverage outgrew the remaining alignment padding");
 		. = __bb_notes_hole_end;
 		ui.o(.text.ui_text)
 		. = . + ((0x21c - .) & 0xfff);
@@ -372,14 +486,47 @@ SECTIONS
 		. = . + ((0xea8 - .) & 0xfff);
 		*(.pica_rtt.text)
 		/* Save/menu/message code marked PSX3D_COLD (cold_code.h). */
-		*(.psx3d_cold.text .psx3d_cold.text.*)
+		/* The GBA damaged-save dialogs share one input section. Pin its
+		   first dialog before the other cold code can move it. */
+		. = . + ((0xf4c - .) & 0xfff);
+		gba.o(.psx3d_cold.text .psx3d_cold.text.*)
+		*(EXCLUDE_FILE (*gamecfg.o *app_version.o *whatsnew_seen.o *pcsx_rearmed_libretro_ctr.a:* *gba_core_blob.o) .psx3d_cold.text EXCLUDE_FILE (*pcsx_rearmed_libretro_ctr.a:* *gba_core_blob.o) .psx3d_cold.text.*)
+		/* The cores' cold code (the PlayStation disc reader threads, the GBA backup and serial helpers) follows the
+		   frontend's, in the same order as before; the shipping profile fixes its address (window "cold").
+		   EXCLUDE_FILE covers only the pattern right after it, hence one per pattern. */
+		*pcsx_rearmed_libretro_ctr.a:(.psx3d_cold.text .psx3d_cold.text.*)
+		*gba_core_blob.o(.psx3d_cold.text .psx3d_cold.text.*)
+		/* Keep the measured Old 3DS atlas loop's instruction cache sets.
+		   Version and release-note bookkeeping link after this slot so
+		   the 0.9.5 helper also keeps its measured address (0x46f6d8). */
+		. = . + ((0x6d8 - .) & 0xfff);
+		__pica_atlas_victim_slot = .;
+		*(.pica_atlas_victim.text)
+		. = __pica_atlas_victim_slot + 0xc;
+		__bb_hot_ps1_atlas_scan_start = ABSOLUTE(.);
+		*(.bb_hot.text.ps1_atlas_scan)
+		__bb_hot_ps1_atlas_scan_end = ABSOLUTE(.);
+		. = __pica_atlas_victim_slot + 0xc4;
+		/* The PlayStation GTE DPCS fast path (gte_dpcs_arm.S) follows the atlas
+		   helper, so neither moves when cold code changes. */
+		*(.bb_gte_dpcs.text)
+		*app_version.o(.psx3d_cold.text .psx3d_cold.text.*)
+		*whatsnew_seen.o(.psx3d_cold.text .psx3d_cold.text.*)
+		gamecfg.o(.psx3d_cold.text .psx3d_cold.text.*)
+		*(.ui_card.text)
+		/* New cold code links last (cold_code.h BB_LATE_COLD): it never moves the pins above. */
+		*(.bb_late_cold.text)
+		*(.bb_menu.text.*)
 		. = ALIGN(4);
 		__psx3d_frontend_text_end = .;
 		*(.sys.*.text .sys.*.text.*)
 
 		/* .fini */
 		KEEP( *(.fini) )
+		/* Use the end of the fixed text window for the cold coverage helpers. */
+		*gba_core_blob.o(.gba_hole.text.text_coverage .gba_hole.text.layer_coverage)
 		. = ALIGN(4);
+		/* End of the fixed text window. */
 	} : code
 
 	/* =========== RODATA section =========== */
@@ -402,7 +549,25 @@ SECTIONS
 		__psx3d_core_tables_start = .;
 		INPUT_SECTION_FLAGS(!SHF_MERGE) *pcsx_rearmed_libretro_ctr.a:(.rodata.*)
 		__psx3d_core_tables_end = .;
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libcitro2d.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libcitro3d.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libcurl.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libmbedtls.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libmbedx509.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libmbedcrypto.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libpng16.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libz.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libctru.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libm.a:(.rodata.*)
+		/* Keep newlib's _ctype_ (in libg.a) at its pinned address for CheckCdrom even
+		   when release builds pull in fewer curl/ctru rodata sections. */
+		. = MAX(., __psx3d_core_rodata_start + 0x22de0);
 		INPUT_SECTION_FLAGS(!SHF_MERGE) *.a:(.rodata.*)
+		/* Keep core strings and frontend rodata pinned at their exact page
+		   even when fewer library rodata sections are pulled in (release builds
+		   without the developer remote). Express relative to __psx3d_core_rodata_start
+		   so menu-layout.py harvests the gap for menu constants. */
+		. = MAX(., __psx3d_core_rodata_start + 0x28608);
 		. = . + ((0x400 - .) & 0xfff);
 	} : rodata
 
@@ -445,6 +610,9 @@ SECTIONS
 		*whatsnew.o(.rodata .rodata.*)
 		*whatsnew_model.o(.rodata .rodata.*)
 		*whatsnew_ui.o(.rodata .rodata.*)
+		/* New constants link last (cold_code.h BB_LATE_CONST): no existing one moves. */
+		*(.bb_late.const)
+		*(.bb_menu.rodata.*)
 	} : rodata
 
 	.ARM.extab : { *(.ARM.extab* .gnu.linkonce.armextab.*) } : rodata
@@ -468,6 +636,7 @@ SECTIONS
 		*(.data)
 		*(.data.*)
 		*(.gnu.linkonce.d*)
+		*(.bb_menu.data.*)
 		CONSTRUCTORS
 		. = ALIGN(4);
 	} : data
@@ -531,7 +700,7 @@ SECTIONS
 	} : data
 
 	__bss_start__ = .;
-	.bss ALIGN(0x1000) :
+	.bss ALIGN(0x1000) (NOLOAD) :
 	{
 		/* Core first, as above: dynarec_local and psxRegs lead. The small
 		   plain .bss of libraries sits between the core's two blocks as in
@@ -578,6 +747,10 @@ SECTIONS
 		*(.gnu.linkonce.b*)
 		*(COMMON)
 
+		/* Cold, process-lifetime menu state fits in the padding before the fixed TLS block.
+		   The fixed BSS window check counts these inputs before padding to TLS. */
+		*(.bb_menu_bss)
+
 		/* Reserve space for the TLS segment of the main thread.
 		   We need (__tls_start - 8) to be aligned the same as .tdata, to account for
 		   the 8-byte ARM TLS header. Since the header is not actually used for
@@ -597,11 +770,22 @@ SECTIONS
 	} : data
 	/* RTT descriptors are deliberately outside the established core BSS.
 	   Keep them in startup's zero range without turning .bss into PROGBITS. */
+	.cue_file_bss (NOLOAD) : { *(.cue_file.bss) } : data
 	.pica_rtt_bss (NOLOAD) : { *(.pica_rtt.bss) } : data
 	.theme_game_bss ALIGN(0x1000) (NOLOAD) : { *(.theme_game.bss) } : data
+	.gba_smc_bss (NOLOAD) : { *(.gba_smc.bss) } : data
+	.gba_reuse_bss (NOLOAD) : { *(.gba_reuse.bss) } : data
+	.gba_range_bss ALIGN(4) (NOLOAD) : { *(.gba_range.bss) . = ALIGN(4); } : data
+	/* New variables link last (cold_code.h BB_LATE_BSS): every existing one keeps its address. */
+	.bb_late_bss ALIGN(4) (NOLOAD) : { *(.bb_late.bss) . = ALIGN(4); } : data
+	__bb_late_bss_used = ABSOLUTE(.);
+	/* Preserve the shipping load extent and startup zeroing bound while leaving
+	   the reclaimed tail available to future .bb_late_bss inputs. */
+	.bb_bss_padding (NOLOAD) : { . = MAX(ABSOLUTE(0x1245ed0), ABSOLUTE(.)); } : data
 	__bss_end__ = .;
 
 	__end__ = ABSOLUTE(.) ;
+	/* Menu layout probe section. */
 
 	ASSERT((__psx3d_core_text_start == 0x1000b0) && (psx3d_core_align == 0x103000),
 		"core-first.ld: the core's code must start at 0x1000b0 / 0x1034f0")

@@ -21,6 +21,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __3DS__
+void bb_boxart_bind(void);
+#endif
+
 #define BOXART_NAME 256
 #define BOXART_MAX_CANDIDATES 3
 // A picture the server did not have is asked for again after this long (or at once on a rescan)
@@ -53,9 +57,16 @@ int boxart_candidates(const char *names_path, const char *idx_path, const char *
 void boxart_misses_load(const char *path, const char *stamp);
 bool boxart_miss_known(const char *key, uint64_t now_ms);
 void boxart_miss_add(const char *key, uint64_t now_ms);
+void boxart_miss_remove(const char *key);   // the picture turned up: forget its miss
 void boxart_misses_clear(void);   // a rescan: ask for every missing picture again
 bool boxart_misses_save(const char *path, const char *stamp);   // only when something changed
 void boxart_misses_free(void);
+bool boxart_lists_boot(void);   // main, at boot (before video): the lists' tables and name areas on the boot heap
+
+// Small named counters kept in the same file (and kept when the version changes): how often each thumbnail
+// source had the picture asked of it, so the next start asks the right one first.
+bool boxart_stat_get(const char *name, uint32_t *a, uint32_t *b);
+void boxart_stat_set(const char *name, uint32_t a, uint32_t b);
 
 // The player's own picture covers/<file name>.png beats any download. The
 // cover cache made from it is marked with the PNG's size and time: a changed

@@ -64,3 +64,11 @@ regions nothing can execute (open bus, I/O, palette, OAM, save chips, above
 0x0FFFFFFF) now get the VRAM bridge entry instead of ~0, and the bridge halts
 the CPU until the next interrupt for them: bad dumps freeze instead of crashing
 the host. Test: python3 tests/gba/core-fixes.py.
+
+Code-write bursts: a store that changes translated RAM code no longer flushes
+and retranslates at once. The interpreter (which reads code from memory) runs
+on until 64 instructions pass without another write to translated code, then
+the RAM translations are dropped once (execute_ram_burst, arm_stub.S
+smc_store_burst). Self-rewriting sound mixers (the HQ m4a mixer in Elite Redux
+and Monomyth) patch 4-16 words per call: one flush instead of one per word.
+Test: python3 tests/gba_dispatch/burst.py.

@@ -13,16 +13,18 @@
 #include <3ds/3dslink.h>
 #include "app_policy.h"
 #include "log_ring.h"
+#include "cold_code.h"
 
 static FILE *log_fp;
 static aptHookCookie log_cookie;
 static bool log_held;
 static unsigned log_quiesced;
+static bool log_exiting BB_LATE_BSS, reopen_requested BB_LATE_BSS;
 
 // A buffer that holds a whole stats report, so log_hold() makes it one write.
 static FILE *log_open(const char *mode)
 {
-	FILE *f = fopen(PSX3D_LOG, mode);
+	FILE *f = fopen(BBP_LOG_FILE, mode);
 	if (f)
 		setvbuf(f, NULL, _IOFBF, 4096);
 	return f;
@@ -31,7 +33,7 @@ static FILE *log_open(const char *mode)
 // Lines go to the SD card from a thread of their own (BreadBox): a flush on the menu thread
 // waited for whatever else used the card (a 1.5 MB read, a 4.4 MB state, covers being
 // saved): 100-600 ms frames on the consoles. A line never waits (log_ring.c): a full ring
-// drops it and the log says how many. log_hold(false) still writes at once. While the APT
+// drops it and the log says how many. A held report wakes the writer once. While the APT
 // hook has the file shut (HOME, sleep) the lines wait in the ring, written after it reopens.
 static LightLock fp_lock;
 static LightEvent ring_wake;
@@ -52,12 +54,24 @@ static void drain(void)   // fp_lock held
 	log_ring_drain(write_fp, NULL);
 	fflush(log_fp);
 }
-static void writer_main(void *unused)
+static BB_MENU_CODE void reopen(void)
+{
+ if(!log_fp)log_fp=log_open("a");
+ if(log_fp)log_ring_close(false);
+}
+
+BB_MENU_CODE void log_begin_exit(void)
+{
+ __atomic_store_n(&log_exiting,true,__ATOMIC_RELEASE);
+}
+
+static BB_MENU_CODE void writer_main(void *unused)
 {
 	(void)unused;
 	while (!writer_stop) {
 		LightEvent_Wait(&ring_wake);
 		LightLock_Lock(&fp_lock);
+		if (__atomic_exchange_n(&reopen_requested,false,__ATOMIC_ACQ_REL)) reopen();
 		HT("writer enter");drain();HT("writer leave");
 		LightLock_Unlock(&fp_lock);
 	}
@@ -71,16 +85,16 @@ static void log_now(void)   // everything so far on the card before returning
 
 // Close the log while suspended (HOME, sleep): an SD file held open across
 // the handoff left the HOME Menu waiting forever. Reopen on return.
-static void log_apt(APT_HookType hook, void *param)
+static BB_MENU_CODE BB_COLD_SIZE void log_apt(APT_HookType hook, void *param)
 {
 	(void)param;
- if(__atomic_load_n(&log_quiesced,__ATOMIC_ACQUIRE))return;
+ if(__atomic_load_n(&log_quiesced,__ATOMIC_ACQUIRE) || hook==APTHOOK_ONEXIT)return;
 	LightLock_Lock(&fp_lock);
-	if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP || hook == APTHOOK_ONEXIT) {
+	if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP) {
 		drain();
 		log_ring_close(true);   // the writer keeps its hands off until the file is back
 	}
-	if ((hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP || hook == APTHOOK_ONEXIT) && log_fp) {
+	if ((hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP) && log_fp) {
 		fclose(log_fp);
 		log_fp = NULL;
 	} else if ((hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP) && !log_fp && !bb_writers_exclusive()) {
@@ -93,18 +107,22 @@ static void log_apt(APT_HookType hook, void *param)
 	LightLock_Unlock(&fp_lock);
 }
 // The HOME Menu's Close wakes us without the restore hook, so the log would
-// stay shut for the exit. log_apt closes it again at exit.
-void log_resume(void)
+// stay shut for the exit. Ask the worker to reopen it.
+BB_MENU_CODE BB_COLD_SIZE void log_resume(void)
 {
  __atomic_store_n(&log_quiesced,0,__ATOMIC_RELEASE);
-	LightLock_Lock(&fp_lock);
-	if (!log_fp)
-		log_fp = log_open("a");
-	if (log_fp && writer) {
-		log_ring_close(false);
-		LightEvent_Signal(&ring_wake);
-	}
-	LightLock_Unlock(&fp_lock);
+ if(aptShouldClose() || __atomic_load_n(&log_exiting,__ATOMIC_ACQUIRE)){
+  log_begin_exit();
+  if(writer){
+   __atomic_store_n(&reopen_requested,true,__ATOMIC_RELEASE);
+   LightEvent_Signal(&ring_wake);
+  }
+  return;
+ }
+ LightLock_Lock(&fp_lock);
+ reopen();
+ if(log_fp && writer)LightEvent_Signal(&ring_wake);
+ LightLock_Unlock(&fp_lock);
 }
 
 
@@ -118,11 +136,11 @@ void log_init(void)
 	// Keep the last five sessions (log.txt newest, log.4.txt oldest), so the log
 	// of a crashed session survives the relaunch. Renames only: cheap at startup.
 	// FAT rename does not replace a file, so drop the oldest first.
-	remove(PSX3D_DIR "/log.4.txt");
-	rename(PSX3D_DIR "/log.3.txt", PSX3D_DIR "/log.4.txt");
-	rename(PSX3D_DIR "/log.2.txt", PSX3D_DIR "/log.3.txt");
-	rename(PSX3D_DIR "/log.1.txt", PSX3D_DIR "/log.2.txt");
-	rename(PSX3D_LOG, PSX3D_DIR "/log.1.txt");
+	remove(BBP_LOG_ROTATED(4));
+	rename(BBP_LOG_ROTATED(3), BBP_LOG_ROTATED(4));
+	rename(BBP_LOG_ROTATED(2), BBP_LOG_ROTATED(3));
+	rename(BBP_LOG_ROTATED(1), BBP_LOG_ROTATED(2));
+	rename(BBP_LOG_FILE, BBP_LOG_ROTATED(1));
 	log_fp = log_open("w");
 	log_ring_init();
 	LightLock_Init(&fp_lock);
@@ -137,16 +155,35 @@ void log_init(void)
 	}
 }
 
+const char *bb_log_rate_format(const char *format);
+
+static BB_MENU_CODE BB_COLD_SIZE void log_sd_space(void)
+{
+	/* Startup only. The updater can restart this worker during the session. */
+	static bool checked_space BB_LATE_BSS;
+	if (!checked_space) {
+		checked_space = true;
+		FS_ArchiveResource sd;
+		if (R_SUCCEEDED(FSUSER_GetSdmcArchiveResource(&sd)) && sd.clusterSize)
+			log_printf("SD: %lu MiB free of %lu MiB\n",
+				(unsigned long)(((u64)sd.freeClusters * sd.clusterSize) >> 20),
+				(unsigned long)(((u64)sd.totalClusters * sd.clusterSize) >> 20));
+	}
+}
+
 // The writer thread, once the console's model is known (main.c): below the menu and the games;
 // Old 3DS core 0 (on the system core each write held up the GPU's events there: a missed frame
 // at every few lines), New core 2. Until then lines are written at once.
 void log_writer_start(int core)
 {
 	if (!writer) {writer_stop=false;writer = threadCreate(writer_main, NULL, 8 * 1024, 0x38, core, false);}
+	log_sd_space();
 }
 
-void log_printf(const char *fmt, ...)
+BB_MENU_CODE void log_printf(const char *fmt, ...)
 {
+	if (!strncmp(fmt, "gba: ", 5))
+		fmt = bb_log_rate_format(fmt);
 	va_list ap;
 	unsigned ms = (unsigned)(osGetTime() % 1000000);   // stamp: seconds.millis
 	if (link_fd >= 0) {
@@ -169,7 +206,7 @@ void log_printf(const char *fmt, ...)
 			LightEvent_Signal(&ring_wake);
 		return;
 	}
-	if (!log_fp)
+	if (!log_fp || __atomic_load_n(&log_exiting,__ATOMIC_ACQUIRE))
 		return;
 	fprintf(log_fp, "%3u.%03u ", ms / 1000, ms % 1000);
 	va_start(ap, fmt);
@@ -184,28 +221,48 @@ void log_printf(const char *fmt, ...)
 // SD write on the main thread: together ~66 ms, which is more than the frame
 // pacer catches up, so Silent Hill lost 4 frames every second (93%). Hold the
 // flushes during the report and write it once.
+/* A line that must not be lost (one per failed install): it goes to the ring's own small kept store, which
+ * ordinary lines never fill and the writer empties first (also after HOME or sleep). Never takes the file
+ * lock, never writes the card here, never waits on it. Without a writer thread it waits for the close's drain. */
+BB_MENU_CODE BB_COLD_SIZE void log_kept(const char *fmt, ...)
+{
+	char line[LOG_RING_KEPT_LINE];
+	unsigned ms = (unsigned)(osGetTime() % 1000000);
+	int n = snprintf(line, sizeof(line), "%3u.%03u ", ms / 1000, ms % 1000);
+	va_list ap;
+	va_start(ap, fmt);
+	int m = vsnprintf(line + n, sizeof(line) - n, fmt, ap);
+	va_end(ap);
+	n += m < 0 ? 0 : m >= (int)sizeof(line) - n ? (int)sizeof(line) - n - 1 : m;
+	log_ring_put_kept(line, (unsigned)n);   // without a writer it waits for the close's drain
+	if (writer && !log_held)
+		LightEvent_Signal(&ring_wake);
+}
+
 void log_hold(bool hold)
 {
+	/* The once-a-second PS1 report must not wait for an SD flush or for
+	 * the writer's file lock. An explicit flush outside a report (the
+	 * startup exec check) still waits for the diagnostic to reach disk. */
+	bool report = log_held;
 	log_held = hold;
-	if (writer) {
-		if (!hold)
-			log_now();
-		return;
-	}
-	if (!hold && log_fp)
-		fflush(log_fp);
+	if (hold) return;
+	if (!writer) {
+		if (log_fp) fflush(log_fp);
+	} else if (report) log_soon();
+	else log_now();
 }
 
 // The lines so far on their way to the card now, without waiting for it (BreadBox: the
 // writer thread; the arena's step-by-step trace flushed each line on the menu thread,
 // ~100 ms apiece on the Old 3DS: 0.7 s of every quit)
-void log_soon(void)
+BB_MENU_CODE void log_soon(void)
 {
 	if (writer) {
 		LightEvent_Signal(&ring_wake);
 		return;
 	}
-	if (log_fp)
+	if (log_fp && !__atomic_load_n(&log_exiting,__ATOMIC_ACQUIRE))
 		fflush(log_fp);
 }
 
@@ -227,10 +284,11 @@ bool log_close_timeout(uint64_t timeout)
 		}
 		threadFree(writer);
 		writer = NULL;
-		log_now();
 	}
-	if (log_fp)
+	if (log_fp) {
+		log_now();   // what waits in the ring and the kept lines (also when the writer never started)
 		fclose(log_fp);
+	}
 	log_fp = NULL;
 	if (link_fd >= 0) {
 		closesocket(link_fd);

@@ -2,12 +2,14 @@
 // disc images in every sector layout, title keys, the shipped name table, and
 // the memory of missing pictures. argv[1]: the romfs covers folder.
 #include <assert.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <unistd.h>
+size_t __sanitizer_get_current_allocated_bytes(void);   /* ASan: heap bytes in use */
 #include "../../../include/breadbox/boxart.h"
 
 static int checks;
@@ -212,6 +214,101 @@ static void test_candidates(void)
 			CHECK(strcmp(c[i], c[j]));
 }
 
+/* The three lists live in memory taken once (the first load, at boot), never on the heap: a name strdup'd there
+ * when a cover was not found sat between the menu's big blocks and split the free heap for the whole next game.
+ * Heap bytes in use do not move while 1100 misses, 300 pictures and 40 sources are recorded, removed and
+ * recorded again; past the caps an entry is simply not kept. */
+static void test_lists_off_heap(const char *dir)
+{
+	char state[512], key[64];
+	snprintf(state, sizeof(state), "%s/lists.txt", dir);
+	boxart_misses_load(state, "v1");
+	size_t before = __sanitizer_get_current_allocated_bytes();
+	for (int i = 0; i < 1100; i++) {
+		snprintf(key, sizeof(key), "gba/A game, long name %04d", i);
+		boxart_miss_add(key, 1000);
+	}
+	for (int i = 0; i < 300; i++) {
+		snprintf(key, sizeof(key), "mine/picture %03d", i);
+		boxart_user_set(key, i, i);
+	}
+	for (int i = 0; i < 40; i++) {
+		snprintf(key, sizeof(key), "source %02d", i);
+		boxart_stat_set(key, (uint32_t)i, (uint32_t)i);
+	}
+	CHECK(__sanitizer_get_current_allocated_bytes() == before);
+	CHECK(boxart_miss_known("gba/A game, long name 0000", 1000));
+	CHECK(!boxart_miss_known("gba/A game, long name 1099", 1000));   // past 1024: not kept
+	uint32_t a, b;
+	CHECK(boxart_stat_get("source 31", &a, &b) && a == 31 && !boxart_stat_get("source 32", &a, &b));
+	long sz, mt;
+	CHECK(boxart_user_get("mine/picture 255", &sz, &mt) && !boxart_user_get("mine/picture 256", &sz, &mt));
+	/* misses found later: their names' bytes come back when the area is packed for new ones */
+	for (int i = 0; i < 1000; i++) {
+		snprintf(key, sizeof(key), "gba/A game, long name %04d", i);
+		boxart_miss_remove(key);
+	}
+	for (int i = 0; i < 900; i++) {
+		snprintf(key, sizeof(key), "ps1/Another game, another long name %04d", i);
+		boxart_miss_add(key, 2000);
+	}
+	CHECK(__sanitizer_get_current_allocated_bytes() == before);   // the packing's copy came back too
+	CHECK(boxart_miss_known("ps1/Another game, another long name 0899", 2000));
+	CHECK(boxart_miss_known("gba/A game, long name 1000", 1000));
+	CHECK(boxart_user_get("mine/picture 000", &sz, &mt) && sz == 0 && boxart_stat_get("source 00", &a, &b));
+	CHECK(boxart_misses_save(state, "v1"));
+	boxart_misses_free();
+	CHECK(__sanitizer_get_current_allocated_bytes() == before);
+	boxart_misses_load(state, "v1");
+	CHECK(boxart_miss_known("ps1/Another game, another long name 0450", 2000));
+	CHECK(boxart_user_get("mine/picture 100", &sz, &mt) && sz == 100);
+	boxart_misses_free();
+}
+
+/* Misses (a cover the servers did not have) are many and come back on their own; the player's pictures and the
+ * source counts are few and needed (a picture's record cleans up its cover when the picture is deleted). Misses
+ * filling their names never stop the others being kept, and each list says once that it is full. */
+static void test_lists_shares(const char *dir)
+{
+	char state[512], key[128], logpath[512], line[256];
+	snprintf(state, sizeof(state), "%s/shares.txt", dir);
+	snprintf(logpath, sizeof(logpath), "%s/shares.log", dir);
+	fflush(stderr);
+	int saved = dup(2), fd = open(logpath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	CHECK(saved >= 0 && fd >= 0 && dup2(fd, 2) == 2);
+	boxart_misses_load(state, "v1");
+	int kept = 0;
+	for (int i = 0; i < 1000; i++) {
+		snprintf(key, sizeof(key), "ps1/A very long game name that fills the names much sooner %04d", i);
+		boxart_miss_add(key, 1000);
+		kept += boxart_miss_known(key, 1000);
+	}
+	for (int i = 0; i < 300; i++) {
+		snprintf(key, sizeof(key), "mine/picture %03d", i);
+		boxart_user_set(key, i, i);
+	}
+	boxart_stat_set("source 00", 1, 2);
+	fflush(stderr);
+	dup2(saved, 2);   // the log is back before any check can fail
+	close(saved);
+	close(fd);
+	long sz, mt;
+	uint32_t a, b;
+	CHECK(kept > 500 && kept < 1000);   // the misses' names are full
+	CHECK(boxart_user_get("mine/picture 000", &sz, &mt) && boxart_user_get("mine/picture 255", &sz, &mt) && sz == 255);
+	CHECK(boxart_stat_get("source 00", &a, &b) && a == 1 && b == 2);
+	FILE *f = fopen(logpath, "r");
+	int misses_full = 0, pictures_full = 0, other = 0;
+	while (f && fgets(line, sizeof(line), f)) {
+		if (strstr(line, "covers: cover misses full (1024 entries, 40960 B of names): not kept")) misses_full++;
+		else if (strstr(line, "covers: player's pictures full (256 entries, 12288 B of names): not kept")) pictures_full++;
+		else other++;
+	}
+	if (f) fclose(f);
+	CHECK(misses_full == 1 && pictures_full == 1 && other == 0);
+	boxart_misses_free();
+}
+
 static void test_misses(const char *dir)
 {
 	char state[600];
@@ -286,6 +383,23 @@ int main(int argc, char **argv)
 	}
 	snprintf(names, sizeof(names), "%s/names.txt", argv[1]);
 	snprintf(idx, sizeof(idx), "%s/serials.idx", argv[1]);
+	/* Before boot took the lists' tables (no boxart_lists_boot, no state loaded): every entry answers "nothing" or
+	 * takes the tables then, never a NULL read. */
+	{
+		uint32_t sa, sb;
+		long ss, sm;
+		CHECK(!boxart_miss_known("Before boot", 1000) && !boxart_stat_get("Before boot", &sa, &sb) &&
+		      !boxart_user_get("Before boot", &ss, &sm));
+		boxart_miss_remove("Before boot");
+		boxart_user_clear("Before boot");
+		boxart_misses_clear();
+		boxart_misses_free();
+		CHECK(boxart_misses_save("/nonexistent-dir/state.txt", "v1") || true);
+		boxart_miss_add("Before boot", 1000);   /* takes the tables at its first need */
+		CHECK(boxart_miss_known("Before boot", 1000));
+		boxart_misses_free();
+		CHECK(!boxart_miss_known("Before boot", 1000));
+	}
 
 	// command line mode for the match rate report and the cross check:
 	// lines "key<TAB>serial" on stdin -> "key<TAB>n<TAB>candidate..."
@@ -318,6 +432,8 @@ int main(int argc, char **argv)
 	test_table();
 	test_candidates();
 	test_misses(dir);
+	test_lists_off_heap(dir);
+	test_lists_shares(dir);
 	char cmd[700];
 	snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
 	CHECK(!system(cmd));

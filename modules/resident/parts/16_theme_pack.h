@@ -1,0 +1,24 @@
+typedef struct {
+ void (*bind)(const bb_theme_pack_io *);
+ const char *(*room_style_id)(const bb_theme_pack *pack);
+ bool (*room_path)(const bb_theme_pack *pack, char *out, size_t cap);
+ bool (*poster_path)(const bb_theme_pack *pack, char *out, size_t cap);
+ bool (*props_path)(const bb_theme_pack *pack, char *out, size_t cap);
+ bool (*font_path)(const bb_theme_pack *pack, char *out, size_t cap);
+ int (*load_builtins)(void);
+ int (*scan_sd)(void);
+ int (*scan_extras)(const char *fonts_dir, const char *icons_dir);
+ int (*sd_font_count)(void);
+ const char *(*sd_font_name)(int i);
+ int (*sd_icons_count)(void);
+ const char *(*sd_icons_name)(int i);
+ bool (*sd_font_path)(const char *name, char *out, size_t cap);
+ bool (*sd_icon_path)(const char *pack, const char *icon_name, char *out, size_t cap);
+ void (*registry_clear)(void);
+ int (*sd_count)(void);
+ uint32_t (*sd_generation)(void);
+ const bb_theme_pack *(*sd_get)(int sd_index);
+ int (*sd_find)(const char *saved_or_raw_id);
+ const bb_theme_pack *(*get)(int index);
+ const bb_theme_pack *(*active)(void);
+} bb_theme_pack_api;

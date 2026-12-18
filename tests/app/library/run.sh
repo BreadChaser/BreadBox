@@ -8,5 +8,5 @@ trap 'rm -rf "$tmp"' EXIT
 cc -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -fsanitize=address,undefined -g -ffunction-sections -fdata-sections -Wl,--gc-sections \
   -I"$repo_root/tests/app/host" -I"$repo_root/core/deps/libretro-common/include" \
   -I"$repo_root/app/ui" -I"$repo_root/include/breadbox" -I"$repo_root/platform/3ds" "$repo_root/tests/app/library/check.c" \
-  "$repo_root/app/ui/safefile.c" -o "$tmp/check"
+  "$repo_root/app/ui/safefile.c" "$repo_root/app/ui/bb_names.c" -o "$tmp/check"
 ASAN_OPTIONS=detect_leaks=1 "$tmp/check"

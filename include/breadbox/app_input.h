@@ -9,6 +9,13 @@ bool input_remote_key(const char *name);
 
 // input.c
 void input_poll(void);
+/* The extended input adapter samples commands during the panel poll, but
+ * may only perform a queued state operation after the frame has finished. */
+void input_buttons_open_hotkeys(const char *game);
+void input_buttons_begin(void);
+bool input_buttons_poll(void);
+extern unsigned bb_button_command;
+void input_buttons_commit(void);
 int16_t input_state(unsigned port, unsigned device, unsigned index, unsigned id);
 u32 input_keys_down(void);
 u32 input_keys_held(void);

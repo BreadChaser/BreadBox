@@ -1,0 +1,10 @@
+{
+  "name": "credits",
+  "tag": 1,
+  "abi": 1,
+  "import_bytes": 20,
+  "entry": "bb_credits_overlay_entry",
+  "max_bytes": 16384,
+  "sources": ["credits_overlay.c"],
+  "allowed_app_imports": []
+}

@@ -32,7 +32,7 @@ AUDIT=1 LD_LIBRARY_PATH=CORE qemu-arm -L ARM_LINUX_SYSROOT \
 Arguments: JIT enabled, ROM, frames, stereo strength, RGB565 dump path (`-` for
 none), input script, battery input (`-`), state input (`-`), state output (`-`).
 Input script rows are `first_frame end_frame hex_libretro_key_mask`.
-`AUDIT=1` hashes every video frame and PCM sample. Compare the complete final
+`AUDIT=1` hashes every video frame and PCM sample. `SAVE_OUT=path` writes the cartridge save at exit. Compare the complete final
 `frames=... video=... audio=...` line **and** SHA256 of `final.state`.
 `time()` is fixed in the driver, including initialization of the serialized RTC
 baseline; monotonic elapsed time and the run guard remain real.

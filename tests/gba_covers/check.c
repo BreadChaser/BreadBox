@@ -15,6 +15,15 @@ int main(int argc,char **argv)
  assert(n==1 && !strcmp(names[0],"Classic NES Series - The Legend of Zelda (USA, Europe)"));
  n=gba_boxart_candidates("renamed.gba","B8KE",names,3);
  assert(n>1 && strstr(names[1],"Kirby"));
+ n=gba_boxart_candidates("Quake (USA) (Proto).gba","ABTE",names,3);
+ assert(n==1 && !strcmp(names[0],"Quake (USA) (Proto)"));
+ n=gba_boxart_candidates("renamed.gba","ABTE",names,3);
+ assert(n==1 && !strcmp(names[0],"renamed"));
+ n=gba_boxart_candidates("GBA AV Adapter.gba","AGBJ",names,3);
+ assert(n==2 && !strcmp(names[1],"GBA AV Adapter (China)"));
+ n=gba_boxart_candidates("Mega Man - Battle Network (USA).gba","",names,3);
+ assert(n==2 && !strcmp(names[0],"Mega Man - Battle Network (USA)") &&
+        !strcmp(names[1],"Mega Man Battle Network (USA)"));
  n=gba_boxart_candidates(getenv("GBA_TEST_ZIP"),"",names,3);
  assert(n==2 && !strcmp(names[0],"Kirby _ The Amazing Mirror (USA)") && !strcmp(names[1],"archive"));
  puts("GBA cover mapping PASS: punctuation, Classic NES, cartridge code, ZIP inner name");

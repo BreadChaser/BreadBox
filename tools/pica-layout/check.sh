@@ -15,17 +15,19 @@ out=Path(sys.argv[1]);(out/'commands.h').write_text(s[a:b]+'\n')
 PY
 for layout in baseline split; do
  flags=()
- if [[ $layout == split ]]; then flags+=(-DPICA_LAYOUT_SPLIT); fi
+ if [[ $layout == split ]]; then flags+=(-DPICA_LAYOUT_SPLIT -DPICA_SIM_DECODE_TILE -DPICA_SIM_PACK_VERTS); fi
  cc -O1 -g -fno-strict-aliasing -fsanitize=address,undefined \
-  -DPSX3D_SIM -DGPU_PICA -DPICA_SIM_HASH "${flags[@]}" -I core -I "$out" -I tools/gpu-compare \
+  -DPSX3D_SIM -DGPU_PICA -DPICA_SIM_ATLAS_SEARCH -DPICA_SIM_HASH "${flags[@]}" -I core -I "$out" -I tools/gpu-compare \
   tools/pica-layout/commands-test.c tools/gpu-compare/raster.c \
-  core/plugins/gpu_pica/gpu_pica.c core/plugins/gpulib/vout_pl.c "$out/commands.c" -lm -o "$out/commands-$layout"
+  core/plugins/gpu_pica/gpu_pica.c systems/ps1/atlas_search.c systems/ps1/pica_decode.c systems/ps1/pica_pack.c \
+  core/plugins/gpulib/vout_pl.c "$out/commands.c" -Wl,--wrap=ps1_atlas_search_2x2 -Wl,--wrap=ps1_atlas_search_2x2_u32 -lm -o "$out/commands-$layout"
  "$out/commands-$layout" > "$out/commands-$layout.log"
 done
 cmp "$out/commands-baseline.log" "$out/commands-split.log"
 cc -O1 -g -fno-strict-aliasing -fsanitize=address,undefined \
- -DPSX3D_SIM -DGPU_PICA -DPICA_LAYOUT_SPLIT -I core -I "$out" -I tools/gpu-compare \
+ -DPSX3D_SIM -DGPU_PICA -DPICA_SIM_ATLAS_SEARCH -DPICA_SIM_DECODE_TILE -DPICA_SIM_PACK_VERTS -DPICA_LAYOUT_SPLIT -I core -I "$out" -I tools/gpu-compare \
  tools/gpu-compare/regress.c tools/gpu-compare/raster.c \
- core/plugins/gpu_pica/gpu_pica.c core/plugins/gpulib/vout_pl.c "$out/commands.c" -lm -o "$out/regress"
+ core/plugins/gpu_pica/gpu_pica.c systems/ps1/atlas_search.c systems/ps1/pica_decode.c systems/ps1/pica_pack.c \
+ core/plugins/gpulib/vout_pl.c "$out/commands.c" -Wl,--wrap=ps1_atlas_search_2x2 -Wl,--wrap=ps1_atlas_search_2x2_u32 -lm -o "$out/regress"
 "$out/regress" > "$out/regress.log"
 echo 'line command/timing/pixels and polygon/presentation sanitizer checks: PASS'

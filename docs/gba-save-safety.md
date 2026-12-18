@@ -2,11 +2,14 @@
 
 ## Files and slots
 
-Each cartridge gets a save identity, `gbs-<game code>-<sample CRC32>` (see
-below), resolved at launch by `gba_saveid_resolve()`. The battery file is
-`saves/gba/<identity>.sav` and postcards are `states/gba/<identity>.stateN`.
-Files named after the ROM (`<ROM filename>.sav`) from earlier versions are only
-read once, to adopt them into the new identity.
+BreadBox checks the game content it can run, up to the first 32 MiB, before using its
+saves. A moved game keeps its active save in
+`Saves/Game Boy Advance/<game>/Slot N/<identity>.sav` and its postcards in that slot.
+Older files are `saves/gba/<identity>.sav` and `states/gba/<identity>.stateN`. The save
+name comes from a short code for the game; BreadBox keeps a separate record of the full
+content check. For ZIPs, BreadBox also checks the entire packaged game for errors, even
+though bytes past the first 32 MiB do not change the save's game ID. A quick preview
+check does not verify the whole game for saving.
 
 Battery files are 128 KiB, enough for SRAM, EEPROM and flash. Any other size is
 asked about before the game runs (Restore backup / Start empty; the file is kept
@@ -18,73 +21,69 @@ game gets it padded to 128 KiB. Changed battery RAM is queued every 180 frames
 and written on pause, sleep or suspend, HOME Close and exit. A write failure is
 shown on the bottom screen. Use an in-game save before quitting, as on a GBA.
 
-Postcards 1–10 are N = 0–9 and postcards 11 and 12 are N = 13 and 14 (10, 11
-and 12 are Continue, Undo and the quick state; `bb_slots.h`). Each holds a
-versioned BreadBox header, gpSP's state and battery RAM. ROM header identity,
+With the older save files, postcards 1–10 are N = 0–9 and postcards 11 and 12 are N = 13
+and 14 (10, 11 and 12 are Continue, Undo and the quick state; `bb_slots.h`). Each holds a
+versioned BreadBox header, gpSP's state and battery RAM. The full ROM digest,
 ROM size and a payload CRC are checked before gpSP parses the state, and a
 damaged state falls back to a valid backup. These states belong to this core
 version and are not RetroArch states. Loading a state keeps the committed
 battery file (below); the battery bytes inside the state are not restored.
 
-## Ownership and life cycle
+Before BreadBox moves your game, it uses the old battery save. After the move, it uses
+the save in the game's folder and selected slot. If you reinstall 0.9.5, that version
+uses the old save files. When you return to 0.9.6, newer old saves do not copy back by
+themselves; 0.9.6 keeps using the save in the game folder. **Earlier saves** does not
+show those old files, and **Browse SD card** skips BreadBox's save folders. To bring a
+newer save back, copy it into `Saves/Import/` and import it. This brings over the game
+save, not Continue or postcards. Before updating, copy the whole
+`sdmc:/3ds/BreadBox/` folder from your SD card.
 
-GBA battery files are authoritative. Loading any state (Continue, manual or
+## When saves are written
+
+The GBA battery save on the SD card is the one the game uses. Loading any state (Continue, manual or
 Undo) first commits pending in-game battery changes through safefile, then
 restores gameplay and puts the committed battery bytes back, even if the core
-reports a partially failed restore. The embedded state battery is retained in
-the format for compatibility, but is never implicitly restored. Before each
+reports a partially failed restore. The state file keeps a copy of the battery for
+compatibility, but BreadBox does not restore it automatically. Before each
 changed battery replaces the current file, its previous committed bytes must
 be written to the existing history.c ring (HIST_SAVE, .sav). Failure to back up
 or commit aborts the state load. The ten-entry ring shares the existing global
-history budget. GBA history files are retained on SD; the PS1 backup browser
-currently does not offer GBA restores.
+history budget. GBA save history stays on the SD card in `Saves/Backups/`, outside the
+game's slot. The PlayStation **Earlier saves** screen does not restore GBA battery saves.
 
 Continue is written at HOME suspend, lid sleep and exit, plus teardown even
 without the GPU right. Neither serialization nor the state file writer calls
 the GPU. Stalled cores still skip serialization at teardown; their battery is
 flushed. SD/memory failures can still prevent a save and are logged/reported.
 
-New cartridges use `gbs-<game code>-<sample CRC32>` for battery, states and
-settings. The fingerprint covers size and five evenly spaced 4 KiB blocks
-(including the header and tail), independent of path and ZIP cache name.
-This is a practical fingerprint, not a guarantee against differences outside
-sampled blocks or adversarial CRC collisions. Same-basename cartridges whose
-sampled contents differ get independent saves; raw/ZIP and renamed copies agree.
-ZIP preparation still verifies its full member CRC before use.
+Identical raw and ZIP cartridges and renamed copies share an identity. The library still scans game headers and uses path-scoped keys for favorites
+and history. A new or changed cartridge is verified before writable progress
+is selected. Later launches and previews use the saved digest when the path,
+size, FAT modification time and all five sampled windows match. A replacement
+at the same path that keeps its size, modification time and all five windows
+can look unchanged.
 
-Library enumeration reads only headers. Both BBIDX004 and BBIDX005 caches are
-accepted without rereading cartridges; the old v5-only gate caused the expensive
-rebuild regression. New scans record zero in the obsolete CRC field. Library
-favorites/history use path-scoped metadata keys without ROM reads, adopting old
-code/known full-CRC keys; they do not own battery/state data. Metadata for a moved
-ROM may need re-favoriting, while content-based saves/settings follow the ROM.
+After a game moves to its folder, BreadBox can copy progress to a replacement at the
+same file path when the game code matches, the game content changed, and the replacement
+has no saves of its own. It copies only the active game save and clock, not Continue or
+postcards. A game that was never started, or whose slots were deleted, has no active
+save to copy. BreadBox may then refuse to start the replacement.
 
-Existing `gba-<code>-<full CRC32>` save/state/RTC/settings files retain their exact
-owner. If old data for that code exists and no sampled owner exists, launch
-computes the actual full CRC once using 256 KiB reads, then stores a checksummed
-40-byte record bound to size and samples in cache/gba-id. Later launches validate
-only those samples. No stale index/path/header can adopt another ROM's old data.
-This exceptional first launch can exceed two seconds; ordinary new launches
-perform only bounded sample reads. Existing sampled data wins over subsequently
-added legacy cartridges sharing its code. Deleting a full-CRC cache record is
-safe: an owner is reverified rather than guessed.
+BreadBox checks the whole cartridge on the launch progress card before saving. Home
+does not read a whole cartridge or unpack an unseen archive to show a Continue preview.
+A preview checks which game the state belongs to and its details. Loading checks all
+of the saved data.
 
-The ZIP extraction cache retains only the latest selected archive. The same
-archive reuses its verified extraction; switching archives removes previous
-extractions and metadata. Save identity is derived from prepared contents,
-independent of extraction filename and cache eviction.
+BreadBox copies old saves into the game's folder when it can tell which game they belong
+to, and leaves the old files on the SD card. Sometimes it cannot read that information,
+or it is still moving the saves. A renamed game can keep using its old save files without
+showing a useful Save Slots action. Keep those old files. BreadBox does not move every
+old save automatically or ask about every file.
 
-On first launch, `<old basename>.id` claims the legacy basename for this
-identity, following PS1 saveid's first-adopter policy. No owner can be inferred
-from a raw battery, so ambiguous historical files belong to that first
-cartridge; the others get fresh namespaces. Adoption is a copy, including
-.bak/.tmp candidates, never deletion of the original. Existing destination
-files win. Each atomic copy can be retried after interruption. A completed owner claim
-prevents retained legacy copies from resurrecting intentionally deleted slots. Legacy states
-still undergo their existing header CRC/size/payload validation before loading.
-Per-path settings are copied to the identity filename on first access. Legacy
-code-key favorites/history are adopted once with a durable marker; un-starring
-then stays unstarred. The old log/favorite entries remain available for recovery.
+New postcards carry the full cartridge digest. An imported older postcard with
+matching size, header and valid payload gets the digest of the cartridge selected
+for import. Its original stays readable by 0.9.4. Progress made after upgrading
+is saved using the imported cartridge's game ID.
 
 ## Sleep is single-writer in the pinned SDK
 
@@ -119,14 +118,17 @@ run concurrently with these calls; no PS1 behavior change is needed.
 `python3 tests/gba_saves/run.py` executes the production GBA battery/state
 function bodies against a fake core with real safefile/history/saveid/settings
 sources: close/relaunch/Continue, old slot and failed restore battery authority,
-repeated flushes, history retention, same-basename adoption and moved settings.
+repeated flushes, and history retention. `tests/gba_identity` covers same-sample
+ROMs, legacy naming and cached launch cost.
 The playlog test compiles its production source and checks legacy adoption and
 persistent unstar behavior. The sleep test compiles verbatim aptHandleSleep /
 aptMainLoop from the pinned SDK with a concurrent notification producer and
 asserts all hooks stay on the main thread outside core execution (100k frames).
 The fixture carries upstream provenance; it must track any SDK upgrade.
 Existing GBA lifecycle tests check actual suspend/close call sites and GPU guards.
-These tests do not execute gpSP or certify hardware APT/SD timing.
+These tests do not execute gpSP or certify hardware APT/SD timing, upgraded battery and
+clock readback, or full-card lid and HOME journeys. The stalled-core and memory/SD limits
+above still apply.
 
 ## Asynchronous battery persistence
 
@@ -155,3 +157,5 @@ publish a partial final file. Lifecycle barriers require the latest snapshot.
 The host save suite additionally executes the real queue with blocked writes,
 199 coalesced requests, immediate producer-buffer mutation, failed-write retry,
 500 wake/drain races and 16 injected crash points in asynchronous history/replace.
+
+The save, load and postcard archive operations share whole-state buffers. On Old 3DS the regular heap can fragment below a state's size while linear memory still has room. The save service tries the regular heap first. The operation can fall back to the main thread's linear allocator, and any thread can return a buffer.

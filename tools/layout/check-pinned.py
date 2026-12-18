@@ -10,6 +10,7 @@ import collections, json, os, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import accepted, baseline_guard, compare, hotcode, recording_metadata
+from system_literals import SystemLiterals
 NM = '/opt/devkitpro/devkitARM/bin/arm-none-eabi-nm'
 base, new, build = [a for a in sys.argv[1:] if not a.startswith('--')][:3]
 record = '--record' in sys.argv
@@ -74,6 +75,7 @@ for k in sorted(set(allow_missing) - used_missing):
 # instruction/constant differences and every size change fail closed.
 img = hotcode.Images(base, new)
 A, B = img.A, img.B
+literals = SystemLiterals('frontend-literal-reference.json')
 def sizes(path,image):
  # Duplicate local names must use the same definition as the selected address.
  # A dict keyed only by name otherwise takes the last unrelated function size.
@@ -95,11 +97,30 @@ for name in hot:
     print('FAIL recording metadata',error);bad+=1;continue
   else:
    refs,changed=img.words(aa,bb,asize[name])
+   refs,changed=recording_metadata.dev_paths(img,name,aa,bb,asize[name],refs,changed)
  if name in accept:
   # A reviewed change: exactly this before/after, nothing else (accepted.py).
   used_accept.add(name)
-  fa,fb=img.fingerprint('base',aa,asize[name]),img.fingerprint('new',bb,bsize[name])
-  why=accepted.judge(name,accept[name],(aa,asize[name],fa),(bb,bsize[name],fb),{v&0xfff for v in n[name]})
+  entry=accept[name]
+  strings=entry.get('new_literal_strings')
+  try:
+   fa=img.fingerprint('base',aa,asize[name])   # the release image is fixed: its legacy hash does not move
+   tokens=literals.words(img.b,name,bb,entry['new']['fingerprint'])
+   if strings and entry.get('new_hash')=='release-relative':
+    # keeps the release-relative hash; only the listed string slots are taken by what they say
+    slots=img.string_slots('new',bb,bsize[name],strings)
+    if set(slots)&set(tokens):raise ValueError(f'{name}: a string slot is also a reviewed literal')
+    fb=img.fingerprint('new',bb,bsize[name],{**tokens,**slots},qualify=frozenset(entry.get('new_kind_names',())))   # the listed names say which kind of definition they mean
+   else:
+    fb=(img.frozen_fingerprint('new',bb,bsize[name],strings) if strings
+        else img.fingerprint('new',bb,bsize[name],tokens))
+   why=accepted.judge(name,entry,(aa,asize[name],fa),(bb,bsize[name],fb),{v&0xfff for v in n[name]})
+  except ValueError as error:
+   why=str(error)
+  if why and 'differs from the accepted change' in why:
+   # A function whose unnamed-string pointers move with the link needs them listed ("new_literal_strings"): say what is there.
+   loose=img.unnamed_strings('new',bb,bsize[name],skip=strings or ())
+   if loose:why+=f' [{len(loose)} unlisted pointers to unnamed strings, e.g. '+', '.join(f'+{o:#x} {t[:24]!r}' for o,t in list(loose.items())[:4])+'; if only those moved, review and list them: tools/layout/accept-change.py --list-strings]'
   print('FAIL' if why else 'ok  ','accepted change',name,why or f'{asize[name]} -> {bsize[name]} bytes, {accept[name]["reason"][:70]}')
   bad+=bool(why)
   continue

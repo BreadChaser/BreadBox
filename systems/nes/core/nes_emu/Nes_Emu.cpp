@@ -99,6 +99,7 @@ const char * Nes_Emu::set_cart( Nes_Cart const* new_cart )
 	close();
 	RETURN_ERR( auto_init() );
 	RETURN_ERR( emu.open( new_cart ) );
+	sound_buf->clock_rate( pal() ? 1662607 : 1789773 );
 
 	channel_count_ = Nes_Apu::osc_count + emu.mapper->channel_count();
 	RETURN_ERR( sound_buf->set_channel_count( channel_count() ) );
@@ -190,10 +191,10 @@ const char * Nes_Emu::emulate_frame( int joypad1, int joypad2 )
 
 // Extras
 
-const char * Nes_Emu::load_ines( Auto_File_Reader in )
+const char * Nes_Emu::load_ines( Auto_File_Reader in, bool pal )
 {
 	close();
-	RETURN_ERR( private_cart.load_ines( in ) );
+	RETURN_ERR( private_cart.load_ines( in, pal ) );
 	return set_cart( &private_cart );
 }
 
@@ -232,11 +233,18 @@ void Nes_Emu::load_state( Nes_State const& in )
 static Nes_State s_save_state_scratch;
 static Nes_State s_load_state_scratch;
 
-const char * Nes_Emu::load_state( Auto_File_Reader in )
+const char * Nes_Emu::load_state( Auto_File_Reader in, bool audio_valid, bool* migrated )
 {
 	Nes_State* state = &s_load_state_scratch;
 	state->clear();  //initialize it
 	const char * err = state->read( in );
+	if ( !err )
+		err = emu.check_state( *state );
+	bool old_timing = !err && pal() && !state->nes.pal;
+	if ( !err && !audio_valid && !old_timing )
+		err = "Bad save state: audio";
+	if ( migrated )
+		*migrated = old_timing;
 	if ( !err )
 		load_state( *state );
 	return err;
@@ -272,17 +280,11 @@ const char * Nes_Emu::set_sample_rate( long rate, class Nes_Effects_Buffer* buf 
 
 // Sound
 
-void Nes_Emu::set_frame_rate( int rate )
-{
-	/* exact integer: rate is always the frame_rate enum (60) */
-	sound_buf->clock_rate( 1789773L * rate / 60 );
-}
-
 const char * Nes_Emu::set_sample_rate( long rate, Multi_Buffer* new_buf )
 {
 	RETURN_ERR( auto_init() );
 	emu.impl->apu.volume(); // cancel any previous non-linearity
-	RETURN_ERR( new_buf->set_sample_rate( rate, 1200 / frame_rate ) );
+	RETURN_ERR( new_buf->set_sample_rate( rate, pal() ? 24 : 20 ) );
 	sound_buf = new_buf;
 	sound_buf_changed_count = 0;
 	if ( new_buf != default_sound_buf )
@@ -290,7 +292,7 @@ const char * Nes_Emu::set_sample_rate( long rate, Multi_Buffer* new_buf )
 		delete default_sound_buf;
 		default_sound_buf = NULL;
 	}
-	set_frame_rate( frame_rate );
+	sound_buf->clock_rate( pal() ? 1662607 : 1789773 );
 	return 0;
 }
 
@@ -522,4 +524,37 @@ void Nes_Emu::RestoreAudioBufferState()
 	fade_sound_out = extra_fade_sound_out;
 	sound_buf_changed_count = extra_sound_buf_changed_count;
 	sound_buf->RestoreAudioBufferState();
+}
+
+// Audio state inside save states (see Nes_Emu.h): kind (the buffer's state size), fade flags, buffer state
+void Nes_Emu::write_audio_state( uint8_t* out ) const
+{
+	memset( out, 0, audio_state_bytes );
+	unsigned long kind = sound_buf->audio_state_size();
+	for ( int i = 0; i < 4; i++ )
+		out [i] = (uint8_t) (kind >> (8 * i));
+	out [4] = fade_sound_in;
+	out [5] = fade_sound_out;
+	if ( kind )
+		sound_buf->write_audio_state( out + 8 );
+}
+
+bool Nes_Emu::check_audio_state( uint8_t const* in ) const
+{
+	unsigned long kind = in [0] | (unsigned long) in [1] << 8 | (unsigned long) in [2] << 16 | (unsigned long) in [3] << 24;
+	if ( in [4] > 1 || in [5] > 1 || kind > audio_state_bytes - 8 )
+		return false;
+	if ( kind != sound_buf->audio_state_size() || !kind )
+		return true; // taken with another buffer: the sound simply starts over
+	return sound_buf->check_audio_state( in + 8 );
+}
+
+void Nes_Emu::read_audio_state( uint8_t const* in )
+{
+	unsigned long kind = in [0] | (unsigned long) in [1] << 8 | (unsigned long) in [2] << 16 | (unsigned long) in [3] << 24;
+	if ( !kind || kind != sound_buf->audio_state_size() )
+		return;
+	sound_buf->read_audio_state( in + 8 );
+	fade_sound_in = in [4] != 0;
+	fade_sound_out = in [5] != 0;
 }

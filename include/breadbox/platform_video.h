@@ -17,6 +17,7 @@ void video_exit(void);
 void *video_framebuffer(unsigned width, unsigned height, size_t *pitch);
 void video_frame(const void *data, unsigned width, unsigned height, size_t pitch);
 void video_gpu_frame_begin(void);
+bool video_gpu_frame_open(void);
 
 void video_hold(void);
 bool video_display_changed(void);
@@ -24,9 +25,11 @@ void video_present_screens(bool show_game, bool repaint_top, void (*draw_top)(vo
 	void (*draw_bottom)(void *), void *ud);
 void video_present(bool show_game, void (*draw_top)(void *),
 	void (*draw_bottom)(void *), void *ud);
+void video_startup_present(void (*draw_bottom)(void *));
 void video_present_vsync(bool show_game, void (*draw_top)(void *),
 	void (*draw_bottom)(void *), void *ud);
 C3D_RenderTarget *video_bottom_target(void);
+u32 *video_menu_bottom_pixels(void);
 extern void (*video_pre_draw)(void);
 extern int ui_eye;
 extern float ui_parallax;
@@ -45,6 +48,12 @@ u8 video_cache_frame_end(u8 flags);
 // Private extension implemented by our citro3d render queue.
 #define VIDEO_FRAME_OVERLAP BIT(7)
 void video_gpu_wait_previous(void);
+/* Drop an unsubmitted terminal frame, then retire only already submitted work.
+ * False means memory reachable by that work must survive until process exit. */
+void video_gpu_discard_frame(void);
+bool video_gpu_retire(void);
+bool video_gpu_wait_readers(void);
+void video_texture_unbind(void);
 bool video_gpu_has_previous(void);
 u64 video_take_pending_wait_ticks(void);
 

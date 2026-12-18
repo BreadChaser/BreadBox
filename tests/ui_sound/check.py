@@ -11,20 +11,22 @@ from pathlib import Path
 import os, re, subprocess, tempfile
 
 root = Path(__file__).resolve().parents[2]
-ui = (root/'app/ui/ui.c').read_text()
+ui = (root/'app/ui/ui.c').read_text() + (root/'app/ui/ui_questions.c').read_text()
+card = (root/'app/ui/ui_card.c').read_text()
 snd = (root/'app/ui/uisound.c').read_text()
+turn = (root/'app/ui/page_turn.c').read_text()
 header = (root/'include/breadbox/uisound.h').read_text()
 
 
 def function(name, s):
-    m = re.search(r'(?:PSX3D_COLD )?(?:static )?(?:void|u32|bool|float|int) ' + name + r'\([^;{}]*?\)\s*\{', s)
+    m = re.search(r'(?:PSX3D_COLD |BB_MENU_CODE )?(?:static )?(?:void|u32|bool|float|int) ' + name + r'\([^;{}]*?\)\s*\{', s)
     assert m, name
     i = s.index('{', m.start()) + 1
     n = 1
     while n:
         n += (s[i] == '{') - (s[i] == '}')
         i += 1
-    return s[m.start():i].replace('PSX3D_COLD ', '')
+    return s[m.start():i].replace('PSX3D_COLD ', '').replace('BB_MENU_CODE ', '')
 
 
 enum = header[header.index('enum {'):header.index('};', header.index('enum {')) + 2]
@@ -32,6 +34,7 @@ table = snd[snd.index('// The sound files'):snd.index('static clip_t clips')]
 queue = snd[snd.index('// Plays now:'):snd.index('// start (fading in)')]
 code = r'''
 #include <assert.h>
+#define bb_loading_pause(p) ((void)0)
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -39,6 +42,7 @@ code = r'''
 #include "3ds.h"
 #include "ui_trace.h"
 #include "ui_motion.h"
+#include "page_turn.h"
 #include "ui_style.h"
 static void log_printf(const char *f, ...) { (void)f; }
 #define SYSCLOCK_ARM11 1000000ULL
@@ -59,22 +63,28 @@ static int last_event;
 static void play_file(int file) { files[nplayed] = file; played[nplayed++] = last_event; }
 ''' + queue.replace('\tplay_file(file);', '\tlast_event = event;\n\tplay_file(file);') + r'''
 typedef struct { bool init; float hl, hl_v, scroll, scroll_v, scroll_target, lift[8]; u32 motion_tick; } flist_t;
-static u32 held, touch_y;
+static u32 held, touch_y, hold_keys;
+static int hold_until;   /* a direction held through these frames (its repeat) */
 static u32 input_keys_held(void) { return held; }
 void hidTouchRead(touchPosition *p) { p->px = 100; p->py = (u16)touch_y; }
+void ui_card_touch(touchPosition *p) { hidTouchRead(p); }   /* a straight card: the tilt has its own test (tests/card_tilt) */
 static int flist_row_at(const flist_t *f, float y0, float h, float py) { (void)f; return (int)((py - y0) / h); }
-static u32 ui_resume_pending, swap_keys, swap_buffer, swap_token, swap_buffer_token, swap_buffer_tick, swap_enter_tick;
+#include "ui_guard.h"
+static u32 ui_resume_pending, swap_keys, swap_buffer, swap_token, swap_buffer_token, swap_buffer_tick;
+static ui_guard_t swap_guard;
 static u64 pause_open_tick, pause_closed_tick;
+#define BB_MENU_CODE
+#define BB_LATE_BSS
 static void ui_pause_motion(float p) { (void)p; }
-''' + '\n'.join(function(n, ui) for n in ['motion_now', 'list_keys', 'ui_list_input', 'ui_card_input', 'swap_sound', 'ui_swap_keys',
-                                          'ui_swap_confirm_keys', 'ui_swap_enter', 'ui_swap_hold', 'ui_pause_open', 'ui_pause_close']) + r'''
+''' + '\n'.join(function(n, ui) for n in ['motion_now', 'ui_moved', 'list_keys', 'ui_list_input', 'swap_sound', 'ui_swap_keys',
+                                          'ui_swap_rearm', 'ui_swap_confirm_keys_for', 'ui_swap_confirm_keys', 'ui_swap_enter', 'ui_swap_hold', 'ui_pause_open', 'ui_pause_close']) + '\n' + card[card.index('static float notice_top'):card.index('BB_MENU_CODE static u32 card_input_flat')] + function('card_input_flat', card) + r'''
 /* the two-way question, as shipped */
 typedef struct { u32 key; const char *label; u8 icon; bool on; } ui_button_t;
-enum { UI_ICON_EXIT, UI_ICON_CROSS, UI_ICON_CHECK };
+enum { UI_ICON_EXIT, UI_ICON_CROSS, UI_ICON_CHECK, UI_ICON_TRASH };   /* TRASH: the folder build's Earlier saves bar */
 #define UI_BAR_MAX 6
 typedef struct { const char *title, *message; ui_button_t tab[2]; int lit; } pick_t;
 static int ui_action_icon(const char *s, int d) { (void)s; return d; }
-static u32 script[64]; static int frame, script_n;
+static u32 script[128]; static int frame, script_n;
 static void input_poll(void) {}
 static u32 input_keys_down(void) { return frame < script_n ? script[frame] : 0; }
 static void dev_tick_keys(void) {}
@@ -82,17 +92,37 @@ static void ui_begin(void) {}
 static void ui_menu_top(void *p) { (void)p; }
 static void pick_draw(void *p) { (void)p; }
 static int hz = 60;
-static void video_present_vsync(bool g, void (*t)(void *), void (*b)(void *), void *p) { (void)g; (void)t; (void)b; (void)p; frame++; tick += 1000000 / hz; held = 0; if (frame > 40) alive = false; }
+static void video_present_vsync(bool g, void (*t)(void *), void (*b)(void *), void *p) { (void)g; (void)t; (void)b; (void)p; frame++; tick += 1000000 / hz; held = frame < hold_until ? hold_keys : 0; if (frame > 100) alive = false; }
 static int ui_tabs_hit(int n, u32 keys) { (void)n; (void)keys; return -1; }
-''' + function('ui_confirm_pick_update', ui) + r'''
-/* the question with up to UI_BAR_MAX answers (the GBA "This save looks different"), as shipped */
-typedef struct { const char *title, *message; ui_button_t tab[UI_BAR_MAX]; int n, lit; } pick_n_t;
+''' + function('question_enter', ui) + function('pick_update_loop', ui) + function('ui_confirm_pick_update', ui) + r'''
+/* the question with up to UI_BAR_MAX answers (the GBA foreign-save question): a list on the card, as shipped */
+typedef struct { const char *label, *value; u8 icon, tone; bool dim, arrows, heading; } ui_card_row_t;
+static float ui_text_width(void *font, float size, const char *s) { (void)font; return strlen(s) * size * 10; }
+static void ui_card_snap(flist_t *f, int sel, int n) { (void)f; (void)sel; (void)n; }
+static void ui_card_update(flist_t *f, int sel, int n) { (void)f; (void)sel; (void)n; }
+static u32 ui_card_input_ends(const flist_t *f, int n, int *sel, u32 k) { return card_input_flat(f, n, 0, sel, k, false); }
+static bool theme_is_room(void) { return false; }   /* the straight card; the Room card's tap geometry: tests/card_tilt */
+static bool room_card_touch(const flist_t *f, float *x, float *y) { (void)f; (void)x; (void)y; return false; }
+static u32 card_input(const flist_t *f, int n, int first, int *sel, u32 k, bool wrap) { return card_input_flat(f, n, first, sel, k, wrap); }
+''' + function('card_touch_before', card) + function('ui_card_input_from', card) + r'''
+static u32 ui_bar_input(const ui_button_t *b, int n, u32 k) { (void)b; (void)n; return k; }
+''' + ui[ui.index('enum { PICK_LINES = 6'):ui.index('static void pick_n_draw(void *ud)')] + r'''
 static void pick_n_draw(void *p) { (void)p; }
-''' + function('ui_confirm_pick_n', ui) + r'''
-static void reset(void) { nplayed = 0; frame = 0; script_n = 0; alive = true; closing = false; g_cfg.sounds = true; held = 0; ui_resume_pending = swap_keys = swap_buffer = 0; sfx_cancel(); (void)sfx_close_said(); }
+''' + function('pick_n_loop', ui) + function('ui_confirm_pick_n_page', ui) + function('ui_confirm_pick_n', ui) + r'''
+/* The game's route releases the snapshots and drops the proposed closing turn. */
+static bool game_route(page_route route) {
+ assert(route == PAGE_GAME);
+ sfx_turn_arm(false);
+ return false;
+}
+#undef ui_page_navigate
+#define ui_page_navigate(route) game_route(route)
+#undef ui_page_game_started
+''' + function('ui_page_game_started', turn) + r'''
+static void reset(void) { nplayed = 0; frame = 0; script_n = 0; alive = true; closing = false; sfx_turn_arm(false); sfx_new_frame(); g_cfg.sounds = true; held = 0; ui_resume_pending = swap_keys = swap_buffer = 0; sfx_cancel(); (void)sfx_close_said(); }
 /* one menu frame: input, the shared card input, the gate, the screen's own reaction */
 static u32 menu_frame(flist_t *f, int n, int *sel, u32 keys, u32 mask) {
- u32 k = ui_card_input(f, n, sel, keys);
+ u32 k = card_input_flat(f, n, 0, sel, keys, false);
  k = ui_swap_keys(k, mask);
  tick += 1000000 / hz;
  return k;
@@ -110,6 +140,18 @@ int main(void) {
   reset(); sel = 1; u32 k = menu_frame(&f, 5, &sel, KEY_A, UI_SWAP_MENU); assert(k & KEY_A); assert(nplayed == 0);
   menu_frame(&f, 5, &sel, 0, UI_SWAP_MENU); menu_frame(&f, 5, &sel, 0, UI_SWAP_MENU); assert(nplayed == 1 && played[0] == SFX_SELECT);
   reset(); menu_frame(&f, 5, &sel, KEY_B, UI_SWAP_MENU); ui_swap_enter(); /* back on the previous screen */ assert(nplayed == 1 && played[0] == SFX_BACK);
+  /* A page request owns the queued selection through the destination's entry and first input poll. */
+  reset(); menu_frame(&f, 5, &sel, KEY_A, UI_SWAP_MENU);
+  sfx_turn_arm(true); sfx_play(SFX_DIALOG); ui_swap_enter();
+  menu_frame(&f, 5, &sel, 0, UI_SWAP_MENU); assert(nplayed == 0);
+  sfx_page_turn(); sfx_play(SFX_SELECT); sfx_flush();
+  assert(nplayed == 1 && played[0] == SFX_TAB);
+  sfx_new_frame(); sfx_play(SFX_BACK); sfx_turn_arm(true); sfx_turn_arm(false); sfx_flush();
+  assert(nplayed == 2 && played[1] == SFX_BACK);
+  /* Start over confirms while the closing turn is armed, then goes directly into play. */
+  reset(); sfx_play(SFX_CONFIRM); sfx_turn_arm(true); sfx_flush(); assert(nplayed == 0);
+  ui_page_game_started(); ui_page_game_started();
+  assert(nplayed == 1 && played[0] == SFX_CONFIRM);
   /* a value change replaces the gate's select: one sound, the value's */
   reset(); k = menu_frame(&f, 5, &sel, KEY_A, UI_SWAP_MENU); if (k & KEY_A) sfx_play(SFX_TOGGLE);
   menu_frame(&f, 5, &sel, 0, UI_SWAP_MENU); assert(nplayed == 1 && played[0] == SFX_TOGGLE);
@@ -125,25 +167,63 @@ int main(void) {
   reset(); sel = 0; touch_y = (u32)(UI_CARD_ROWS_Y + UI_CARD_ROW * 2 + 1);
   menu_frame(&f, 5, &sel, KEY_TOUCH, UI_SWAP_MENU); assert(sel == 2 && nplayed == 1 && played[0] == SFX_MOVE);
   menu_frame(&f, 5, &sel, KEY_TOUCH, UI_SWAP_MENU); menu_frame(&f, 5, &sel, 0, UI_SWAP_MENU); assert(nplayed == 2 && played[1] == SFX_SELECT);
+  /* A notice hides the entire covered row from touch, including the portion outside its strip. */
+  reset(); sel = 1; touch_y = UI_CARD_ROWS_Y + 10;
+  notice_top = UI_CARD_ROWS_Y; notice_bottom = UI_CARD_ROWS_Y + 5;
+  menu_frame(&f, 5, &sel, KEY_TOUCH, UI_SWAP_MENU);
+  assert(sel == 1 && nplayed == 0);
+  notice_top = UI_LOOK_ONE; notice_bottom = UI_LOOK_ZERO;
+  touch_y = UI_CARD_ROWS_Y + UI_CARD_ROW * 2 + 1;
+  /* Down and a tap on the row Down reaches, in one poll: one move sound */
+  reset(); sel = 1; menu_frame(&f, 5, &sel, KEY_DOWN | KEY_TOUCH, UI_SWAP_MENU); menu_frame(&f, 5, &sel, 0, UI_SWAP_MENU);
+  assert(sel == 2 && nplayed == 1 && played[0] == SFX_MOVE);
   /* the question: opening it is one sound (not also select); the double tap's second press is silent and does
      not answer; a later yes is one confirm; B is one deny */
+  /* an ordinary question has no dead time: a press that begins 2 frames after it is visible is a deliberate press and
+     answers the safe answer (Cancel) at once */
   reset(); k = menu_frame(&f, 5, &sel, KEY_A, UI_SWAP_MENU); assert(k & KEY_A);
-  script_n = 30; memset(script, 0, sizeof(script)); script[2] = KEY_A; script[3 + hz / 3] = KEY_LEFT; script[5 + hz / 3] = KEY_A;
+  script_n = 30; memset(script, 0, sizeof(script)); script[2] = KEY_A;
+  assert(!ui_confirm_pick_update("Quit?", "", "Quit", "Cancel", NULL, NULL)); ui_swap_enter();
+  assert(count(SFX_DIALOG) == 1 && count(SFX_DENY) == 1 && nplayed == 2);
+  reset(); k = menu_frame(&f, 5, &sel, KEY_A, UI_SWAP_MENU); assert(k & KEY_A);
+  script_n = 30; memset(script, 0, sizeof(script)); script[3 + hz / 3] = KEY_LEFT; script[5 + hz / 3] = KEY_A;
   bool yes = ui_confirm_pick_update("Quit?", "", "Quit", "Cancel", NULL, NULL);
   ui_swap_enter();
   assert(yes && count(SFX_DIALOG) == 1 && count(SFX_SELECT) == 0 && count(SFX_MOVE) == 1 && count(SFX_CONFIRM) == 1 && nplayed == 3);
   reset(); script_n = 30; memset(script, 0, sizeof(script)); script[3 + hz / 3] = KEY_B;
   assert(!ui_confirm_pick_update("Quit?", "", "Quit", "Cancel", NULL, NULL)); ui_swap_enter();
   assert(count(SFX_DIALOG) == 1 && count(SFX_DENY) == 1 && count(SFX_BACK) == 0 && nplayed == 2);
-  /* the many-answer question: the same sounds (open, move, confirm, deny), the same double-tap guard, no dim */
+  /* the many-answer question: the same sounds (open, move, confirm, deny), the double-tap guard (these are save questions: destructive class), no dim */
   { static const char *const words[] = { "Use it", "Start empty", "Back" };
    reset(); k = menu_frame(&f, 5, &sel, KEY_A, UI_SWAP_MENU); assert(k & KEY_A);
-   script_n = 30; memset(script, 0, sizeof(script)); script[2] = KEY_A; script[3 + hz / 3] = KEY_LEFT; script[5 + hz / 3] = KEY_A;
+   script_n = 90; memset(script, 0, sizeof(script)); script[2] = KEY_A; script[3 + hz / 3] = KEY_UP; script[6 + hz * 6 / 10] = KEY_A;   /* a save question: A counts 560 ms after its first frame */
    assert(ui_confirm_pick_n("This save looks different", "", words, 3, 2) == 1); ui_swap_enter();
    assert(count(SFX_DIALOG) == 1 && count(SFX_SELECT) == 0 && count(SFX_MOVE) == 1 && count(SFX_CONFIRM) == 1 && nplayed == 3 && !ui_resume_pending);
-   reset(); script_n = 30; memset(script, 0, sizeof(script)); script[3 + hz / 3] = KEY_RIGHT; script[4 + hz / 3] = KEY_B;
+   reset(); script_n = 30; memset(script, 0, sizeof(script)); script[3 + hz / 3] = KEY_DOWN; script[4 + hz / 3] = KEY_B;
    assert(ui_confirm_pick_n("This save looks different", "", words, 3, 2) == -1); ui_swap_enter();
-   assert(count(SFX_DIALOG) == 1 && count(SFX_MOVE) == 0 && count(SFX_DENY) == 1 && count(SFX_BACK) == 0 && nplayed == 2); }
+   assert(count(SFX_DIALOG) == 1 && count(SFX_MOVE) == 0 && count(SFX_DENY) == 1 && count(SFX_BACK) == 0 && nplayed == 2);
+   /* with a body: its rows are read, never chosen. A tap on them keeps the safe answer (and is silent); Up on the
+      first answer goes nowhere (silent) */
+   static const char *const four[] = { "Use it", "Start empty", "Restore backup", "Back" };
+   reset(); script_n = 90; memset(script, 0, sizeof(script)); touch_y = (u32)(UI_CARD_ROWS_Y + 1);
+   script[3] = KEY_TOUCH; script[6 + hz * 6 / 10] = KEY_A;
+   assert(ui_confirm_pick_n("Save looks different", "It may be from another emulator.", four, 4, 2) == 2); ui_swap_enter();
+   assert(count(SFX_DIALOG) == 1 && count(SFX_MOVE) == 0 && count(SFX_CONFIRM) == 1 && nplayed == 2);
+   reset(); script_n = 30; memset(script, 0, sizeof(script)); script[3 + hz / 3] = KEY_UP; script[4 + hz / 3] = KEY_B;
+   assert(ui_confirm_pick_n("Save looks different", "It may be from another emulator.", four, 4, 0) == -1); ui_swap_enter();
+   assert(count(SFX_DIALOG) == 1 && count(SFX_MOVE) == 0 && count(SFX_DENY) == 1 && nplayed == 2);
+   /* held past the repeat delay: Up on the first answer and Down on the last stay there (silent) */
+   reset(); script_n = 90; memset(script, 0, sizeof(script)); script[3] = KEY_UP; hold_keys = KEY_UP; hold_until = 60; script[80] = KEY_A;
+   assert(ui_confirm_pick_n("Save looks different", "It may be from another emulator.", four, 4, 0) == 0); ui_swap_enter();
+   assert(count(SFX_MOVE) == 0 && count(SFX_CONFIRM) == 1);
+   reset(); script_n = 90; memset(script, 0, sizeof(script)); script[3] = KEY_DOWN; hold_keys = KEY_DOWN; hold_until = 60; script[80] = KEY_A;
+   assert(ui_confirm_pick_n("Save looks different", "It may be from another emulator.", four, 4, 3) == 3); ui_swap_enter();
+   assert(count(SFX_MOVE) == 0 && count(SFX_CONFIRM) == 1);
+   /* held Up from the last answer: one move per repeat, up to the first answer, never into the body */
+   reset(); script_n = 90; memset(script, 0, sizeof(script)); script[3] = KEY_UP; hold_keys = KEY_UP; hold_until = 70; script[80] = KEY_A;
+   assert(ui_confirm_pick_n("Save looks different", "It may be from another emulator.", four, 4, 3) == 0); ui_swap_enter();
+   assert(count(SFX_MOVE) == 3 && count(SFX_CONFIRM) == 1);
+   hold_keys = 0; hold_until = 0; }
   /* the pause card: open is one sound; B resumes the game (a hand-over: no back sound, the card's close sound);
      PS1 run_game's own SFX_BACK after the resume never plays (no menu gate runs in a game), the next open drops it */
   reset(); assert(ui_pause_open()); menu_frame(&f, 5, &sel, 0, KEY_B | UI_SWAP_REMOTE); assert(nplayed == 1 && played[0] == SFX_PAUSE_OPEN);

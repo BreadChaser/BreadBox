@@ -62,6 +62,10 @@ u8 *ram_translation_ptr = ram_translation_cache;
 #endif
 /* Note, see stub files for more cache definitions */
 
+#ifdef BREADBOX_ARENA
+u32 gba_ram_cache_capacity __attribute__((section(".gba_smc.bss")));
+#endif
+
 u32 iwram_code_min = ~0U;
 u32 iwram_code_max =  0U;
 u32 ewram_code_min = ~0U;
@@ -252,8 +256,17 @@ typedef struct
     ctr_flush_invalidate_cache();
   }
 #elif defined(ARM_ARCH) || defined(ARM64_ARCH)
+#ifdef BB_VERIFY_ICACHE
+  /* Host verifier: model the 3DS whole-cache sync. Bytes written to the
+   * translation caches after the last sync are dirty; entering them aborts. */
+  static u8 *verify_rom_clean, *verify_ram_clean;
+  static void verify_icache_snapshot(void);
+#endif
   void platform_cache_sync(void *baseaddr, void *endptr) {
     __clear_cache(baseaddr, endptr);
+#ifdef BB_VERIFY_ICACHE
+    verify_icache_snapshot();
+#endif
   }
 #elif defined(MIPS_ARCH)
   void platform_cache_sync(void *baseaddr, void *endptr) {
@@ -1758,6 +1771,8 @@ void translate_icache_sync() {
   opcode = readaddress16(pc_address_block, (pc & 0x7FFF));                    \
   emit_trace_thumb_instruction(pc);                                           \
   u8 hiop = opcode >> 8;                                                      \
+  if (pc < 0x4000)   /* BIOS loads and stores at their regions' wait states */ \
+    translation_ptr = bios_thumb_charge(translation_ptr, opcode);             \
                                                                               \
   switch(hiop)                                                                \
   {                                                                           \
@@ -2529,16 +2544,16 @@ typedef struct
 } ramtag_type;
 
 #ifdef ARM_ARCH
-/* Derived host pointers, never serialized. All RAM invalidation funnels through
- * flush_translation_cache_ram; a slot is published only by the successful
- * outer ARM lookup, after deferred exits and instruction-cache sync complete. */
+/* Derived host pointers, never serialized. A slot is published only by the
+ * successful outer ARM lookup, after deferred exits and instruction-cache
+ * sync complete. Full resets and individual range drops unpublish it. */
 u32 arm_iwram_dispatch[0x8000/4];
 #endif
 
 static u32 ram_block_tag = INITIAL_TOP_TAG;
 
 inline static ramtag_type* get_ram_tag(u16 tagval) {
-  ramtag_type *tbl = (ramtag_type*)&ram_translation_cache[RAM_TRANSLATION_CACHE_SIZE];
+  ramtag_type *tbl = (ramtag_type*)&ram_translation_cache[RAM_CACHE_CAPACITY];
   s16 tgidx = (s16)(tagval);
   return &tbl[tgidx >> 1];  /* Since LSB is always 1 and thus unused */
 }
@@ -2563,10 +2578,54 @@ static u32 deferred_exit_count = 0;
 static u32 deferred_exit_capacity = 0;
 static u32 translate_depth = 0;
 
+#if defined(ARM_ARCH) && defined(BREADBOX_ARENA)
+struct reuse_pool;
+#ifdef _3DS
+static struct reuse_pool *reuse_pool __attribute__((section(".gba_reuse.bss")));
+#else
+static struct reuse_pool *reuse_pool;
+#endif
+/* True only while reuse is active and no reuse builder is translating.
+ * The translators test it at entry, so the lookup functions stay trunk's. */
+#ifdef _3DS
+static bool reuse_divert __attribute__((section(".gba_reuse.bss")));
+#else
+static bool reuse_divert;
+#endif
+static bool reuse_build_arm(u32 pc) __attribute__((cold, noipa));
+static bool reuse_build_thumb(u32 pc) __attribute__((cold, noipa));
+#ifdef GBA_RAM_RANGES
+static bool range_reuse_arm(u32 pc);
+static bool range_reuse_thumb(u32 pc);
+#define reuse_ram_block(type, pc) range_reuse_##type(pc)
+#else
+#define reuse_ram_block(type, pc) reuse_build_##type(pc)
+#endif
+static void reuse_flush_capacity(void) __attribute__((noipa));
+static void reuse_release(void *pointer) __attribute__((noipa));
+#define reuse_divert_ram_block(type, pc, ram_region)                          \
+  if (__builtin_expect(reuse_divert, 0) && ram_region)                        \
+    return reuse_ram_block(type, pc)
+#define flush_ram_capacity() reuse_flush_capacity()
+#define release_deferred_exits reuse_release
+#else
+#define reuse_divert_ram_block(type, pc, ram_region)
+#define flush_ram_capacity() flush_translation_cache_ram()
+#define release_deferred_exits free
+#endif
+
+#ifdef GBA_RAM_RANGES
+static void range_release_deferred_exits(void *exits);
+#endif
+
 /* BreadBox unloads GBA completely before another system starts. */
 void term_dynarec_caches(void)
 {
-  free(deferred_exits);
+#ifdef GBA_RAM_RANGES
+  range_release_deferred_exits(deferred_exits);
+#else
+  release_deferred_exits(deferred_exits);
+#endif
   deferred_exits = NULL;
   deferred_exit_count = deferred_exit_capacity = translate_depth = 0;
 }
@@ -2596,11 +2655,19 @@ static bool defer_external_exit(u8 *branch_source, u32 branch_target,
   return true;
 }
 
+#ifdef GBA_RAM_RANGES
+#include "arm/ram_ranges.h"
+#endif
+
 /* Runs at translate_depth == 1 so that the nested lookups it performs do
    not drain recursively themselves; they only translate their block and
    queue its exits. Entries must be popped before looking up their target
    since the lookup can grow (and thus move) the worklist. */
 
+#ifdef GBA_RAM_RANGES
+/* Keep the cold loop out of both pinned lookups. */
+__attribute__((noipa))
+#endif
 static bool process_deferred_exits(void)
 {
   while(deferred_exit_count)
@@ -2608,13 +2675,16 @@ static bool process_deferred_exits(void)
     u8 *branch_source;
     u32 branch_target;
     u32 thumb;
-    u8 *translation_target;
-
     deferred_exit_count--;
     branch_source = deferred_exits[deferred_exit_count].branch_source;
     branch_target = deferred_exits[deferred_exit_count].branch_target;
     thumb         = deferred_exits[deferred_exit_count].thumb;
 
+#ifdef GBA_RAM_RANGES
+    if (!range_patch_exit(branch_source, branch_target, thumb))
+      return false;
+#else
+    u8 *translation_target;
     if(branch_target == 0x00000008)
       translation_target = bios_swi_entrypoint;
     else if(thumb)
@@ -2626,6 +2696,7 @@ static bool process_deferred_exits(void)
       return false;
 
     generate_branch_patch_unconditional(branch_source, translation_target);
+#endif
   }
   return true;
 }
@@ -2655,6 +2726,10 @@ static bool process_deferred_exits(void)
 #else
 #define vram_lookup_region
 #endif
+
+/* Unpublishes a block whose translation was not committed (defined after
+ * the RAM flush's dispatch clear, in the same cold hole). */
+static void unpublish_block(u32 pc, u32 thumb_block);
 
 #define block_lookup_translate_builder(type)                                  \
 u8 function_cc *block_lookup_translate_##type(u32 pc)                         \
@@ -2697,6 +2772,7 @@ u8 function_cc *block_lookup_translate_##type(u32 pc)                         \
                                                                               \
         if (result)                                                           \
           return blkptr;                                                      \
+        unpublish_block(pc, thumb);                                           \
       } else {                                                                \
         return &ram_translation_cache[trentry->offset_##type];                \
       }                                                                       \
@@ -2744,6 +2820,7 @@ u8 function_cc *block_lookup_translate_##type(u32 pc)                         \
                                                                               \
         if (result)                                                           \
           return blkptr;                                                      \
+        unpublish_block(pc, thumb);                                           \
       }                                                                       \
       return NULL;                                                            \
     }                                                                         \
@@ -2773,13 +2850,36 @@ u8 function_cc *block_lookup_address_dual(u32 pc)
   }
 }
 
+#ifdef BB_VERIFY_ICACHE
+static void verify_icache_snapshot(void)
+{
+  if (!verify_rom_clean) verify_rom_clean = malloc(ROM_TRANSLATION_CACHE_SIZE);
+  if (!verify_ram_clean) verify_ram_clean = malloc(RAM_TRANSLATION_CACHE_SIZE);
+  memcpy(verify_rom_clean, rom_translation_cache, ROM_TRANSLATION_CACHE_SIZE);
+  memcpy(verify_ram_clean, ram_translation_cache, RAM_TRANSLATION_CACHE_SIZE);
+}
+/* The 64 bytes at a returned block entry must be as last synchronized. */
+static void verify_icache_clean(const u8 *code, u32 pc)
+{
+  const u8 *clean = NULL;
+  if (code >= rom_translation_cache && code + 64 <= rom_translation_cache + ROM_TRANSLATION_CACHE_SIZE)
+    clean = verify_rom_clean + (code - rom_translation_cache);
+  else if (code >= ram_translation_cache && code + 64 <= ram_translation_cache + RAM_TRANSLATION_CACHE_SIZE)
+    clean = verify_ram_clean + (code - ram_translation_cache);
+  if (!clean || memcmp(code, clean, 64)) {
+    fprintf(stderr, "entering unsynchronized code at %08x (pc %08x)\n",
+            (unsigned)(uintptr_t)code, (unsigned)pc);
+    abort();
+  }
+}
+#endif
+
 u8 function_cc *block_lookup_address_arm(u32 pc)
 {
-  /* Sole gateway for all writes to the translation caches: block
-   * headers, RAM tag entries, emitted code and branch patches all
-   * happen under block_lookup_translate below. Open the per-thread
-   * write window here and return to the executable state before any
-   * translated code can run again (a no-op outside Apple silicon). */
+  /* Translation and deferred branch linking use this write window.
+   * Return to the executable state before entering generated code (a no-op
+   * outside Apple silicon). ARM32 invalidation can also retire entries in
+   * its store helpers, where the window is a no-op. */
   unsigned i;
   jit_write_enable();
   for (i = 0; i < 4; i++) {
@@ -2787,6 +2887,10 @@ u8 function_cc *block_lookup_address_arm(u32 pc)
     if (ret) {
       translate_icache_sync();
       jit_exec_enable();
+#ifdef BB_VERIFY_ICACHE
+      if (ret != (u8 *)~0 && (pc & ~0xFF) != 0)
+        verify_icache_clean(ret, pc);
+#endif
 #ifdef ARM_ARCH
       if ((pc >> 24) == 3)
         arm_iwram_dispatch[(pc & 0x7ffc) >> 2] = (u32)(uintptr_t)ret;
@@ -2811,6 +2915,10 @@ u8 function_cc *block_lookup_address_thumb(u32 pc)
     if (ret) {
       translate_icache_sync();
       jit_exec_enable();
+#ifdef BB_VERIFY_ICACHE
+      if (ret != (u8 *)~0 && (pc & ~0xFF) != 0)
+        verify_icache_clean(ret, pc);
+#endif
       return ret;
     }
   }
@@ -3028,7 +3136,8 @@ u8 function_cc *block_lookup_address_thumb(u32 pc)
 #define MAX_BLOCK_SIZE   1024   // 2/4KiB blocks max
 #define MAX_EXITS          32   // This covers 99% blocks
 
-block_data_type block_data[MAX_BLOCK_SIZE];
+/* Keep the scratch table at its original word alignment. */
+block_data_type block_data[MAX_BLOCK_SIZE] __attribute__((aligned(4)));
 block_exit_type block_exits[MAX_EXITS];
 
 #define smc_write_arm_yes() {                                                 \
@@ -3171,8 +3280,12 @@ if (ram_region) {                                                             \
 #define translate_vram_entry(type)
 #endif
 
+/* IWRAM reuse keys on guest PC/mode, exact instruction bytes, native output
+ * offset and the inherited terminal cycle marker. If emission gains another
+ * hidden input, include it in the key or exclude its blocks from reuse. */
 bool translate_block_arm(u32 pc, bool ram_region)
 {
+  reuse_divert_ram_block(arm, pc, ram_region);
   u32 opcode = 0;
   u32 last_opcode;
   u32 condition;
@@ -3203,7 +3316,7 @@ bool translate_block_arm(u32 pc, bool ram_region)
   if (ram_region) {
     translation_ptr = ram_translation_ptr;
     translation_cache_limit = &ram_translation_cache[
-       RAM_TRANSLATION_CACHE_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD
+       RAM_CACHE_CAPACITY - TRANSLATION_CACHE_LIMIT_THRESHOLD
        - (0x10000 - ram_block_tag) / 2 * sizeof(ramtag_type)];
   } else {
     translation_ptr = rom_translation_ptr;
@@ -3267,7 +3380,7 @@ bool translate_block_arm(u32 pc, bool ram_region)
 
     if(translation_ptr > translation_cache_limit) {
       if (ram_region)
-        flush_translation_cache_ram();
+        flush_ram_capacity();
       else
         flush_translation_cache_rom();
       return false;
@@ -3314,16 +3427,23 @@ bool translate_block_arm(u32 pc, bool ram_region)
     }
   }
 
-  if (ram_region)
+  if (ram_region) {
+#ifdef GBA_RAM_RANGES
+    range_record(block_start_pc, block_end_pc, false, ram_translation_ptr);
+#endif
     ram_translation_ptr = translation_ptr;
-  else
+  } else
     rom_translation_ptr = translation_ptr;
 
   return true;
 }
 
+/* IWRAM reuse keys on guest PC/mode, exact instruction bytes, native output
+ * offset and the inherited terminal cycle marker. If emission gains another
+ * hidden input, include it in the key or exclude its blocks from reuse. */
 bool translate_block_thumb(u32 pc, bool ram_region)
 {
+  reuse_divert_ram_block(thumb, pc, ram_region);
   u32 opcode = 0;
   u32 last_opcode;
   u32 condition;
@@ -3353,7 +3473,7 @@ bool translate_block_thumb(u32 pc, bool ram_region)
   if (ram_region) {
     translation_ptr = ram_translation_ptr;
     translation_cache_limit = &ram_translation_cache[
-       RAM_TRANSLATION_CACHE_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD
+       RAM_CACHE_CAPACITY - TRANSLATION_CACHE_LIMIT_THRESHOLD
        - (0x10000 - ram_block_tag) / 2 * sizeof(ramtag_type)];
   } else {
     translation_ptr = rom_translation_ptr;
@@ -3415,7 +3535,7 @@ bool translate_block_thumb(u32 pc, bool ram_region)
     if(translation_ptr > translation_cache_limit)
     {
       if (ram_region)
-        flush_translation_cache_ram();
+        flush_ram_capacity();
       else
         flush_translation_cache_rom();
       return false;
@@ -3457,12 +3577,174 @@ bool translate_block_thumb(u32 pc, bool ram_region)
     }
   }
 
-  if (ram_region)
+  if (ram_region) {
+#ifdef GBA_RAM_RANGES
+    range_record(block_start_pc, block_end_pc, true, ram_translation_ptr);
+#endif
     ram_translation_ptr = translation_ptr;
-  else
+  } else
     rom_translation_ptr = translation_ptr;
 
   return true;
+}
+
+#if defined(ARM_ARCH) && defined(BREADBOX_ARENA)
+#include "arm/native_reuse.h"
+
+static REUSE_TEXT void reuse_flush_capacity(void)
+{
+  reuse_capacity_flushes++;
+#ifdef BB_VERIFY_NATIVE_REUSE
+  if (reuse_pool)
+    gba_reuse_verify_active_flushes++;
+#endif
+  flush_translation_cache_ram();
+}
+
+static REUSE_TEXT void reuse_release(void *pointer)
+{
+  reuse_clear();
+  free(pointer);
+}
+
+/* flush_translation_cache_ram clears the IWRAM dispatch table through here,
+ * before it resets the IWRAM code range. A slot is published only for an IWRAM
+ * ARM block entry translated since the last flush, so every nonzero slot lies
+ * in [iwram_code_min, iwram_code_max]: clear that slice instead of all 32 KiB,
+ * which also evicted the Old 3DS's whole 16 KiB data cache on every flush.
+ * Linked into the alignment hole after menu_bar (core-first.ld). */
+#ifdef _3DS
+#define DISPATCH_FLUSH_TEXT __attribute__((section(".gba_flush.text"), optimize("Os")))
+#else
+#define DISPATCH_FLUSH_TEXT __attribute__((optimize("Os")))
+#endif
+static DISPATCH_FLUSH_TEXT void __attribute__((noipa)) reuse_invalidate_dispatch(void *address, int value, size_t size)
+{
+  /* A full flush (state load, reset, init) sets the range to [0, 0x8000]:
+   * the inclusive end is clamped to the table's last slot. */
+  u32 first = iwram_code_min >> 2, last = MIN(iwram_code_max >> 2, size / 4 - 1);
+  reuse_ram_flushes++;
+  if (last >= first)                      /* otherwise no IWRAM code since the last flush */
+    memset((u32 *)address + first, value, (last - first + 1) * 4);
+#ifdef BB_VERIFY_NATIVE_REUSE
+  /* Host verifier: the slice must leave the whole table cleared. */
+  for (u32 i = 0; i < size / 4; i++)
+    if (((u32 *)address)[i])
+      abort();
+#endif
+}
+
+
+/* Both drop every translation (init_dynarec_caches, flush_dynarec_caches):
+ * the code-write storm history starts again with them (cpu.cc). */
+static REUSE_TEXT void *__attribute__((noipa)) reuse_init_dispatch(void *address, int value, size_t size)
+{
+  smc_storm_clear();
+  reuse_clear();
+  return memset(address, value, size);
+}
+
+#ifdef GBA_RAM_RANGES
+static RANGE_HOOK void range_invalidate_dispatch(void *address, int value, size_t size)
+{
+  range_reset();
+  reuse_invalidate_dispatch(address, value, size);
+}
+
+static RANGE_HOOK void range_init_dispatch(void *address, int value, size_t size)
+{
+  range_init();
+  reuse_init_dispatch(address, value, size);
+}
+
+/* A generation containing reused native code falls back to full resets:
+ * the reuse pool's original publication path has no range records. */
+static RANGE_HOOK bool range_reuse_arm(u32 pc)
+{
+  ram_range_count = RANGE_LIMIT;
+  return reuse_build_arm(pc);
+}
+
+static RANGE_HOOK bool range_reuse_thumb(u32 pc)
+{
+  ram_range_count = RANGE_LIMIT;
+  return reuse_build_thumb(pc);
+}
+#endif
+
+/* Inline the ROM flush as trunk's flush_dynarec_caches did: an out-of-line
+ * copy would be linked into the core and move the renderer after it. */
+static REUSE_TEXT void __attribute__((noipa, flatten)) reuse_flush_all(void)
+{
+  smc_storm_clear();
+  reuse_clear();
+  flush_translation_cache_rom();
+}
+#endif
+
+/* A block whose translation was not committed (no exit list room or a
+ * capacity flush) is unpublished, or a retry would run the bytes the next
+ * block overwrites. One helper for both caches keeps the lookups' RAM and
+ * ROM tails identical, so they still share one translate call. */
+#ifdef _3DS
+#define UNPUBLISH_TEXT __attribute__((section(".gba_unpublish.text"), optimize("Os")))
+#else
+#define UNPUBLISH_TEXT __attribute__((optimize("Os")))
+#endif
+static UNPUBLISH_TEXT void __attribute__((noinline, noipa, flatten)) unpublish_block(u32 pc, u32 thumb_block)   /* flatten: no out-of-line ROM flush in the core */
+{
+  /* The outermost lookup failed: blocks translated in its batch keep direct
+   * branches that were never linked (their exits were still queued when the
+   * batch stopped), and other code may already branch to them. Drop both
+   * caches; every block is translated and linked again on its next lookup.
+   * Failures are rare (an allocation, a full cache), so this costs nothing. */
+  if (!translate_depth) {
+    flush_translation_cache_rom();
+    flush_translation_cache_ram();
+    return;
+  }
+  if ((pc >> 24) == 2 || (pc >> 24) == 3) {
+    /* RAM: clear the entry's offset unless a flush dropped its tag. */
+    u16 *tagp = (pc >> 24) == 2 ? (u16 *)(ewram + (pc & 0x3FFFF) + 0x40000)
+                                : (u16 *)(iwram + (pc & 0x7FFF));
+    if (!VALID_TAG(*tagp))
+      return;
+    ramtag_type *trentry = get_ram_tag(*tagp);
+    if (thumb_block)
+      trentry->offset_thumb = 0;
+    else
+      trentry->offset_arm = 0;
+    return;
+  }
+  /* ROM: a capacity flush (translate_vram_entry or a translator's ROM
+   * path) leaves rom_translation_ptr at the watermark, below every header a
+   * lookup allocates. RAM blocks link directly to ROM-cache entries (bridges
+   * for unmapped/VRAM targets), so RAM code is discarded with them and
+   * relinks on its next lookup. Every capacity flush ends in a failed ROM
+   * lookup, which lands here; the translators keep trunk's bodies. */
+  if (rom_translation_ptr == &rom_translation_cache[rom_cache_watermark]) {
+    if (ram_translation_ptr != ram_translation_cache)
+      flush_translation_cache_ram();
+    return;
+  }
+  /* Otherwise, if nothing was emitted after the block's header, unlink the
+   * header from its hash chain and give its bytes back. */
+  u32 key = pc | thumb_block;
+  hashhdr_type *bhdr = (hashhdr_type *)(rom_translation_ptr - sizeof(hashhdr_type));
+  if ((u8 *)bhdr < rom_translation_cache || bhdr->pc_value != key)
+    return;
+  u32 hash_target = ((key * 2654435761U) >> (32 - ROM_BRANCH_HASH_BITS))
+                                          & (ROM_BRANCH_HASH_SIZE - 1);
+  u32 offset = (u8 *)bhdr - rom_translation_cache;
+  u32 *link = &rom_branch_hash[hash_target];
+  while (*link) {
+    if (*link == offset) {
+      *link = 0;
+      rom_translation_ptr = (u8 *)bhdr;
+      return;
+    }
+    link = &((hashhdr_type *)&rom_translation_cache[*link])->next_entry;
+  }
 }
 
 void init_bios_hooks(void)
@@ -3477,7 +3759,11 @@ void init_bios_hooks(void)
 
 void flush_translation_cache_ram(void)
 {
-#ifdef ARM_ARCH
+#if defined(GBA_RAM_RANGES)
+  range_invalidate_dispatch(arm_iwram_dispatch, 0, sizeof(arm_iwram_dispatch));
+#elif defined(ARM_ARCH) && defined(BREADBOX_ARENA)
+  reuse_invalidate_dispatch(arm_iwram_dispatch, 0, sizeof(arm_iwram_dispatch));
+#elif defined(ARM_ARCH)
   memset(arm_iwram_dispatch, 0, sizeof(arm_iwram_dispatch));
 #endif
   /* Flushes RAM caches avoiding doing too much work (ie. wiping unused memory) */
@@ -3489,10 +3775,16 @@ void flush_translation_cache_ram(void)
 
   last_ram_translation_ptr = ram_translation_cache;
   ram_translation_ptr = ram_translation_cache;
+#ifdef BB_VERIFY_ICACHE
+  memset(ram_translation_cache, 0xFF, RAM_CACHE_CAPACITY);
+  verify_icache_snapshot();
+#endif
 
   // Proceed to clean the SMC area if needed
   // (also try to memset as little as possible for performance)
-  if (iwram_code_max) {
+  /* A range is empty only while min > max (as reset below): a block at
+   * offset 0 alone leaves max at 0, and its tag must still go. */
+  if (iwram_code_min <= iwram_code_max) {
     if(iwram_code_max > iwram_code_min) {
       iwram_code_min &= ~15U;
       iwram_code_max = MIN(iwram_code_max + 8, 0x8000);
@@ -3501,7 +3793,7 @@ void flush_translation_cache_ram(void)
       memset(iwram, 0, 0x8000);
   }
 
-  if (ewram_code_max) {
+  if (ewram_code_min <= ewram_code_max) {
     if(ewram_code_max > ewram_code_min) {
       ewram_code_min &= ~15U;
       ewram_code_max = MIN(ewram_code_max + 8, 0x40000);
@@ -3524,11 +3816,21 @@ void flush_translation_cache_rom(void)
   rom_translation_ptr      = &rom_translation_cache[rom_cache_watermark];
 
   memset(rom_branch_hash, 0, sizeof(rom_branch_hash));
+#ifdef BB_VERIFY_ICACHE
+  /* Discarded code becomes garbage that differs from anything emitted later. */
+  memset(rom_translation_ptr, 0xFF, rom_translation_cache + ROM_TRANSLATION_CACHE_SIZE - rom_translation_ptr);
+  verify_icache_snapshot();
+#endif
 }
 
 void init_dynarec_caches(void)
 {
-#ifdef ARM_ARCH
+#if defined(GBA_RAM_RANGES)
+  range_init_dispatch(arm_iwram_dispatch, 0, sizeof(arm_iwram_dispatch));
+#elif defined(ARM_ARCH) && defined(BREADBOX_ARENA)
+  reuse_init_dispatch(arm_iwram_dispatch, 0, sizeof(arm_iwram_dispatch));
+#elif defined(ARM_ARCH)
+  smc_storm_clear();
   memset(arm_iwram_dispatch, 0, sizeof(arm_iwram_dispatch));
 #endif
   /* Initialize caches so that we can start initalizing the emitter. */
@@ -3539,10 +3841,17 @@ void init_dynarec_caches(void)
   memset(iwram, 0, 0x8000);
   memset(&ewram[0x40000], 0, 0x40000);
 
+#ifdef GBA_RAM_RANGES
+  /* Every tag was just cleared: no RAM code yet, so the code ranges start
+   * empty (STM and PUSH stores test them, arm_stub.S stm_span_store). */
+  ewram_code_min = iwram_code_min = ~0U;
+  ewram_code_max = iwram_code_max = 0;
+#else
   ewram_code_min = 0;
   ewram_code_max = 0x40000;
   iwram_code_min = 0;
   iwram_code_max = 0x8000;
+#endif
 }
 
 void flush_dynarec_caches(void)
@@ -3554,7 +3863,14 @@ void flush_dynarec_caches(void)
     return;
 #endif
   /* Flush ROM and RAM caches. */
+#if defined(ARM_ARCH) && defined(BREADBOX_ARENA)
+  reuse_flush_all();
+#else
+#ifdef GBA_RAM_BURST
+  smc_storm_clear();
+#endif
   flush_translation_cache_rom();
+#endif
   ewram_code_min = 0;
   ewram_code_max = 0x40000;
   iwram_code_min = 0;

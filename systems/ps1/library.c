@@ -6,8 +6,10 @@
 // no type, no free-space queries), so it stays quick on huge SD cards, and
 // the result is cached in library.txt. What a limit leaves out is counted
 // and logged, never dropped silently.
+#include "page_turn.h"
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,11 +18,16 @@
 #include "safefile.h"
 #include "theme.h"
 #include "app_paths.h"
+#include "ps1_paths.h"
+#include "ps1_playlist_path.h"
 #include "app_log.h"
 #include "platform_video.h"
 #include "app_input.h"
 #include "ui_pause.h"
 #include "ui.h"
+#ifdef __3DS__
+#include "r15_screens.h"
+#endif
 #include "library.h"
 #include "covers.h"
 #include "safefile.h"
@@ -30,12 +37,15 @@
 #include "bb_disc.h"
 #include "devtools.h"
 #include "ps1_library.h"
+#include "bb_names.h"
+#include "cold_code.h"
 
-#define LIB_CACHE PSX3D_DIR "/library.txt"
+#define LIB_CACHE BBP_LIBRARY_TXT_FILE
 
 game_t *ps1_library_games;
 static game_t *visible_games;
 static int visible_count,visible_capacity;
+BB_LATE_BSS static bool visible_fixed;   /* visible_games is the boot block (ps1_library_reserve): never moved or freed */
 static bool visible_borrowed;
 int ps1_library_ngames;
 static bool library_building;
@@ -50,14 +60,33 @@ const game_t *library_get(int i) {
  return i>=0 && i<visible_count ? &visible_games[i]:NULL;
 }
 
+/* Titles, cover keys, groups and disc paths use two areas reserved at the bottom of the heap
+ * during boot. Allocating strings during a rebuild can split the space freed by the menu. */
+/* Two areas, not one: a rebuild fills the new list while the old one is still shown, so one area would have to
+ * hold both lists at once (the same bytes) or move names that readers hold between frames (a launch's title, the
+ * pause card's heading, the dev remote). Each 44 KB: about 300 games at the 131 B (title, cover key, disc path) plus
+ * the build's group name measured on a player's library; past it, names go to the heap (logged once a build). */
+#define PS1_NAMES_BYTES (44u * 1024)
+static bb_names_pair *names BB_LATE_BSS;
+BB_MENU_CODE char *ps1_name(const char *s)
+{
+	char *n = bb_names_pair_copy(names, s);
+	return n ? n : strdup(s);
+}
+BB_MENU_CODE void ps1_name_free(char *s)
+{
+	if (s && !bb_names_pair_drop(names, s))
+		free(s);
+}
+
 // frees everything a game owns
 void ps1_library_game_free(game_t *g)
 {
-	free(g->title);
-	free(g->cover_key);
-	free(g->group);
+	ps1_name_free(g->title);
+	ps1_name_free(g->cover_key);
+	ps1_name_free(g->group);
 	for (int d = 0; d < g->ndiscs; d++)
-		free(g->discs[d]);
+		ps1_name_free(g->discs[d]);
 	memset(g, 0, sizeof(*g));
 }
 
@@ -70,19 +99,20 @@ static void library_free(void)
   // only new ownership; the visible prefix still owns its original strings.
   for(int i=0;i<ps1_library_ngames;i++) {
    if(i>=visible_count)ps1_library_game_free(&ps1_library_games[i]);
-   else for(int d=visible_games[i].ndiscs;d<ps1_library_games[i].ndiscs;d++)free(ps1_library_games[i].discs[d]);
+   else for(int d=visible_games[i].ndiscs;d<ps1_library_games[i].ndiscs;d++)ps1_name_free(ps1_library_games[i].discs[d]);
   }
-  free(ps1_library_games);ps1_library_games=NULL;ps1_library_ngames=0;visible_borrowed=false;return;
+  free(ps1_library_games);ps1_library_games=NULL;ps1_library_ngames=0;visible_borrowed=false;bb_names_pair_begin(names);return;
  }
 	for (int i = 0; i < ps1_library_ngames; i++)
 		ps1_library_game_free(&ps1_library_games[i]);
  free(ps1_library_games);ps1_library_games=NULL;
 	ps1_library_ngames = 0;
+ bb_names_pair_begin(names);   /* the next build starts in an area the shown list does not use, if there is one */
 }
 
 static u64 index_wait_started;
 static bool index_wait_slow;
-static bool index_progress_shown;
+static bool index_progress_shown, index_progress_requested;
 static void draw_index_progress(void *unused); /* rendered by the shared library component */
 static bool wait_index(void)
 {
@@ -93,12 +123,17 @@ static bool wait_index(void)
         dev_tick_keys();
         input_poll();
         u32 k = input_keys_down();
+#ifdef __3DS__
+        static const ui_button_t skip_bar[] = {{KEY_B, "Cancel", UI_ICON_BACK, false}};
+        k = r15_bar_card_touch(skip_bar, 1, false, 0, NULL, k);
+#endif
         if (k & KEY_B) canceling = true;
         // A completed scan wins over B delayed by the incoming transition.
         if (ui_swap_keys(k | (canceling ? KEY_B : 0), UI_SWAP_MENU) & KEY_B) return bb_index_complete();
         index_wait_slow=osGetTime()-index_wait_started>=2000;
         ui_begin();
-        video_present_vsync(false, NULL, draw_index_progress, NULL);
+        if(!index_progress_shown)ui_page_navigate(index_progress_requested ? PAGE_SEARCH_OPEN : PAGE_SEARCH_AUTO);   /* the progress page turns in over the page that asked for the scan */
+        ui_page_present(false, NULL, draw_index_progress, NULL);
         index_progress_shown=true;
     }
     return true;
@@ -183,11 +218,11 @@ static bool load_cache(const char *root)
 			continue;
 		game_t *g = &ps1_library_games[ps1_library_ngames];
 		memset(g, 0, sizeof(*g));
-		g->title = strdup(tok);
+		g->title = ps1_name(tok);
 		tok = strtok(NULL, "\t");
-		g->cover_key = strdup(tok ? tok : "");
+		g->cover_key = ps1_name(tok ? tok : "");
 		while (ok && (tok = strtok(NULL, "\t")) && g->ndiscs < MAX_DISCS) {
-			g->discs[g->ndiscs] = strdup(tok);
+			g->discs[g->ndiscs] = ps1_name(tok);
 			if (g->discs[g->ndiscs])
 				g->ndiscs++;
 			else
@@ -204,6 +239,17 @@ static bool load_cache(const char *root)
 	return ok && ps1_library_ngames > 0;
 }
 
+/* Boot (the shell's init, before the library index starts): the published rows at their full size, once, at the
+ * bottom of the heap. Grown later by realloc they moved whenever games were added, often while the importer's
+ * 4.25 MiB workspace was live, and then sat mid-heap through every game. Failure keeps the growing array. */
+BB_MENU_CODE void ps1_library_reserve(void)
+{
+ if(!names)names=calloc(1,sizeof *names);
+ if(names)bb_names_pair_init(names,PS1_NAMES_BYTES,"PS1 library areas full: further names on the heap");   /* first: low in the heap */
+ if(visible_games)return;
+ game_t *rows=malloc(MAX_GAMES*sizeof(*rows));
+ if(rows){visible_games=rows;visible_capacity=MAX_GAMES;visible_fixed=true;}
+}
 /* UI-owned staging arrays never replace the published rows until fully sorted. */
 static bool reserve_visible(void)
 {
@@ -228,7 +274,7 @@ static void remove_referenced_discs(void)
   for(int d=0;d<g->ndiscs;) {
    char key[PATH_LEN],*k=key;ps1_library_norm_path("",g->discs[d],key,sizeof(key));
    if(!ps1_library_nrefs || !bsearch(&k,ps1_library_refs,ps1_library_nrefs,sizeof(ps1_library_refs[0]),ps1_library_cmp_ref)){d++;continue;}
-   free(g->discs[d]);
+   ps1_name_free(g->discs[d]);
    for(int e=d+1;e<g->ndiscs;e++){g->discs[e-1]=g->discs[e];g->disc_no[e-1]=g->disc_no[e];}
    g->ndiscs--;
   }
@@ -240,9 +286,10 @@ static void retire_published_builder(void)
 {
  library_free();
  // Only public rows remain after settlement, sized to the actual row count.
- if(visible_count){game_t *rows=realloc(visible_games,visible_count*sizeof(*rows));if(rows){visible_games=rows;visible_capacity=visible_count;}}
+ if(visible_fixed);
+ else if(visible_count){game_t *rows=realloc(visible_games,visible_count*sizeof(*rows));if(rows){visible_games=rows;visible_capacity=visible_count;}}
  else {free(visible_games);visible_games=NULL;visible_capacity=0;}
- for(int i=0;i<visible_count;i++){free(visible_games[i].group);visible_games[i].group=NULL;}
+ for(int i=0;i<visible_count;i++){ps1_name_free(visible_games[i].group);visible_games[i].group=NULL;}
 }
 
 static unsigned ps1_snapshot;
@@ -307,31 +354,64 @@ static void candidate_consume(void){if(candidate_current){free(candidate_current
 // entire incremental rebuild, including generation changes and final sorting.
 /* A terminal LIMITED/ERROR walk can publish an empty presentation too.
  * Cache settlement is separate from having rows ready for a caller. */
-static bool library_index_busy(void) {if(!bb_index_generation())return bb_index_busy();return ps1_phase || ps1_snapshot!=bb_index_generation() || !ps1_loaded || ps1_published_candidates!=bb_index_ps1_count();}
-static void settle_visible(void)
+/* The index's generation for the PlayStation games only: a game added to another system does not rebuild this list
+ * (a rebuild copies every title, cover key and disc path again, between the bookcase's big blocks). */
+static unsigned ps1_index_generation(void) { return bb_index_system_generation(bb_system_by_id("ps1")); }
+static bool library_index_busy(void) {if(!ps1_index_generation())return bb_index_busy();return ps1_phase || ps1_snapshot!=ps1_index_generation() || !ps1_loaded || ps1_published_candidates!=bb_index_ps1_count();}
+/* The list is final for this scan: the index is complete and every candidate is published and settled. */
+BB_LATE_COLD bool ps1_library_final(void) {return bb_index_complete() && !library_index_busy() && !ps1_needs_settle;}
+static BB_MENU_CODE void settle_visible(void)
 {
  if(!ps1_needs_settle || bb_index_busy())return;
+ if(!bb_card_postcards_stop_ps1())return;
+ // Retiring reallocates the published rows and frees their group strings: a cover lane may be reading one. The covers'
+ // drain boundary (the same one every other publication takes) holds it off; not drained yet: asked again next frame.
+ if(!ps1_covers_held){if(!covers_library_try_begin())return;ps1_covers_held=true;}
  if(bb_index_status()==BB_INDEX_COMPLETE) {
   game_t *old=ps1_library_games;int count=ps1_library_ngames;ps1_library_games=visible_games;ps1_library_ngames=visible_count;
   save_cache(lib_root);ps1_library_games=old;ps1_library_ngames=count;
  }
  ps1_needs_settle=false;retire_published_builder();ps1_library_scan_free();ps1_noted=0;
+ ps1_covers_held=false;covers_library_end();
 }
+/* Game launch (bb_session_begin, after the launch drain: no index job can run): a build still in progress
+ * keeps its 168 KiB game table, candidate and reference lists and candidate reads alive through the game,
+ * wherever they landed (on the Old 3DS the table sat between 9.7 MB of free heap and halved the largest
+ * block). They are dropped here, as an I/O failure drops them, and the build starts again on return. The
+ * shelf's visible rows stay. */
+BB_MENU_CODE void ps1_library_release_menu(void)
+{
+ if(ps1_phase || ps1_library_games || ps1_io.count) {
+  candidate_done();ps1_library_scan_free();library_free();ps1_phase=0;ps1_force=true;ps1_needs_settle=false;ps1_noted=0;
+ }
+ library_building=false;
+ int state=bb_later_state(&presentation_cache);
+ if(state!=BB_LATER_READING && state!=BB_LATER_QUEUED) {
+  free(presentation_cache.buf);presentation_cache.buf=NULL;presentation_cache.size=0;presentation_generation=0;
+  __atomic_store_n(&presentation_cache.state,BB_LATER_IDLE,__ATOMIC_RELEASE);
+ }
+ if(ps1_covers_held){ps1_covers_held=false;covers_library_end_launch();}
+}
+
 bool library_poll_index(void)
 {
     bb_index_service();
     int io_state=__atomic_load_n(&ps1_io.state,__ATOMIC_ACQUIRE);
     if(io_state==1)return false;
-    if(io_state==3){candidate_done();ps1_library_scan_free();library_free();ps1_phase=0;ps1_force=true;}
+    if(io_state==3){
+        if(!bb_card_postcards_stop_ps1())return false;
+        candidate_done();ps1_library_scan_free();library_free();ps1_phase=0;ps1_force=true;
+    }
     const char *root=bb_index_root();
     int candidates=bb_index_ps1_count();
     if (!bb_index_complete() && !candidates && bb_index_busy()) return false;
-    unsigned generation = bb_index_generation();
+    unsigned generation = ps1_index_generation();
     if (!root[0] || !generation) return false;
     if (!ps1_phase && !ps1_force && ps1_loaded && ps1_snapshot == generation &&
         !strcmp(lib_root,root) && ps1_published_candidates==candidates) {
         settle_visible();return false;
     }
+    if(!bb_card_postcards_stop_ps1())return false;
     if (!ps1_phase && !ps1_force && presentation_generation!=generation) {
         int state=bb_later_state(&presentation_cache);
         if(state==BB_LATER_READING || state==BB_LATER_QUEUED)return false;
@@ -418,7 +498,7 @@ bool library_poll_index(void)
                 ps1_library_sort_discs(&ps1_library_games[i]);ps1_library_fix_article(&ps1_library_games[i]);
             }
             ps1_library_disambiguate();qsort(ps1_library_games,ps1_library_ngames,sizeof(ps1_library_games[0]),ps1_library_cmp_games);
-            bool settled=!bb_index_busy() && generation==bb_index_generation() &&
+            bool settled=!bb_index_busy() && generation==ps1_index_generation() &&
                 ps1_candidates==bb_index_ps1_count();
             if(settled && bb_index_status()==BB_INDEX_COMPLETE) save_cache(root);
             publish_library();ps1_snapshot=generation;ps1_loaded=true;ps1_needs_settle=!settled;
@@ -432,10 +512,11 @@ bool library_poll_index(void)
     return false; /* staging progress does not change published shelves */
 }
 bool library_poll_adapter(bool refresh) {return refresh || ps1_phase ? library_poll_index() : false;}
-library_result library_load_result(const char *root, bool rescan)
+static library_result load_result_loop(const char *root, bool rescan)
 {
     if(!root || !*root)return LIBRARY_EMPTY;
-    index_wait_started=osGetTime();index_wait_slow=false;index_progress_shown=false;
+    index_wait_started=osGetTime();index_wait_slow=false;index_progress_shown=false;index_progress_requested=rescan || ui_page_turn_pending(PAGE_COLLECTION_OPEN) ||
+        ui_page_turn_pending(PAGE_EMPTY_OPEN) || ui_page_turn_pending(PAGE_FOLDERS_PICK);
     ui_swap_enter();
     bb_index_start(root,rescan);
     if(rescan){ps1_loaded=false;ps1_force=true;}
@@ -443,6 +524,10 @@ library_result library_load_result(const char *root, bool rescan)
     while(aptMainLoop()) {
         bb_index_service();dev_tick_keys();input_poll();
         u32 k=input_keys_down();
+#ifdef __3DS__
+        static const ui_button_t skip_bar[] = {{KEY_B, "Cancel", UI_ICON_BACK, false}};
+        k = r15_bar_card_touch(skip_bar, 1, false, 0, NULL, k);
+#endif
         library_poll_index();
         if(!library_index_busy()) {
             // An instant load has no progress screen to leave. Preserve the
@@ -461,10 +546,18 @@ library_result library_load_result(const char *root, bool rescan)
             return LIBRARY_CANCELLED;
         }
         index_wait_slow=osGetTime()-index_wait_started>=2000;
-        ui_begin();video_present_vsync(false,NULL,draw_index_progress,NULL);
+        ui_begin();
+        if(!index_progress_shown)ui_page_navigate(index_progress_requested ? PAGE_SEARCH_OPEN : PAGE_SEARCH_AUTO);
+        ui_page_present(false,NULL,draw_index_progress,NULL);
         index_progress_shown=true;
     }
     return LIBRARY_CANCELLED;
+}
+library_result library_load_result(const char *root, bool rescan)
+{
+    library_result r=load_result_loop(root,rescan);
+    if(index_progress_shown && aptMainLoop())ui_page_navigate(r==LIBRARY_CANCELLED ? PAGE_SEARCH_BACK : PAGE_SEARCH_FINISHED);   /* the page that follows turns the progress away */
+    return r;
 }
 bool library_load(const char *root,bool rescan)
 {
@@ -476,6 +569,13 @@ bool library_load(const char *root,bool rescan)
 // playlist (so the core can swap discs). NULL if the playlist could not be
 // written; the one from before is then left as it was, and the game must not
 // start with just disc 1.
+static __attribute__((noinline, section(".bb_menu.text.prepare_playlist_dir")))
+void prepare_playlist_dir(void)
+{
+	if (mkdir(BBP_M3U_DIR, 0777) && errno == ENOENT && !mkdir(BBP_CACHE_DIR, 0777))
+		mkdir(BBP_M3U_DIR, 0777);
+}
+
 const char *library_launch_path(const game_t *g, char *buf, size_t len)
 {
 	if (g->ndiscs < 1)
@@ -484,24 +584,8 @@ const char *library_launch_path(const game_t *g, char *buf, size_t len)
 		snprintf(buf, len, "%s", g->discs[0]);
 		return buf;
 	}
-	mkdir(PSX3D_DIR "/m3u", 0777);
-	char safe[128];
-	size_t n = 0;
-	for (const char *p = g->cover_key; *p && n < sizeof(safe) - 1; p++)
-		safe[n++] = (isalnum((unsigned char)*p) || *p == ' ' || *p == '-') ? *p : '_';
-	safe[n] = 0;
-	// names with non-ASCII letters (Japanese titles become "____") get a hash,
-	// so two such games never share one playlist
-	bool changed = false;
-	for (const char *p = g->cover_key; *p && !changed; p++)
-		changed = (u8)*p >= 0x80;
-	if (changed) {
-		u32 h = 2166136261u;
-		for (const char *p = g->cover_key; *p; p++)
-			h = (h ^ (u8)*p) * 16777619u;
-		snprintf(buf, len, PSX3D_DIR "/m3u/%s %08lx.m3u", safe, (unsigned long)h);
-	} else
-		snprintf(buf, len, PSX3D_DIR "/m3u/%s.m3u", safe);
+	prepare_playlist_dir();
+	ps1_playlist_path(g->cover_key, buf, len);
 	FILE *f = safe_begin(buf);
 	if (!f) {
 		log_printf("library: cannot write %s\n", buf);

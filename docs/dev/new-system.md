@@ -35,6 +35,8 @@ Vendor the core under `systems/<id>/core/`, retaining its license and provenance
 | `<id>_CORE_PREPARE` | optional command run at repository root before building the blob |
 | `<id>_CORE_LIBDIRS` | optional repository-relative SDK/library roots (each has `lib/`); precede installed SDK libraries |
 | `<id>_CORE_LICENSE` | must be compatible with GPL-2.0-or-later |
+| `<id>_CORE_RESTORE_DATA` | `1` for a C++ core: every load restores its initialized data to the first-bind image (see libretro-host.md) |
+| `<id>_CORE_SESSION_MEMORY` | `1`: the core allocates only from a per-launch arena and running out ends the session (`tools/build/core_memory.py`; needs `systems/<id>/<id>_mem.c`; see gb-memory.md) |
 
 `tools/build/core-blob.py <id>` (run by `make`) builds it into
 `build/systems/<id>/<id>_core_blob.o`. All of its sections become `.sys.<id>.*`. The
@@ -161,15 +163,13 @@ See [the shared host contract](libretro-host.md) for lifecycle and extension det
 
 ## Experimental shared-host proof
 
-`make BB_EXPERIMENTAL_NES=1` includes QuickNES; the default target
-still contains PS1 and GBA only. Core source, provenance/licenses, descriptor,
+QuickNES is included by default (`BB_EXPERIMENTAL_NES=0` leaves it out).
+Core source, provenance/licenses, descriptor,
 probe/identity and the CC0 test-cartridge generator all live in `systems/nes/`.
 `bash tests/retro_host/quicknes.sh` runs the real core through the shared host,
 checking replay, state and battery round trips. `retro_host` tests cover pitched
 and unaligned RGB565/XRGB8888/0RGB1555 conversion and rational pacing.
 The shared runner supplies the pause menu, Continue, Undo and backups.
-The conservative NES memory declaration is not a physical-console measurement.
-Do not enable NES in a shipping target before that measurement.
 
 System extensions may supply environment values, special video composition,
 frame hooks, preparation/release, battery generation and opt-in RTC blobs.

@@ -47,6 +47,9 @@ static const bb_system_t *bb_session_system(void){return session;}
 static void log_printf(const char *fmt,...){(void)fmt;}
 static void log_hold(bool hold){(void)hold;}
 static void log_soon(void){}
+static unsigned refused_calls,ended_calls;static char refused_text[160];
+void dev_game_refused(const char *why){refused_calls++;snprintf(refused_text,sizeof(refused_text),"%s",why);}
+void dev_game_ended(bool ok){assert(!ok);ended_calls++;}
 void SysPrintf(const char *fmt,...){(void)fmt;}
 static Result svcDuplicateHandle(Handle *h,Handle src){assert(src==CUR_PROCESS_HANDLE);duplicates++;*h=42;return duplicate_rc;}
 static Result svcControlProcessMemory(Handle h,uintptr_t begin,uintptr_t alias,size_t bytes,u32 op,u32 perm){
@@ -160,6 +163,36 @@ int main(void){
   assert(!bb_exec_claim(&gba) && poisoned && !owner);
   duplicate_rc=query_rc=protect_rc=flush_rc=0;
   assert(!bb_exec_claim(&ps1));
+ }
+ /* The PlayStation launch check (bb_ps1_exec_held, asked by run() in place of bb_exec_held()): svc access present and range not
+ * ready -> refused and the remote told, nothing else; held and ready -> unchanged; no svc access -> ownership only. */
+ {
+  session=&ps1;__ctr_svchax=1;poisoned=false;
+  icaches=flushes;   /* the flush-failure case above left one flush without its instruction-cache step */
+  assert(bb_exec_claim(&ps1));
+  assert(bb_ps1_exec_held() && !refused_calls && !ended_calls);
+  bb_exec_release();                                         /* not held: the range is not ready */
+  assert(!bb_ps1_exec_held() && refused_calls==1 && ended_calls==1);
+  assert(!strncmp(refused_text,"Could not start\n",16));
+  protect_rc=-1;poisoned=false;assert(!bb_exec_claim(&ps1) && poisoned);protect_rc=0; /* a failed claim latches: still refused */
+  assert(!bb_ps1_exec_held() && refused_calls==2);
+  poisoned=false;
+  assert(bb_exec_claim(&ps1));                                /* a second launch in one session recovers */
+  assert(bb_ps1_exec_held() && refused_calls==2);
+  bb_exec_release();
+  /* Ready in its first page but not over the whole span the core uses (a shorter claim): refused, which a first-page check missed. */
+  bb_system_t shorter={.id="ps1",.budget={{4096},{4096}}};
+  session=&shorter;
+  assert(bb_exec_claim(&shorter) && bb_exec_ready((uintptr_t)ndrc_bss,4096));
+  assert(!bb_ps1_exec_held() && refused_calls==3);
+  bb_exec_release();session=&ps1;
+  assert(bb_exec_claim(&ps1) && bb_ps1_exec_held() && refused_calls==3);   /* the full claim still passes */
+  bb_exec_release();
+  __ctr_svchax=0;                                             /* no svc access: interpreter path, ownership only */
+  assert(bb_exec_claim(&ps1) && bb_ps1_exec_held() && refused_calls==3);
+  bb_exec_release();
+  assert(!bb_ps1_exec_held() && refused_calls==4 && ended_calls==4);   /* not held still refuses */
+  __ctr_svchax=1;
  }
  assert(closes==duplicates-1);
  printf("PASS block splitting/merging, GBA->PS1->GBA->PS1->GBA twice, exact SVC arguments, cold bytes/cache/ownership and failure latching; ARM=%d\n",

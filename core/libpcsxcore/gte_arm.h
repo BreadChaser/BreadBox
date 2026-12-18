@@ -36,10 +36,21 @@ void gteMVMVA_part_sf0_arm(void *cp2_regs, u32 opcode);
 void gteMVMVA_part_sf1_arm(void *cp2_regs, u32 opcode);
 void gteMVMVA_part_sf0cv3_arm(void *cp2_regs, u32 opcode);
 void gteMVMVA_part_sf1cv3_arm(void *cp2_regs, u32 opcode);
+void gteMVMVA_part_sf0_keepcc_arm(void *cp2_regs, u32 opcode);
+void gteMVMVA_part_sf1_keepcc_arm(void *cp2_regs, u32 opcode);
+void gteMVMVA_part_sf0cv3_keepcc_arm(void *cp2_regs, u32 opcode);
+void gteMVMVA_part_sf1cv3_keepcc_arm(void *cp2_regs, u32 opcode);
 
 void gteMACtoIR_lm0_arm(void *cp2_regs, u32 gte_flags);
 void gteMACtoIR_lm1_arm(void *cp2_regs, u32 gte_flags);
 void gteMACtoIR_lm0_nf_arm(void *cp2_regs);
 void gteMACtoIR_lm1_nf_arm(void *cp2_regs);
+
+// gte_dpcs_arm.S (ARMv6): gteDPCS_part_shift with the same MAC and FLAG
+void gteDPCS_part_shift_arm(void *cp2_regs);
+// gte_dpcs_arm.S (ARMv6): flagless colour-matrix MVMVA, registers as gteMVMVA_generic_nf
+void gteMVMVA_color_nf_arm(psxCP2Regs *cp2_regs, u32 opcode);
+void gteDPCT_sf1lm0_nf_arm(psxCP2Regs *cp2_regs, u32 opcode);   // gte_colour_arm.S
+void gteAVSZ4_nf_arm(psxCP2Regs *cp2_regs, u32 opcode);
 
 #endif /* __GTE_ARM_H__ */

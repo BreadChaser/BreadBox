@@ -1,0 +1,18 @@
+{
+  "name": "codebreaker",
+  "sources": ["gba_cheat_code.c"],
+  "trampoline_ofiles": ["gba_cheat_code.o"],
+  "forbid_app_symbols": [
+    "mod_codebreaker_valid",
+    "gc_words_of"
+  ],
+  "api_header": "06_codebreaker.h",
+  "export": {
+    "field": "codebreaker",
+    "type": "bb_codebreaker_api",
+    "table": "codebreaker_api",
+    "methods": ["valid"]
+  },
+  "runtime_inc": "06_codebreaker_runtime.inc",
+  "host_test": "06_codebreaker_test.inc"
+}

@@ -8,16 +8,16 @@
 #include "rewind.h"
 #include "presets.h"
 #include "app_main.h"
+#include "bb_platform.h"
 #include "statefile.h"
 typedef int s32;
 typedef void *Thread;
 typedef int LightEvent;
 #define RESET_ONESHOT 0
 #define CUR_THREAD_HANDLE 0
-#define U64_MAX UINT64_MAX
 bool g_new3ds;
 static bool allow_rewind;
-static unsigned serialized, allocated, workers;
+static unsigned serialized, allocated, workers, joined;
 game_preset_options_t game_capabilities(void)
 {
  return (game_preset_options_t){.rewind=allow_rewind};
@@ -34,12 +34,13 @@ static void svcGetThreadPriority(s32 *p,int handle) { (void)p; (void)handle; }
 static void svcSleepThread(long long ns) { (void)ns; }
 static Thread threadCreate(void (*fn)(void*),void *arg,size_t stack,int priority,int cpu,bool detached)
 { (void)fn;(void)arg;(void)stack;(void)priority;(void)cpu;(void)detached;workers++;return (Thread)1; }
-static void threadJoin(Thread t,u64 timeout) { (void)t;(void)timeout; }
-static void threadFree(Thread t) { (void)t; }
+void bb_platform_join_save(void *t) { assert(t == (Thread)1 && rewind_active()); joined++; }
+static void threadFree(Thread t) { assert(t == (Thread)1 && joined == 1); }
 static void *count_malloc(size_t n) { allocated++;return malloc(n); }
 static void *count_calloc(size_t n,size_t s) { allocated++;return calloc(n,s); }
 #define malloc count_malloc
 #define calloc count_calloc
+void cheats_game_reset(void){}
 #include "../../systems/ps1/rewind.c"
 #undef malloc
 #undef calloc
@@ -56,6 +57,6 @@ int main(void)
  assert(!rewind_start() && !serialized && !allocated && !workers);
  allow_rewind=true;
  assert(rewind_start() && rewind_active() && serialized==1 && allocated==3 && workers==1);
- rewind_stop();assert(!rewind_active());
+ rewind_stop();assert(!rewind_active() && joined==1);
  puts("PASS: production rewind engine rejects Old 3DS before serialization, allocation or worker creation; New start/stop retained");
 }

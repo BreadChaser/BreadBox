@@ -37,7 +37,9 @@ AccessControlInfo:
   MemoryMapping:
     - 1f000000-1f5fffff:r
   MemoryType              : Application
-  SystemMode              : 64MB
+  # Old 3DS application memory (the Makefile's OLD_MEMORY_MODE: 80MB extended default, 64MB normal fallback;
+  # 80MB switches layouts on launch and exit). This field is for the Old 3DS.
+  SystemMode              : $(BB_OLD_SYSTEM_MODE)
   IdealProcessor          : 0
   AffinityMask            : 3   # cores 0 and 1 (Old 3DS: drawing on the syscore)
   Priority                : 16

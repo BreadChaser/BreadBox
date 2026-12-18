@@ -12,8 +12,9 @@ typedef struct { unsigned copied, unchanged, conflicts, rejected, failed, weak; 
 extern bool config_psx3d_imported;
 /* Call only in the idle frontend, after settling the save writer. root paths
  * must be distinct, disjoint directories. progress may return false to pause. */
-typedef bool (*psx_import_progress)(const char *file, void *ctx);
 bool psx_import_recover(const char *dest);
+#ifndef __3DS__
+typedef bool (*psx_import_progress)(const char *file, void *ctx);
 bool psx_import_available(const char *source);
 /* Metadata-only estimate, before validation/deduplication or conflict backups.
  * Never reads save bodies or creates destination files. */
@@ -30,6 +31,7 @@ static inline void psx_import_format_size(char *out,size_t cap,uint64_t bytes)
 }
 
 psx_import_result psx_import_run(const char *source,const char *dest,psx_import_progress,void *);
+#endif
 bool psx_import_continue_ready(const char *,const char *,const char *,unsigned *saved);
 /* Worker-owned cursor: one filesystem operation or 64 KiB CRC per permit. A private suspended stack preserves
  * transaction locals; it runs only during LOW callbacks. Receipts survive

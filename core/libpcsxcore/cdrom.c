@@ -459,7 +459,8 @@ static void UpdateSubq(const u8 *time)
 		cdr.subq.Absolute[0], cdr.subq.Absolute[1], cdr.subq.Absolute[2]);
 }
 
-static void cdrPlayInterrupt_Autopause()
+__attribute__((noinline, section(".psx3d_cold.text.cdrom")))
+static void cdrPlayInterrupt_Autopause(void)
 {
 	u32 abs_lev_max = 0;
 	boolean abs_lev_chselect;
@@ -576,6 +577,21 @@ static void cdrUpdateTransferBuf(const u8 *buf);
 static void cdrReadInterrupt(void);
 static void cdrPrepCdda(s16 *buf, int samples);
 
+__attribute__((noinline, section(".psx3d_cold.text.cdrom")))
+static void cdrFinishSeek(void)
+{
+	const void *buf;
+
+	SetPlaySeekRead(cdr.StatP, 0);
+	Find_CurTrack(cdr.SetSectorPlay);
+	if (ReadTrack(cdr.SetSectorPlay) && (buf = cdra_getBuffer()))
+		memcpy(cdr.LocL, buf, 8);
+	UpdateSubq(cdr.SetSectorPlay);
+	cdr.DriveState = DRIVESTATE_STANDBY;
+	cdr.TrackChanged = FALSE;
+	cdr.LastReadSeekCycles = psxRegs.cycle;
+}
+
 static void msfiAdd(u8 *msfi, u32 count)
 {
 	assert(count < 75);
@@ -628,7 +644,11 @@ void cdrPlayReadInterrupt(void)
 		return;
 	}
 
-	if (!cdr.Play) return;
+	if (!cdr.Play) {
+		if (cdr.DriveState == DRIVESTATE_SEEK)
+			cdrFinishSeek();
+		return;
+	}
 
 	CDR_LOG("CDDA - %02d:%02d:%02d m %02x\n",
 		cdr.SetSectorPlay[0], cdr.SetSectorPlay[1], cdr.SetSectorPlay[2], cdr.Mode);
@@ -693,14 +713,44 @@ static void softReset(void)
 #define CMD_PART2           0x100
 #define CMD_WHILE_NOT_READY 0x200
 
+__attribute__((noinline, section(".psx3d_cold.text.cdrom")))
+static void cdrReplaceSecondResponse(u8 cmd)
+{
+	if (cdr.CmdInProgress == (CdlSeekL | CMD_PART2) ||
+	    cdr.CmdInProgress == (CdlSeekP | CMD_PART2)) {
+		/* Replacing the seek's INT2 does not stop the mechanism. Use the
+		 * drive timer to finish the move without delivering the old INT2. */
+		s32 remaining = psxRegs.event_cycles[PSXINT_CDR] - psxRegs.cycle;
+		u32 delay = MAX_VALUE(remaining, 1);
+		set_event(PSXINT_CDREAD, delay);
+	}
+	cdr.CmdInProgress = cmd;
+	set_event(PSXINT_CDR, 20000);
+}
+
+__attribute__((noinline, section(".psx3d_cold.text.cdrom.read_error")))
+static void cdrDeliverPendingRead(void)
+{
+	u8 result = cdr.Irq1Pending;
+	cdr.Irq1Pending = 0;
+	if (!(result & STATUS_ERROR)) {
+		// Hand out the newest successful sector, according to nocash.
+		cdrUpdateTransferBuf(cdra_getBuffer());
+		CDR_LOG_I("%x:%02x:%02x loaded on ack, cmd=%02x res=%02x\n",
+			cdr.Transfer[0], cdr.Transfer[1], cdr.Transfer[2],
+			cdr.CmdInProgress, result);
+	}
+	SetResultSize(1);
+	cdr.Result[0] = result;
+	setIrq((result & STATUS_ERROR) ? DiskError : DataReady, 0x1003);
+}
+
 void cdrInterrupt(void) {
 	int start_rotating = 0;
 	int error = 0;
 	u32 cycles, seekTime = 0;
 	u32 second_resp_time = 0;
-	const void *buf;
 	u8 ParamC;
-	int read_ok;
 	u16 not_ready = 0;
 	u8 IrqStat = Acknowledge;
 	u8 DriveStateOld;
@@ -713,15 +763,7 @@ void cdrInterrupt(void) {
 		return;
 	}
 	if (cdr.Irq1Pending) {
-		// hand out the "newest" sector, according to nocash
-		cdrUpdateTransferBuf(cdra_getBuffer());
-		CDR_LOG_I("%x:%02x:%02x loaded on ack, cmd=%02x res=%02x\n",
-			cdr.Transfer[0], cdr.Transfer[1], cdr.Transfer[2],
-			cdr.CmdInProgress, cdr.Irq1Pending);
-		SetResultSize(1);
-		cdr.Result[0] = cdr.Irq1Pending;
-		cdr.Irq1Pending = 0;
-		setIrq((cdr.Irq1Pending & STATUS_ERROR) ? DiskError : DataReady, 0x1003);
+		cdrDeliverPendingRead();
 		return;
 	}
 
@@ -1088,18 +1130,9 @@ void cdrInterrupt(void) {
 
 		case CdlSeekL + CMD_PART2:
 		case CdlSeekP + CMD_PART2:
-			SetPlaySeekRead(cdr.StatP, 0);
+			cdrFinishSeek();
 			cdr.Result[0] = cdr.StatP;
 			IrqStat = Complete;
-
-			Find_CurTrack(cdr.SetSectorPlay);
-			read_ok = ReadTrack(cdr.SetSectorPlay);
-			if (read_ok && (buf = cdra_getBuffer()))
-				memcpy(cdr.LocL, buf, 8);
-			UpdateSubq(cdr.SetSectorPlay);
-			cdr.DriveState = DRIVESTATE_STANDBY;
-			cdr.TrackChanged = FALSE;
-			cdr.LastReadSeekCycles = psxRegs.cycle;
 			break;
 
 		case CdlTest:
@@ -1519,8 +1552,7 @@ void cdrWrite1(unsigned char rt) {
 			// cancel 2nd response
 			CDR_LOG_I("cancel cmd %02x 2nd response\n",
 				  cdr.CmdInProgress & 0xff);
-			cdr.CmdInProgress = rt;
-			set_event(PSXINT_CDR, 20000);
+			cdrReplaceSecondResponse(rt);
 		}
 	}
 

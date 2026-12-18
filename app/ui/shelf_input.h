@@ -16,6 +16,17 @@ static inline int shelf_browse_step(shelf_repeat *r, unsigned down, unsigned hel
  r->next = now + (fresh ? .4f : .1f);
  return dir == 1 ? -1 : 1;
 }
+// L / R through the letters (or pages): the press, then repeats while held, as the D-pad. Returns the key to act on.
+static inline unsigned shelf_shoulder_step(shelf_repeat *r, unsigned down, unsigned held, float now)
+{
+ unsigned bits = (down | held) & (KEY_L | KEY_R);
+ if (!bits || bits == (KEY_L | KEY_R)) { r->direction = 0; return 0; }
+ bool fresh = bits != r->direction || (down & bits);
+ r->direction = bits;
+ if (!fresh && now < r->next) return 0;
+ r->next = now + (fresh ? .4f : .1f);
+ return bits;
+}
 // The box in the hand turns all the way round, in a loop:
 // side 0 front, 1 spine, 2 back, 3 the open edge. R turns it a quarter on (front, spine, back,
 // edge, front...), L a quarter the other way; never a dead stop. steps: the turn just made, in quarters (+ R, - L).
@@ -35,3 +46,7 @@ static inline bool shelf_hold_action(shelf_hold *s, bool held, float now)
  if (s->fired || now - s->started < 1) return false;
  s->fired = true; return true;
 }
+
+// A list rebuilt in this frame takes no row input until one frame of it has been presented: a press or tap would hit
+// the rebuilt list's clamped selection, not what the player saw. While `unseen`, only `keep` (Back) passes.
+static inline unsigned shelf_unseen_keys(bool unseen, unsigned keys, unsigned keep) { return unseen ? keys & keep : keys; }

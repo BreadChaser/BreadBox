@@ -1,6 +1,7 @@
 /* Explicit development-build visual fixtures, never enabled in release builds. */
 #ifdef BB_UI_FIXTURES
 #include <string.h>
+#include "doodle.h"
 #include <stdlib.h>
 #include "ui_fixture.h"
 #include "devtools.h"
@@ -14,6 +15,7 @@ PSX3D_COLD bool ui_fixture_command(const char *command,const char *args)
 {
  if(strcmp(command,"ui-fixture"))return false;
  if(!strncmp(args,"seen=",5))snprintf(config_seen_version,BB_SEEN_VERSION_CAP,"%s",args+5);
+ if(!strncmp(args,"doodles=",8)){doodle_release();doodle_store_root(args+8);}   /* a test session's own folder for drawings */
  if(!strcmp(args,"upgrade") && !config_in_game()) {
   snprintf(config_seen_version,BB_SEEN_VERSION_CAP,"0.9.1");config_save();bb_whatsnew_boot(true);
  }

@@ -447,7 +447,7 @@ static void parking(void)
 	remove("card.bad2");
 }
 
-// finding 2: put a chosen good copy back over a damaged card. A cut or a
+// Put a chosen good copy back over a damaged card. A cut or a
 // failure at any step leaves the damaged card (asked again) or the good copy
 // loadable, never nothing; older .bad files survive every step.
 static void restores(void)

@@ -1,64 +1,77 @@
 #define _POSIX_C_SOURCE 200809L
 #include "app_policy.h"
 #include "bb_cheats.h"
+#include "bb_cheatdb.h"
+#ifdef BB_CHEAT_FILE_VIEW
+#include "bb_cheat_file.h"
+#endif
+#include "cold_code.h"
+BB_MENU_OBJECT;
 #include "safefile.h"
+#include "bb_paths.h"
+#include <errno.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-static bool text_ok(const char *s) {return s&&*s&&!strpbrk(s,"\"\r\n");}
-static bool id_ok(const char *s) {return s&&*s&&strspn(s,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")==strlen(s);}
-void bb_cheats_close(bb_cheats *c) {
- if(c->reset)c->reset();
- for(unsigned i=0;i<BB_CHEATS_MAX;i++){free(c->entries[i].name);free(c->entries[i].code);}
- memset(c,0,sizeof(*c));
+
+#ifdef BB_USE_RESIDENT_MODULE
+#include "resident_module.h"
+_Static_assert(sizeof(bb_cheats) == sizeof(bb_cheats_raw), "bb_cheats layout size");
+_Static_assert(offsetof(bb_cheats, list) == offsetof(bb_cheats_raw, list), "bb_cheats list");
+_Static_assert(offsetof(bb_cheats, set) == offsetof(bb_cheats_raw, set), "bb_cheats set");
+
+static inline const bb_cheats_api *chl_api(void)
+{
+ const bb_resident_exports *e = bb_resident_exports_get();
+ return e ? e->cheats : NULL;
 }
-void bb_cheats_apply(bb_cheats *c) {
- if(!c->reset||!c->set)return;
- c->reset();unsigned n=0;
- for(unsigned i=0;i<c->count;i++)if(c->entries[i].enabled)c->set(n++,true,c->entries[i].code);
+BB_MENU_CODE void bb_cheats_open_with(bb_cheats *c, const char *sys, const char *key, void (*reset)(void), void (*set)(unsigned, bool, const char *), const char *db_path, const uint8_t *db_key, unsigned max_active, bool (*valid)(const char *))
+{ const bb_cheats_api *a = chl_api(); if (a) a->open_with((bb_cheats_raw *)c, sys, key, reset, set, db_path, db_key, max_active, valid); }
+BB_MENU_CODE void bb_cheats_open(bb_cheats *c, const char *sys, const char *key, void (*reset)(void), void (*set)(unsigned, bool, const char *), const char *db_path, const uint8_t *db_key, unsigned max_active)
+{ const bb_cheats_api *a = chl_api(); if (a) a->open((bb_cheats_raw *)c, sys, key, reset, set, db_path, db_key, max_active); }
+BB_MENU_CODE void bb_cheats_open_checked(bb_cheats *c, const char *sys, const char *key, void (*reset)(void), void (*set)(unsigned, bool, const char *), bool (*valid)(const char *))
+{ const bb_cheats_api *a = chl_api(); if (a) a->open_checked((bb_cheats_raw *)c, sys, key, reset, set, valid); }
+BB_MENU_CODE void bb_cheats_close(bb_cheats *c) { const bb_cheats_api *a = chl_api(); if (a) a->close((bb_cheats_raw *)c); }
+BB_MENU_CODE void bb_cheats_enter(bb_cheats *c) { const bb_cheats_api *a = chl_api(); if (a) a->enter((bb_cheats_raw *)c); }
+BB_MENU_CODE void bb_cheats_leave(bb_cheats *c) { const bb_cheats_api *a = chl_api(); if (a) a->leave((bb_cheats_raw *)c); }
+BB_MENU_CODE unsigned bb_cheats_count(const bb_cheats *c) { const bb_cheats_api *a = chl_api(); return a ? a->count((const bb_cheats_raw *)c) : 0; }
+BB_MENU_CODE const char *bb_cheats_label(bb_cheats *c, unsigned i) { const bb_cheats_api *a = chl_api(); return a ? a->label((bb_cheats_raw *)c, i) : ""; }
+BB_MENU_CODE bool bb_cheats_enabled(const bb_cheats *c, unsigned i) { const bb_cheats_api *a = chl_api(); return a ? a->enabled((const bb_cheats_raw *)c, i) : false; }
+BB_MENU_CODE int bb_cheats_nth_on(const bb_cheats *c, unsigned n) { const bb_cheats_api *a = chl_api(); return a ? a->nth_on((const bb_cheats_raw *)c, n) : -1; }
+BB_MENU_CODE bool bb_cheats_toggle(bb_cheats *c, unsigned i) { const bb_cheats_api *a = chl_api(); return a ? a->toggle((bb_cheats_raw *)c, i) : false; }
+BB_MENU_CODE void bb_cheats_force_off(bb_cheats *c, unsigned i) { const bb_cheats_api *a = chl_api(); if (a) a->force_off((bb_cheats_raw *)c, i); }
+BB_MENU_CODE bool bb_cheats_add(bb_cheats *c, const char *name, const char *code) { const bb_cheats_api *a = chl_api(); return a ? a->add((bb_cheats_raw *)c, name, code) : false; }
+BB_MENU_CODE void bb_cheats_apply(bb_cheats *c) { const bb_cheats_api *a = chl_api(); if (a) a->apply((bb_cheats_raw *)c); }
+BB_MENU_CODE const char *bb_cheats_refusal(const bb_cheats *c) { const bb_cheats_api *a = chl_api(); return a ? a->refusal((const bb_cheats_raw *)c) : "Could not save cheats"; }
+BB_MENU_CODE const char *bb_cheats_note(bb_cheats *c, unsigned i) { const bb_cheats_api *a = chl_api(); return a ? a->note((bb_cheats_raw *)c, i) : "Cheat"; }
+#ifdef BB_CHEAT_FILE_VIEW
+BB_MENU_CODE const char *bb_cheat_file_limit_message(void) { return "Too many cheats on at once. Turn one off first."; }
+#endif
+#if BB_PROGRESS_PATHS
+BB_MENU_CODE void bb_cheats_open_game(bb_cheats *c,const bbp_game *game,void (*reset)(void),void (*set)(unsigned,bool,const char *),
+ const char *db_path,const uint8_t *db_key,unsigned max_active,bool (*valid)(const char *))
+{ const bb_cheats_api *a = chl_api(); if (a) a->open_game(c, game, reset, set, db_path, db_key, max_active, valid); }
+BB_MENU_CODE void bb_cheats_open_slot(bb_cheats *c,const bbp_playthrough *slot,void (*reset)(void),void (*set)(unsigned,bool,const char *),
+ const char *db_path,const uint8_t *db_key,unsigned max_active,bool (*valid)(const char *))
+{ const bb_cheats_api *a = chl_api(); if (a) a->open_slot(c, slot, reset, set, db_path, db_key, max_active, valid); }
+#endif
+#ifdef BB_CHEAT_EXTENDED_KEY
+BB_MENU_CODE void bb_cheats_open_attached(bb_cheats *c,const struct bbp_game *game,void (*reset)(void),
+ void (*set)(unsigned,bool,const char *),const char *path,const uint8_t key[16],
+ unsigned limit,bool (*valid)(const char *))
+{
+ const bb_cheats_api *a=chl_api();
+ if(a)a->open_attached(c,game,reset,set,path,key,limit,valid);
 }
-void bb_cheats_open(bb_cheats *c,const char *sys,const char *key,void (*reset)(void),void (*set)(unsigned,bool,const char *)) {
- bb_cheats_close(c);c->reset=reset;c->set=set;if(reset)reset();
- if(!id_ok(sys)||!id_ok(key))return;
- mkdir(APP_SD_ROOT "/cheats",0777);char dir[256];snprintf(dir,sizeof(dir),APP_SD_ROOT "/cheats/%s",sys);mkdir(dir,0777);
- snprintf(c->path,sizeof(c->path),"%s/%s.cht",dir,key);safe_recover(c->path);
- FILE *f=fopen(c->path,"r");if(!f)return;
- char line[2048],field[16];int i;
- while(fgets(line,sizeof(line),f)) {
-  if(sscanf(line,"cheat%d_%15[a-z]",&i,field)!=2||i<0||i>=BB_CHEATS_MAX)continue;
-  char *v=strchr(line,'=');if(!v)continue;v++;while(*v==' '||*v=='\t')v++;
-  char *end=v+strlen(v);while(end>v && (end[-1]=='\n'||end[-1]=='\r'||end[-1]==' '))*--end=0;
-  if(*v=='"'){v++;if(end>v && end[-1]=='"')*--end=0;}
-  bb_cheat *e=&c->entries[i];
-  if(!strcmp(field,"enable"))e->enabled=!strcmp(v,"true")||!strcmp(v,"1");
-  else if(text_ok(v) && strlen(v)<1024) {
-   char **out=!strcmp(field,"desc")?&e->name:!strcmp(field,"code")?&e->code:NULL;
-   if(out){free(*out);*out=strdup(v);}
-  }
- }
- fclose(f);
- unsigned n=0;for(unsigned j=0;j<BB_CHEATS_MAX;j++) {
-  bb_cheat e=c->entries[j];memset(&c->entries[j],0,sizeof(e));
-  if(e.name&&e.code)c->entries[n++]=e;else{free(e.name);free(e.code);}
- }
- c->count=n;bb_cheats_apply(c);
-}
-static bool save(bb_cheats *c) {
- if(!c->path[0])return false;
- FILE *f=safe_begin(c->path);if(!f)return false;
- fprintf(f,"cheats = %u\n",c->count);
- for(unsigned i=0;i<c->count;i++)fprintf(f,"cheat%u_desc = \"%s\"\ncheat%u_code = \"%s\"\ncheat%u_enable = %s\n",i,c->entries[i].name,i,c->entries[i].code,i,c->entries[i].enabled?"true":"false");
- return safe_finish(f,c->path,true);
-}
-bool bb_cheats_toggle(bb_cheats *c,unsigned i) {
- if(i>=c->count)return false;
- c->entries[i].enabled=!c->entries[i].enabled;
- if(!save(c)){c->entries[i].enabled=!c->entries[i].enabled;return false;}bb_cheats_apply(c);return true;
-}
-bool bb_cheats_add(bb_cheats *c,const char *name,const char *code) {
- if(c->count>=BB_CHEATS_MAX || !text_ok(name)||!text_ok(code)||strlen(name)>128||strlen(code)>1023)return false;
- bb_cheat *e=&c->entries[c->count];e->name=strdup(name);e->code=strdup(code);e->enabled=false;
- if(e->name&&e->code){c->count++;if(save(c))return true;c->count--;}
- free(e->name);free(e->code);memset(e,0,sizeof(*e));return false;
-}
+#endif
+#ifdef BB_CHEAT_FILE_VIEW
+BB_MENU_CODE bool bb_cheat_file_open(bb_cheats *c,const char *system,const char *key) { const bb_cheats_api *a=chl_api(); return a && a->file_open((bb_cheats_raw *)c,system,key); }
+BB_MENU_CODE int bb_cheat_file_rows(bb_cheats *c) { const bb_cheats_api *a=chl_api(); return a?a->file_rows((bb_cheats_raw *)c):-1; }
+BB_MENU_CODE const char *bb_cheat_file_code(bb_cheats *c,unsigned row,size_t *size,bool *enabled) { const bb_cheats_api *a=chl_api(); return a?a->file_code((bb_cheats_raw *)c,row,size,enabled):NULL; }
+BB_MENU_CODE bool bb_cheat_file_enable(bb_cheats *c,unsigned row,bool enabled) { const bb_cheats_api *a=chl_api(); return a&&a->file_enable((bb_cheats_raw *)c,row,enabled); }
+#endif
+#else
+#include "../../modules/resident/bb_cheats.c"
+#endif

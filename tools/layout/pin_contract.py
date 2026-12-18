@@ -20,7 +20,12 @@ def frontend_names(build, obj, linker):
     rows = subprocess.check_output([NM, str(path)], text=True).splitlines()
     names = {p[2] for row in rows if len(p := row.split()) == 3 and p[1] in 'tT'}
     table = subprocess.check_output([ARM + 'objdump', '-t', str(path)], text=True)
-    names -= {row.split()[-1] for row in table.splitlines() if '.psx3d_cold.text' in row}
+    # Gap sections move as they are filled. check-pinned.py still unions the
+    # frozen names with this discovery, so an existing pin cannot be hidden here.
+    for row in table.splitlines():
+        fields = row.split()
+        if len(fields) == 6 and fields[2] == 'F' and fields[3].startswith(('.psx3d_cold.text', '.bb_menu.text.')):
+            names.discard(fields[-1])
     if obj in ('ui', 'libui', 'gpustereo_core'):
         blocks = re.findall(r'\b' + obj + r'\.o\(([^)]*)\)', linker)
         names &= {name for block in blocks for name in re.findall(r'\.text\.(?:unlikely\.)?([a-z_0-9.]+)', block)}

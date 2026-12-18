@@ -16,9 +16,13 @@ A system is one `const bb_system_t` descriptor registered through
   `poll_library(refresh)` for staged adapter publication;
 - settings and presets: `settings`/`nsettings` schema, `preset_dir`, value hooks; ABI 13 adds the optional typed
   `settings_model` for scoped rows, provenance, actions and resets;
-- lifecycle: `run` owns the frame loop, `continue_available`;
+- lifecycle: `run` owns the frame loop, `continue_available`, and optional
+  `shell->capture_launch` copies index data before shutdown without file I/O;
 - saves: `save` (`bb_save_ops`: RAM battery, state and RTC through the shared save
-  service) or NULL when the system keeps its own save code (PS1 today);
+  service) or NULL when the system keeps its own save code (PS1 today).
+  In folder builds, systems with Save Slots supply `shell->slot_shared_ports`.
+  Cartridge systems use `bb_no_shared_ports`. A missing or failed lookup blocks
+  creation and copying into extra slots before any card is changed.
 - pause: `pause_rows` extend the shared pause menu (a row can be hidden or
   disabled by callbacks and carries its card icon, tone and left/right arrows);
   the Undo and quick-save slots are `BB_SLOT_UNDO` / `BB_SLOT_QUICK`;

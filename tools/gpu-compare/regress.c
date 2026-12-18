@@ -3,6 +3,9 @@
 #include "plugins/gpulib/psx3d_frameskip.h"
 #include "frontend/plugin_lib.h"
 #include "plugins/gpu_pica/gpu_pica.h"
+#include "plugins/gpu_pica/gpu_pica_debug.h"
+#define PICA_ATLAS_VICTIM_INTERFACE_ONLY
+#include "plugins/gpu_pica/atlas_victim.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +16,20 @@ struct psx_gpu gpu;
 psx3d_skip_state psx3d_skip;
 unsigned sim_c3d_draws;
 static uint16_t vram[1024 * 512];
+static unsigned atlas_searches;
+
+int __real_ps1_atlas_search_2x2(const uint64_t priority[PICA_ATLAS_CELLS][PICA_ATLAS_CELLS]);
+int __wrap_ps1_atlas_search_2x2(const uint64_t priority[PICA_ATLAS_CELLS][PICA_ATLAS_CELLS])
+{
+    ++atlas_searches;
+    return __real_ps1_atlas_search_2x2(priority);
+}
+int __real_ps1_atlas_search_2x2_u32(const uint32_t priority[PICA_ATLAS_CELLS][PICA_ATLAS_CELLS]);
+int __wrap_ps1_atlas_search_2x2_u32(const uint32_t priority[PICA_ATLAS_CELLS][PICA_ATLAS_CELLS])
+{
+    ++atlas_searches;
+    return __real_ps1_atlas_search_2x2_u32(priority);
+}
 void pica_flip(void);
 void pica_readback_rect(int x,int y,int w,int h);
 void pica_drop_fills(void);
@@ -49,6 +66,254 @@ static void pixel(int x,int y,bool red)
 {
     renderer_flush_queues();
     assert(((sim_target_pixel(x,y)>>11)!=0)==red);
+}
+
+static void atlas_sprite(unsigned index)
+{
+    unsigned clut = (128 + index) * 64 + 16;
+    u32 p[] = {0x65000000, xy(512, 100), clut << 16, xy(64, 64)};
+    commands(p, 4);
+}
+
+static void atlas_sample(unsigned index)
+{
+    atlas_sprite(index);
+    renderer_flush_queues();
+    unsigned expected = ((index & 31) << 11) | ((index >> 5) << 6) | 2;
+    assert(sim_target_pixel(516, 104) == expected);
+}
+
+static void atlas_counts(unsigned decoded, unsigned evicted)
+{
+    char stats[2048];
+    unsigned got_decoded, got_evicted;
+    pica_stats(stats, sizeof(stats));
+    const char *counts = strstr(stats, " batches ");
+    assert(counts && sscanf(counts, " batches %*u prims %u tile decodes (%u evictions",
+        &got_decoded, &got_evicted) == 2);
+    assert(got_decoded == decoded && got_evicted == evicted);
+}
+
+static void atlas_refill(void)
+{
+    enum { RESIDENT = 255, VICTIM = 45 };
+    memset(vram, 0, sizeof(vram));
+    for (unsigned index = 0; index <= RESIDENT; index++)
+        vram[(128 + index) * 1024 + 256] = 0x0400 | index;
+    renderer_update_caches(0, 0, 1024, 512, 1);
+    pica_frame_started();
+    area(0, 0, 1024, 512, 0, 0);
+    u32 page = 0xe1000000;
+    commands(&page, 1);
+    for (unsigned index = 0; index < RESIDENT; index++)
+        atlas_sprite(index);
+    renderer_flush_queues();
+    atlas_counts(RESIDENT * 4, 0);
+
+    // The reserved bottom-right cell rules out a 256th free 2x2 rectangle.
+    // Refresh the older entries so the victim lies at cell (26, 4), which
+    // exercises both halves of the packed position in the production caller.
+    for (unsigned index = 0; index < VICTIM; index++)
+        atlas_sprite(index);
+    atlas_sample(RESIDENT);
+    atlas_counts(4, 1);
+    atlas_sample(VICTIM + 1);
+    atlas_sample(0);
+    atlas_counts(0, 0);
+    atlas_sample(VICTIM);
+    atlas_counts(4, 1);
+    pica_frame_ended();
+    puts("PICA atlas refill: full 2x2 eviction and rendered colors: PASS");
+}
+
+static void set_texpage(unsigned depth, unsigned px, unsigned py)
+{
+    u32 e1 = 0xe1000000u | (px & 15) | ((py & 1) << 4) | ((depth & 3) << 7);
+    commands(&e1, 1);
+}
+
+static u16 ps1_rgb555(int r, int g, int b)
+{
+    return (u16)((r & 31) | ((g & 31) << 5) | ((b & 31) << 10));
+}
+
+static u16 gpu_rgb5551(int r, int g, int b)
+{
+    return (u16)(((r & 31) << 11) | ((g & 31) << 6) | ((b & 31) << 1));
+}
+
+static void draw_sprite64(int dx, int dy, unsigned clut_x16, unsigned clut_y)
+{
+    unsigned clut = (clut_y << 6) | (clut_x16 & 63);
+    /* GP0 0x65: raw textured rectangle */
+    u32 p[] = { 0x65000000u, xy(dx, dy), clut << 16, xy(64, 64) };
+    commands(p, 4);
+}
+
+static void fill_atlas_255(void)
+{
+    /* Put 255 distinct CLUTs at rows 256..510, x=256 (clut_x16=16), page 0 (0,0) 4bpp */
+    for (unsigned i = 0; i < 255; i++)
+        vram[(256 + i) * 1024 + 256] = ps1_rgb555(1 + (i & 30), (i >> 5) & 31, 5);
+    renderer_update_caches(256, 256, 16, 255, 0);
+    set_texpage(0, 0, 0);
+    for (unsigned i = 0; i < 255; i++)
+        draw_sprite64(512, 100, 16, 256 + i);
+    renderer_flush_queues();
+}
+
+static void churn_atlas(unsigned count, unsigned base_clut_y)
+{
+    set_texpage(0, 0, 0);
+    for (unsigned i = 0; i < count; i++) {
+        unsigned cy = base_clut_y + i;
+        vram[cy * 1024 + 272] = ps1_rgb555(20, i & 31, 15);
+        renderer_update_caches(272, cy, 16, 1, 0);
+        draw_sprite64(512, 100, 17, cy);
+    }
+    renderer_flush_queues();
+}
+
+static void atlas_texture_changes(bool rtt_new_mode)
+{
+    extern int pica_debug;
+    unsigned searches_before = atlas_searches;
+    memset(vram, 0, sizeof(vram));
+    pica_debug = rtt_new_mode ? PICA_DEBUG_RTT_NEW : PICA_DEBUG_RTT_OLD;
+    renderer_update_caches(0, 0, 1024, 512, 1);
+    pica_frame_started();
+    area(0, 0, 1024, 512, 0, 0);
+
+    /* Fill all 255 2x2 slots of the 32x32 atlas (only plain at (31,31) remains). */
+    fill_atlas_255();
+
+    /* Partial VRAM overwrite inside a cached 64x64 4bpp texture. */
+    /* Page 1 (vx=64..127, vy=0..255), CLUT at (x=288, y=256) => clut_x16=18, y=256.
+     * Index 1 = red (31,0,0), index 2 = green (0,31,0). */
+    vram[256 * 1024 + 288 + 1] = ps1_rgb555(31, 0, 0);
+    vram[256 * 1024 + 288 + 2] = ps1_rgb555(0, 31, 0);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 16; x++)
+            vram[y * 1024 + 64 + x] = 0x1111; /* all 64x64 texels = index 1 (red) */
+    renderer_update_caches(64, 0, 16, 64, 0);
+    renderer_update_caches(288, 256, 16, 1, 0);
+    set_texpage(0, 1, 0);
+    draw_sprite64(600, 0, 18, 256);
+    renderer_flush_queues();
+    assert(sim_target_pixel(600 + 4, 4) == gpu_rgb5551(31, 0, 0));
+    assert(sim_target_pixel(600 + 40, 40) == gpu_rgb5551(31, 0, 0));
+
+    /* Trigger 2x2 evictions so our entry sits alongside freshly evicted neighbors */
+    churn_atlas(4, 260);
+
+    /* Partial overwrite: ONLY pixels u=36..43, v=36..43 (bottom-right 32x32 tile!) -> index 2 (green) */
+    for (int y = 36; y < 44; y++)
+        for (int x = 9; x < 11; x++)
+            vram[y * 1024 + 64 + x] = 0x2222;
+    renderer_update_caches(64 + 9, 36, 2, 8, 0);
+    set_texpage(0, 1, 0);
+    draw_sprite64(600, 0, 18, 256);
+    renderer_flush_queues();
+    assert(sim_target_pixel(600 + 4, 4) == gpu_rgb5551(31, 0, 0));
+    assert(sim_target_pixel(600 + 40, 40) == gpu_rgb5551(0, 31, 0));
+
+    /* Palette animation with unchanged texels. */
+    churn_atlas(4, 270);
+    vram[256 * 1024 + 288 + 1] = ps1_rgb555(0, 0, 31); /* blue */
+    renderer_update_caches(288, 256, 16, 1, 0);
+    set_texpage(0, 1, 0);
+    draw_sprite64(600, 0, 18, 256);
+    renderer_flush_queues();
+    assert(sim_target_pixel(600 + 4, 4) == gpu_rgb5551(0, 0, 31));
+    assert(sim_target_pixel(600 + 40, 40) == gpu_rgb5551(0, 31, 0));
+
+    /* Render to page 2 and sample it as a 15bpp texture. */
+    /* Page 2 = vx 128..191, vy 0..63. Draw solid magenta (r=31,g=0,b=31) -> GP0 0x60 BBGGRR = 0xff00ff */
+    {
+        u32 rtt1[] = { 0x60ff00ffu, xy(128, 0), xy(64, 64) };
+        commands(rtt1, 3);
+    }
+    set_texpage(2, 2, 0); /* 15bpp, page 2 */
+    draw_sprite64(600, 80, 0, 0);
+    renderer_flush_queues();
+    assert(sim_target_pixel(600 + 16, 80 + 16) == gpu_rgb5551(31, 0, 31));
+
+    churn_atlas(4, 280);
+    /* Second GPU render into page 2: solid yellow (r=31,g=31,b=0) -> 0x00ffff */
+    {
+        u32 rtt2[] = { 0x6000ffffu, xy(128, 0), xy(64, 64) };
+        commands(rtt2, 3);
+    }
+    set_texpage(2, 2, 0);
+    draw_sprite64(600, 80, 0, 0);
+    renderer_flush_queues();
+    assert(sim_target_pixel(600 + 16, 80 + 16) == gpu_rgb5551(31, 31, 0));
+    char stats[2048];
+    pica_stats(stats, sizeof(stats));
+    assert(strstr(stats, rtt_new_mode ? "rtt new" : "rtt old"));
+
+    /* Overwrite a cached page with a 16-bit VRAM upload. */
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++)
+            vram[y * 1024 + 192 + x] = ps1_rgb555(10, 20, 30);
+    renderer_update_caches(192, 0, 64, 64, 0);
+    set_texpage(2, 3, 0); /* page 3 (vx=192..255), 15bpp */
+    draw_sprite64(600, 160, 0, 0);
+    renderer_flush_queues();
+    assert(sim_target_pixel(600 + 20, 160 + 20) == gpu_rgb5551(10, 20, 30));
+
+    churn_atlas(4, 290);
+    /* New movie frame upload over page 3 */
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++)
+            vram[y * 1024 + 192 + x] = ps1_rgb555(28, 12, 4);
+    renderer_update_caches(192, 0, 64, 64, 0);
+    set_texpage(2, 3, 0);
+    draw_sprite64(600, 160, 0, 0);
+    renderer_flush_queues();
+    assert(sim_target_pixel(600 + 20, 160 + 20) == gpu_rgb5551(28, 12, 4));
+
+    /* Reuse the same texture page across all three depths. */
+    /* Page 4 (vx=256..319, vy=0..63). Put word 0x0503 everywhere:
+     *   4bpp texel 0 -> index 3 (CLUT4[3] = (31,15,0))
+     *   8bpp texel 0 -> index 3 (CLUT8[3] = (0,15,31))
+     *   15bpp texel  -> raw 0x0503 = r=3, g=8, b=1 */
+    vram[258 * 1024 + 320 + 3] = ps1_rgb555(31, 15, 0); /* CLUT4 at x=320 (20*16), y=258 */
+    vram[259 * 1024 + 320 + 3] = ps1_rgb555(0, 15, 31); /* CLUT8 at x=320 (20*16), y=259 */
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++)
+            vram[y * 1024 + 256 + x] = 0x0503;
+    renderer_update_caches(256, 0, 64, 64, 0);
+    renderer_update_caches(320, 258, 256, 2, 0);
+
+    set_texpage(0, 4, 0); draw_sprite64(700, 0, 20, 258);
+    set_texpage(1, 4, 0); draw_sprite64(700, 80, 20, 259);
+    set_texpage(2, 4, 0); draw_sprite64(700, 160, 0, 0);
+    renderer_flush_queues();
+    assert(sim_target_pixel(700 + 4, 4) == gpu_rgb5551(31, 15, 0));
+    assert(sim_target_pixel(700 + 4, 80 + 4) == gpu_rgb5551(0, 15, 31));
+    assert(sim_target_pixel(700 + 4, 160 + 4) == gpu_rgb5551(3, 8, 1));
+
+    /* Force evictions, overwrite page 4 with 0x0904, re-sample all three depths */
+    churn_atlas(4, 300);
+    vram[258 * 1024 + 320 + 4] = ps1_rgb555(15, 31, 0);
+    vram[259 * 1024 + 320 + 4] = ps1_rgb555(15, 0, 31);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++)
+            vram[y * 1024 + 256 + x] = 0x0904; /* r=4, g=8, b=2 */
+    renderer_update_caches(320, 258, 256, 2, 0);
+    renderer_update_caches(256, 0, 64, 64, 0);
+
+    set_texpage(0, 4, 0); draw_sprite64(700, 0, 20, 258);
+    set_texpage(1, 4, 0); draw_sprite64(700, 80, 20, 259);
+    set_texpage(2, 4, 0); draw_sprite64(700, 160, 0, 0);
+    renderer_flush_queues();
+    assert(sim_target_pixel(700 + 4, 4) == gpu_rgb5551(15, 31, 0));
+    assert(sim_target_pixel(700 + 4, 80 + 4) == gpu_rgb5551(15, 0, 31));
+    assert(sim_target_pixel(700 + 4, 160 + 4) == gpu_rgb5551(4, 8, 2));
+
+    assert(atlas_searches > searches_before);
+    pica_frame_ended();
 }
 
 int main(void)
@@ -152,6 +417,31 @@ int main(void)
     clear(); triangle(10,-1,50,-1,10,511); // 512 tall is illegal
     pixel(15,5,false);
 
+    // Inverted and empty drawing areas (E4 x2 < E3 x1 or y2 < y1) must draw nothing.
+    {
+        static const int inv[4][4] = {
+            { 320, 0, 256, 240 },   // dx2 < dx1 (inverted X)
+            { 100, 0, 100, 240 },   // dx2 == dx1 (empty X)
+            { 0, 200, 320, 100 },   // dy2 < dy1 (inverted Y)
+            { 0, 100, 320, 100 },   // dy2 == dy1 (empty Y)
+        };
+        for (int i = 0; i < 4; i++) {
+            clear();
+            area(inv[i][0], inv[i][1], inv[i][2], inv[i][3], 0, 0);
+            renderer_flush_queues();
+            unsigned draws_before = sim_c3d_draws;
+            triangle(0, 0, 639, 0, 0, 239);
+            u32 q[] = { 0x280000ff, xy(0, 0), xy(639, 0), xy(0, 239), xy(639, 239) };
+            commands(q, 5);
+            renderer_flush_queues();
+            if (inv[i][2] < inv[i][0] || inv[i][3] < inv[i][1])
+                assert(sim_c3d_draws == draws_before);
+            pixel(10, 10, false);
+            pixel(280, 120, false);
+        }
+    }
+    area(0,0,1024,512,0,0);
+
     // A quad's size limit is per triangle: retain its legal second half.
     u32 quad[]={0x280000ff,xy(-1000,10),xy(10,10),xy(30,30),xy(50,10)};
     commands(quad,5); pixel(30,15,true);
@@ -234,6 +524,13 @@ int main(void)
     pica_frame_ended();
     pica_game_end();
     assert(pica_game_begin(true)); // buffer cleanup/reallocation
+    atlas_refill();
+    for (int mode = 0; mode < 2; ++mode) {
+        pica_game_end();
+        assert(pica_game_begin(true));
+        atlas_texture_changes(mode != 0);
+    }
+    puts("PICA texture changes under 2x2 eviction, both RTT modes: PASS");
     pica_exit();
     puts("polygon edges, size limits, presentation handoff and held frames: PASS");
     return 0;

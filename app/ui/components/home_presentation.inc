@@ -13,7 +13,7 @@ PSX3D_COLD void home_title(const char *title, const char *line, float ease)
 
 PSX3D_COLD void home_top_common(void)
 {
-	// small PSX3D wordmark (the slow-mode banner takes its place)
+	// small BreadBox wordmark (the slow-mode banner takes its place)
 	if (!slow_mode_notice(false)) {
 		float w = ui_text_width(libui_font(), 0.42f, APP_WORDMARK_LEFT);
 		ui_text_ex(libui_font(), 10, 6, UI_FONT_META, theme()->wordmark, 0, APP_WORDMARK_LEFT);
@@ -24,5 +24,5 @@ PSX3D_COLD void home_top_common(void)
 		C2D_DrawRectSolid(0, y, 0.6f, UI_TOP_SCREEN_WIDTH, 2, accent(1, 255));
 	}
 	home_slow_banner();
-	ui_text_ex(NULL, 396, 226, 0.35f, theme()->version_text, C2D_AlignRight, "v" PSX3D_VERSION);
+	ui_text_ex(NULL, 396, 226, 0.35f, theme()->version_text, C2D_AlignRight, bb_app_version_tag());
 }

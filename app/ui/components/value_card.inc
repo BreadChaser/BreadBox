@@ -27,6 +27,9 @@ PSX3D_COLD void ui_value_card(const char *label, const char *value, int page)
  float h = (shown + (paged ? 1 : 0)) * UI_DIALOG_LINE + UI_VALUE_CARD_PAD * 2;
  float y = UI_VALUE_CARD_BOTTOM - h, x = UI_VALUE_CARD_X;
  float w = UI_VALUE_CARD_W - UI_VALUE_CARD_PAD * 2;
+ C3D_Mtx saved;   /* lies turned as every Room card (ui_card_tilt) */
+ C2D_ViewSave(&saved);
+ ui_card_turn(x + UI_VALUE_CARD_W / UI_LOOK_TWO, y + h / UI_LOOK_TWO);
  C2D_DrawRectSolid(x + UI_CARD_SHADOW, y + UI_CARD_SHADOW, UI_CARD_Z_SHADOW, UI_VALUE_CARD_W, h, theme_alpha(theme()->shadow, UI_CRT_SHADOW_ALPHA));
  C2D_DrawRectangle(x, y, UI_CARD_Z_PAPER, UI_VALUE_CARD_W, h, p.paper, p.paper, p.edge, p.paper);
  x += UI_VALUE_CARD_PAD;
@@ -41,6 +44,7 @@ PSX3D_COLD void ui_value_card(const char *label, const char *value, int page)
   bar_icon(UI_ICON_RIGHT, x + UI_VALUE_CARD_PAGE_MARK_W - BAR_ICON_R, cy, BAR_ICON_R,
    p.stamp, p.paper, false);
   char number[32];snprintf(number, sizeof(number), "%d/%d", page + 1, pages);
-  ui_text_ex(NULL, x + UI_VALUE_CARD_PAGE_MARK_W, mark_y, UI_TEXT_FLOOR, p.stamp, 0, number);
+  ui_text_body(x + UI_VALUE_CARD_PAGE_MARK_W, mark_y, UI_TEXT_FLOOR, p.stamp, 0, number);
  }
+ C2D_ViewRestore(&saved);
 }

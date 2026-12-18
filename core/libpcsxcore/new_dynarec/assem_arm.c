@@ -2091,9 +2091,23 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
         int v  = (st->source[i] >> 15) & 3;
         int cv = (st->source[i] >> 13) & 3;
         int mx = (st->source[i] >> 17) & 3;
-        if ((st->source[i] & (1u << 18)) || cv == 2) // "bugged" mx/cv
+        if ((st->source[i] & (1u << 18)) || cv == 2) { // "bugged" mx/cv
+#ifdef HAVE_ARMV6
+          // The colour matrix (mx=2) is regular: same handler path and
+          // registers as gteMVMVA_generic_nf, without its generic decode.
+          // Here mx is 2 or 3 unless cv is 2, so !(mx & 1) means mx == 2.
+          if (!need_flags && cv != 2 && !(mx & 1))
+            handler = gteMVMVA_color_nf_arm;
+#endif
           goto do_handler;
+        }
+#ifdef HAVE_ARMV6
+        // +{r4-r9}: the _keepcc wrappers keep r10, the cycle count the
+        // stall check below updates (restoring it would drop the stall)
+        reglist = reglist_full & (CALLER_SAVE_REGS|0x3f0);
+#else
         reglist = reglist_full & (CALLER_SAVE_REGS|0x7f0); // +{r4-r10}
+#endif
         c2op_prologue(st, c2op, i, i_regs, reglist);
         /* r4,r5 = VXYZ(v) packed; r6 = &MX11(mx); r7 = &CV1(cv) */
         if (v < 3)
@@ -2107,11 +2121,19 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
         assert(mx < 3);
         emit_addimm(0, 32*4 + mx*8*4, 6);
         if (cv == 3)
+#ifdef HAVE_ARMV6
+          emit_far_call(shift ? gteMVMVA_part_sf1cv3_keepcc_arm : gteMVMVA_part_sf0cv3_keepcc_arm);
+#else
           emit_far_call(shift ? gteMVMVA_part_sf1cv3_arm : gteMVMVA_part_sf0cv3_arm);
+#endif
         else {
           emit_addimm(0, 32*4 + (cv*8+5)*4, 7);
           emit_movimm(st->source[i], 1);
+#ifdef HAVE_ARMV6
+          emit_far_call(shift ? gteMVMVA_part_sf1_keepcc_arm : gteMVMVA_part_sf0_keepcc_arm);
+#else
           emit_far_call(shift ? gteMVMVA_part_sf1_arm : gteMVMVA_part_sf0_arm);
+#endif
         }
         if (need_flags || need_ir)
           c2op_call_MACtoIR(lm, need_flags, fm_preset_r1); // r1 from gteMVMVA_part_*
@@ -2155,7 +2177,11 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
         break;
       case GTEOP_DPCS:
         c2op_prologue(st,c2op,i,i_regs,reglist);
+#ifdef HAVE_ARMV6
+        c2op_call_rgb_func(shift?(void *)gteDPCS_part_shift_arm:(void *)gteDPCS_part_noshift,lm,need_ir,need_flags);
+#else
         c2op_call_rgb_func(shift?gteDPCS_part_shift:gteDPCS_part_noshift,lm,need_ir,need_flags);
+#endif
         break;
       case GTEOP_INTPL:
         c2op_prologue(st,c2op,i,i_regs,reglist);
@@ -2187,10 +2213,11 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
         emit_far_call(handler);
         // PSX3D: the asm projections don't record depths for stereo; do it
         // after them (r0 = &psxRegs.CP2 again for the call)
-#if defined(HAVE_ARMV5) && !defined(__ARM_NEON__)
-        if (psx3d_stereo_enabled && (handler == (void *)gteRTPS_sf1lm0_arm ||
-            handler == (void *)gteRTPS_sf1lm0_nf_arm || handler == (void *)gteRTPT_sf1lm0_arm ||
-            handler == (void *)gteRTPT_sf1lm0_nf_arm)) {
+#if defined(HAVE_ARMV5) && !defined(__ARM_NEON__) && !defined(DRC_DBG)
+        // exactly when an asm projection was chosen above (DRC_DBG uses the C
+        // handlers, which record the depths themselves)
+        if (psx3d_stereo_enabled && (c2op == GTEOP_RTPS || c2op == GTEOP_RTPT)
+            && shift && !lm && !gte_hack_widescreen_q16) {
           emit_addimm(FP, (char *)&psxRegs.CP2D.r[0] - (char *)&dynarec_local, 0);
           emit_far_call(c2op == GTEOP_RTPS ? (void *)psx3d_record_rtps : (void *)psx3d_record_rtpt);
         }

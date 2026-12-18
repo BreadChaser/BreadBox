@@ -8,6 +8,7 @@
 
 #include "blargg_common.h"
 #include "Multi_Buffer.h"
+#include "Nes_Buffer.h"
 #include "Nes_Cart.h"
 #include "Nes_Core.h"
 class Nes_State;
@@ -26,7 +27,7 @@ public:
 // Basic setup
 
 	// Load iNES file into emulator and clear recording
-	const char * load_ines( Auto_File_Reader );
+	const char * load_ines( Auto_File_Reader, bool pal );
 
 	// Set sample rate for sound generation
 	const char * set_sample_rate( long );
@@ -92,6 +93,7 @@ public:
 
 	// Pointer to current cartridge, or NULL if none is loaded
 	Nes_Cart const* cart() const { return emu.cart; }
+	Nes_Mapper* mapper() const { return emu.mapper; }
 
 	// Free any memory and close cartridge, if one was currently open. A new cartridge
 	// must be opened before further emulation can take place.
@@ -115,7 +117,9 @@ public:
 
 	// Adjust effective frame rate by changing how many samples are generated each frame.
 	// Allows fine tuning of frame rate to improve synchronization.
-	void set_frame_rate( int rate );
+	bool pal() const { return emu.nes.pal; }
+	void prepare_pal( bool pal ) { emu.nes.pal = pal; }
+	double video_rate() const { return pal() ? 26601712.0 / (5 * 341 * 312) : frame_rate; }
 
 	// Number of sound channels for current cartridge
 	int channel_count() const { return channel_count_; }
@@ -148,7 +152,7 @@ public:
 
 	// Load state into emulator
 	void load_state( Nes_State const& );
-	const char * load_state( Auto_File_Reader );
+	const char * load_state( Auto_File_Reader, bool audio_valid = true, bool* migrated = 0 );
 
 	// True if current cartridge claims it uses battery-backed memory
 	bool has_battery_ram() const { return cart()->has_battery_ram(); }
@@ -204,7 +208,6 @@ public:
 	// Optional 8K memory
 	enum { high_mem_size = 0x2000 };
 	uint8_t* high_mem()            { return emu.impl->sram; }
-
 	// End of public interface
 public:
 	const char * set_sample_rate( long rate, class Nes_Buffer* );
@@ -240,6 +243,14 @@ private:
 	bool sound_enabled;
 	void enable_sound( bool );
 	void clear_sound_buf();
+public:
+	// The audio side of a save state: the buffer's read position and pending samples, and the fade flags.
+	// Fixed size, whatever buffer is in use (zeros when it keeps nothing), so a state's size never changes.
+	enum { audio_state_bytes = 8 + 2 * Blip_Buffer::audio_state_bytes + Nes_Nonlinearizer::audio_state_bytes };
+	void write_audio_state( uint8_t* out ) const;
+	bool check_audio_state( uint8_t const* in ) const;
+	void read_audio_state( uint8_t const* in ); // after load_state
+private:
 	void fade_samples( blip_sample_t*, int size, int step );
 
 	char* host_pixels;

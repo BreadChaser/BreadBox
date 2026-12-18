@@ -1,7 +1,9 @@
 {
   "app_main.h:gba_3d_available": 1,
   "app_main.h:ps1_3d_available": 1,
+  "bb_index.c:\"gb\"": 1,
   "bb_index.c:\"nes\"": 1,
+  "bb_index.c:\"snes\"": 1,
   "bb_index.h:bb_index_gba_count": 1,
   "bb_index.h:bb_index_ps1_count": 1,
   "bb_index.h:bb_index_ps1_get": 1,
@@ -33,7 +35,6 @@
   "devnet.c:emu_ms": 1,
   "devtools.h:emu_debug_state": 1,
   "devtools.h:emu_ms": 1,
-  "home.c:ps1_hooks": 1,
   "home.h:emu_run_game": 2,
   "icons.c:.bin": 1,
   "icons.h:.bin": 1,

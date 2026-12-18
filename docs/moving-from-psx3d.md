@@ -1,7 +1,7 @@
 # Moving from PSX3D
 
-BreadBox is the successor to PSX3D. It plays everything PSX3D did, and on its
-first start it copies your PSX3D files so you can carry on where you were.
+BreadBox is the successor to PSX3D. On its first start it can copy your PSX3D files
+so you can carry on where you were.
 
 ## What happens on first start
 

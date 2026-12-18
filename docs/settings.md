@@ -11,9 +11,10 @@ One list per page, no tab bar; each system has its own page. `app/settings/setti
 
 ```
 Settings          Customize >  Systems >  Collection >  Updates >  About >
-  Customize       Look (Room, PSX3D, Simple) | Room style (Room only: Day or Night) | Hands > (dev switch roomhands)
-                  | FF keys | Rewind keys (New) | Touch buttons (New: their side)  <- the shared shortcuts. one home
-  Systems         one row per registered system with settings (PlayStation, Game Boy Advance; NES when built)
+  Customize       Theme (Room (Day), Room (Night), PSX3D, Simple) | Hands > (dev switch roomhands)
+                  | FF keys | Rewind keys (New) | Touch buttons | Auto-dim bottom  <- the shared shortcuts. one home
+                  | Clear all drawings
+  Systems         one row per registered system with settings (PlayStation, Game Boy Advance, Game Boy / Color; NES when built)
     <system>      its rows under red headings (Picture, Controls, Saves, Cartridge, Cheats), then More: Advanced >, Help
       Advanced    the rows the adapter marks advanced (PS1: Speed, Compatibility, Troubleshooting), Help
   Collection      Games folder | Import again from PSX3D
@@ -23,7 +24,7 @@ Settings          Customize >  Systems >  Collection >  Updates >  About >
 
 - A game's own Settings (the shelf's X, pause > Settings) open straight on its system list, titled with the
   game; Advanced is one level below it. In a running game the list does not repeat what the pause card owns:
-  Cheats (both systems) and GBA's Button mappings.
+  Cheats (PlayStation and GBA; Game Boy has Cheats only on the pause card) and GBA's Button mappings.
 - B goes up one level (from the top list or a game's list it leaves Settings); tapping the title does the same.
   Each page reopens on the row it was left on. L / R jump to the previous / next section on a system's list
   (L inside a section first goes to its first row); they do not wrap. START opens the focused row's help.
@@ -37,6 +38,11 @@ Settings          Customize >  Systems >  Collection >  Updates >  About >
 
 ## Where a value comes from
 
+The names below are the settings shown in BreadBox. After settings move, global choices
+are saved in `Settings/BreadBox.ini`. Some game choices, including PlayStation game
+settings, are saved in the game's `Settings.ini`. Older files can remain in `config.ini`,
+`config/` and `games/`; systems also keep their own files and caches.
+
 - **Taste** (`layer = taste` in the menu rows below): `defaults < preset < user all-games < user per-game`.
   Presets supply taste values only as starting points (touch bindings).
 - **Technical** (`layer = tech`): `defaults < user all-games < preset < user per-game`.
@@ -46,12 +52,12 @@ Settings          Customize >  Systems >  Collection >  Updates >  About >
 
 An explicit game choice stays **Changed** even when its value equals the system value; later system edits do not replace that game choice. X Inherit removes that field's override. The focused help identifies its source.
 
-Bottom-screen button side and speed shortcuts are **All systems** preferences. Reset PlayStation defaults and Reset controls preserve them. Shared shortcut edits preserve older per-game shortcut exceptions; the focused card shows **Game exception: …** when that game will still use its own shortcut. Reset this game removes the exception.
+Menu and play controls share one side on every model. The theme chooses the side until you change **Touch buttons**. The button side and speed shortcuts are **All systems** preferences. Reset PlayStation defaults and Reset controls preserve them. Shared shortcut edits preserve older per-game shortcut exceptions; the focused card shows **Game exception: …** when that game will still use its own shortcut. Reset this game removes the exception.
 
-Look is an all-systems choice: Room (the default), PSX3D, or Simple.
-PSX3D and Simple share a direct list layout and all the same controls and places.
-Room also has its own Day or Night lighting choice. Unknown saved looks fall back
-to Room with Day lighting; the default is omitted from config.ini.
+Theme is an all-systems choice: Room (Day) (the default), Room (Night), PSX3D, or Simple.
+PSX3D and Simple share one list layout with the same places and actions; they differ only in
+colors, artwork and fonts. The logical key is `theme` (`day`, `night`, `psx3d`, `simple`);
+unknown saved values fall back to Room (Day), and the default is omitted.
 
 ## PlayStation rows
 
@@ -83,7 +89,8 @@ to Room with Day lighting; the default is omitted from config.ini.
   the right value depends on the game. Touch L3/R3 and the Old touch stick
   continue to follow analog mode.
   If the controls don't respond after loading an older save state, switch Controller to Analog and back to Digital once.
-- **Bottom-screen buttons** (New only): Right side or Left side.
+- **Touch buttons** in Customize moves the menu bar and play buttons together. Pads and sticks use the other side.
+- **Auto-dim bottom** is on by default. After 15 seconds without touch the screen fades to black and its backlight switches off. The original 2DS shares one backlight so it only fades. The first touch wakes the screen.
 - **Memory cards.** Per game, per disc, shared or off. A change takes effect on the next game start.
 - **Rewind** (New only, game only). It needs free memory
   and shows "Unavailable" when that runs out. The preset key `rewind` keeps
@@ -94,6 +101,15 @@ to Room with Day lighting; the default is omitted from config.ini.
 - **Game CPU speed.** Auto = 57 (the real PS1). New 3DS presets set measured
   values (CTR 75, GT2 Arcade 80, SH 100, NFS 80). Help text: "Higher can raise
   the picture rate on New 3DS; on Old 3DS any change usually slows the game."
+- **BIOS** (first row of Compatibility; a system value and a per-game override). Automatic (the default),
+  Built-in, or one of the BIOS files in the BIOS folder, each by name from its checksum, for example
+  "SCPH-1001 (USA, 2.2)". Automatic is what the core did before this row existed: the file that fits the disc's
+  region, else any file, else the built-in BIOS. A choice only decides how a game starts from the beginning: a
+  Continue point or postcard holds the BIOS it was made with and keeps it. If the picked file is no longer on the
+  card the game starts on Automatic and says so. If a search stops early, BreadBox checks the recorded file
+  directly and says the search was incomplete if it still needs to fall back. The BIOS list is cached in
+  `config/firmware-index`; with a current list, a launch reads only the file it uses. The setting names are `core.pcsx_rearmed_bios` (all games) and `o.bios` (one game): `auto`, `HLE` (Built-in) or the file's CRC-32 in eight hex digits, never a file name. BreadBox saves them in the locations described above. The
+  core's own `bios` option stays forced to auto.
 - **Compatibility** group. These are PCSX's hacks and accuracy switches, ordered
   from "usually harmless" to "experts only". Each keeps its existing help text
   and impact line (options.c `notes[]`). Their defaults are the general correct
@@ -123,11 +139,25 @@ X Inherit removes a game's explicit choice; Y resets this scope. Existing saved
 - **FPS counter.** Off, FPS, or Detailed, on the bottom screen.
 - **Button mappings.** The shared controls card; while playing it is in Pause.
 - **Rewind.** On by default on New 3DS, when memory is available.
+- **BIOS** (under Compatibility, last on the list). Automatic (`gba_bios.bin` if it is on the card, else the built-in
+  BIOS), Built-in, or that file by name. Per system and per game, the file is identified by its CRC-32;
+  older files use `config/gba-bios.ini` and `games/gba/<game>-bios.ini`. A missing, changed, or invalid
+  chosen file uses Built-in. Cartridges the core forces onto the
+  built-in BIOS ignore it. Postcards and Continue points use the BIOS they were made with when available.
+  BreadBox can translate supported save states to the built-in BIOS. For older points that don't record the
+  BIOS, BreadBox uses Automatic when the saved CPU can run safely on either BIOS. If the saved CPU depends
+  on firmware it can't identify, BreadBox keeps the original progress and refuses to resume.
 - **Sunlight.** Only for solar-sensor cartridges, 0 (Covered) through 10 (Bright),
   default 5 (Daylight).
 - **Cheats.** Per game; while playing they are in Pause.
 
 The 3D slider continues to control layer depth with every picture choice.
+
+## Game Boy and Game Boy Color
+
+On a console with a 3D screen, the slider controls the depth of backgrounds,
+windows and sprites. The picture is mono with the slider down, during rewind,
+or when a frame cannot be layered. Postcards use the mono picture.
 
 ## Defaults and presets
 
@@ -180,7 +210,7 @@ value (fail until retested), and a taste change (pass).
 | Key | Old default | New default | Fate | Why |
 |---|---|---|---|---|
 | region | auto | auto | **Force** auto | The disc decides. Forcing NTSC on a PAL disc is a timing hack, not a choice we curate. |
-| bios | auto | auto | **Force** auto | HLE is primary. Auto already uses a real BIOS file when one exists, and no player needs to override that. |
+| bios | auto | auto | **Force** auto | The core is always told auto; the frontend's BIOS row (Compatibility) picks the file or Built-in and tells the core which file to load (`systems/ps1/ps1_bios.c`). |
 | show_bios_bootlogo | disabled | disabled | **Force** disabled | Boot logo only exists with a real BIOS; it delays start. |
 | memcard1 | libretro | libretro | **Setting** (Saves) | User's taste: per-game, per-disc or shared saves. |
 | memcard2 | shared | shared | **Setting** (Saves) | as above |
@@ -246,11 +276,19 @@ Saved values for forced or removed options:
 Developer switches (`switches.txt`, remote `load`/batch): these stay developer-only. They never appear in the menu and are never saved
 (devswitch.c restores them before local play):
 `remote token=`, `stats`, `noskip`, `frameskip=`, `fs1`, `fs3`, `clock=`, `cdra=`, `state=`,
-`slider=`, `stereo=`, `pmu=`, `gldbg=`, `vramdump=`, `autosavetest=`, `record`/`record_seconds=`,
+`slider=`, `stereo=`, `pmu=`, `gldbg=`, `vramdump=`, `record`/`record_seconds=`,
 `replay=`, `nosputhread`, `nogputhread`, `acap`, `prof`, `aa`, `sbs`, `showright`, `gpu_async`,
 `gpu_flush`, `pmuphase`, `pmuclass`, `rtfs*`, `ff`, `floataudio`, `frontend`, `fsmart`,
-`wsbundle`/`wsscreen=`, `oldmode`, `o:<core option>=<value>` (any core option per load,
+`wsbundle`/`wsscreen=`, `o:<core option>=<value>` (any core option per load,
 including forced ones, for A/B tests), and `o:auto_floor=N`.
+
+`autosavetest=N` (a periodic auto-save into numbered slot 9, for tests) exists only in builds made with `BB_AUTOSAVE_TEST` (`make cia-development VERSION=<test number> EXTRA_DEFS=-DBB_AUTOSAVE_TEST`); a release image that contains it fails the release check.
+
+`oldmode` is a startup token for private `make cia-development BB_OLDMODE=1`
+builds. Add it to BreadBox's `switches.txt` alongside the existing remote
+authorization on a New 3DS. Status keeps the physical console model and reports
+the mode, measured CPU clock, requested syscore share, chosen core, and measured
+core 1 headroom. Restart the app after changing the file.
 
 Rule: a forced option may still be overridden **per load** with `o:` for tests.
 That keeps the A/B workflow intact and is invisible to players.
@@ -269,7 +307,7 @@ The menu code it walks is a frozen copy of the earlier PlayStation settings menu
 (`tests/settings/fixtures/v1-r2/`), so the blocks below describe that model: its
 page names (Display, Controls, Saves, Advanced) are the sections of PlayStation's
 list today. The current pages, layout and navigation described at the top of this
-page are not covered by this test.
+page are not covered by this test. The frozen Bottom-screen buttons entry below is historical. Today **Customize → Touch buttons** uses only `action_rail_side` on both models.
 
 Row format: `page | label | key | values (first = shown order) | Old default | New default | consoles | scope | layer`.
 `consoles`: both/old/new. `scope`: all = library and game; lib = library only;
@@ -281,7 +319,7 @@ Display | Screen | screen | Original, Stretch, Widescreen | Original | Original 
 Display | Smoothing | smooth | On, Off | On | On | both | all | taste
 Display | FPS counter | show_fps | Off, FPS, Detailed | Off | Off | both | all | taste
 Display | 3D | stereo_style | Real 3D (experimental), Screen depth | - | Screen depth | new | all | taste
-Display | Theme | theme | - | Day | Day | both | lib | taste
+Display | Theme | theme | - | Room (Day) | Room (Day) | both | lib | taste
 Controls | Button mappings | > | - | - | - | both | all | taste
 Controls | Controller | controller | Digital, Analog | Digital | Digital | both | all | tech
 Controls | Analog | analog_combo | Off, L1+R1+Select, L1+R1+Start, L1+R1+L3, L1+R1+R3, L3+R3 | L1+R1+Select | L1+R1+Select | both | all | taste
@@ -289,7 +327,7 @@ Controls | Stick response | analog_axis_modifier | Square, Round | Square | Squa
 Controls | Bottom-screen buttons | touch_click_left | Right side, Left side | - | Right side | new | all | taste
 Saves | Memory card 1 | memcard1 | Per game, Per disc, Shared, Off | Per game | Per game | both | all | taste
 Saves | Memory card 2 | memcard2 | Per disc, Shared, Off | Shared | Shared | both | all | taste
-Saves | Rewind | rewind | Off, On | - | On | new | game | taste
+Saves | Rewind | rewind | Off, On | - | Off | new | game | taste
 Advanced | Frameskip | frameskip | Off, Auto | Auto | Auto | both | all | tech
 Advanced | Game CPU speed | psxclock | Auto, 30 … 100 | Auto | Auto | both | all | tech
 Advanced/Compatibility | Flicker fix | alt_flip | Auto, Early, Late | Auto | Auto | both | all | tech
@@ -364,11 +402,11 @@ fast_forward | on | on
 auto_floor | 15 | 15
 ```
 
-Room styles:
+Themes:
 
 ```settings-themes
-Day
-Night
+Room (Day)
+Room (Night)
 PSX3D
 Simple
 ```

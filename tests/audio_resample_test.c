@@ -37,8 +37,37 @@ static int16_t *stretch_sine(double freq, long len, double speed, long *outlen)
 	return res;
 }
 
+static void check_integer_copy(void)
+{
+	const audio_resampler initial = { .hist = { -6, -5, -4, -3, -2, -1 } };
+	int16_t staged[(AUDIO_CHUNK + 3) * 2];
+	int16_t input[AUDIO_CHUNK * 2], output[AUDIO_CHUNK * 2 + 2];
+	for (size_t i = 0; i < AUDIO_CHUNK; i++) {
+		input[2 * i] = INT16_MIN + (int)i * 63;
+		input[2 * i + 1] = INT16_MAX - (int)i * 61;
+	}
+	// The former path first staged history and input, then copied the output.
+	memcpy(staged, initial.hist, sizeof(initial.hist));
+	memcpy(staged + 6, input, sizeof(input));
+	for (size_t frames = 0; frames <= AUDIO_CHUNK; frames++) {
+		for (size_t start = 0; start <= AUDIO_CHUNK + 2; start++) {
+			audio_resampler rs = initial;
+			rs.pos = start;
+			size_t count = frames > start ? frames - start : 0;
+			output[count * 2] = 0x1234;
+			output[count * 2 + 1] = 0x5678;
+			assert(audio_resample(&rs, input, frames, 1, output) == count);
+			assert(!memcmp(output, staged + (start + 1) * 2, count * 4));
+			assert(output[count * 2] == 0x1234 && output[count * 2 + 1] == 0x5678);
+			assert(!memcmp(rs.hist, staged + frames * 2, sizeof(rs.hist)));
+			assert(rs.pos == (float)(start + count - frames));
+		}
+	}
+}
+
 int main(void)
 {
+	check_integer_copy();
 	audio_resampler rs = {0};
 	// Full-speed production must never trigger stretch, including a short
 	// queue dip. Sustained 60% production stretches by the missing 40%.

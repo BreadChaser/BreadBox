@@ -1,0 +1,42 @@
+{
+  "comment": "Free alignment-gap room in bytes per build kind, measured at the base commit. Feature branches declare room taken or returned in tools/layout/gap-budget.d/<feature>.json. The gate checks the base minus the declarations against the measured link within tolerance. The text and read-only fail floors reserve room for later developer and test work. The 2026-12-11 links measured a hook cost of up to 9,324 B text, 908 B read-only and 272 B late zeroed. The bundle release CIA had 151,924 B text, 5,458 B read-only and 12,851 B initialized room. Change a floor only with all six measured links in hand: plain, Game Boy-off console hooks and Game Boy rapid-input hooks, each with folders off and on. Zero initialized and late zeroed room is still the physical limit. Game Boy inherits the shipping draw when a declaration omits gb_on.",
+  "base": "ca19e351",
+  "tolerance": 256,
+  "test_hooks_gb_fail": {
+    "comment": "Text reserve for the Game Boy rapid-input hook link (BB_GAP_TEST_HOOKS_GB=1). 8 KiB since 2026-12-16 (was 16 KiB since 2026-12-15, 24 KiB before): at 5a062b1a5 that link measured 16,470 B free with folders on while the plain link had 29,246 B and the release link 119,002 B. This link is only built for console test packages with the Game Boy input hook; no player build is near this number. The development commands move out of the gaps after 0.9.6; raise this reserve again then.",
+    "text": 8192
+  },
+  "alarm_comment": "Shared text fail floor 20,948 B since 2026-12-17 (was 24,576 B). The shared floor also applies to the release link. Free text at dd332dffb, plain / Game Boy-off console hooks / Game Boy rapid-input hooks: folders 26,922 / 39,747 / 14,166 B, loose 38,164 / 57,111 / 30,824 B. With the separate 8,192 B Game Boy hook reserve, the minimum shared floor at the measured text differences is max(26,922 - 14,166 + 8,192, 38,164 - 30,824 + 8,192) = 20,948 B. Game Boy-off rapid-input hooks cost 11,883 B folders and 6,500 B loose versus matching unhooked links (51,630 / 63,611 B free). Route-quit costs 10,303 / 4,892 B. The shared floor exceeds each of those costs plus 1,024 B and directly applies to those hook links. The binding text allowance rises from 2,346 to 5,974 B, shared by the plain and rapid-input folders links. The release link without development commands has 116,706 B text and 5,866 B read-only free. Game Boy rapid-input read-only room is 1,405 / 1,390 B, leaving 366 B at the 1,024 B floor. Measure the release link and all six developer and hook links when changing a floor.",
+  "alarm": {
+    "text": {
+      "warn": 98304,
+      "fail": 20948
+    },
+    "rodata": {
+      "warn": 4096,
+      "fail": 1024
+    },
+    "data": {
+      "warn": 1024,
+      "fail": 0
+    },
+    "late_bss": {
+      "warn": 1024,
+      "fail": 0
+    }
+  },
+  "free": {
+    "shipping": {
+      "text": 263972,
+      "rodata": 14700,
+      "data": 2920,
+      "late_bss": 3228
+    },
+    "gb_on": {
+      "text": 263972,
+      "rodata": 14700,
+      "data": 2920,
+      "late_bss": 3228
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "box_fallback",
+  "headers": ["box_fallback.h"],
+  "sources": ["box_fallback.c", "box_fallback_strap.c"],
+  "trampoline_ofiles": ["box_fallback.o"],
+  "forbid_app_symbols": [
+    "mod_box_front_strap_extract",
+    "mod_box_front_paint_strap",
+    "box_front_fit"
+  ],
+  "direct_exports": [
+    {
+      "field": "box_strap_extract",
+      "decl": "box_front_strap *(*box_strap_extract)(box_front_style style, const uint32_t *pixels, int w, int h);",
+      "impl": "mod_box_front_strap_extract"
+    },
+    {
+      "field": "box_front_paint",
+      "decl": "bool (*box_front_paint)(box_front_style style, const char *title, const unsigned char *font, unsigned font_bytes, uint32_t *pixels, const box_front_strap *strap);",
+      "impl": "mod_box_front_paint_strap"
+    }
+  ],
+  "runtime_inc": "05_box_fallback_runtime.inc",
+  "host_test": "05_box_fallback_test.inc"
+}

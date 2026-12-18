@@ -405,29 +405,48 @@ static inline void putlinebw24(u8 * image, int *Yblk) {
 	}
 }
 
-static inline void putquadrgb24(u8 * image, int *Yblk, int Cr, int Cb) {
-	int Y, R, G, B;
+/* Round first, then saturate the signed sample before applying the 128 bias.
+ * SSAT's shifted operand combines the arithmetic shift and saturation on ARM11.
+ * The unsigned arithmetic preserves the original 32-bit rounding wrap. */
+static inline unsigned char mdec_sample8(unsigned int rounded)
+{
+#if defined(__arm__) && defined(__ARM_ARCH) && __ARM_ARCH >= 6
+	int sample;
+	__asm__("ssat %0, #8, %1, asr #20" : "=r"(sample) : "r"(rounded));
+	return sample + 128;
+#else
+	return clamp8((int)rounded >> 20);
+#endif
+}
 
-	R = MULR(Cr);
-	G = MULG2(Cb,Cr);
-	B = MULB(Cb);
+static __attribute__((noinline)) void putquadrgb24(u8 *image, int *Yblk, int Cr, int Cb) {
+	unsigned int Y, R, G, B;
 
-	Y = MULY(Yblk[0]);
-	image[0 * 3 + 0] = CLAMP_SCALE8(Y + R);
-	image[0 * 3 + 1] = CLAMP_SCALE8(Y + G);
-	image[0 * 3 + 2] = CLAMP_SCALE8(Y + B);
-	Y = MULY(Yblk[1]);
-	image[1 * 3 + 0] = CLAMP_SCALE8(Y + R);
-	image[1 * 3 + 1] = CLAMP_SCALE8(Y + G);
-	image[1 * 3 + 2] = CLAMP_SCALE8(Y + B);
-	Y = MULY(Yblk[8]);
-	image[16 * 3 + 0] = CLAMP_SCALE8(Y + R);
-	image[16 * 3 + 1] = CLAMP_SCALE8(Y + G);
-	image[16 * 3 + 2] = CLAMP_SCALE8(Y + B);
-	Y = MULY(Yblk[9]);
-	image[17 * 3 + 0] = CLAMP_SCALE8(Y + R);
-	image[17 * 3 + 1] = CLAMP_SCALE8(Y + G);
-	image[17 * 3 + 2] = CLAMP_SCALE8(Y + B);
+	R = (unsigned)MULR(Cr) + (1u << 19);
+	G = (unsigned)MULG2(Cb,Cr) + (1u << 19);
+	B = (unsigned)MULB(Cb) + (1u << 19);
+
+	Y = MULY((unsigned)Yblk[0]);
+	image[0 * 3 + 0] = mdec_sample8(Y + R);
+	image[0 * 3 + 1] = mdec_sample8(Y + G);
+	image[0 * 3 + 2] = mdec_sample8(Y + B);
+	Y = MULY((unsigned)Yblk[1]);
+	image[1 * 3 + 0] = mdec_sample8(Y + R);
+	image[1 * 3 + 1] = mdec_sample8(Y + G);
+	image[1 * 3 + 2] = mdec_sample8(Y + B);
+	Y = MULY((unsigned)Yblk[8]);
+	image[16 * 3 + 0] = mdec_sample8(Y + R);
+	image[16 * 3 + 1] = mdec_sample8(Y + G);
+	image[16 * 3 + 2] = mdec_sample8(Y + B);
+	Y = MULY((unsigned)Yblk[9]);
+	image[17 * 3 + 0] = mdec_sample8(Y + R);
+	image[17 * 3 + 1] = mdec_sample8(Y + G);
+	image[17 * 3 + 2] = mdec_sample8(Y + B);
+#if defined(_3DS) && defined(__arm__)
+	// The Old 3DS has a 4 KiB instruction-cache set span. Keep the later
+	// core functions at their recorded addresses when this kernel shrinks.
+	__asm__ volatile("b 1f\n\t.space 92\n1:");
+#endif
 }
 
 static void yuv2rgb24(int *blk, u8 *image) {

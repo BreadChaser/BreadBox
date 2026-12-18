@@ -1,7 +1,7 @@
 // Curated per-game data: one INI file per game in romfs:/presets (built in),
 // optionally newer files in sdmc:/3ds/PSX3D/presets (same format, own VERSION).
-// All files are parsed once at startup into a serial index; disc identification
-// is a lookup, never in the frame loop. Format: docs/auto-update.md.
+// Startup loads the built-in index. The cover worker can prepare a replacement
+// SD index while the active one stays readable. Disc identification is a lookup.
 #include <stddef.h>
 #include <string.h>
 #include "app_paths.h"
@@ -12,6 +12,7 @@
 #include "cheat_codes.h"
 #include "app_input.h"
 #include "presets.h"
+#include "cold_code.h"
 #include "ps1_pad.h"
 #include "app_main.h"
 #include <ctype.h>
@@ -21,14 +22,18 @@
 #include <string.h>
 
 enum { BUILTIN, SD };
-static const char *preset_dirs[2];
-static int pack[2];   // VERSION of each pack; 0 = not used
-static unsigned scanned[2], accepted[2];   // .ini files read / published per layer
 typedef struct file { struct file *next; game_preset_t preset; int layer, version; char *evidence[2][32]; char name[]; } file_t;
-static file_t *preset_files;
 typedef struct { char serial[10]; file_t *file[2]; } entry_t;
-static entry_t *index_;
-static int nindex;
+struct game_preset_pack {
+	const char *dir;
+	file_t *files;
+	entry_t *index;
+	int count, version;
+	unsigned scanned, accepted;
+};
+static game_preset_pack built_in, *downloaded;
+
+static const game_preset_pack *active_pack(void) { return downloaded ? downloaded : &built_in; }
 static const game_preset_t *current_preset;
 static const file_t *current_file;
 // game_capabilities() result, recomputed when the preset or console changes.
@@ -84,19 +89,18 @@ static char *preset_trim(char *s)
 	return s;
 }
 
-static void index_add(const char *serial, file_t *file)
+static BB_MENU_CODE entry_t *find_serial(const game_preset_pack *table, const char *serial)
 {
-	entry_t *e = NULL;
-	for (int i = 0; i < nindex; i++)
-		if (!strcmp(index_[i].serial, serial))
-			e = &index_[i];
-	if (e && e->file[file->layer]) {
-		// scan_pack sorts filenames: lexical first wins, independently of readdir.
-		log_printf("presets: conflict %s: kept %s, ignored %s\n", serial, e->file[file->layer]->name, file->name);
-		return;
-	}
+	for (int i = 0; i < table->count; i++)
+		if (!strcmp(table->index[i].serial, serial)) return &table->index[i];
+	return NULL;
+}
+
+static void index_add(game_preset_pack *table, const char *serial, file_t *file)
+{
+	entry_t *e = find_serial(table, serial);
 	if (!e) {
-		e = &index_[nindex++];
+		e = &table->index[table->count++];
 		memset(e, 0, sizeof(*e));
 		strcpy(e->serial, serial);
 	}
@@ -123,10 +127,10 @@ static int preset_line(FILE *f, char line[MAX_LINE])
 	line[n] = 0;
 	return ferror(f) ? -1 : n ? 1 : 0;
 }
-static void read_preset(int layer, const char *name)
+static BB_MENU_CODE void read_preset(game_preset_pack *table, int layer, const char *name, bool (*stop)(void))
 {
 	char path[PATH_LEN], line[MAX_LINE], serials[MAX_LINE] = "";
-	snprintf(path, sizeof(path), "%s/%s", preset_dirs[layer], name);
+	snprintf(path, sizeof(path), "%s/%s", table->dir, name);
 	FILE *f = fopen(path, "r");
 	file_t *file = f ? calloc(1, sizeof(*file) + strlen(name) + 1) : NULL;
 	if (!file) { if (f) fclose(f); return; }
@@ -138,6 +142,7 @@ static void read_preset(int layer, const char *name)
 	int values[3][NKEYS] = {{0}};
 	bool ok = true;
 	while (ok && (read = preset_line(f, line)) != 0) {
+		if (stop && !(lines & 31) && stop()) { fclose(f); file_free(file); return; }
 		if (read < 0 || ++lines > MAX_LINES) { ok = false; break; }
 		line[strcspn(line, ";#\r\n")] = 0;
 		char *key = preset_trim(line), *v = strchr(key, '=');
@@ -182,7 +187,7 @@ static void read_preset(int layer, const char *name)
 			}
 		}
 	}
-	ok = ok && !ferror(f) && (meta & 7) == 7 && version > 0 && version <= pack[layer];
+	ok = ok && !ferror(f) && (meta & 7) == 7 && version > 0 && version <= table->version;
 	fclose(f);
 	for (unsigned k = 0; ok && k < NKEYS; k++) {
 		for (int sec = 0; sec < 3; sec++)
@@ -214,43 +219,49 @@ static void read_preset(int layer, const char *name)
 	// Count only new serials: replacing a built-in entry consumes no index slot.
 	unsigned additional = 0;
 	for (unsigned j = 0; ok && j < n; j++) {
-		bool existing = false;
-		for (int i = 0; i < nindex; i++) if (!strcmp(ids[j], index_[i].serial)) {
-			existing = true;
-			if (index_[i].file[layer]) ok = false;
-			break;
-		}
-		additional += !existing;
+		entry_t *entry = find_serial(table, ids[j]);
+		if (entry && entry->file[layer]) ok = false;
+		additional += entry == NULL;
 	}
-	if (!ok || nindex + additional > MAX_SERIALS) {
+	if (!ok || table->count + additional > MAX_SERIALS) {
 		log_printf("presets: rejected %s (invalid metadata, option, evidence, serial or bounds)\n", path);
 		file_free(file); return;
 	}
 	// Reserve all new index slots before publishing any serial from this file.
 	if (additional) {
-		entry_t *grown = realloc(index_, (nindex+additional) * sizeof(*index_));
+		entry_t *grown = realloc(table->index, (table->count + additional) * sizeof(*grown));
 		if (!grown) { file_free(file); return; }
-		index_ = grown;
+		table->index = grown;
 	}
-	accepted[layer]++;
+	table->accepted++;
 	file->layer = layer; file->version = version; strcpy(file->name, name);
-	file->next = preset_files; preset_files = file;
-	for (unsigned i = 0; i < n; i++) index_add(ids[i], file);
+	file->next = table->files; table->files = file;
+	for (unsigned i = 0; i < n; i++) index_add(table, ids[i], file);
 }
+
 static int name_compare(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
-static void scan_pack(int layer)
+
+static BB_MENU_CODE int pack_version(const char *dir)
 {
-	char path[PATH_LEN], line[MAX_LINE] = "";
-	snprintf(path, sizeof(path), "%s/VERSION", preset_dirs[layer]);
+	char path[PATH_LEN], line[MAX_LINE];
+	snprintf(path, sizeof(path), "%s/VERSION", dir);
 	FILE *f = fopen(path, "r");
-	bool ok = f && preset_line(f, line) > 0;
-	if (ok) { int c = fgetc(f); ok = c == EOF && !ferror(f); }
-	if (f) fclose(f);
-	pack[layer] = ok && *preset_trim(line) != '0' ? preset_number(preset_trim(line)) : 0;
-	if (pack[layer] <= 0 || (layer == SD && pack[SD] < pack[BUILTIN])) { pack[layer] = 0; return; }
+	if (!f) return 0;
+	bool ok = preset_line(f, line) > 0 && fgetc(f) == EOF && !ferror(f);
+	fclose(f);
+	if (!ok) return 0;
+	char *version = preset_trim(line);
+	int value = *version == '0' ? 0 : preset_number(version);
+	return value > 0 ? value : 0;
+}
+
+static BB_MENU_CODE __attribute__((noipa)) void scan_pack(game_preset_pack *table, int layer, bool (*stop)(void))
+{
+	if (!table->version) return;
+	bool ok = true;
 	char *names[MAX_FILES]; unsigned n = 0;
-	DIR *d = opendir(preset_dirs[layer]); struct dirent *de;
-	while (d && (de = readdir(d))) {
+	DIR *d = opendir(table->dir); struct dirent *de;
+	while (d && (!stop || !stop()) && (de = readdir(d))) {
 		size_t len = strlen(de->d_name);
 		if (len <= 4 || strcmp(de->d_name + len - 4, ".ini") || !strcmp(de->d_name, "defaults.ini")) continue;
 		if (n == MAX_FILES) { ok = false; break; }
@@ -259,48 +270,106 @@ static void scan_pack(int layer)
 		n++;
 	}
 	if (d) closedir(d);
-	if (!ok) { pack[layer] = 0; log_printf("presets: pack exceeds file/memory limit\n"); }
+	if (!ok) {
+		table->version = 0;
+		log_printf("presets: pack exceeds file/memory limit\n");
+	}
 	qsort(names, n, sizeof(*names), name_compare);
-	for (unsigned i = 0; i < n; i++) { if (ok) { scanned[layer]++; read_preset(layer, names[i]); } free(names[i]); }
+	for (unsigned i = 0; i < n; i++) {
+		if (ok && (!stop || !stop())) { table->scanned++; read_preset(table, layer, names[i], stop); }
+		free(names[i]);
+	}
 }
 
-// Once at startup: every file is parsed into the serial index here, so disc
-// identification is a lookup.
-void game_presets_init(const char *builtin, const char *sd)
+static BB_MENU_CODE void clear_pack(game_preset_pack *table)
 {
-	while (preset_files) {
-		file_t *next = preset_files->next;
-		file_free(preset_files);
-		preset_files = next;
+	while (table->files) {
+		file_t *file = table->files;
+		table->files = file->next;
+		file_free(file);
 	}
-	free(index_);
-	index_ = NULL;
-	nindex = 0;
-	scanned[0] = scanned[1] = accepted[0] = accepted[1] = 0;
-	preset_dirs[BUILTIN] = builtin;
-	preset_dirs[SD] = sd;
-	char path[PATH_LEN];
-	snprintf(path, sizeof(path), "%s/defaults.ini", builtin);   // built in only, never from SD
-	defaults_init(path);
-	scan_pack(BUILTIN);
-	scan_pack(SD);
-	game_presets_reset();
-	log_printf("presets: built-in pack %d, SD pack %d, %d serials\n", pack[BUILTIN], pack[SD], nindex);
+	free(table->index);
+	*table = (game_preset_pack){0};
 }
-// A downloaded pack (presetupdate.c): load it as the SD layer exactly as the
-// next start would and require every one of its files to be accepted. The
-// caller re-runs game_presets_init with the real SD folder afterwards.
+
+BB_MENU_CODE void game_presets_discard(game_preset_pack *table)
+{
+	if (!table) return;
+	clear_pack(table);
+	free(table);
+}
+
+static BB_MENU_CODE game_preset_pack *read_sd(const char *dir, bool (*stop)(void))
+{
+	if (stop && stop()) return NULL;
+	int version = pack_version(dir);
+	if (!version || version < built_in.version) return NULL;
+	game_preset_pack *table = calloc(1, sizeof(*table));
+	if (!table) return NULL;
+	if (built_in.count) {
+		size_t bytes = built_in.count * sizeof(*table->index);
+		table->index = malloc(bytes);
+		if (!table->index) { free(table); return NULL; }
+		memcpy(table->index, built_in.index, bytes);
+		table->count = built_in.count;
+	}
+	table->dir = dir;
+	table->version = version;
+	scan_pack(table, SD, stop);
+	return table;
+}
+
+/* Boot initializes the immutable ROMFS index before a worker can prepare an SD layer. */
+BB_MENU_CODE void game_presets_init(const char *builtin, const char *sd)
+{
+	game_presets_publish(NULL, NULL);
+	clear_pack(&built_in);
+	built_in.dir = builtin;
+	char path[PATH_LEN];
+	snprintf(path, sizeof(path), "%s/defaults.ini", builtin);
+	defaults_init(path);
+	built_in.version = pack_version(builtin);
+	scan_pack(&built_in, BUILTIN, NULL);
+	if (sd) downloaded = read_sd(sd, NULL);
+	log_printf("presets: built-in pack %d, SD pack %d, %d serials\n",
+	           built_in.version, downloaded ? downloaded->version : 0, active_pack()->count);
+}
+
+BB_MENU_CODE game_preset_pack *game_presets_prepare(const char *dir, int version, unsigned files, bool (*stop)(void))
+{
+	game_preset_pack *table = read_sd(dir, stop);
+	if (table && table->version == version && table->scanned == files && table->accepted == files) return table;
+	game_presets_discard(table);
+	return NULL;
+}
+
+/* The staged index is fully parsed. Publication never accesses the card. */
+BB_MENU_CODE void game_presets_publish(game_preset_pack *table, const char *dir)
+{
+	game_presets_reset();
+	game_presets_discard(downloaded);
+	downloaded = table;
+	if (table) table->dir = dir;
+}
+
+#ifndef __3DS__
+/* The pack builder checks presets through the same strict parser. */
 bool game_presets_validate(const char *builtin, const char *dir, int version, unsigned files)
 {
-	game_presets_init(builtin, dir);
-	bool ok = pack[SD] == version && scanned[SD] == files && accepted[SD] == files;
-	log_printf("presets: check %s: pack %d (want %d), %u/%u files accepted (want %u)\n",
-		dir, pack[SD], version, accepted[SD], scanned[SD], files);
-	return ok;
+	game_presets_init(builtin, NULL);
+	game_preset_pack *table = game_presets_prepare(dir, version, files, NULL);
+	game_presets_publish(table, dir);
+	return table != NULL;
 }
-// After the validated folder was renamed into place: same files, new path.
-void game_presets_moved(const char *sd) { preset_dirs[SD] = sd; }
-int game_presets_pack(void) { return pack[SD] > pack[BUILTIN] ? pack[SD] : pack[BUILTIN]; }
+#endif
+
+BB_MENU_CODE int game_presets_builtin_pack(void) { return built_in.version; }
+static BB_MENU_CODE __attribute__((noipa)) int newest_pack_version(const game_preset_pack *sd)
+{
+	return sd && sd->version > built_in.version ? sd->version : built_in.version;
+}
+
+int game_presets_pack(void) { return newest_pack_version(downloaded); }
 int game_preset_version(void) { return current_file ? current_file->version : 0; }
 const char *game_preset_source(void) { return !current_file ? "none" : current_file->layer ? "sd" : "builtin"; }
 
@@ -374,13 +443,14 @@ game_preset_options_t game_capabilities(void)
 {
 	if (cached_model == g_new3ds && cached_preset == current_preset)
 		return cached;
-	// Uncurated games expose every available feature; stick clicks and the
-	// touch stick appear when the game switches the pad to analog.
+	// Uncurated games expose every available feature except rewind, which is off
+	// until a preset or the player turns it on; stick clicks and the touch stick
+	// appear when the game switches the pad to analog.
 	game_preset_options_t result = {
 		.frameskip = 1,
 		.auto_floor = 15,
 		.fast_forward = 1,
-		.rewind = g_new3ds,
+		.rewind = 0,
 		.touch_controls = TOUCH_CONTROLS_AUTO,
 		.needs_l2r2 = !g_new3ds,
 		.needs_l3r3 = NEEDS_ANALOG,
@@ -397,8 +467,8 @@ game_preset_options_t game_capabilities(void)
 			if (p[k] >= (k >= 6 && k < 12 ? INPUT_BIND_HIDE : 0))
 				((int *)&result)[k] = p[k];
 	}
-	// The current rewind engine requires memory and a New 3DS worker core.
-	// Presets cannot enable an engine that this console cannot run.
+	// The current rewind engine needs memory and a New 3DS worker core, so Old
+	// never reports it even when a preset sets the value.
 	if (!g_new3ds)
 		result.rewind = 0;
 #ifdef PSX3D_PS1_OVERCLOCK_PRESETS
@@ -433,17 +503,17 @@ void game_presets_disc_log(const char *message)
 	}
 	serial[n] = 0;
 	game_presets_reset();
-	for (int i = 0; valid && n == 9 && i < nindex; i++) {
-		file_t *sd = index_[i].file[SD], *use = index_[i].file[BUILTIN];
-		if (strcmp(serial, index_[i].serial))
-			continue;
+	entry_t *entry = valid && n == 9 ? find_serial(active_pack(), serial) : NULL;
+	if (entry) {
+		file_t *sd = entry->file[SD], *use = entry->file[BUILTIN];
 		// The higher file version wins; equal versions keep the built-in file.
 		if (sd && (!use || sd->version > use->version))
 			use = sd;
-		use->preset.serial = index_[i].serial;
+		use->preset.serial = entry->serial;
 		current_preset = &use->preset;
 		current_file = use;
-		log_printf("preset: %s %s/%s version %d\n", serial, preset_dirs[use->layer], use->name, use->version);
+		log_printf("preset: %s %s/%s version %d\n", serial,
+		           use->layer == SD ? downloaded->dir : built_in.dir, use->name, use->version);
 	}
 	if (!current_preset)
 		log_printf("preset: %s none\n", serial);

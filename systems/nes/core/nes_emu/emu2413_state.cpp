@@ -46,8 +46,9 @@ void OPLL_deserialize(OPLL * opll, const OPLL_STATE* state)
 {
 	int i;
 
-	opll->pm_phase = state->pm_phase;
-	opll->am_phase = state->am_phase;
+	// A damaged state must not push these past the tables they index
+	opll->pm_phase = state->pm_phase & (PM_DP_WIDTH - 1);
+	opll->am_phase = state->am_phase & (AM_DP_WIDTH - 1);
 
 	for (i = 0; i < 12; i++)
 	{
@@ -56,12 +57,12 @@ void OPLL_deserialize(OPLL * opll, const OPLL_STATE* state)
 		slot->feedback = slotState->feedback;
 		slot->output[0] = slotState->output[0];
 		slot->output[1] = slotState->output[1];
-		slot->phase = slotState->phase;
-		slot->pgout = slotState->pgout;
-		slot->eg_mode = slotState->eg_mode;
-		slot->eg_phase = slotState->eg_phase;
+		slot->phase = slotState->phase & (DP_WIDTH - 1);
+		slot->pgout = slotState->pgout & (PG_WIDTH - 1);
+		slot->eg_mode = (unsigned) slotState->eg_mode <= 6 ? slotState->eg_mode : 6; // FINISH
+		slot->eg_phase = slotState->eg_phase & ((1 << 22) - 1);
 		slot->eg_dphase = slotState->eg_dphase;
-		slot->egout = slotState->egout;
+		slot->egout = slotState->egout < DB_MUTE ? slotState->egout : DB_MUTE - 1;
 	}
 }
 

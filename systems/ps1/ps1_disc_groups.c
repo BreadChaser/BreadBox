@@ -15,9 +15,9 @@
 // a copy of s in *p; the old text stays if there is no memory
 static void replace_str(char **p, const char *s)
 {
-	char *n = strdup(s);
+	char *n = ps1_name(s);
 	if (n) {
-		free(*p);
+		ps1_name_free(*p);
 		*p = n;
 	}
 }
@@ -87,7 +87,7 @@ static char *clean_title(const char *name)
 	while (d > out && d[-1] == ' ')
 		d--;
 	*d = 0;
-	return strdup(out[0] ? out : name);
+	return ps1_name(out[0] ? out : name);
 }
 
 // discs of one game share the name minus "(Disc N)", wherever they sit
@@ -112,8 +112,8 @@ static game_t *new_game(u32 dir_id, const char *name, const char *key)
 	if (e)
 		*e = 0;
 	g->title = clean_title(name);
-	g->cover_key = strdup(ck);
-	g->group = strdup(key);
+	g->cover_key = ps1_name(ck);
+	g->group = ps1_name(key);
 	g->dir_id = dir_id;
 	if (!g->title || !g->cover_key || !g->group) {
 		ps1_library_game_free(g);
@@ -145,11 +145,11 @@ PSX3D_COLD void ps1_library_add_disc(u32 dir_id, const char *path)
 		ps1_library_omit.games++;
 		return;
 	}
-	char *p = strdup(path);
+	char *p = ps1_name(path);
 	if (p && !g)
 		g = new_game(dir_id, name, key);
 	if (!p || !g) {
-		free(p);
+		ps1_name_free(p);
 		ps1_library_omit.nomem++;
 		return;
 	}

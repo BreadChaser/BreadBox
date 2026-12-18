@@ -21,6 +21,7 @@
 extern "C" {
   #include "common.h"
 }
+#include "video_layers.h"
 
 // Diagnostic scopes account exclusive time, including recursive OBJ windows.
 #ifdef BBGBA_TIMING
@@ -98,6 +99,7 @@ extern "C" void gba_stereo_config(u16 *right, unsigned strength) {
 extern "C" unsigned gba_stereo_flags(void) { return stereo_frame_flags; }
 extern "C" int gba_stereo_valid(void) { return stereo_right && stereo_strength && stereo_frame_different && stereo_admitted; }
 
+static void hole_frame_start(void);   // the 3D hole fill's per-frame state (below)
 static void stereo_frame_depths(void) {
   int prio[4], order[4], count=0, next[8]={0};
   for (int bg=0;bg<4;bg++) {
@@ -145,6 +147,7 @@ static void stereo_frame_depths(void) {
   }
   memset(stereo_votes,0,sizeof(stereo_votes));
   memset(stereo_obj_votes,0,sizeof(stereo_obj_votes));
+  hole_frame_start();
 }
 
 #define get_screen_pixels()   gba_screen_pixels
@@ -275,6 +278,9 @@ void video_reload_counters()
   affine_reference_y[0] = signext28(read_ioreg32(REG_BG2Y_L));
   affine_reference_x[1] = signext28(read_ioreg32(REG_BG3X_L));
   affine_reference_y[1] = signext28(read_ioreg32(REG_BG3Y_L));
+  /* A state load (gba_load_state calls this too) restores WAITCNT: rebuild the wait-state tables from it.
+   * At VBlank this recomputes the same values. */
+  reload_timing_info();
 }
 
 // Renders non-affine tiled background layer.
@@ -1848,16 +1854,6 @@ u32 layer_count;
 static void order_layers(u32 layer_flags, u32 vcnt)
 {
   CPU_TIME(4);
-  bool obj_enabled = (layer_flags & 0x10);
-  s32 priority;
-
-  // Pre-fetch the 4 layer priorities once instead of reading io_registers
-  // four times per priority (16 reads -> 4 reads per scanline).  The
-  // compiler can't CSE the read across the outer loop because io_registers
-  // is global and could in principle be modified by JIT-translated code
-  // between iterations; that doesn't actually happen here (we are inside
-  // update_scanline which runs to completion before returning to the JIT),
-  // but stating it explicitly costs nothing.
   const u32 layer_prio[4] = {
     (u32)(read_ioreg(REG_BGxCNT(0)) & 0x03),
     (u32)(read_ioreg(REG_BGxCNT(1)) & 0x03),
@@ -1865,25 +1861,14 @@ static void order_layers(u32 layer_flags, u32 vcnt)
     (u32)(read_ioreg(REG_BGxCNT(3)) & 0x03),
   };
 
-  layer_count = 0;
-
-  for(priority = 3; priority >= 0; priority--)
-  {
-    bool anyobj = obj_priority_count[priority][vcnt] > 0;
-    s32 lnum;
-
-    for(lnum = 3; lnum >= 0; lnum--)
-    {
-      if(((layer_flags >> lnum) & 1) &&
-         (layer_prio[lnum] == (u32)priority))
-      {
-        layer_order[layer_count++] = lnum;
-      }
-    }
-
-    if(obj_enabled && anyobj)
-      layer_order[layer_count++] = priority | 0x04;
+  u32 object_priorities = 0;
+  if (layer_flags & 16) {
+    for (unsigned priority = 0; priority < 4; ++priority)
+      if (obj_priority_count[priority][vcnt])
+        object_priorities |= 1u << (8 * priority);
   }
+  layer_count = emit_layer_order(layer_order_mask(layer_flags, layer_prio, object_priorities),
+                                layer_order);
 }
 
 
@@ -1926,6 +1911,14 @@ static inline u16 effect_brightness(u16 color, unsigned y, bool brighten) {
   return (pixel >> 16) | pixel;
 }
 
+// One out-of-line copy for the blend resolver's fade branch (a pixel that is a first target but not blended):
+// render_w_effects, which inlines the resolver, has no room for two more inlined copies. The full-screen fade loop
+// (merge_brightness) keeps its inline copy. Linked after the rest of the core text (core-text.ld), in the room before
+// the next object, so no renderer function moves.
+static __attribute__((noinline, section(".gba_fade.text"))) u16 effect_brightness_call(u16 color, unsigned y, bool brighten) {
+  return effect_brightness(color, y, brighten);
+}
+
 static u32 blend_products[2][512];
 #if defined(ARM_ARCH) && !defined(__aarch64__)
 static u32 blend_generation;
@@ -1960,6 +1953,18 @@ typedef enum
   BLEND_DARK,   // Same but with darken effecg
 } blendtype;
 
+static inline __attribute__((always_inline)) void record_backdrop_column(
+    u32 &columns, u32 top, u32 x) {
+  if (__builtin_expect(top == 0, 0)) {
+    u32 column = x >> 3;
+#if defined(ARM_ARCH) && !defined(__aarch64__)
+    // ARM otherwise hoists the variable shift into the opaque-pixel path.
+    asm volatile("" : "+r"(column));
+#endif
+    columns |= 1u << column;
+  }
+}
+
 // Applies blending (and optional brighten/darken) effect to a bunch of
 // color-indexed pixel pairs. Depending on the mode and the pixel target
 // number, blending, darken/brighten or no effect will be applied.
@@ -1967,8 +1972,8 @@ typedef enum
 // Bit 9 is set if the pixel belongs to a 1st target layer
 // Bit 10 is set if the pixel belongs to a 2nd target layer
 // Bit 11 is set if the pixel belongs to a ST-object
-template <blendtype bldtype, bool st_objs>
-static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
+template <blendtype bldtype, bool st_objs, bool stereo_mask=false>
+static u32 merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
   CPU_TIME(2);
   u32 bldalpha = read_ioreg(REG_BLDALPHA);
   u32 brightf = MIN(16, read_ioreg(REG_BLDY) & 0x1F);
@@ -1978,6 +1983,7 @@ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
   bool can_saturate = blend_a + blend_b > 16;
   if(cpu_blend)prepare_blend_products(blend_a,blend_b);
 
+  u32 backdrop_columns=0;
   if (can_saturate) {
     // If blending can result in saturation, we need to clamp output values.
     while (start < end) {
@@ -1987,7 +1993,8 @@ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
       // Otherwise, apply other color effects if 1st bit is set.
       bool force_blend = (pixpair & 0x04000800) == 0x04000800;
       bool do_blend    = (pixpair & 0x04000200) == 0x04000200;
-      if ((st_objs && force_blend) || (do_blend && bldtype == BLEND_ONLY)) {
+      if (stereo_mask ? ((pixpair&0x04000000) && (pixpair&0xa00)) :
+          ((st_objs && force_blend) || (do_blend && bldtype == BLEND_ONLY))) {
         // Top pixel is 1st target, pixel below is 2nd target. Blend!
         u32 sum;
         if(cpu_blend) sum=blend_products[0][pixpair&0x1ff]+blend_products[1][(pixpair>>16)&0x1ff];
@@ -2012,15 +2019,12 @@ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
       else if ((bldtype == BLEND_DARK || bldtype == BLEND_BRIGHT) &&
                (pixpair & 0x200) == 0x200) {
         // Top pixel is 1st-target, can still apply bright/dark effect.
-        u16 pidx = palette_ram_converted[pixpair & 0x1FF];
-        u32 epixel = (pidx | (pidx << 16)) & BLND_MSK;
-        u32 pa = bldtype == BLEND_DARK ? 0 : ((BLND_MSK * brightf) >> 4) & BLND_MSK;
-        u32 pb = ((epixel * (16 - brightf)) >> 4) & BLND_MSK;
-        epixel = (pa + pb) & BLND_MSK;
-        dst[start++] = (epixel >> 16) | epixel;
+        dst[start++] = effect_brightness_call(palette_ram_converted[pixpair & 0x1FF], brightf, bldtype == BLEND_BRIGHT);
       }
       else {
-        dst[start++] = palette_ram_converted[pixpair & 0x1FF];   // No effects
+        const u32 top=pixpair&511;
+        if (stereo_mask) record_backdrop_column(backdrop_columns, top, start);
+        dst[start++] = palette_ram_converted[top];   // No effects
       }
     }
   } else {
@@ -2028,7 +2032,8 @@ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
       u32 pixpair = src[start];
       bool do_blend    = (pixpair & 0x04000200) == 0x04000200;
       bool force_blend = (pixpair & 0x04000800) == 0x04000800;
-      if ((st_objs && force_blend) || (do_blend && bldtype == BLEND_ONLY)) {
+      if (stereo_mask ? ((pixpair&0x04000000) && (pixpair&0xa00)) :
+          ((st_objs && force_blend) || (do_blend && bldtype == BLEND_ONLY))) {
         // Top pixel is 1st target, pixel below is 2nd target. Blend!
         u32 sum;
         if(cpu_blend) sum=blend_products[0][pixpair&0x1ff]+blend_products[1][(pixpair>>16)&0x1ff];
@@ -2042,18 +2047,16 @@ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
       else if ((bldtype == BLEND_DARK || bldtype == BLEND_BRIGHT) &&
                (pixpair & 0x200) == 0x200) {
         // Top pixel is 1st-target, can still apply bright/dark effect.
-        u16 pidx = palette_ram_converted[pixpair & 0x1FF];
-        u32 epixel = (pidx | (pidx << 16)) & BLND_MSK;
-        u32 pa = bldtype == BLEND_DARK ? 0 : ((BLND_MSK * brightf) >> 4) & BLND_MSK;
-        u32 pb = ((epixel * (16 - brightf)) >> 4) & BLND_MSK;
-        epixel = (pa + pb) & BLND_MSK;
-        dst[start++] = (epixel >> 16) | epixel;
+        dst[start++] = effect_brightness_call(palette_ram_converted[pixpair & 0x1FF], brightf, bldtype == BLEND_BRIGHT);
       }
       else {
-        dst[start++] = palette_ram_converted[pixpair & 0x1FF];   // No effects
+        const u32 top=pixpair&511;
+        if (stereo_mask) record_backdrop_column(backdrop_columns, top, start);
+        dst[start++] = palette_ram_converted[top];   // No effects
       }
     }
   }
+  return backdrop_columns;
 }
 
 // Applies brighten/darken effect to a bunch of color-indexed pixels.
@@ -2068,11 +2071,7 @@ static void merge_brightness(u32 start, u32 end, u16 *srcdst) {
 
     if ((spix & 0x200) == 0x200) {
       // Pixel is 1st target, can apply color effect.
-      u32 epixel = (pixcol | (pixcol << 16)) & BLND_MSK;
-      u32 pa = bldtype == BLEND_DARK ? 0 : ((BLND_MSK * brightness) >> 4) & BLND_MSK; // B/W
-      u32 pb = ((epixel * (16 - brightness)) >> 4) & BLND_MSK;  // Pixel color
-      epixel = (pa + pb) & BLND_MSK;
-      pixcol = (epixel >> 16) | epixel;
+      pixcol = effect_brightness(pixcol, brightness, bldtype == BLEND_BRIGHT);
     }
 
     srcdst[start++] = pixcol;
@@ -2093,28 +2092,13 @@ void fill_line_background(u32 start, u32 end, dsttype *scanline) {
 
 // Renders the backdrop color (ie. whenever no layer is active) applying
 // any effects that might still apply (usually darken/brighten).
-static void render_backdrop(u32 start, u32 end, u16 *scanline) {
+static void render_backdrop(u32 start, u32 end, u16 *scanline, u32 enable_flags) {
+  // A window whose colour-effect enable bit (0x20) is clear leaves the backdrop unfaded (GBATEK).
   u16 bldcnt = read_ioreg(REG_BLDCNT);
   u16 pixcol = palette_ram_converted[0];
   u32 effect = (bldcnt >> 6) & 0x03;
-  u32 bd_1st_target = ((bldcnt >> 0x5) & 0x01);
-
-  if (bd_1st_target && effect == COL_EFFECT_BRIGHT) {
-    u32 brightness = MIN(16, read_ioreg(REG_BLDY) & 0x1F);
-
-    // Unpack 16 bit pixel for fast blending operation
-    u32 epixel = (pixcol | (pixcol << 16)) & BLND_MSK;
-    u32 pa = ((BLND_MSK * brightness)      >> 4) & BLND_MSK;  // White color
-    u32 pb = ((epixel * (16 - brightness)) >> 4) & BLND_MSK;  // Pixel color
-    epixel = (pa + pb) & BLND_MSK;
-    pixcol = (epixel >> 16) | epixel;
-  }
-  else if (bd_1st_target && effect == COL_EFFECT_DARK) {
-    u32 brightness = MIN(16, read_ioreg(REG_BLDY) & 0x1F);
-    u32 epixel = (pixcol | (pixcol << 16)) & BLND_MSK;
-    epixel = ((epixel * (16 - brightness)) >> 4) & BLND_MSK;  // Pixel color
-    pixcol = (epixel >> 16) | epixel;
-  }
+  if ((bldcnt & 0x20) && (enable_flags & 0x20) && effect >= COL_EFFECT_BRIGHT)
+    pixcol = effect_brightness(pixcol, MIN(16, read_ioreg(REG_BLDY) & 0x1F), effect == COL_EFFECT_BRIGHT);
 
   // Fill the line with that color
   while (start < end)
@@ -2344,6 +2328,20 @@ static const bitmap_layer_render_struct idx32_bmrend[3][2] =
   bitmap_layer_render_functions(INDXCOLOR, u32, 5, u16, 160, 128)
 };
 
+/* In modes 3/5, every in-bounds direct-color pixel is opaque. A unit-step
+ * row that covers this whole span overwrites both the backdrop and any OBJ
+ * drawn behind BG2. Mode 4 may have transparent palette index zero. */
+static inline bool bitmap_covers_span(unsigned mode,unsigned start,unsigned end)
+{
+  if (mode == 4 || read_ioreg(REG_BG2PA) != 256 || read_ioreg(REG_BG2PC))
+    return false;
+  unsigned width = mode == 3 ? 240 : 160;
+  unsigned height = mode == 3 ? 160 : 128;
+  unsigned left = (affine_reference_x[0] >> 8) + start;
+  unsigned y = affine_reference_y[0] >> 8;
+  return left < width && end - start <= width - left && y < height;
+}
+
 // Render the BG and OBJ in a bitmap scanline from start to end ONLY if
 // enable_flag allows that layer/OBJ.
 
@@ -2375,7 +2373,9 @@ static void bitmap_render_layers(
   u32 current_layer;
   u32 layer_order_pos;
 
-  fill_line_background<bgmode, dsttype>(start, end, scanline);
+  if (bgmode != FULLCOLOR || !((dispcnt >> 8) & enable_flags & 4) ||
+      !bitmap_covers_span(modeidx + 3, start, end))
+    fill_line_background<bgmode, dsttype>(start, end, scanline);
 
   for(layer_order_pos = 0; layer_order_pos < layer_count; layer_order_pos++)
   {
@@ -2431,46 +2431,34 @@ static const layer_render_struct bitmap_mode_renderers = {
   .stacked     = bitmap_render_layers<STCKCOLOR, STCKCOLOR, u32>,
 };
 
+/* The unit-step blitter assumes part of the span intersects its source row.
+ * Suppress BG2 before dispatch when Modes 3 or 4 have no visible pixels,
+ * keeping the backdrop and sprites intact. */
+static inline u32 bitmap_visible_layers(u32 mode, u32 start, u32 end, u32 flags)
+{
+  if (mode - 3 <= 1 && (flags & 4)) {
+    const s32 origin = affine_reference_x[0] >> 8;
+    if ((origin + (s32)end <= 0 || origin + (s32)start >= 240) &&
+        read_ioreg(REG_BG2PA) == 256 && !read_ioreg(REG_BG2PC))
+      flags &= ~4u;
+  }
+  return flags;
+}
+
 // Modes 3/5 have one direct-colour BG plus paletted OBJ/backdrop. Only
 // effect spans enter this path; the original full-colour loops stay intact.
 static void render_bitmap_effects(u32 start, u32 end, u16 *scanline,
                                   u32 enable_flags) {
-  u32 control = read_ioreg(REG_BLDCNT);
-  unsigned effect = enable_flags & 0x20 ? (control >> 6) & 3 : 0;
-  bool translucent = obj_alpha_count[read_ioreg(REG_VCOUNT)] > 0;
-  if (!effect && !translucent) {
-    bitmap_mode_renderers.fullcolor(start,end,scanline,enable_flags);
-    return;
-  }
-  u32 pixels[240];
-  bitmap_mode_renderers.stacked(start,end,pixels,enable_flags);
-  unsigned alpha = read_ioreg(REG_BLDALPHA);
-  unsigned a = MIN(16, alpha & 31), b = MIN(16, (alpha >> 8) & 31);
-  unsigned y = MIN(16, read_ioreg(REG_BLDY) & 31);
-  for (unsigned x=start; x<end; x++) {
-    u32 pair = pixels[x], top = pair & 65535, below = pair >> 16;
-    u16 c = top & 0x1000 ? bitmap_effect_colors[x] : palette_ram_converted[top & 511];
-    bool blend = (below & 0x400) && ((top & 0x800) || (effect == 1 && (top & 0x200)));
-    if (blend) {
-      u16 d = below & 0x1000 ? bitmap_effect_colors[x] : palette_ram_converted[below & 511];
-#ifdef USE_XBGR1555_FORMAT
-      const unsigned shifts[3] = {0,5,10};
-#else
-      const unsigned shifts[3] = {0,6,11};
-#endif
-      unsigned result=0;
-      for (unsigned i=0;i<3;i++) {
-        unsigned shift=shifts[i];
-        unsigned value=(((c>>shift)&31)*a+((d>>shift)&31)*b)>>4;
-        result |= MIN(31,value)<<shift;
-      }
-      c=result;
-    } else if ((top & 0x200) && effect >= 2) {
-      c=effect_brightness(c,y,effect == 2);
-    }
-    scanline[x]=c;
-  }
+  enable_flags = bitmap_visible_layers(read_ioreg(REG_DISPCNT) & 7, start, end, enable_flags);
+#define BB_BITMAP_PALETTE_ONLY 0
+#include "bitmap_effects.inc"
+#undef BB_BITMAP_PALETTE_ONLY
 }
+
+#ifdef BB_BITMAP_HOST_TEST
+static bool bb_bitmap_host_test_fast = true;
+static void bb_bitmap_effect_span(u32, u32, u16 *, u32);
+#endif
 
 // Renders a full scanline, given an enable_flags mask (for which layers and
 // effects are enabled).
@@ -2494,11 +2482,16 @@ static void render_scanline_conditional(
     if(video_mode < 3)
       render_w_effects(start, end, scanline, enable_flags, &tile_mode_renderers);
     else
-      render_bitmap_effects(start, end, scanline, enable_flags);
+#ifdef BB_BITMAP_HOST_TEST
+      if (bb_bitmap_host_test_fast)
+        bb_bitmap_effect_span(start, end, scanline, enable_flags);
+      else
+#endif
+        render_bitmap_effects(start, end, scanline, enable_flags);
   }
   else
     // Render the backdrop color, since no layers are enabled/visible.
-    render_backdrop(start, end, scanline);
+    render_backdrop(start, end, scanline, enable_flags);
 }
 
 // Renders the are outside of all active windows
@@ -2705,6 +2698,70 @@ static const u8 active_layers[] = {
   0,
 };
 
+#include "stereo_hole.inc"
+
+static inline __attribute__((always_inline)) void stereo_restore_offsets(const u16 *scroll, const s32 *ax, const s32 *ay) {
+  for(unsigned bg=0;bg<4;bg++) write_ioreg(REG_BGxHOFS(bg),scroll[bg]);
+  memcpy(affine_reference_x,ax,2*sizeof(*ax));
+  memcpy(affine_reference_y,ay,2*sizeof(*ay));
+}
+
+// The compositor's alpha blend of one stacked row, with its own copy in the menu gap pool (flatten: the pinned compositor keeps
+// its inlined copies). The ST-object form gives the same pixels on a row without semi-transparent objects.
+__attribute__((noinline,flatten,optimize("O2"),section(".bb_menu.text.gba_hole_blend")))
+static u32 stereo_blend_row(u16 *out, u32 *pixels, unsigned first, unsigned last) {
+  return merge_blend<BLEND_ONLY,true,true>(first,last,out,pixels);
+}
+
+// Preserve the stacked rows only in the stereo blend path. They serve as
+// the compositor's ordinary temporary buffers and then as coverage input.
+HOLE_SLOT(window_rows) static void stereo_window_rows(u16 *left, u16 *right, const u16 *scroll,
+    const s32 *ax, const s32 *ay, const int *half, bool different, u16 dispcnt) {
+  const u16 blend=read_ioreg(REG_BLDCNT);
+  const bool indexed=different && hole_scan_row(read_ioreg(REG_VCOUNT)) &&
+    (dispcnt&0xe007)<3 && layer_count &&
+    ((blend&0xc0)==0x40) && (blend&0x3f) && (blend&0x3f00) &&
+    ((read_ioreg(REG_BLDALPHA)&0x1f1f)!=0x001f);
+  auto stacked=indexed ? static_cast<u32 (*)[240]>(__builtin_alloca(sizeof(u32[2][240]))) : nullptr;
+  u32 backdrop_columns[2];
+  // Opaque to the optimizer: constant arguments would make private copies of the compositor's pinned functions.
+  unsigned first=0, last=240, layers=0x3f;
+  asm("" : "+r"(first), "+r"(last), "+r"(layers));
+  for(int eye=-1;eye<=1;eye+=2) {
+    stereo_eye=eye;
+    if(eye==1 && !different) {
+      memcpy(right,left,240*sizeof(u16));
+      break;
+    }
+    for(unsigned bg=0;bg<4;bg++) {
+      const int shift=half[bg]*eye;
+      write_ioreg(REG_BGxHOFS(bg),(scroll[bg]-shift)&511);
+      if(bg>=2) {
+        affine_reference_x[bg-2]=ax[bg-2]-shift*(s16)read_ioreg(REG_BGxPA(bg));
+        affine_reference_y[bg-2]=ay[bg-2]-shift*(s16)read_ioreg(REG_BGxPC(bg));
+      }
+      stereo_obj_shift[bg]=half[4+bg]*eye;
+    }
+    u16 *out=eye<0 ? left : right;
+    if(indexed) {
+      u32 *pixels=stacked[eye>0];
+      tile_mode_renderers.stacked(first,last,pixels,layers);
+      backdrop_columns[eye>0]=stereo_blend_row(out,pixels,first,last);
+    } else {
+      render_scanline_window(out);
+    }
+  }
+  stereo_eye=0;
+  stereo_row_cache=false;
+  memset(stereo_obj_shift,0,sizeof(stereo_obj_shift));
+  stereo_restore_offsets(scroll,ax,ay);
+  if(indexed) {
+    if(backdrop_columns[0]|backdrop_columns[1]) stereo_hole_row(stacked,backdrop_columns);
+  } else if(different) {
+    stereo_hole_row();
+  }
+}
+
 void update_scanline(void)
 {
   CPU_TIME(0);
@@ -2796,31 +2853,17 @@ void update_scanline(void)
         (read_ioreg(REG_BGxCNT(bg))&0x40)) stereo_row_cache=false;
     bool plain=stereo_row_cache && !(dispcnt&0x6000) && !(read_ioreg(REG_BLDCNT)&0xc0) &&
         !obj_alpha_count[vcount];
-    if(plain && different) stereo_plain_row(screen_offset,stereo_right+vcount*240,
-        video_mode,scroll,ax,ay,half);
-    for(int eye=-1;(!plain || !different) && eye<=1;eye+=2) {
-      stereo_eye=eye;
-      if (eye==1 && !different) {
-        memcpy(stereo_right+vcount*240,screen_offset,240*sizeof(u16));
-        break;
-      }
-      for(unsigned bg=0;bg<4;bg++) {
-        int shift=half[bg]*eye;
-        write_ioreg(REG_BGxHOFS(bg),(scroll[bg]-shift)&511);
-        if(bg>=2) {
-          affine_reference_x[bg-2]=ax[bg-2]-shift*(s16)read_ioreg(REG_BGxPA(bg));
-          affine_reference_y[bg-2]=ay[bg-2]-shift*(s16)read_ioreg(REG_BGxPC(bg));
-        }
-        stereo_obj_shift[bg]=half[4+bg]*eye;
-      }
-      render_scanline_window(eye<0 ? screen_offset : stereo_right+vcount*240);
+    u16 *right=stereo_right+vcount*240;
+    if(plain && different) {
+      stereo_plain_row(screen_offset,right,video_mode,scroll,ax,ay,half);
+      stereo_row_cache=false;
+      stereo_restore_offsets(scroll,ax,ay);
+      memset(stereo_obj_shift,0,sizeof(stereo_obj_shift));
+      stereo_hole_row();
+    } else {
+      stereo_window_rows(screen_offset,right,scroll,ax,ay,half,different,dispcnt);
     }
     stereo_frame_different |= different;
-    stereo_eye=0; stereo_row_cache=false;
-    memset(stereo_obj_shift,0,sizeof(stereo_obj_shift));
-    for(unsigned bg=0;bg<4;bg++) write_ioreg(REG_BGxHOFS(bg),scroll[bg]);
-    memcpy(affine_reference_x,ax,sizeof(ax));
-    memcpy(affine_reference_y,ay,sizeof(ay));
   }
   } // CPU path: fallback or validation mode
 #ifdef GBA_STEREO_DEBUG
@@ -2859,5 +2902,55 @@ void update_scanline(void)
     }
   }
 }
+
+#if defined(__3DS__) || defined(BB_BITMAP_HOST_TEST)
+/* Mode 4 contributes only palette indices. Keep the general bitmap
+ * renderer for spans without effects and for all direct-color modes. */
+__attribute__((used, noipa)) static void
+bb_bitmap_effect_span(u32 start, u32 end, u16 *scanline, u32 enable_flags)
+{
+  const u16 dispcnt = read_ioreg(REG_DISPCNT);
+  const u32 mode = dispcnt & 7;
+  enable_flags = bitmap_visible_layers(mode, start, end, enable_flags);
+  unsigned bldcnt = read_ioreg(REG_BLDCNT);
+  unsigned effect = enable_flags & 0x20 ? (bldcnt >> 6) & 3 : 0;
+  bool translucent = obj_alpha_count[read_ioreg(REG_VCOUNT)] > 0;
+  if (mode != 4 || (!effect && !translucent)) {
+    render_bitmap_effects(start, end, scanline, enable_flags);
+    return;
+  }
+
+  u32 pixels[240];
+  static const bitmap_layer_render_struct mode4[2]
+    __attribute__((section(".gba_bitmap.const"))) =
+    bitmap_layer_render_functions(STCKCOLOR, u32, 4, u8, 240, 160);
+  bool mosaic = (read_ioreg(REG_BG2CNT) & 0x40) && (read_ioreg(REG_MOSAIC) & 0xff);
+  fill_line_background<STCKCOLOR, u32>(start, end, pixels);
+  for (unsigned i = 0; i < layer_count; ++i) {
+    unsigned layer = layer_order[i];
+    if (layer & 4) {
+      if (enable_flags & 0x10) {
+        const u16 *obj_palette = &palette_ram_converted[0x100];
+        if (!translucent && !(bldcnt & 0x10))
+          render_scanline_objs<u32, INDXCOLOR>(layer & 3, start, end, pixels, obj_palette);
+        else
+          render_scanline_objs<u32, STCKCOLOR>(layer & 3, start, end, pixels, obj_palette);
+      }
+    } else if (enable_flags & 4) {
+      const bitmap_layer_render_struct &render =
+        !translucent && !(bldcnt & 4) ? idx32_bmrend[1][mosaic] : mode4[mosaic];
+      if (read_ioreg(REG_BG2PC))
+        render.affine_render(start, end, pixels, palette_ram_converted);
+      else if (read_ioreg(REG_BG2PA) == 256)
+        render.blit_render(start, end, pixels, palette_ram_converted);
+      else
+        render.scale_render(start, end, pixels, palette_ram_converted);
+    }
+  }
+#define BB_BITMAP_PALETTE_ONLY 1
+#include "bitmap_effects.inc"
+#undef BB_BITMAP_PALETTE_ONLY
+}
+#endif
 
 

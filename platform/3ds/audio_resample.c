@@ -60,8 +60,6 @@ size_t audio_resample(audio_resampler *rs, const int16_t *in, size_t frames,
 	int16_t src[(AUDIO_CHUNK + 3) * 2];
 	size_t n = 0;
 	// The caller splits long batches, so no input or fractional phase is lost.
-	memcpy(src, rs->hist, sizeof(rs->hist));
-	memcpy(src + 6, in, frames * 4);
 	// Normal drift correction: Q20 phase gives <0.5 ppm step
 	// quantization; integer Hermite preserves high frequencies which a
 	// linear kernel would attenuate. Doubled coefficients and Q12 weights
@@ -71,11 +69,25 @@ size_t audio_resample(audio_resampler *rs, const int16_t *in, size_t frames,
 	int pos = (int)(rs->pos * one);
 	int delta = (int)(step * one + 0.5f);
 	if (delta == one && !(pos & (one - 1))) {
-		int k = pos >> 20;
-		n = frames > (size_t)k ? frames - k : 0;
-		memcpy(out, src + (k + 1) * 2, n * 4);
+		size_t k = pos >> 20;
+		n = frames > k ? frames - k : 0;
+		size_t history = k < 2 ? 2 - k : 0;
+		if (history > n) history = n;
+		if (history)
+			memcpy(out, rs->hist + (k + 1) * 2, history * 4);
+		if (n > history)
+			memcpy(out + history * 2, in + (k + history - 2) * 2,
+				(n - history) * 4);
+		if (frames >= 3)
+			memcpy(rs->hist, in + (frames - 3) * 2, sizeof(rs->hist));
+		else {
+			memmove(rs->hist, rs->hist + frames * 2, (3 - frames) * 4);
+			memcpy(rs->hist + (3 - frames) * 2, in, frames * 4);
+		}
 		pos += n * one;
 	} else {
+		memcpy(src, rs->hist, sizeof(rs->hist));
+		memcpy(src + 6, in, frames * 4);
 		while ((size_t)(pos >> 20) < frames) {
 			int k = pos >> 20, t = (pos & (one - 1)) >> 8;
 			for (int c = 0; c < 2; c++) {
@@ -93,8 +105,8 @@ size_t audio_resample(audio_resampler *rs, const int16_t *in, size_t frames,
 			n++;
 			pos += delta;
 		}
+		memcpy(rs->hist, src + frames * 2, sizeof(rs->hist));
 	}
 	rs->pos = (pos - (int)(frames * one)) / (float)one;
-	memcpy(rs->hist, src + frames * 2, sizeof(rs->hist));
 	return n;
 }

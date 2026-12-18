@@ -1,6 +1,6 @@
 /* Accepted manifests are local retry records, not a different release format.
  * Read them through the same parser and recheck the bytes before every install. */
-static bool PSX3D_COLD update_pending_store(void)
+BB_COLD_SIZE static bool PSX3D_COLD update_pending_store(void)
 {
  if(update_pending_saved)return true;
  FILE *f=safe_begin(ACCEPTED);if(!f)return false;
@@ -9,7 +9,7 @@ static bool PSX3D_COLD update_pending_store(void)
  update_pending_saved=safe_finish(f,ACCEPTED,wrote);
  return update_pending_saved;
 }
-static void PSX3D_COLD update_pending_resume(void)
+BB_COLD_SIZE static void PSX3D_COLD update_pending_resume(void)
 {
  safe_recover(ACCEPTED);FILE *f=fopen(ACCEPTED,"rb");if(!f)return;
  char data[2049];size_t n=fread(data,1,sizeof(data),f);bool io=ferror(f)!=0;if(fclose(f))io=true;
@@ -30,7 +30,7 @@ static void PSX3D_COLD update_pending_resume(void)
  log_printf("update: accepted version=%u resumed phase=%u download=%d\n",update_manifest.version,(unsigned)update_machine.state,update_machine.state==BB_UPDATE_DOWNLOAD);
 }
 /* The cooldown can expire without another launch; all file work stays on LOW. */
-static void PSX3D_COLD update_pending_retry_job(void *unused)
+BB_COLD_SIZE static void PSX3D_COLD update_pending_retry_job(void *unused)
 {
  (void)unused;
  if(update_title_version())update_pending_resume();

@@ -36,6 +36,8 @@ typedef struct {
 	const char *game;        /* written on the card */
 	const char *stamp;       /* the stamp's short label (system), NULL = none */
 	bool saving, has_continue;
+ bool can_backups;            /* preflight passed for this Load visit */
+ bool backups;              /* selected backup uses the shared large postcard */
 	bool confirm_replace, confirm_delete;
 	int sel;                 /* 0..11 a slot (shown as sel + 1), PC_CONTINUE */
 	pc_card card[PC_CARDS];
@@ -61,6 +63,10 @@ void pc_card_clear(pc_card *c);
 void pc_close(pc_view *v);
 /* Navigation and touch; true when the chosen card was picked (A, or a tap on it). */
 bool pc_input(pc_view *v, u32 *keys);
+/* The board's side bar: B Back (Cancel while a question is asked), X Toss for a used slot, A Save or Load. Every system. */
+int pc_bar_build(ui_button_t *out, bool saving, bool confirm, bool used, bool slot, bool backups);
+/* A frame's keys with the side bar's touch turned into its key; a touch off the bar stays a touch for pc_input. */
+u32 pc_bar_keys(const pc_view *v, u32 edges);
 /* Springs, animations, the big picture of the chosen card. Once per frame. */
 void pc_tick(pc_view *v, float dt);
 void pc_notice(pc_view *v, const char *text);

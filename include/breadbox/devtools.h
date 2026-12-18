@@ -3,6 +3,9 @@
 #include "statsview.h"
 #include <stddef.h>
 #include <stdint.h>
+#ifndef BB_DEV_REMOTE
+#define BB_DEV_REMOTE 1   /* local builds keep console testing; a release build sets 0 */
+#endif
 /* Explicit switches.txt opt-in only. No sockets/threads/probes when disabled. */
 extern bool dev_remote, dev_bench, dev_bench_home;
 extern char dev_token[96], dev_update_url[256];
@@ -12,12 +15,16 @@ bool dev_batch_active(void);
 void dev_interrupt(void);
 enum { DEV_UI_NONE, DEV_UI_LIBRARY, DEV_UI_PAUSE, DEV_UI_SETTINGS, DEV_UI_STATES, DEV_UI_RESUME, DEV_UI_CONTINUE,
 	DEV_UI_WELCOME, DEV_UI_WHATSNEW };   // the room: the first-launch welcome again (bb_welcome_open, as Settings > Help > Welcome)
+#ifdef BB_UI_FIXTURES
+enum { DEV_UI_WALL_POSTER = DEV_UI_WHATSNEW + 1, DEV_UI_WALL_BOARD };
+bool dev_tick_home(bool wall_camera_ready);
+#endif
 int dev_ui_pending(void);
 int dev_ui_take(void);
 extern int dev_ui_slot;
 bool dev_covers_blocked(void);
 bool covers_refresh(int game);
-void covers_debug(char *out, size_t len);
+void covers_debug(char *out, size_t len, bool scan);
 void dev_init(void);
 void dev_shutdown(void);
 bool dev_shutdown_timeout(uint64_t timeout); /* false: worker still running, nothing freed */
@@ -29,7 +36,14 @@ bool dev_next_game(char *path, char *save, char *title);
 bool dev_remote_game(void);  /* current game came from a remote load/batch */
 void dev_local_game(void);   /* before a local launch: drop remote run switches */
 void dev_game_started(const char *title, bool state_ok);
+/* The system refused the game after loading it (why: the player's text). A remote load ends with that error
+ * before the first frame: dev_game_started reports the failure and the next dev_tick leaves the game. */
+void dev_game_refused(const char *why);
 void dev_game_ended(bool ok);
+#ifdef BB_REMOTE_RUN_FAILED_REPLY
+char *dev_load_failed_reply(size_t *cap);
+bool dev_reply_load_failure(const char *reason);
+#endif
 void dev_system_sample(const char *system, double elapsed, unsigned emulated, unsigned drawn, unsigned shown, double emu_ms, double present_ms, const char *audio, double guest_fps, const char *fields);
 void dev_sample(const statsview_sample *s, const char *probe, int top_lum, double cycles, double ev0,
                 double ev1);

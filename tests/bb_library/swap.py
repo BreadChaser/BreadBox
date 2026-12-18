@@ -16,6 +16,8 @@ code=r'''
 #include <stdbool.h>
 #include <stdio.h>
 #include "ui_motion.h"
+#include "page_turn.h"
+#include "ui_guard.h"
 typedef uint32_t u32;typedef uint64_t u64;
 @LIBRARY_RESULT@
 #define SYSCLOCK_ARM11 1000000ULL
@@ -25,8 +27,9 @@ typedef uint32_t u32;typedef uint64_t u64;
 static u64 tick,index_wait_started;
 static u64 pause_closed_tick;   // production ui.c state read by ui_resume_sample (its timing log)
 #define log_printf(...) ((void)0)
-static bool index_wait_slow,index_progress_shown,ps1_loaded,ps1_force;
-static u32 ui_resume_pending,swap_keys,swap_buffer,swap_token,swap_buffer_token,swap_buffer_tick,swap_enter_tick;
+static bool index_wait_slow,index_progress_shown,index_progress_requested,ps1_loaded,ps1_force;
+static u32 ui_resume_pending,swap_keys,swap_buffer,swap_token,swap_buffer_token,swap_buffer_tick;
+static ui_guard_t swap_guard;
 static int frames,index_frames,adapter_frames,out_frames,game_count,close_at,cancel_at;
 static int hz=60,stall_at;
 static u64 svcGetSystemTick(void){return tick;}
@@ -54,9 +57,9 @@ static void video_present_vsync(bool b,void *a,void (*draw)(void *),void *p){
 }
 '''
 code=code.replace('@LIBRARY_RESULT@',re.search(r'typedef enum \{[^}]*\} library_result;',(root/'include/breadbox/library.h').read_text()).group(0))   # the production enum, not a copy
-code+='#define KEY_A 1u\nenum {SFX_SELECT,SFX_BACK};static void sfx_flush(void){}static void sfx_default(int e){(void)e;}\n'
+code+='#define KEY_A 1u\nenum {SFX_SELECT,SFX_BACK};static void sfx_flush(void){}__attribute__((unused)) static void sfx_new_frame(void){}__attribute__((unused)) static void sfx_page_turn(void){}static void sfx_default(int e){(void)e;}\n'
 code+='\n'.join(fn(u,n) for n in ['motion_now','swap_sound','ui_swap_keys','ui_swap_enter','ui_resume_sample'])
-code+='\n'+fn(lib,'wait_index')+'\n'+fn(lib,'library_load_result')
+code+='\n'+fn(lib,'wait_index')+'\n'+fn(lib,'load_result_loop')+'\n'+fn(lib,'library_load_result')
 code+=r'''
 static void reset(bool wait,int scan,int adapter){
  tick=1000000;frames=out_frames=0;index_frames=scan;adapter_frames=adapter;

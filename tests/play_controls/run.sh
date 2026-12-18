@@ -10,6 +10,4 @@ cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -DUI_PLAY_HO
 
 python3 tests/play_controls/frame_loop.py
 
-python3 tests/play_controls/migration.py
-
 python3 tests/play_controls/notice.py

@@ -1267,7 +1267,23 @@ static void (*gteOPS[0x40*(4+1)])(psxCP2Regs *regs, u32 code) =
 	TABLE_ENTRY4(GPL),
 	TABLE_ENTRY4(NCCT),
 	TABLE_ENTRY1_MVMVA64(NF)
+#if defined(FLAGLESS) && defined(HAVE_ARMV6) && !defined(DRC_DBG)
+	/* gte_colour_arm.S: the same registers as the C versions above */
+	[GTEOP_DPCT * 4 + 2] = gteDPCT_sf1lm0_nf_arm,
+	[GTEOP_AVSZ4 * 4 + 0] = gteAVSZ4_nf_arm,
+	[GTEOP_AVSZ4 * 4 + 1] = gteAVSZ4_nf_arm,
+	[GTEOP_AVSZ4 * 4 + 2] = gteAVSZ4_nf_arm,
+	[GTEOP_AVSZ4 * 4 + 3] = gteAVSZ4_nf_arm
+#endif
 };
+
+#if defined(FLAGLESS) && defined(HAVE_ARMV6) && !defined(DRC_DBG)
+/* Keeps the replaced C versions linked at their pinned addresses (Old 3DS
+ * layout) and callable by the tests. */
+void *const gte_colour_c_nf[] __attribute__((used, section(".bb_hot.rodata.gte"))) = {   /* pinned with the hot GTE code */
+	(void *)gteDPCT_sf1lm0_nf, (void *)gteAVSZ4_nf,
+};
+#endif
 
 gte_handler * NM(gteGetHandler)(u32 code)
 {

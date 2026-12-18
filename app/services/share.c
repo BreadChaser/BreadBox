@@ -1,3 +1,6 @@
+#include "page_turn.h"
+#include "uisound.h"
+#include "app_version.h"
 #include "app_policy.h"
 // Settings > About (experimental): share BreadBox itself. The bottom screen shows
 // a QR code for FBI's "Scan QR code": the official release CIA, or, while
@@ -13,8 +16,12 @@
 #include "ui_list.h"
 #include "ui_pause.h"
 #include "ui.h"
+#ifdef __3DS__
+#include "r15_screens.h"
+#endif
 #include "share_about.h"
 #include "app_main.h"
+#include "bb_system.h"
 #include "scene.h"
 #include "devtools.h"
 #include "qrcode.h"
@@ -40,7 +47,7 @@
 // A kept copy first (a future self-update can leave its download here), then
 // the folders people usually put a CIA in before installing it with FBI.
 static const char *const cia_paths[] = {
-	PSX3D_DIR "/" APP_NAME ".cia", "sdmc:/" APP_NAME ".cia", "sdmc:/cias/" APP_NAME ".cia", "sdmc:/cia/" APP_NAME ".cia",
+	BBP_SHARE_CIA_FILE, "sdmc:/" APP_NAME ".cia", "sdmc:/cias/" APP_NAME ".cia", "sdmc:/cia/" APP_NAME ".cia",
 	"sdmc:/CIA/" APP_NAME ".cia", "sdmc:/3ds/" APP_NAME ".cia", "sdmc:/Downloads/" APP_NAME ".cia"};
 
 static char cia_path[64], cia_note[160], url[64];
@@ -239,12 +246,16 @@ static bool share_start(void)
 	return true;
 }
 
-static void share_stop(void)
+static BB_MENU_CODE void share_stop(void)
 {
 	if (!serving)
 		return;
 	server_stop = true;
-	threadJoin(server_thread, U64_MAX);
+	u64 wait=!envIsHomebrew() && aptShouldClose() ? 5000000000ULL : U64_MAX;
+	if(threadJoin(server_thread, wait)!=0) {
+		bb_exit_abandon();   /* Main still needs to drain and retry player saves. */
+		return;
+	}
 	threadFree(server_thread);
 	server_thread = NULL;
 	close(listen_fd);
@@ -314,6 +325,23 @@ static const char *share_value(int i, void *ud)
 	return NULL;
 }
 static int share_item(void) { return share_n ? share_items[share_sel] : SHARE_RELEASE; }
+#ifdef __3DS__
+static const char *share_card_notice(void)
+{
+	return share_start_pending ? "Checking BreadBox.cia on the SD card"
+	     : serving ? "X Stop sharing"
+	     : share_failed ? "Sharing unavailable. See the help tag."
+	     : NULL;
+}
+static int share_bar_buttons(ui_button_t *bar)
+{
+	int n = 0;
+	bar[n++] = (ui_button_t){ KEY_B, "Back", UI_ICON_BACK, false };
+	bar[n++] = (ui_button_t){ KEY_A, serving ? "QR code" : "Select", UI_ICON_OPEN, false };
+	if (serving) bar[n++] = (ui_button_t){ KEY_X, "Stop", UI_ICON_CROSS, false };
+	return n;
+}
+#endif
 // Runs until B. Sharing is offered in the library only (no SD reads that
 // could compete with a running game's disc).
 void share_about_run(bool game)
@@ -334,7 +362,9 @@ void share_about_run(bool game)
  if (share_scene && share_scene->enter) share_scene->enter(share_scene->userdata);
  const ui_destination *previous_scene = ui_dialog_scene_set(share_scene);
  u64 last_tick = svcGetSystemTick();
+ ui_page_navigate(PAGE_SHARE_OPEN);
  ui_swap_enter();
+ if (ui_page_turns()) share_age = share_scene ? UI_MOTION_CAMERA_S : UI_MOTION_UI_S;   // the card is already there under the turning page
  while (aptMainLoop()) {
   if (dev_tick(game) || dev_ui_pending()) break;
   u64 now = svcGetSystemTick();
@@ -342,7 +372,7 @@ void share_about_run(bool game)
   last_tick = now;
   share_age += dt;
   if (share_scene && share_scene->tick) share_scene->tick(share_scene->userdata, dt);
-  share_card = share_leaving ? fmaxf(0, share_exit_card - share_age / UI_MOTION_UI_S) :
+  share_card = share_leaving ? (ui_page_turns() ? 1 : fmaxf(0, share_exit_card - share_age / UI_MOTION_UI_S)) :
       fminf(1, fmaxf(0, (share_age - (share_scene ? UI_MOTION_CAMERA_S - UI_MOTION_UI_S : 0)) / UI_MOTION_UI_S));
   if (share_leaving && scene_settled()) break;
   if (share_start_pending) {
@@ -355,19 +385,28 @@ void share_about_run(bool game)
   input_poll();
   u32 k = input_keys_down();
   if (share_leaving) k = 0;
-  else if (!scene_settled()) {
+  else if (!scene_settled() && !ui_page_turns()) {
    // B reverses immediately from the camera's actual pose. A never queues a launch.
    if (k & KEY_B) share_leave();
    k = 0;
   } else if (share_qr) {
    if (k & KEY_TOUCH) k |= KEY_A;
    k = ui_swap_keys(k, UI_SWAP_MENU);
-   if (k & (KEY_A | KEY_B)) { share_qr = false; ui_swap_enter(); }
+   if (k & (KEY_A | KEY_B)) { ui_page_navigate(PAGE_SHARE_QR); share_qr = false; ui_swap_enter(); }
    if ((k & KEY_X) && serving) { share_stop(); share_qr = false; ui_swap_enter(); }
   } else {
+#ifdef __3DS__
+   ui_button_t bar[3];
+   int nbar = share_bar_buttons(bar);
+   k = r15_bar_card_touch(bar, nbar, share_card_notice() != NULL, share_n, &share_sel, k);
+#endif
    k = ui_card_input(&share_list, share_n, &share_sel, k);
    k = ui_swap_keys(k, UI_SWAP_MENU);
-   if (k & KEY_B) { if (serving) server_stop = true; share_leave(); }
+   if (k & KEY_B) {
+    if (ui_page_turns()) sfx_cancel();   /* the page turns when the return glide reaches home */
+    if (serving) server_stop = true;
+    share_leave();
+   }
    else if (k & KEY_A) {
     int it = share_item();
     if (it == SHARE_RELEASE) share_qr = true;
@@ -380,7 +419,7 @@ void share_about_run(bool game)
      ui_swap_enter();
      last_tick = svcGetSystemTick();
     }
-    if (share_qr) { make_qr(it == SHARE_LOCAL ? url : RELEASE_URL); ui_swap_enter(); }
+    if (share_qr) { ui_page_navigate(PAGE_SHARE_QR); make_qr(it == SHARE_LOCAL ? url : RELEASE_URL); ui_swap_enter(); }
    }
    if ((k & KEY_X) && serving) share_stop();
   }
@@ -388,32 +427,11 @@ void share_about_run(bool game)
   ui_card_update(&share_list, share_sel, share_n);
   ui_pause_motion(share_card);
   ui_begin();
-  video_present_vsync(game, draw_top, draw_bottom, NULL);
+  ui_page_present(game, draw_top, draw_bottom, NULL);
  }
+ if (share_leaving && aptMainLoop()) ui_page_navigate(PAGE_SHARE_BACK);
  ui_dialog_scene_set(previous_scene);
  ui_pause_motion(1);
-	share_stop();
-	return;
-	in_game = game;
-	share_failed = false;
-	cia_note[0] = 0;
-	while (aptMainLoop()) {
-		if (dev_tick(game) || dev_ui_pending())
-			break;
-		input_poll();
-		u32 k = input_keys_down();
-		if (k & KEY_B)
-			break;
-		if ((k & KEY_X) && !game) {
-			if (serving)
-				share_stop();
-			else
-				share_failed = !share_start();
-		}
-		make_qr(serving ? url : RELEASE_URL);
-		ui_begin();
-		video_present_vsync(game, draw_top, draw_bottom, NULL);
-	}
 	share_stop();
 }
 

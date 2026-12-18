@@ -2,6 +2,7 @@
 #pragma once
 #include <stdbool.h>
 #include "app_input.h"
+#include "preset_pack.h"
 
 // presets.c: curated per-game data files (romfs:/presets/*.ini, docs/auto-update.md),
 // resolved per console. Fields use -1 to inherit the uncurated console defaults.
@@ -29,10 +30,6 @@ typedef struct {
 } game_preset_t;
 // Variadic initializer allows designated fields and comma-separated values.
 #define GAME_PRESET_SAME(disc, ...) { .serial = disc, .old3ds = __VA_ARGS__, .new3ds = __VA_ARGS__, .curated = true }
-void game_presets_init(const char *builtin_dir, const char *sd_dir);
-bool game_presets_validate(const char *builtin_dir, const char *dir, int version, unsigned files);
-void game_presets_moved(const char *sd_dir);
-int game_presets_pack(void);
 int game_preset_version(void);
 const char *game_preset_source(void);
 game_preset_options_t game_capabilities(void);
@@ -46,7 +43,6 @@ const char *game_preset_core_value(const char *core_key);
 // defaults.ini (docs/settings.md section 6): this console's default and forced
 // values, in the preset vocabulary. defaults_core() maps them to core values.
 void defaults_init(const char *path);
-int defaults_version(void);
 const char *defaults_get(const char *key);
 const char *defaults_forced(const char *key);
 const char *defaults_core(const char *core_key, bool *forced);

@@ -12,9 +12,13 @@
 #endif
 
 /* Cache sizes and their config knobs */
+#define RAM_TRANSLATION_CACHE_SMALL_SIZE (1024 * 384)
+#define RAM_TRANSLATION_CACHE_LARGE_SIZE (1024 * 1024)
+/* Space immediately past the RAM cache in the 3DS executable arena. */
+#define GBA_RAM_RANGE_STORAGE_BYTES (17 * 1024)
 #if defined(SMALL_TRANSLATION_CACHE)
   #define ROM_TRANSLATION_CACHE_SIZE (1024 * 1024 * 2)
-  #define RAM_TRANSLATION_CACHE_SIZE (1024 * 384)
+  #define RAM_TRANSLATION_CACHE_SIZE RAM_TRANSLATION_CACHE_SMALL_SIZE
 #else
   #define ROM_TRANSLATION_CACHE_SIZE (1024 * 1024 * 10)
   #define RAM_TRANSLATION_CACHE_SIZE (1024 * 512)

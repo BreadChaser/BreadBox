@@ -6,6 +6,9 @@ from pathlib import Path
 import os,resource,subprocess,tempfile
 R=Path(__file__).resolve().parents[2]
 flags=['cc','-std=gnu11','-O1','-g','-Wno-sign-compare','-Wno-misleading-indentation']
+# Mutants are small, but ASan processes have been descheduled for over 30 seconds
+# on the two-slot CI hosts. Keep a finite hang guard without mistaking host load for a hang.
+MUTANT_TIMEOUT_SECONDS=120
 flags += ['-I'+str(R/p) for p in ['core/include','systems/ps1','app/ui','include/breadbox','platform/3ds','tests/app/host','core/deps/libretro-common/include']]
 wrap=['state_check','memalign','realloc','fwrite','mkdir','lstat','stat','fopen','opendir','open']
 source=R/'systems/ps1/breadbox_import.c';ui=R/'app/ui/breadbox_import_ui.c'
@@ -38,7 +41,14 @@ with tempfile.TemporaryDirectory(prefix='import-mutations-') as tmp:
   built=subprocess.run(cmd,cwd=R,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
   assert not built.returncode,built.stderr.decode()
   dest=T/name;dest.mkdir()
-  result=subprocess.run([str(exe),str(dest)]+([] if scenario is None else [str(scenario)]),cwd=R,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30,preexec_fn=lambda:resource.setrlimit(resource.RLIMIT_CORE,(0,0)))
+  result=subprocess.run([str(exe),str(dest)]+([] if scenario is None else [str(scenario)]),cwd=R,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=MUTANT_TIMEOUT_SECONDS,preexec_fn=lambda:resource.setrlimit(resource.RLIMIT_CORE,(0,0)))
   assert result.returncode and b'Assertion' in result.stderr,(name,result.returncode,result.stderr.decode())
   print('Guard mutant caught:',name,flush=True)
+  if name=='exists-unknown' and os.environ.get('PSX_IMPORT_STRESS_LOOPS'):
+   loops=int(os.environ['PSX_IMPORT_STRESS_LOOPS']);assert loops>0
+   for iteration in range(loops):
+    stress_dest=T/f'exists-unknown-stress-{iteration}';stress_dest.mkdir()
+    stress=subprocess.run([str(exe),str(stress_dest),'10'],cwd=R,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=MUTANT_TIMEOUT_SECONDS,preexec_fn=lambda:resource.setrlimit(resource.RLIMIT_CORE,(0,0)))
+    assert stress.returncode and b'Assertion' in stress.stderr,(iteration,stress.returncode,stress.stderr.decode())
+   print(f'Guard mutant caught: exists-unknown stress ({loops} loops)',flush=True)
 print('All 12 new safety/retry guard mutants caught: PASS')

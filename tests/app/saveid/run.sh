@@ -9,5 +9,18 @@ trap 'rm -rf "$tmp"' EXIT
 cc -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -fsanitize=address,undefined -g \
   -I"$repo_root/tests/app/host" -I"$repo_root/core/deps/libretro-common/include" \
   -I"$repo_root/app/ui" -I"$repo_root/include/breadbox" -I"$repo_root/platform/3ds" "$repo_root/tests/app/saveid/check.c" \
-  "$repo_root/app/ui/safefile.c" -o "$tmp/check"
+  "$repo_root/app/ui/safefile.c" "$repo_root/app/services/bb_paths.c" -o "$tmp/check"
 ASAN_OPTIONS=detect_leaks=1 "$tmp/check"
+# the same saves folders started on the earlier saveid.c (saveid_reference.c: the reference file, kept word for
+# word so the test needs no git history) and on this one (differential.c)
+inc=(-I"$repo_root/tests/app/host" -I"$repo_root/core/deps/libretro-common/include" -I"$repo_root/app/ui"
+  -I"$repo_root/include/breadbox" -I"$repo_root/platform/3ds" -I"$repo_root/systems/ps1")
+cc -std=gnu11 -g -O1 -w -D_GNU_SOURCE -fsanitize=address,undefined "${inc[@]}" -DSIDE=trunk -DSIDE_SOURCE="\"$repo_root/tests/app/saveid/saveid_reference.c\"" \
+  -c "$repo_root/tests/app/saveid/diff_side.c" -o "$tmp/trunk.o"
+cc -std=gnu11 -g -O1 -w -D_GNU_SOURCE -fsanitize=address,undefined "${inc[@]}" -DSIDE=branch \
+  -DSIDE_SOURCE="\"$repo_root/systems/ps1/saveid.c\"" -c "$repo_root/tests/app/saveid/diff_side.c" -o "$tmp/branch.o"
+cc -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wno-format-truncation -Wno-missing-field-initializers -Wno-missing-braces \
+  -fsanitize=address,undefined "${inc[@]}" "$repo_root/tests/app/saveid/differential.c" "$tmp/trunk.o" "$tmp/branch.o" \
+  "$repo_root/app/ui/safefile.c" "$repo_root/app/services/bb_paths.c" -o "$tmp/differential"
+(cd "$tmp" && "$tmp/differential")
+python3 "$repo_root/tests/app/saveid/mutations.py"

@@ -10,6 +10,7 @@
 #ifndef BB_SLOTS_H
 #define BB_SLOTS_H
 #define BB_SLOTS 12            /* slots the player sees */
+#define BB_PS1_QUICK 12        /* .st12, or Quick.state in the active folder. Never a board index. */
 #define BB_SLOT_FIRST_NEW 13   /* shared save service: file index of slot 11 (slot 12 is 14) */
 #define BB_SLOT_LAST 14        /* the highest file index the save service writes */
 /* card index 0..11 <-> shared save service file index; -1 when there is none */

@@ -66,6 +66,7 @@ LONG_FOLDER = 'sdmc:/a/very/long/folder/name/for/all/my/games/PlayStation/'
 
 PROGRAM = r'''
 #include <stdio.h>
+#include <string.h>
 #include "ui_format.h"
 #include "version.h"
 #include "welcome.h"
@@ -84,6 +85,8 @@ static float model(const char *s, void *ud)
 }
 static void say(const char *what, const char *s) { printf("%s\t%s\n", what, s); }
 CREDITS
+static const char credits_game_boy[] = CREDITS_GB;
+static const char credits_spine_font[] = CREDITS_SPINE_FONT;
 INSTALL
 int main(void)
 {
@@ -95,9 +98,17 @@ int main(void)
 			printf("empty-%s-%s\t%s\n", at ? "library" : "room", i >= 2 ? "custom" : "default", t);
 		}
 	for (unsigned i = 0; i < sizeof credits_pages / sizeof *credits_pages; i++) say("credits", credits_pages[i]);
+	say("credits", credits_game_boy);
+	say("credits", credits_spine_font);
 	for (unsigned i = 0; i < sizeof install_pages / sizeof *install_pages; i++) say("install", install_pages[i]);
-	say("start-over", START_OVER_TEXT);
+	{   /* the question's lines are separate paragraphs: each is checked on its own */
+		char over[256];
+		snprintf(over, sizeof over, "%s", START_OVER_TEXT);
+		for (char *line = strtok(over, "\n"); line; line = strtok(NULL, "\n")) say("start-over", line);
+	}
 	say("over-failed", UI_CONTINUE_OVER_FAILED);
+	say("continue-bios", UI_CONTINUE_BIOS_NOTE);
+	say("continue-bios", UI_CONTINUE_BIOS_MISSING);
 	/* the first-launch welcome's card lines (welcome.c), at the folders above and the biggest counts */
 	const char *welcome[] = { BB_WELCOME_SYSTEMS_1, BB_WELCOME_SYSTEMS_2, BB_WELCOME_RESCAN, BB_WELCOME_UNTOUCHED };
 	for (unsigned i = 0; i < sizeof welcome / sizeof *welcome; i++) say("welcome", welcome[i]);
@@ -122,14 +133,17 @@ def c_literal(src, pattern, what):
 
 def production(tree):
     """The shipped strings, compiled from the sources under `tree`: [(kind, text)]."""
-    credits = (tree / 'app/ui/breadbox_credits.c').read_text()
+    credits = (tree / 'overlays/credits/credits_overlay.c').read_text()
     pause_inc = (tree / 'app/ui/components/bb_pause.inc').read_text()
     pause = (tree / 'app/ui/bb_pause.c').read_text()
     prog = PROGRAM.replace('"LONG"', '"' + LONG_FOLDER + '"').replace('WELCOME_BOX', str(ROOM_TEXT) + 'f')
+    prog = prog.replace('CREDITS_GB', c_literal(credits, r'credits_game_boy\[\]\s*=\s*("(?:[^"\\]|\\.)*")', 'the Game Boy credits page'))
+    prog = prog.replace('CREDITS_SPINE_FONT', c_literal(credits, r'credits_spine_font\[\]\s*=\s*("(?:[^"\\]|\\.)*")', 'the spine lettering credits page'))
     prog = prog.replace('CREDITS', c_literal(credits, r'(static const char \*const credits_pages\[\]\s*=\s*\{.*?\n\};)', 'credits pages'))
     prog = prog.replace('INSTALL', c_literal(credits, r'(static const char \*const install_pages\[\]\s*=\s*\{.*?\n\};)', 'install pages'))
-    c_literal(pause_inc, r'(over_failed\?UI_CONTINUE_OVER_FAILED:NULL)', 'the Continue question\'s red foot (its ui_words.h words)')
-    prog = prog.replace('START_OVER_TEXT', c_literal(pause, r'ui_confirm_action\("Start over\?",("(?:[^"\\]|\\.)*")', 'the Start over question'))
+    c_literal(pause, r'((?:note|bb_continue_over_failed\[\] BB_MENU_(?:CONST|NAMED_CONST\(bb_continue_over_failed\)))\s*=\s*UI_CONTINUE_OVER_FAILED;)',
+              'the Continue question\'s red foot (its ui_words.h words)')
+    prog = prog.replace('START_OVER_TEXT', c_literal(pause, r'ui_confirm_(?:destructive_)?action\("Start over\?",("(?:[^"\\]|\\.)*")', 'the Start over question'))
     with tempfile.TemporaryDirectory() as td:
         c = Path(td) / 'strings.c'
         c.write_text(prog)
@@ -148,7 +162,7 @@ def checks(tree):
             out.append((text, FLOOR, ROOM_TEXT, 1))
         elif kind in budget:
             out.append((text, FLOOR, ROOM_TEXT, budget[kind]))
-        elif kind == 'over-failed':   # the Continue postcard's red foot line (postcards.inc pc_continue_card)
+        elif kind in ('over-failed', 'continue-bios'):   # the Continue postcard's red foot line (postcards.inc pc_continue_card)
             out.append((text, FLOOR, CARD_NAME_W, CARD_ALERT_LINES))
         elif kind in ('credits', 'install', 'start-over'):
             out.append((text, FLOOR, DIALOG_W, DIALOG_LINES))   # each page whole on the dialog: no split sentence
@@ -175,7 +189,7 @@ def negative_control():
     """One oversized production string in a copy of the sources must fail the suite."""
     with tempfile.TemporaryDirectory() as td:
         tree = Path(td)
-        for d in ('include/breadbox', 'apps/breadbox', 'app/ui/components'):
+        for d in ('include/breadbox', 'apps/breadbox', 'app/ui/components', 'overlays/credits'):
             shutil.copytree(root / d, tree / d)
         for f in ('app/ui/breadbox_credits.c', 'app/ui/bb_pause.c', 'app/ui/welcome.c', 'include/breadbox/breadbox_import.h', 'include/breadbox/app_policy.h'):
             shutil.copy(root / f, tree / f)
@@ -187,15 +201,55 @@ def negative_control():
         return failures(tree)
 
 
+# The ui_confirm_pick_n questions are a list on the card (app/ui/ui_questions.c): the body wrapped to the card's text
+# room at the row size, then one row per answer; the title on the card's header. Their words come from one header.
+CARD_ROOM = style('UI_CARD_X') + style('UI_CARD_W') - style('UI_CARD_RIGHT') - style('UI_CARD_MARGIN_X') - style('UI_PAPER_MARGIN_GAP') - style('UI_CARD_NUDGE')
+CARD_ROWS = int(style('UI_CARD_ROWS'))   # the list looks' card: the fewer rows of the two
+NAME = 'W' * 7                           # a game name fitted to 120 px (sys_gba.c gba_legacy_choose)
+TITLE_ROOM = width('Which progress do you w', FLOOR) - 8   # what the card header showed on the Old before the cut
+DATE = '12/29 12:59 PM'   # sys_gba.c legacy_date at its widest
+
+
+def question_failures(header='include/breadbox/question_text.h'):
+    q = lambda n: c_define(n, header)
+    questions = [   # title, body (its %s filled with the longest text they take), answers
+        (q('Q_FOREIGN_TITLE'), q('Q_FOREIGN_BODY'), [q('Q_USE_IT'), q('Q_START_EMPTY'), q('Q_RESTORE_BACKUP'), q('Q_BACK')]),
+        (q('Q_FOREIGN_TITLE'), q('Q_FOREIGN_ALONE'), [q('Q_USE_IT'), q('Q_START_EMPTY'), q('Q_BACK')]),
+        (q('Q_PROGRESS_TITLE'), q('Q_PROGRESS_BODY'), [q('Q_CURRENT') + '\t' + DATE, q('Q_EARLIER') + '\t' + DATE]),
+        (q('Q_WHOSE_TITLE'), q('Q_WHOSE_SHARED') % (NAME, NAME), [q('Q_USE_IT'), q('Q_START_EMPTY')]),
+        (q('Q_WHOSE_TITLE'), q('Q_WHOSE_ALONE'), [q('Q_USE_IT'), q('Q_START_EMPTY')]),
+        (q('Q_WITHOUT_TITLE'), q('Q_WITHOUT_BODY'), [q('Q_PLAY_WITHOUT'), q('Q_GO_BACK')]),
+        (q('Q_EARLIER_TITLE'), q('Q_EARLIER_FLAT'), ['OK']),
+        ('Save slots', q('Q_EARLIER_FLAT'), ['OK']),
+        (q('Q_ERASE_PAGE_TITLE'), '', [q('Q_ERASE'), q('Q_KEEP')]),
+        (q('Q_ERASE_ALL_TITLE'), '', [q('Q_ERASE_ALL'), q('Q_KEEP')]),
+    ]
+    bad = []
+    for title, body, answers in questions:
+        if width(title, FLOOR) > TITLE_ROOM:
+            bad.append(f'question title {title!r} does not fit the card header ({TITLE_ROOM:.0f} px)')
+        for a in answers:   # "Word\tvalue": the value at the row's right, 8 px after the word (ui.c card_row_fit)
+            word, _, value = a.partition('\t')
+            if width(word, FLOOR) + (8 + width(value, FLOOR) if value else 0) > CARD_ROOM * .95:   # the emulator's font ran ~5% over the model here
+                bad.append(f'answer {a!r} does not fit a card row')
+        rows = sum(lines_needed(part, FLOOR, CARD_ROOM) for part in body.split('\n') if part) + len(answers)
+        if rows > CARD_ROWS:
+            bad.append(f'question {title!r}: body and answers need {rows} rows, the card shows {CARD_ROWS}')
+    return bad, len(questions)
+
+
 def main():
-    bad = failures(root)
+    import card_lines
+    card_lines.check_dialogs()
+    bad, nq = question_failures()
+    bad += failures(root)
     if bad:
         sys.exit('\n'.join(bad))
     control = negative_control()
     if not control:
         sys.exit('ui strings: the negative control (an oversized ui_empty_help sentence) passed: the suite does not measure production text')
     n = len(checks(root))
-    print(f'ui strings fit PASS: {n} production strings fit their boxes (conservative emulator-font model); an oversized one fails')
+    print(f'ui strings fit PASS: {n} production strings and {nq} card questions fit their boxes (conservative emulator-font model); an oversized one fails')
 
 
 if __name__ == '__main__':

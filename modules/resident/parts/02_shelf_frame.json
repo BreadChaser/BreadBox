@@ -1,0 +1,30 @@
+{
+  "name": "shelf_frame",
+  "headers": ["shelf_frame_types.h"],
+  "sources": ["shelf_frame.c"],
+  "trampoline_ofiles": ["shelf_frame.o"],
+  "forbid_app_symbols": [
+    "mod_shelf_frame_title",
+    "tag_group",
+    "tag_part",
+    "jewel_line"
+  ],
+  "api_header": "02_shelf_frame.h",
+  "export": {
+    "field": "shelf_frame",
+    "type": "bb_shelf_frame_api",
+    "table": "shelf_frame_api",
+    "methods": [
+      "title",
+      "scale",
+      "rig",
+      "cover",
+      "cells",
+      "title_set",
+      "jewel_title_set",
+      "jewel_steps_set"
+    ]
+  },
+  "runtime_inc": "02_shelf_frame_runtime.inc",
+  "host_test": "02_shelf_frame_test.inc"
+}

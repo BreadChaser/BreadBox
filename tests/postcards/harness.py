@@ -20,11 +20,13 @@ HARNESS = r'''
 #include <time.h>
 #include "3ds.h"
 #include "ui_style.h"
+#include "ui_words.h"
 /* The model font's letters stand this far down its 30 px cell (Nintendo-like, as measured from the hardware stills;
    ui_font.c measures the loaded font): the drawing must follow it, and the checks use it, not the UI's token. */
 #define MODEL_BASELINE 25.0f
 #define MODEL_TITLE_BASELINE 24.3f
 float ui_face_baseline(int face) { return face == UI_FACE_TITLE ? MODEL_TITLE_BASELINE : MODEL_BASELINE; }
+#include "ui_rail_flags.h"
 #include "ui_trace_postcards.h"
 #include "ui_motion.h"
 #include "theme.h"
@@ -33,7 +35,7 @@ typedef struct { u16 width, height; float left, top, right, bottom; } Tex3DS_Sub
 typedef struct { C3D_Tex *tex; const Tex3DS_SubTexture *subtex; } C2D_Image;
 typedef void *C2D_Font;
 enum { C2D_AlignLeft = 0, C2D_AlignRight = 1, C2D_AlignCenter = 2 };
-typedef struct { u32 key; const char *label; u8 icon; bool on; } ui_button_t;
+typedef struct { u32 key; const char *label; u8 icon; u8 on; } ui_button_t;
 #define UI_BAR_MAX 6
 #define PC_SLOTS 12
 #define PC_CONTINUE PC_SLOTS
@@ -63,10 +65,11 @@ static C3D_Mtx frames[32]; static float frame_w[32], frame_h[32]; static int nfr
 typedef struct { float x, y, z, w, h; u32 c; C3D_Mtx m; } rect_t;
 static rect_t rects[512]; static int nrects;
 static void C2D_DrawRectSolid(float x, float y, float z, float w, float h, u32 c) {
- if (z == (float)UI_PC_Z_SHADOW) { frames[nframes] = M; frame_w[nframes] = w; frame_h[nframes] = h; nframes++; }   /* a card's shadow: its frame */
+ if (z == (float)UI_PC_Z_SHADOW || z == (float)UI_CARD_Z_SHADOW) { frames[nframes] = M; frame_w[nframes] = w; frame_h[nframes] = h; nframes++; }   /* a card's shadow: its frame */
  if (nrects < 512) rects[nrects++] = (rect_t){ x, y, z, w, h, c, M };
 }
 static void C2D_DrawRectangle(float x, float y, float z, float w, float h, u32 a, u32 b, u32 c, u32 d) { (void)x; (void)y; (void)z; (void)w; (void)h; (void)a; (void)b; (void)c; (void)d; }
+static void C2D_DrawTriangle(float x, float y, u32 a, float x1, float y1, u32 b, float x2, float y2, u32 c, float z) { (void)x; (void)y; (void)a; (void)x1; (void)y1; (void)b; (void)x2; (void)y2; (void)c; (void)z; }
 static void C2D_DrawCircleSolid(float x, float y, float z, float r, u32 c) { (void)x; (void)y; (void)z; (void)r; (void)c; }
 static void C2D_DrawLine(float x, float y, u32 a, float x2, float y2, u32 b, float w, float z) { (void)x; (void)y; (void)a; (void)x2; (void)y2; (void)b; (void)w; (void)z; }
 typedef struct { float x, y, w, h; C3D_Mtx m; } image_t;
@@ -106,14 +109,50 @@ static float model_measure(const char *s, float size, void *ud) { (void)ud; retu
 static int ui_fit_lines(C2D_Font f, const char *s, float size, float min, float w, int max, ui_fit_line *out, float *got) {
  (void)f; return ui_fit_lines_bounded(s, size, min, w, max, model_measure, NULL, out, got);
 }
+static const char *help_message;
+static void ui_help_panel(float y, const char *title, const char *impact, const char *message)
+{ (void)y; (void)title; (void)impact; help_message = message; }
 static int desks;
-static void shelf_scene_desk(bool load) { (void)load; desks++; }
+static void shelf_scene_desk(void) { desks++; }
 static float ui_depth(float d) { (void)d; return 0; }
 static void ui_bar_draw(const ui_button_t *b, int n) { (void)b; (void)n; }
 static theme_room_t room = { .cork = 1 };
 static theme_t th = { .room = &room };
 const theme_t *theme(void) { return &th; }
 u32 theme_alpha(u32 c, int a) { (void)a; return c; }
+bool theme_is_room(void) { return th.look == BB_LOOK_ROOM; }   /* the Room: postcards (the list themes draw them flat) */
+#define look_style() (&(struct { u32 row_edge; }){ 0 })
+#define ui_format_when(out, cap, when) snprintf(out, cap, "%lu", (unsigned long)(when))
+#include "ui_mark.h"
+static float ui_text_width(C2D_Font f,float size,const char *text){(void)f;return width(text,size);}
+void ui_mark_row(float x0,float x1,float line,int row,float progress,float strength,float z)
+{(void)x0;(void)x1;(void)line;(void)row;(void)progress;(void)strength;(void)z;}
+static void ui_room_card_art(const char *title,void (*draw)(void *),void *ud)
+{
+ C3D_Mtx saved;C2D_ViewSave(&saved);
+ const float x=UI_CARD_X,y=UI_CARD_Y,w=UI_CARD_W,h=UI_CARD_H;
+ C2D_ViewTranslate(x+w/2,y+h/2);C2D_ViewRotate(UI_CARD_TILT);C2D_ViewTranslate(-x-w/2,-y-h/2);
+ C3D_Mtx view;C2D_ViewSave(&view);
+ C2D_ViewTranslate(x,y);
+ C2D_DrawRectSolid(UI_CARD_SHADOW,UI_CARD_SHADOW,UI_CARD_Z_SHADOW,w,h,0);
+ C2D_ViewRestore(&view);
+ for(int i=0;i<=UI_ROOM_CARD_ROWS;i++)
+  C2D_DrawRectSolid(x,UI_ROOM_CARD_RULE_Y+i*UI_CARD_ROW,UI_CARD_Z_RULE,w,UI_PAPER_RULE_PX,0);
+ ui_text_ex(NULL,UI_CARD_TEXT_X,UI_PAPER_TOP(UI_ROOM_CARD_RULE_Y,UI_TEXT_FLOOR),UI_TEXT_FLOOR,0,0,title);
+ draw(ud);
+ C2D_ViewRestore(&saved);
+}
+/* the side-bar page (r15): its content area is what the board stands in (70 px rail, 2 px border) */
+#include "r15_chrome.h"
+static int bar_draws, bar_buttons, tag_draws;
+static void r15_tag_bar_draw(const ui_button_t *bar, int nbar) { (void)bar; tag_draws++; bar_draws++; bar_buttons = nbar; }
+void r15_frame_active(r15_frame_geo *f) { f->content.x = 72; f->content.y = 2; f->content.w = 246; f->content.h = 236; f->rail.x = 2; f->rail.y = 2; f->rail.w = 70; f->rail.h = 236; }
+static void r15_bar_card_draw(const void *fl, const char *title, const char *eyebrow, const char *notice, const void *rows, int nrows, int sel,
+                              const ui_button_t *bar, int nbar) { (void)fl; (void)title; (void)eyebrow; (void)notice; (void)rows; (void)nrows; (void)sel; (void)bar; bar_draws++; bar_buttons = nbar; }
+#include "theme_pack.h"
+static bb_theme_pack pack_stub;
+const bb_theme_pack *theme_pack_active(void) { return &pack_stub; }   /* Day and now alike: the palette follows nothing */
+const bb_theme_pack *theme_pack_get(int index) { (void)index; return &pack_stub; }
 #include "postcard_palette.h"
 #include "postcard_palette.c"
 #include "components/postcards.inc"
@@ -136,14 +175,14 @@ static void corners(const text_t *t, int frame, float out[4][2]) {
 '''
 
 
-def run(test_c):
+def run(test_c, defs=()):
     """Compile the harness + test_c with ASan/UBSan and run it: (returncode, stdout, stderr)."""
     code = HARNESS.replace('@@TYPES@@', types).replace('@@CONT_TYPES@@', cont_types) + test_c
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
         p = Path(tmp)
         (p/'check.c').write_text(code)
         subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-parameter',
-                        '-fsanitize=address,undefined', '-I' + str(root/'tests/app/host'), '-I' + str(root/'app/ui'),
+                        '-fsanitize=address,undefined', *defs, '-I' + str(root/'tests/app/host'), '-I' + str(root/'app/ui'),
                         '-I' + str(root/'include/breadbox'), str(p/'check.c'), '-lm', '-o', str(p/'check')], check=True)
         r = subprocess.run([str(p/'check')], capture_output=True, text=True)
         return r.returncode, r.stdout, r.stderr

@@ -6817,12 +6817,26 @@ static int ndrc_vwait_skip(int cc, u_int ofs)
   return cc + k * d;
 }
 
+#ifndef _3DS
+static int ndrc_vwait_cycles(int multiplier);
+#endif
+
 static void vsync_hack_assemble(int i, int ld_ofs, int cc)
 {
   int sp = get_reg(branch_regs[i].regmap, 29);
   int ro = get_reg(branch_regs[i].regmap, ROREG);
   int tmp = get_reg_temp(branch_regs[i].regmap);
-  int cycles = CLOCK_ADJUST(9+5) * 16;
+  // Each conditional branch accounts for its delay slot separately.
+#ifdef _3DS
+  // Keep the emitter's original pinned extent and the compiler's call order.
+  register int cycles asm("r0") = cycle_multiplier_active;
+  asm volatile("bl ndrc_vwait_cycles\n"
+               "b 1f\n"
+               ".space 44\n"
+               "1:" : "+r"(cycles) : : "r1", "r2", "r3", "ip", "lr", "cc");
+#else
+  int cycles = ndrc_vwait_cycles(cycle_multiplier_active);
+#endif
   void *t_exit[3], *loop_target, *t_loop_break;
   int j;
   if (sp < 0 || (ram_offset && ro < 0) || tmp < 0) {
@@ -8695,6 +8709,22 @@ static noinline void pass1b_bt(struct compile_state *st)
 }
 
 // Basic liveness analysis for MIPS registers
+// The delay slot's part of a branch's liveness ("merge in delay slot"): its
+// targets are unneeded before it, its sources needed. A slot that may raise
+// an exception makes every register needed, as an instruction outside a
+// delay slot that may except does: its handler sees what was written before
+// the branch. Out of line and in the late section so the pinned pass stays
+// its size. It shares the pinned hot GTE slot (systems/gba/core-text.ld), where it was measured.
+static uint64_t __attribute__((__noinline__, section(".bb_hot.text.gte")))
+ds_unneeded(uint64_t u, int ds)
+{
+  if (dops[ds].may_except)
+    return 1;
+  u |= (1LL << dops[ds].rt1) | (1LL << dops[ds].rt2);
+  u &= ~((1LL << dops[ds].rs1) | (1LL << dops[ds].rs2));
+  return u | 1;
+}
+
 static noinline void pass2b_unneeded_regs(struct compile_state *st,
   int istart, int iend, int r)
 {
@@ -8702,6 +8732,11 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
   uint64_t u,gte_u,b,gte_b;
   uint64_t temp_u,temp_gte_u=0;
   uint64_t gte_u_unknown=0;
+#if defined(__arm__) && defined(_3DS)
+  // Keeps this pinned function's size (Old 3DS layout): the delay-slot
+  // merges moved to ds_unneeded.
+  __asm__ volatile("b 1f\n\t.space 124\n1:");
+#endif
   if (HACK_ENABLED(NDHACK_GTE_UNNEEDED))
     gte_u_unknown=~0ll;
   if(iend==st->slen-1) {
@@ -8725,9 +8760,7 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
         gte_u=gte_u_unknown;
         st->branch_unneeded_reg[i]=u;
         // Merge in delay slot
-        u|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-        u&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
-        u|=1;
+        u=ds_unneeded(u, i+1);
         gte_u|=gte_rt[i+1];
         gte_u&=~gte_rs[i+1];
       }
@@ -8746,9 +8779,7 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
             temp_gte_u&=gte_unneeded[i+2];
           }
           // Merge in delay slot
-          temp_u|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-          temp_u&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
-          temp_u|=1;
+          temp_u=ds_unneeded(temp_u, i+1);
           temp_gte_u|=gte_rt[i+1];
           temp_gte_u&=~gte_rs[i+1];
           temp_u|=(1LL<<dops[i].rt1)|(1LL<<dops[i].rt2);
@@ -8774,9 +8805,7 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
             gte_u=gte_unneeded[(cinfo[i].ba - st->start)>>2];
             st->branch_unneeded_reg[i]=u;
             // Merge in delay slot
-            u|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-            u&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
-            u|=1;
+            u=ds_unneeded(u, i+1);
             gte_u|=gte_rt[i+1];
             gte_u&=~gte_rs[i+1];
           } else {
@@ -8785,9 +8814,7 @@ static noinline void pass2b_unneeded_regs(struct compile_state *st,
             gte_b=gte_unneeded[(cinfo[i].ba - st->start)>>2];
             st->branch_unneeded_reg[i]=b;
             // Branch delay slot
-            b|=(1LL<<dops[i+1].rt1)|(1LL<<dops[i+1].rt2);
-            b&=~((1LL<<dops[i+1].rs1)|(1LL<<dops[i+1].rs2));
-            b|=1;
+            b=ds_unneeded(b, i+1);
             gte_b|=gte_rt[i+1];
             gte_b&=~gte_rs[i+1];
             u&=b;
@@ -11192,3 +11219,15 @@ static int noinline new_recompile_block_(u_int addr)
 
 // vim:shiftwidth=2:expandtab
 
+
+#ifdef _3DS
+// This emitter-only helper lives outside the pinned core text.
+__attribute__((used, __noinline__, section(".psx3d_cold.text.ndrc_vwait_cycles")))
+#endif
+static int ndrc_vwait_cycles(int multiplier)
+{
+  int slot = (2 * multiplier + 50) / 100;
+  int first = (6 * multiplier + 50) / 100;
+  int second = (4 * multiplier + 50) / 100;
+  return 16 * (first + second + 2 * slot);
+}

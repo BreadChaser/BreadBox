@@ -113,8 +113,13 @@ void Nes_Ppu_Impl::close_chr()
 
 void Nes_Ppu_Impl::set_chr_bank( int addr, int size, long data )
 {
-	if ( data + size > chr_size )
+	if ( data < 0 || data + size > chr_size )
+	{
 		data %= chr_size;
+		if ( data < 0 )
+			data += chr_size;
+		data -= data % size;
+	}
 	
 	int count = (unsigned) size / chr_page_size;
 	
@@ -133,8 +138,13 @@ void Nes_Ppu_Impl::set_chr_bank_ex( int addr, int size, long data )
 
 	//check( !chr_is_writable || addr == data ); // to do: is CHR RAM ever bank-switched?
 	
-	if ( data + size > chr_size )
+	if ( data < 0 || data + size > chr_size )
+	{
 		data %= chr_size;
+		if ( data < 0 )
+			data += chr_size;
+		data -= data % size;
+	}
 	
 	int count = (unsigned) size / chr_page_size;
 	int page  = (unsigned) addr / chr_page_size;
@@ -149,26 +159,19 @@ void Nes_Ppu_Impl::set_chr_bank_ex( int addr, int size, long data )
 void Nes_Ppu_Impl::save_state( Nes_State_* out ) const
 {
 	*out->ppu = *this;
+	out->ppu->unused2 [0] = mmc24_latched [0]; // MMC2 and MMC4 CHR latches
+	out->ppu->unused2 [1] = mmc24_latched [1];
 	out->ppu_valid = true;
 	
 	memcpy( out->spr_ram, spr_ram, out->spr_ram_size );
 	out->spr_ram_valid = true;
 	
-	out->nametable_size = 0x800;
-	memcpy( out->nametable, impl->nt_ram, 0x800 );
-	if ( nt_banks [3] >= &impl->nt_ram [0xC00] )
-	{
-		// save extra nametable data in chr
-		out->nametable_size = 0x1000;
-		memcpy( out->chr, &impl->nt_ram [0x800], 0x800 );
-	}
+	// Fixed size for every cartridge: all four name tables and the whole CHR RAM
+	out->nametable_size = nt_ram_size;
+	memcpy( out->nametable, impl->nt_ram, nt_ram_size );
 	
-	out->chr_size = 0;
-	if ( chr_is_writable )
-	{
-		out->chr_size = chr_size;
-		memcpy( out->chr, impl->chr_ram, out->chr_size );
-	}
+	out->chr_size = chr_addr_size;
+	memcpy( out->chr, impl->chr_ram, chr_addr_size );
 }
 
 void Nes_Ppu_Impl::load_state( Nes_State_ const& in )
@@ -177,21 +180,26 @@ void Nes_Ppu_Impl::load_state( Nes_State_ const& in )
 	set_chr_bank( 0, 0x2000, 0 );
 	
 	if ( in.ppu_valid )
+	{
 		STATIC_CAST(ppu_state_t&,*this) = *in.ppu;
+		// registers that index memory or scanline buffers are kept in range
+		mmc24_latched [0] = in.ppu->unused2 [0] & 1;
+		mmc24_latched [1] = in.ppu->unused2 [1] & 1;
+		pixel_x &= 7;
+		second_write &= 1;
+		vram_addr &= 0x7fff;
+		vram_temp &= 0x7fff;
+	}
 	
 	if ( in.spr_ram_valid )
 		memcpy( spr_ram, in.spr_ram, sizeof spr_ram );
 	
-	if ( in.nametable_size >= 0x800 )
-	{
-		if ( in.nametable_size > 0x800 )
-			memcpy( &impl->nt_ram [0x800], in.chr, 0x800 );
-		memcpy( impl->nt_ram, in.nametable, 0x800 );
-	}
+	if ( in.nametable_size == nt_ram_size )
+		memcpy( impl->nt_ram, in.nametable, nt_ram_size );
 	
-	if ( chr_is_writable && in.chr_size )
+	if ( in.chr_size == chr_addr_size )
 	{
-		memcpy( impl->chr_ram, in.chr, in.chr_size );
+		memcpy( impl->chr_ram, in.chr, chr_addr_size );
 		all_tiles_modified();
 	}
 }
@@ -236,7 +244,7 @@ void Nes_Ppu_Impl::capture_palette()
 {
 	if ( palette_size + palette_increment <= max_palette_size )
 	{
-		palette_offset = (palette_begin + palette_size) * 0x01010101;
+		palette_offset = (unsigned long) (palette_begin + palette_size) * 0x01010101;
 		
 		short* out = host_palette + palette_size;
 		palette_size += palette_increment;

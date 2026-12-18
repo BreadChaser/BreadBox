@@ -12,7 +12,7 @@ def fn(name,src=s):
  while depth:
   depth+=(src[end]=='{')-(src[end]=='}');end+=1
  return src[m.start():end]
-loop=fn('share_about_run');loop=loop[loop.index('{')+1:loop.index('\n\treturn;\n')+len('\n\treturn;\n')]
+loop=fn('share_about_run');loop=loop[loop.index('{')+1:loop.rindex('}')]+'\treturn;\n'   # the function's body, ending as it always did
 state=s[s.index('static uint8_t qr['):s.index('static void draw_top')]
 items=s[s.index('enum { SHARE_RELEASE'):s.index('// Runs until B')]
 # Test the actual find_cia function against AM/FS stubs, not a rewritten policy.
@@ -24,10 +24,14 @@ code=r'''
 #include <string.h>
 #include <stdlib.h>
 #include "room.h"
+#include "home_view.h"
 #include "share.h"
 #include "ui_motion.h"
 #include "qrcode.h"
+#include "page_turn.h"
+static void sfx_cancel(void) {}
 #include "title_version.h"
+bool theme_is_room(void){return true;}   /* the Room: Share glides there and back */
 typedef unsigned u32;typedef unsigned short u16;typedef unsigned long long u64;typedef int Handle;
 #define KEY_A 1u
 #define KEY_B 2u
@@ -66,7 +70,13 @@ static void draw_top(void *p){(void)p;}static void draw_bottom(void *p){(void)p;
 static bool share_start(void);
 typedef void *Thread;static Thread server_thread;static int listen_fd=-1;static bool server_stop;
 #define U64_MAX (~0ULL)
-static void threadJoin(Thread t,u64 timeout){assert(t && timeout==U64_MAX && server_stop);stops++;}
+static bool closing,stalled,abandoned;
+static bool aptShouldClose(void){return closing;}
+static void bb_exit_abandon(void){abandoned=true;}
+static int threadJoin(Thread t,u64 timeout){
+ assert(t && timeout==(closing && !homebrew ? 5000000000ULL : U64_MAX) && server_stop);
+ stops++;return stalled?1:0;
+}
 static void threadFree(Thread t){assert(t);}
 static void close(int fd){assert(fd==19);}
 
@@ -76,6 +86,7 @@ static u64 svcGetSystemTick(void){return clock_tick;}
 static void input_poll(void){}
 static u32 input_keys_down(void){
  if(scenario==0 && frame==8)return KEY_B; // reverse while entering
+ if(scenario==7 && frame==53){closing=stalled=true;alive=false;}
  if(scenario==1 && frame==8)alive=false; // HOME-close transition, no present allowed
  if(frame==48)return KEY_DOWN;
  if(frame==50)return KEY_A;
@@ -141,6 +152,15 @@ int main(void){
   if(scenario==3){assert(starts==1 && stops==1 && !server_thread && listen_fd==-1);share_stop();assert(stops==1);}
   if(scenario==4){assert(dialogs==2 && !alive);}
  }
+ /* A Close that interrupts Share returns through the menu, with the
+  * stalled worker still owning its socket so main can drain player saves. */
+ scenario=7;frame=starts=stops=0;files=1;alive=true;
+ share_about_run(false);
+ assert(closing && abandoned && starts==1 && stops==1);
+ assert(serving && server_thread && listen_fd==19 && !dialog);
+ closing=stalled=false;
+ share_stop();
+ assert(!serving && !server_thread && listen_fd==-1);
  int probes=opens;scenario=5;frame=paints=0;clock_tick=1;alive=true;serving=false;starts=0;
  share_about_run(true);assert(share_n==3 && !starts && opens==probes && !serving);
  files=1;invalid=1;assert(!find_cia() && strstr(cia_note,"Invalid or mismatched"));assert(opens>=closes);
@@ -149,14 +169,14 @@ int main(void){
   {25631,"BreadBox 0.9.1"},
   {25615,"BreadBox 0.9.0. This file differs from the version running here"},
   {32783,"BreadBox 1.0.0. This file differs from the version running here"},
-  {25616,"BreadBox test build 25616. This file differs from the version running here"},
-  {25630,"BreadBox test build 25630. This file differs from the version running here"},
+  {25616,"BreadBox 0.9.0.1. This file differs from the version running here"},
+  {25630,"BreadBox 0.9.0.15. This file differs from the version running here"},
   {16642,"BreadBox test build 16642. This file differs from the version running here"}};
  // A test build compares counters: its own file is the same, the release file is not.
  static const struct {u16 running,v;int homebrew;const char *note;} test_builds[]={
-  {25620,25620,0,"BreadBox test build 25620"},
+  {25620,25620,0,"BreadBox 0.9.0.5"},
   {25620,25631,0,"BreadBox 0.9.1. This file differs from the version running here"},
-  {25620,25620,1,"BreadBox test build 25620. This file differs from the version running here"},
+  {25620,25620,1,"BreadBox 0.9.0.5. This file differs from the version running here"},
   {25620,25631,1,"BreadBox 0.9.1"}};
  invalid=0;
  for(unsigned k=0;k<sizeof versions/sizeof versions[0];k++){
@@ -167,10 +187,10 @@ int main(void){
   running_version=test_builds[k].running;cia_version=test_builds[k].v;homebrew=test_builds[k].homebrew;assert(find_cia());
   if(strcmp(cia_note,test_builds[k].note)){fprintf(stderr,"Share on test build %u, file %u, 3dsx %d: got '%s', want '%s'\n",test_builds[k].running,test_builds[k].v,test_builds[k].homebrew,cia_note,test_builds[k].note);abort();}
  }
- free(data);puts("Share production loop PASS: camera .65s/pose/reversal, 600 stable QR frames, missing/invalid CIA, CIA version text 0.9.0/0.9.1/1.0.0/test builds, QR back/X stop, HOME-close entry/dialog");
+ free(data);puts("Share production loop PASS: camera .65s/pose/reversal, 600 stable QR frames, missing/invalid CIA, CIA version text 0.9.0/0.9.1/1.0.0/test builds 0.9.0.N, QR back/X stop, HOME-close entry/dialog");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='share-room-',dir=os.environ.get('TMPDIR')) as tmp:
  p=Path(tmp);(p/'test.c').write_text(code)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Wno-unused-function','-Werror','-Iinclude/breadbox','-Iapp/ui',str(p/'test.c'),'app/ui/room_bbr.c','app/ui/qrcode.c','-lm','-o',str(p/'check')],cwd=r,check=True)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Wno-unused-function','-Werror','-Iinclude/breadbox','-Iapp/ui',str(p/'test.c'),'app/ui/home_view.c','app/ui/room_bbr.c','app/ui/qrcode.c','-lm','-o',str(p/'check')],cwd=r,check=True)
  subprocess.run([str(p/'check')],cwd=r,check=True)

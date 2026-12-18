@@ -1,3 +1,4 @@
+#include "../common/controls_screen_stub.h"
 /* Production system adapters and Settings shell, including scoped file writes. */
 #define APP_BREADBOX
 #define HOST_CUSTOM_SESSION
@@ -10,6 +11,7 @@
 #include "../../app/ui/ui_trace.c"
 #include "list-scroll.inc"
 #include "bb_registry.h"
+void bb_background_work_open(void (*top)(void *),void *context){assert(top && context);}
 bool cheats_widescreen(bool on){(void)on;return ws_available();}
 bool ws_load(const char *p,const char *s,uint32_t h,int c){(void)p;(void)s;(void)h;(void)c;return false;}
 bool rewind_active(void){return false;}bool rewind_start(void){return false;}void rewind_stop(void){}
@@ -20,7 +22,7 @@ void music_play(bool b){(void)b;}void music_update(void){}
 bool audio_capture_start(void){return false;}bool audio_test_tone_toggle(void){return false;}
 void breadbox_import_start(bool b){(void)b;}
 void sfx_play(int n){ui_trace_sound(n);}void sfx_now(int n){ui_trace_sound(n);}void sfx_default(int n){ui_trace_sound(n);}
-void sfx_cancel(void){}void sfx_flush(void){}void sfx_card_closes(void){}bool sfx_close_said(void){return false;}
+void sfx_cancel(void){}void sfx_flush(void){}void sfx_new_frame(void){}void sfx_page_turn(void){}void sfx_card_closes(void){}bool sfx_close_said(void){return false;}
 void bb_credits_run(void){}void bb_install_help_run(void){}bool bb_welcome_open(void){return false;}
 const char *bb_update_preference(void){return "Automatic";}void bb_update_settings(void){}
 bool room_show_hands,sw_framelog;bool ps1_3d_available(void){return g_new3ds;}
@@ -32,7 +34,18 @@ static unsigned children;
 bool bb_cheats_ui(const bb_cheat_ops *o,bool b){(void)o;(void)b;children++;return false;}
 #include "../../app/ui/theme_picker.c"
 #include "../../systems/ps1/ps1_settings_ui.c"
+bool aptShouldClose(void){return false;}
+#include "menu_look.h"
+bool menu_look_apply(int index, menu_look_mode mode)
+{
+ if(mode==MENU_LOOK_SELECT)theme_select(index);else theme_show(index);
+ return true;
+}
+void menu_look_room_notice(void){assert(0);}
 #include "../../app/settings/settings_ui.c"
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+void ui_menu_read_frame(const char *title, void (*top)(void *), void *ud){(void)title;(void)top;(void)ud;assert(0);}
+#endif
 static const bb_system_t ps1={.id="ps1",.name="PlayStation",.short_name="PS1",.settings_model=&bb_ps1_settings};
 extern const bb_settings_ops bb_gba_settings;
 static const bb_system_t gba={.id="gba",.name="Game Boy Advance",.short_name="GBA",.settings_model=&bb_gba_settings};
@@ -50,22 +63,36 @@ static void observe(const char *event)
  draw_bottom(&state);
  printf("%u %s %s children=%u\n",step++,event,ui_trace_json(),children);
 }
+static void settle_selection(void)
+{
+ /* the frames the app draws after a press (a quarter second at 60 a second): the real motion, nothing forced */
+ for(int frame=0;frame<15;frame++){host_clock_skip+=SYSCLOCK_ARM11/60;ui_card_update(&state.list,level(&state)->selected,state.count);}
+}
 static void key(u32 k,const char *event)
 {
  fake_down=k;fake_held=host_menu_key=0;input_poll();bool resume=false;
  assert(settings_act(&state,settings_keys(&state),NULL,&resume));assert(!resume);
- ui_card_update(&state.list,level(&state)->selected,state.count);flist_snap(&state.list,level(&state)->selected,state.count,UI_CARD_ROWS);observe(event);
+ settle_selection();observe(event);
+}
+/* A tap on the lit row of 4 or more choices opens its card (B is already held, so it closes on its first frame). */
+static void picker_tap(void)
+{
+ fake_down=KEY_TOUCH;fake_held=host_menu_key=0;input_poll();bool resume=false;
+ u32 k=settings_keys(&state);
+ host_menu_key=KEY_B;assert(settings_act(&state,k,NULL,&resume));host_menu_key=0;assert(!resume);
+ settle_selection();observe("touch-picker");
 }
 static void page(void)
 {
  for(int i=0;i<state.count;i++) {
   if(state.rows[i].row.kind==BB_ROW_HEADING)continue;
-  level(&state)->selected=i;observe("focus");
-  if(state.rows[i].row.kind!=BB_ROW_ACTION && state.rows[i].row.id!=ACTION_HELP) {
+  level(&state)->selected=i;settle_selection();observe("focus");
+  if(state.rows[i].row.kind!=BB_ROW_ACTION) {
    key(KEY_RIGHT,"next-value");key(KEY_LEFT,"previous-value");
    if(state.rows[i].row.can_clear)key(KEY_X,"default");
-   fake_touch=(touchPosition){UI_CARD_X+20,UI_CARD_ROWS_Y+(i-(int)state.list.scroll)*UI_CARD_ROW+UI_CARD_ROW/2};
-   if(fake_touch.py>=UI_CARD_ROWS_Y && fake_touch.py<UI_CARD_ROWS_Y+UI_CARD_ROWS*UI_CARD_ROW)key(KEY_TOUCH,"touch-value");
+   int origin=theme_is_room()?UI_ROOM_CARD_ROWS_Y:UI_CARD_ROWS_Y;
+   fake_touch=(touchPosition){UI_CARD_X+20,origin+(int)lroundf((i+0.5f-state.list.scroll)*UI_CARD_ROW)};
+   if(row_picker(&state.rows[i].row))picker_tap();else key(KEY_TOUCH,"touch-value");
   }
  }
  key(KEY_L,"previous-section");key(KEY_R,"next-section");
@@ -80,6 +107,7 @@ int main(int argc,char **argv)
 {
  assert(argc==2&&!FT_Init_FreeType(&ft));assert(!FT_New_Face(ft,getenv("PSX3D_TITLE_FONT"),0,&title_face));assert(!FT_New_Face(ft,getenv("PSX3D_BODY_FONT"),0,&body_face));
  mkdir("sdmc:",0700);mkdir("sdmc:/3ds",0700);mkdir(PSX3D_DIR,0700);mkdir(PSX3D_DIR "/games",0700);mkdir(PSX3D_DIR "/config",0700);
+ assert(config_load()==CONFIG_MISSING);
  game_presets_init(PSX3D_TEST_PRESETS,PSX3D_DIR "/presets");defaults_init(PSX3D_DEFAULTS);
  static struct retro_core_option_definition defs[MAX_OPTIONS];
  for(int i=0;option_defs_us[i].key&&i<MAX_OPTIONS-1;i++){defs[i].key=option_defs_us[i].key;defs[i].desc=option_defs_us[i].desc;defs[i].info=option_defs_us[i].info;defs[i].default_value=option_defs_us[i].default_value;memcpy(defs[i].values,option_defs_us[i].values,sizeof(defs[i].values));}options_register_v1(defs);

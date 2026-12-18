@@ -67,8 +67,9 @@ ln -sfn "$repo/core/frontend" "$build/reference/frontend"
 ln -sfn "$repo/core/plugins/gpulib" "$build/reference/plugins/gpulib"
 cc -O2 -g -fno-strict-aliasing -I "$repo/core" -I "$build" \
     "$here/replay.c" "$build/reference/plugins/dfxvideo/gpulib_if.c" -lm -o "$build/replay-peops"
-cc -O2 -g -fno-strict-aliasing -DPSX3D_SIM -DPICA -DPICA_SIM_HASH -I "$repo/core" -I "$build" -I "$here" \
-    "$here/replay.c" "$here/raster.c" "$repo/core/plugins/gpu_pica/gpu_pica.c" -lm -o "$build/replay-pica"
+cc -O2 -g -fno-strict-aliasing -DPSX3D_SIM -DPICA -DPICA_SIM_HASH -DPICA_SIM_ATLAS_SEARCH -DPICA_SIM_DECODE_TILE -DPICA_SIM_PACK_VERTS -I "$repo/core" -I "$build" -I "$here" \
+    "$here/replay.c" "$here/raster.c" "$repo/core/plugins/gpu_pica/gpu_pica.c" \
+    "$repo/systems/ps1/atlas_search.c" "$repo/systems/ps1/pica_decode.c" "$repo/systems/ps1/pica_pack.c" -lm -o "$build/replay-pica"
 # Independent signed-dither oracle; uses the portable C/vector path on x86.
 cc -O2 -g -fno-strict-aliasing -DGPU_COMPARE_ALT_REFERENCE -DTEXTURE_CACHE_4BPP -I "$repo/core" -I "$build" \
     "$here/replay.c" "$build/reference/plugins/gpu_neon/psx_gpu_if.c" \

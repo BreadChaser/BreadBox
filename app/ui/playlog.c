@@ -22,10 +22,12 @@
 #include "safefile.h"
 #include "bb_save.h"
 #include "bb_index.h"
+#include "bottom_dim.h"
 
-#define PLAYLOG_FILE PSX3D_SAVE_DIR "/playlog.ini"
-#define FAVS_FILE PSX3D_SAVE_DIR "/favourites.ini"
+#define PLAYLOG_FILE BBP_PLAYLOG_FILE
+#define FAVS_FILE BBP_FAVOURITES_FILE
 #define MAX_LOG 1024
+#define TEXT_FILE_MAX (1024 * 1024)
 #define NAME_LEN 96
 
 typedef struct { char name[NAME_LEN]; u32 last, seconds, day, today; } logent_t;
@@ -35,6 +37,7 @@ static int nlog;
 static char (*favs)[NAME_LEN];
 static int nfavs;
 static bool loaded;
+static bool pl_log_writable = true, pl_favs_writable = true;
 // The tables hold what the files hold plus room for new games (grown in steps if ever
 // needed): at 1024 entries each they were 200 KB of heap kept through every game.
 #define TABLE_SPARE 48
@@ -70,7 +73,7 @@ static void trim(char *s)
 }
 
 /* Existing PS1 clients use legacy save names. New adapters supply id:key.
- * Keep this boundary out of frame code and preserve PSX3D's file format. */
+ * Keep this boundary out of frame code and preserve the existing file format. */
 static const char *metadata_key(const char *key,char out[NAME_LEN])
 {
  if(key && *key && !strchr(key,':')) {snprintf(out,NAME_LEN,"ps1:%.*s",NAME_LEN-5,key);return out;}
@@ -90,7 +93,7 @@ static logent_t *find(const char *name, bool add)
 	return e;
 }
 
-static void load(void)
+static BB_MENU_CODE void load(void)
 {
 	if (loaded)
 		return;
@@ -98,8 +101,15 @@ static void load(void)
 	pl_lock_init();
 	safe_recover(PLAYLOG_FILE);
 	safe_recover(FAVS_FILE);
-	cap_log = lines_of(PLAYLOG_FILE, true) + TABLE_SPARE;
-	cap_favs = lines_of(FAVS_FILE, false) + TABLE_SPARE;
+	/* Bound boot-time reads and keep rejected data under the first free .bad name. */
+	safe_text_result_t log_check = safe_text_recover_prepare(PLAYLOG_FILE, TEXT_FILE_MAX);
+	safe_text_result_t favs_check = safe_text_recover_prepare(FAVS_FILE, TEXT_FILE_MAX);
+	pl_log_writable = log_check != SAFE_TEXT_UNREADABLE;
+	pl_favs_writable = favs_check != SAFE_TEXT_UNREADABLE;
+	bool have_log = log_check == SAFE_TEXT_READY;
+	bool have_favs = favs_check == SAFE_TEXT_READY;
+	cap_log = (have_log ? lines_of(PLAYLOG_FILE, true) : 0) + TABLE_SPARE;
+	cap_favs = (have_favs ? lines_of(FAVS_FILE, false) : 0) + TABLE_SPARE;
 	if (cap_log > MAX_LOG) cap_log = MAX_LOG;
 	if (cap_favs > MAX_LOG) cap_favs = MAX_LOG;
 	log_ents = calloc(cap_log, sizeof(*log_ents));
@@ -107,7 +117,7 @@ static void load(void)
 	if (!log_ents || !favs)
 		return;
 	char line[160];
-	FILE *f = fopen(PLAYLOG_FILE, "r");
+	FILE *f = have_log ? fopen(PLAYLOG_FILE, "r") : NULL;
 	logent_t *cur = NULL;
 	while (f && fgets(line, sizeof(line), f)) {
 		trim(line);
@@ -128,7 +138,7 @@ static void load(void)
 	}
 	if (f)
 		fclose(f);
-	f = fopen(FAVS_FILE, "r");
+	f = have_favs ? fopen(FAVS_FILE, "r") : NULL;
 	while (f && (nfavs < cap_favs || GROW_FAVS()) && fgets(line, sizeof(line), f)) {
 		trim(line);
 		if (line[0])
@@ -224,7 +234,9 @@ static bool pl_write_text(const char *path, const char *text, size_t len)
 	bool ok = f != NULL;
  for(size_t at=0;ok && at<len;) {
   size_t n=len-at>65536?65536:len-at;
-  ok=safe_checkpoint() && (safe_observe_io("playlog:fwrite",path,false),fwrite(text+at,1,n,f)==n);at+=n;
+  if(!safe_checkpoint()){ok=false;break;}
+  safe_observe_io("playlog:fwrite",path,false);
+  size_t wrote=fwrite(text+at,1,n,f);safe_worker_note(wrote);ok=wrote==n;at+=n;
  }
  if(f)ok=safe_finish(f,path,ok);
 	bb_writer_end();
@@ -276,7 +288,7 @@ static void pl_run(void *unused)
 	pl_give();
 }
 // false: no room to keep a marker (the migration is not done now: the next library open)
-static bool pl_ask(unsigned what, const char *marker)
+static BB_MENU_CODE bool pl_ask(unsigned what, const char *marker)
 {
 	pl_take();
 	bool ok = !marker || pl_room();
@@ -285,8 +297,16 @@ static bool pl_ask(unsigned what, const char *marker)
 		if (marker) snprintf(pl_marks[pl_nmarks++], sizeof(pl_path), "%s", marker);
 	}
 	pl_give();
-	if (ok && !__atomic_exchange_n(&pl_queued, 1, __ATOMIC_ACQ_REL))
-		bb_later(pl_run, NULL);
+	if (ok && !__atomic_exchange_n(&pl_queued, 1, __ATOMIC_ACQ_REL)) {
+#if defined(__3DS__) || defined(BB_SAVE_CLOSE_TEST)
+		if (aptShouldClose()) {
+			if (!bb_later_try(BB_JOB_PLAYLOG, pl_run, NULL))
+				__atomic_store_n(&pl_queued, 0, __ATOMIC_RELEASE);
+			return true;
+		}
+#endif
+		bb_later(BB_JOB_PLAYLOG, pl_run, NULL);
+	}
 	return ok;
 }
 // what a failed job left asked for (log, favourites, markers): written now (exit, tests)
@@ -300,14 +320,20 @@ void playlog_flush(void)
 	pl_give();
 	if (any) pl_ask(0, NULL);
 }
-static bool save_log(void) { return pl_ask(1, NULL); }
-static bool save_favs(void) { return pl_ask(2, NULL); }
+/* The close worker already owns the queue after the save drain. */
+BB_MENU_CODE void playlog_flush_now(void)
+{
+ load();
+ if(playlog_pending())pl_run(NULL);
+}
+static bool save_log(void) { return pl_log_writable && pl_ask(1, NULL); }
+static bool save_favs(void) { return pl_favs_writable && pl_ask(2, NULL); }
 #define PL_TAKE() pl_take()
 #define PL_GIVE() pl_give()
 
 // Load the tables now, at start: allocated lazily during a game they would sit in
 // the middle of the heap for good and split the space the next system needs.
-void playlog_init(void)
+BB_MENU_CODE void playlog_init(void)
 {
 	load();
 }
@@ -398,6 +424,7 @@ void playlog_begin(const char *name)
 
 void playlog_pause(bool paused)
 {
+	bottom_dim_resume_for(BD_PAUSE);   /* wake both on entry to Pause and on return */
 	if (!cur_name[0])
 		return;
 	if (paused) {
@@ -421,6 +448,7 @@ u32 playlog_played(void)
 
 void playlog_end(void)
 {
+	bottom_dim_resume_for(BD_GAME_END);
 	if (!cur_name[0] || !log_ents)
 		return;
 	if (run_since)
@@ -458,8 +486,7 @@ static void adopt_key(const char *old, const char *next, bool checked)
     load();if(!log_ents || !favs)return;
     {char scoped[NAME_LEN];const char *o=metadata_key(old,scoped);if(!find(o,false) && !playlog_favourite(o))return;}
     char marker[192];struct stat st;
-    snprintf(marker,sizeof(marker),PSX3D_SAVE_DIR "/%s.playlog-id",next);
-    for(char *p=marker+strlen(PSX3D_SAVE_DIR)+1;*p;p++)if(*p==':')*p='_';
+    bbp_path(marker,sizeof(marker),BBP_PLAYLOG_MARK,BBP_LOOSE(next),0,NULL);
     if(pl_migrated(next))return;   /* queued or written this session: its marker is the writer's */
     if(!checked) {safe_recover(marker); if(!stat(marker,&st))return;}
     load();if(!log_ents || !favs)return;
@@ -509,8 +536,7 @@ static void adoption_read(void *unused)
  if(!a || bb_index_cancelled()){adoption_queued=false;pl_give();return;}
  a->state=1;pl_give();
  char marker[192];struct stat st;
- snprintf(marker,sizeof(marker),PSX3D_SAVE_DIR "/%s.playlog-id",a->key);
- for(char *p=marker+strlen(PSX3D_SAVE_DIR)+1;*p;p++)if(*p==':')*p='_';
+ bbp_path(marker,sizeof(marker),BBP_PLAYLOG_MARK,BBP_LOOSE(a->key),0,NULL);
  u64 start=svcGetSystemTick();
  safe_recover(marker);u64 recovered=svcGetSystemTick();
  bool exists=false;

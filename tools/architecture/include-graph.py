@@ -19,7 +19,7 @@ INCLUDE = re.compile(r'^\s*#\s*include\s*(?:"([^"]+)"|<([^>]+)>)', re.M)
 SOURCES = ('.c', '.h', '.inc', '.def')
 SHARED = ('include/breadbox', 'systems/common')       # every object
 SHELL = ('app/ui', 'platform/3ds')                     # shell objects only
-VENDORED = ('systems/nes/core/',)
+VENDORED = ('systems/gb/core/', 'systems/nes/core/',)
 
 
 def paths_for(rel):

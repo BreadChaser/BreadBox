@@ -142,6 +142,7 @@ if(now()-frame_start>2.0) {fprintf(stderr,"GUARD frame=%u callbacks=%u\n",frame,
  clock_gettime(CLOCK_MONOTONIC,&ts);printf("wall_ms_per_frame=%.6f\n",(ts.tv_sec+ts.tv_nsec*1e-9-start)*1000/frames);if(out)fclose(out);
  printf("distinct=%u valid=%u changed_pixels=%u callbacks=%u\n",distinct,valid,changed,callbacks);
  printf("frames=%u video=%08x audio=%08x samples=%llu nonzero=%llu\n",frames,video_hash,audio_hash,(unsigned long long)samples,(unsigned long long)nonzero);
+ if(getenv("SAVE_OUT")){FILE*f=fopen(getenv("SAVE_OUT"),"wb");if(f){fwrite(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM),1,retro_get_memory_size(RETRO_MEMORY_SAVE_RAM),f);fclose(f);}}
  if(argc>9 && strcmp(argv[9],"-")){size_t n=retro_serialize_size();void*p=malloc(n);if(retro_serialize(p,n)){FILE*f=fopen(argv[9],"wb");fwrite(p,1,n,f);fclose(f);}free(p);}
  unsigned long long profile[20];retro_profile_read(profile);printf("PROFILE");for(unsigned i=0;i<20;i++)printf(" %llu",profile[i]);puts("");
 if(getenv("REQUIRE_JIT")) {

@@ -4,6 +4,7 @@
 Inputs (kept outside the repository, see tools/boxart/README.md):
   --dat      libretro-database "Sony - PlayStation.dat" (redump names + serials)
   --listing  HTML index of https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/
+  --tree     complete GitHub tree JSON of the PlayStation art branch instead of --listing
 
 names.txt    every box art file the thumbnail server has (name without .png,
              as stored on the server), sorted bytewise, one per line.
@@ -18,6 +19,8 @@ fuzzy match (boxart_pick_sibling in app/ui/boxart.c).
 """
 import argparse
 import html
+import json
+from pathlib import Path
 import re
 import sys
 import urllib.parse
@@ -70,17 +73,46 @@ def rank(candidate, want_tags):
     return score
 
 
+def previous_serials(directory, available):
+    """Keep working serials that the new DAT omits."""
+    names = (directory / 'names.txt').read_bytes()
+    serials = (directory / 'serials.idx').read_bytes()
+    if len(serials) % 18:
+        raise ValueError('invalid length for previous serial table')
+    for index in range(0, len(serials), 18):
+        row = serials[index:index + 18]
+        offset = int(row[10:17])
+        if not 0 <= offset < len(names) or (offset and names[offset - 1] != 10):
+            raise ValueError('invalid name offset in previous serial table')
+        name = names[offset:names.index(b'\n', offset)].decode('utf-8')
+        if name in available:
+            yield row[:9].decode('ascii').rstrip(), name
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--dat', required=True)
-    ap.add_argument('--listing', required=True)
+    source = ap.add_mutually_exclusive_group(required=True)
+    source.add_argument('--listing')
+    source.add_argument('--tree')
+    ap.add_argument('--previous', type=Path, help='carry available entries from a previous serial table')
     ap.add_argument('--out', required=True, help='romfs/covers directory')
     a = ap.parse_args()
 
-    listing = open(a.listing, encoding='utf-8').read()
-    names = sorted({urllib.parse.unquote(html.unescape(m))
-                    for m in re.findall(r'href="([^"?][^"]*)\.png"', listing)},
-                   key=lambda s: s.encode('utf-8'))
+    if a.tree:
+        with open(a.tree, encoding='utf-8') as f:
+            tree = json.load(f)
+        if tree.get('truncated') is not False or not re.fullmatch('[0-9a-f]{40}', tree.get('sha', '')):
+            ap.error('a complete, identified Git tree is required')
+        names = {item['path'][:-4] for item in tree['tree']
+                 if item['type'] == 'blob' and item['path'].endswith('.png') and '/' not in item['path']}
+    else:
+        listing = open(a.listing, encoding='utf-8').read()
+        names = {urllib.parse.unquote(html.unescape(m))
+                 for m in re.findall(r'href="([^"?][^"]*)\.png"', listing)}
+    if not names:
+        ap.error('the artwork source contains no names')
+    names = sorted(names, key=lambda s: s.encode('utf-8'))
     have = set(names)
 
     by_title = {}
@@ -110,6 +142,10 @@ def main():
                 pic = min(sibs, key=lambda c: rank(c, tags(name)))
                 sibling += 1
             serial_name.setdefault(s, pic)
+
+    if a.previous:
+        for serial, name in previous_serials(a.previous, have):
+            serial_name.setdefault(serial, name)
 
     offsets = {}
     pos = 0

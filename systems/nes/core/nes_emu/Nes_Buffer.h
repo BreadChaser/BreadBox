@@ -30,6 +30,9 @@ public:
 	long make_nonlinear( Blip_Buffer& buf, long count );
 	void SaveAudioBufferState();
 	void RestoreAudioBufferState();
+	enum { audio_state_bytes = 16 };
+	void write_audio_state( uint8_t* out ) const;
+	void read_audio_state( uint8_t const* in );
 };
 
 class Nes_Buffer : public Multi_Buffer {
@@ -66,6 +69,10 @@ private:
 public:
 	virtual void SaveAudioBufferState();
 	virtual void RestoreAudioBufferState();
+	virtual unsigned long audio_state_size() const { return 2 * Blip_Buffer::audio_state_bytes + Nes_Nonlinearizer::audio_state_bytes; }
+	virtual void write_audio_state( uint8_t* out ) const;
+	virtual bool check_audio_state( uint8_t const* in ) const;
+	virtual void read_audio_state( uint8_t const* in );
 };
 
 #endif

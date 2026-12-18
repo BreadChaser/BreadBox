@@ -16,16 +16,24 @@
      "#e8eef6",
      0.48,
      1.6
+    ],
+    "beam": [
+     "#f4ecd2",
+     1.0
+    ],
+    "mote": [
+     "#fff2d0",
+     0.9
     ]
    },
    "emit": {
     "shade": 0.12,
-    "jar": 0.0,
-    "wax": 0.0
+    "jar": 0.45,
+    "wax": 0.3
    },
    "tint": {
     "ceiling": "#a89878",
-    "frame": "#7a7264",
+    "frame": "#917a5e",
     "knob": "#2a2622",
     "knobcap": "#d8d0b8",
     "plant2": "#5a8a3a",
@@ -45,8 +53,8 @@
     "gamma": 1.9,
     "lift": 0.0,
     "range": 4,
-    "ao": 0.8,
-    "ao_dist": 0.4,
+    "ao": 1.0,
+    "ao_dist": 0.12,
     "world": [
      "#000000",
      0.0
@@ -57,13 +65,13 @@
      {
       "type": "SUN",
       "name": "sun",
-      "color": "#fff0dc",
+      "color": "#ffe2af",
       "power": 12.0,
       "angle": 3,
       "aim": [
-       -0.4,
-       -0.9,
-       -0.75
+       -0.94,
+       -0.69,
+       -1.0
       ],
       "except": [
        "wall"
@@ -116,12 +124,12 @@
       "type": "SUN",
       "name": "sun_wall",
       "color": "#ffc080",
-      "power": 0.6,
-      "angle": 8,
+      "power": 0.3,
+      "angle": 12,
       "aim": [
-       -0.4,
-       -0.9,
-       -0.75
+       -0.94,
+       -0.69,
+       -1.0
       ],
       "only": [
        "wall"
@@ -149,10 +157,42 @@
       "only": [
        "wall"
       ]
+     },
+     {
+      "type": "POINT",
+      "name": "lamp",
+      "color": "#ffd29c",
+      "power": 0.6,
+      "radius": 0.14,
+      "pos": [
+       -1.14,
+       1.74,
+       1.55
+      ]
+     },
+     {
+      "type": "AREA",
+      "name": "return",
+      "color": "#c4d2d7",
+      "power": 0.3,
+      "size": [
+       1.2,
+       1.0
+      ],
+      "pos": [
+       -1.3,
+       0.0,
+       1.4
+      ],
+      "aim": [
+       -0.5,
+       1,
+       0.0
+      ]
      }
     ],
-    "samples": 2048,
-    "ao_samples": 256,
+    "samples": 512,
+    "ao_samples": 128,
     "falloff": {
      "center": [
       1.2,
@@ -170,11 +210,64 @@
     },
     "gain": {
      "bookcase_back": 2.6,
-     "bookcase": 0.9
+     "bookcase": 0.9,
+     "table": 0.45,
+     "table_legs": 0.8
     },
     "smooth": {
      "bookcase_back": 0.6,
      "bookcase": 0.3
+    },
+    "fix": {
+     "denoise": {
+      "wall": [
+       0.3,
+       0.09
+      ],
+      "ceiling": [
+       0.6,
+       0.2
+      ],
+      "wainscot": [
+       0.2,
+       0.1
+      ],
+      "floor": [
+       0.16,
+       0.15
+      ],
+      "rug": [
+       0.12,
+       0.15
+      ],
+      "trim": [
+       0.2,
+       0.2
+      ]
+     },
+     "knee": {
+      "parts": [
+       "frame",
+       "reveal",
+       "desk",
+       "drawers",
+       "pulls"
+      ],
+      "knee": 1.3,
+      "top": 2.2
+     },
+     "window_glow": 0.24,
+     "lift": {
+      "parts": [
+       "frame"
+      ],
+      "floor": 0.95,
+      "colour": [
+       1.0,
+       0.9,
+       0.74
+      ]
+     }
     }
    }
   },
@@ -210,7 +303,7 @@
    },
    "tint": {
     "ceiling": "#5a4a3c",
-    "frame": "#b8ac94",
+    "frame": "#917a5e",
     "knob": "#2a2622",
     "knobcap": "#d8d0b8",
     "plant2": "#5a8a3a",
@@ -368,8 +461,8 @@
     "translucent": {
      "shade": 0.0
     },
-    "samples": 2048,
-    "ao_samples": 256,
+    "samples": 512,
+    "ao_samples": 128,
     "falloff": {
      "center": [
       0.0,
@@ -393,7 +486,36 @@
     "smooth": {
      "bookcase_back": 0.6,
      "bookcase": 0.3
-    }
+    },
+    "fix": {
+     "denoise": {
+      "wall": [
+       0.3,
+       0.09
+      ],
+      "ceiling": [
+       0.6,
+       0.2
+      ],
+      "wainscot": [
+       0.2,
+       0.1
+      ],
+      "floor": [
+       0.16,
+       0.15
+      ],
+      "rug": [
+       0.12,
+       0.15
+      ],
+      "trim": [
+       0.2,
+       0.2
+      ]
+     }
+    },
+    "wall_hold": 1.95
    }
   }
  },
@@ -542,5 +664,79 @@
  "post": [
   0.5,
   0.5
- ]
+ ],
+ "fixes": [
+  "fixture",
+  "wall",
+  "window",
+  "frame"
+ ],
+ "room": {
+  "ceiling": 3.0,
+  "plant": [
+   -2.12,
+   1.74
+  ],
+  "beams": {
+   "preset": "none"
+  },
+  "wall_hold": 2.25,
+  "beam_presets": {
+   "none": {
+    "strength": 0.0,
+    "softness": 1.0,
+    "reach": 0.0,
+    "motes": 0,
+    "mote_strength": 0.0,
+    "window_glow": 0.2
+   },
+   "wash": {
+    "strength": 0.14,
+    "softness": 1.0,
+    "reach": 0.6,
+    "motes": 4,
+    "mote_strength": 0.35,
+    "window_glow": 0.2,
+    "wash": true
+   },
+   "faint": {
+    "strength": 0.06,
+    "softness": 0.9,
+    "reach": 0.6,
+    "motes": 4,
+    "mote_strength": 0.35,
+    "window_glow": 0.2
+   },
+   "subtle": {
+    "strength": 0.13,
+    "softness": 0.8,
+    "reach": 0.7,
+    "motes": 6,
+    "mote_strength": 0.45,
+    "window_glow": 0.24
+   },
+   "medium": {
+    "strength": 0.24,
+    "softness": 0.7,
+    "reach": 0.78,
+    "motes": 8,
+    "mote_strength": 0.6,
+    "window_glow": 0.27
+   },
+   "strong": {
+    "strength": 0.42,
+    "softness": 0.5,
+    "reach": 1.0,
+    "motes": 12,
+    "mote_strength": 1.0,
+    "window_glow": 0.3
+   }
+  },
+  "seats": "round",
+  "bookcase": 0.76,
+  "edge_aa": {
+   "width": 0.014,
+   "alpha": 150
+  }
+ }
 }

@@ -1,0 +1,33 @@
+{
+  "name": "doodle",
+  "headers": ["doodle.h"],
+  "sources": ["doodle_engine.c"],
+  "trampoline_ofiles": ["doodle_model.o"],
+  "forbid_app_symbols": [
+    "mod_doodle_stamp",
+    "mod_doodle_pen",
+    "dm_crc32_of",
+    "dm_walk"
+  ],
+  "api_header": "04_doodle.h",
+  "export": {
+    "field": "doodle",
+    "type": "bb_doodle_api",
+    "table": "doodle_api",
+    "methods": [
+      "key_norm",
+      "seal",
+      "init",
+      "pen",
+      "pen_up",
+      "undo",
+      "clear",
+      "valid",
+      "editor_step",
+      "stamp",
+      "render"
+    ]
+  },
+  "runtime_inc": "04_doodle_runtime.inc",
+  "host_test": "04_doodle_test.inc"
+}

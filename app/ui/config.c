@@ -1,6 +1,7 @@
 #include "bb_writers.h"
+#include "bb_save.h"
 #include "app_policy.h"
-// Settings file: sdmc:/3ds/PSX3D/config.ini
+// Settings file: sdmc:/3ds/BreadBox/config.ini
 //   lines "name=value" set frontend settings,
 //   lines "core.<option>=value" override PCSX-ReARMed core options.
 #include <stdio.h>
@@ -10,12 +11,16 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "safefile.h"
 #include "theme.h"
 #include "bb_settings.h"
 #include "app_paths.h"
 #include "app_log.h"
 #include "app_config.h"
+#include "config_write.h"
+#include "config_customize.h"
+#include "bb_smallheap.h"
 #include "whatsnew.h"
 #include "cold_code.h"
 #include "core_options.h"
@@ -28,10 +33,12 @@
 #include "games_dir.h"
 #include "app_main.h"
 #include "control_model.h"
-#include "safefile.h"
+#include "control_record.h"
+#if defined(__3DS__) || defined(TEST_BUTTON_WRAPPERS)
+#include "bb_feature_ui.h"
+#endif
 #include "widescreen.h"
 #include "audio_resample.h"
-#include "theme.h"
 #include "system_3d.h"
 
 #define MAX_OVERRIDES 128
@@ -40,6 +47,14 @@ static const char seen_format[] __attribute__((section(".gnu.linkonce.r.bb_seen_
 
 psx3d_config g_cfg;
 char config_seen_version[BB_SEEN_VERSION_CAP];
+
+/* Player overrides for the bottom-screen action rail (-1 = follow theme pack default). */
+static int rail_side_pref BB_MENU_DATA = -1;
+static int rail_labels_pref BB_MENU_DATA = -1;
+static int button_style_pref BB_MENU_DATA = -1;
+static int paper_style_pref BB_MENU_DATA = -1;   /* Customize > Paper: -1 Theme, 0 Notebook, 1 Blue grid, 2 Black sketchbook, 3 Green ledger */
+static const char *const paper_style_names[] = { "notebook", "blue-grid", "black-sketchbook", "green-ledger" };
+static int auto_dim_pref BB_MENU_DATA = 1;
 
 static struct { char *key, *value; } ovr[MAX_OVERRIDES];
 static int novr;
@@ -73,6 +88,9 @@ void config_set_user_core_override(const char *key, const char *value)
 
 // While a game runs its own screen mode is in effect; config.ini keeps the
 // default for games that don't have one (see config_game_begin).
+static unsigned map_singles BB_LATE_BSS;
+static const int *pending_maps BB_LATE_BSS;
+static unsigned pending_restore BB_LATE_BSS;
 static bool in_game;
 bool config_in_game(void) { return in_game; }
 static int default_screen;
@@ -88,10 +106,10 @@ static int *const game_fields[] = { &g_cfg.smooth, &g_cfg.show_fps, &g_cfg.stere
 static const char *const game_field_keys[] = { "smooth", "show_fps", "stereo_style" };
 #define GAME_FIELDS 3
 static int default_fields[GAME_FIELDS];
-static void game_fields_store(void)
+BB_MENU_CODE static void game_fields_store(void)
 {
 	for (int i = 0; i < GAME_FIELDS; i++) {
-		if (*game_fields[i] == default_fields[i] && !gamecfg_get(game_field_keys[i])) continue;
+		if (*game_fields[i] == default_fields[i]) gamecfg_unset(game_field_keys[i]);   /* the system's value again: no exception kept */
 		else gamecfg_set_int(game_field_keys[i], *game_fields[i]);
 	}
 }
@@ -112,7 +130,7 @@ static int factory(const char *key)
 {
 	static const char *const words[][2] = {
 		{ "smooth", "off|on" }, { "show_fps", "off|fps|detailed" }, { "stereo", "off|screen|real" }, { "stereo_style", "real|screen" },
-		{ "sounds", "off|on" }, { "music", "off|on" }, { "touch_click_left", "right|left" },
+		{ "sounds", "off|on" }, { "music", "off|on" },
 		{ "screen", "original|stretch|widescreen" }, { "controller", "digital|analog" }, { "rewind", "off|on" },
 	};
 	for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
@@ -157,9 +175,8 @@ const char *const hand_skin_name[HAND_SKINS] = { "Light", "Medium", "Dark", "Dee
 const char *const hand_glove_id[HAND_GLOVES] = { "none", "knit", "leather", "fingerless", "work", "mittens" };
 const char *const hand_glove_name[HAND_GLOVES] = { "No gloves", "Knit", "Leather", "Fingerless", "Work gloves", "Mittens" };
 
-static void room_defaults(void)
+static void hands_defaults(void)
 {
- g_cfg.theme=THEME_FACTORY();
  g_cfg.hand_skin=1;g_cfg.hand_glove=0;
 }
 static void set_defaults(void)
@@ -167,17 +184,22 @@ static void set_defaults(void)
 	memset(&g_cfg, 0, sizeof(g_cfg));
 	strcpy(g_cfg.last_dir, "sdmc:/");
 	g_cfg.smooth = factory("smooth");
-	room_defaults();
-	theme_menu_refresh();
+	theme_select(THEME_FACTORY());
+	hands_defaults();
+	rail_side_pref = -1;
+	rail_labels_pref = -1;
+	button_style_pref = -1;
+	config_customize_clear();
+	paper_style_pref = -1;
+	auto_dim_pref = 1;
 	g_cfg.show_fps = factory("show_fps");
 	g_cfg.stereo = factory("stereo");
 	g_cfg.stereo_screen = factory("stereo_style");
 	g_cfg.sounds = factory("sounds");
 	g_cfg.music = factory("music");
-	g_cfg.touch_click_left = factory("touch_click_left");
 	g_cfg.stretch = factory("screen") == 1;
 	g_cfg.controller = factory("controller");
-	g_cfg.bottom_off = 1;
+	g_cfg.bottom_off = 0;
 	// Forced on (defaults.ini): only used when sound runs low.
 	g_cfg.audio_stretch = defaults_word("audio_stretch", "off|on", 1) ? AUDIO_STRETCH_MAX : 0;
 	g_cfg.touch_stick = -1;
@@ -196,12 +218,27 @@ static char *trim(char *s)
 	return s;
 }
 
-static bool last_save_ok;
+static void config_forget_written(void);
+static void config_remember_loaded(void);
+static void config_set_override(const char *key,const char *value,bool *stored);
 int config_welcome = -1;
-/* PSX3D settings come over once (config_import_psx3d): an odd file must not stall the first start */
-#define CONFIG_FILE_MAX (64 * 1024)
-#define CONFIG_LINES_MAX 2048
-/* A PSX3D core option comes over only when it is one of the core's options with one of its values
+/* Keep player settings reads bounded; the one-time legacy import has a tighter limit. */
+#define CONFIG_FILE_MAX (1024 * 1024)
+#define CONFIG_IMPORT_MAX (64 * 1024)
+#define CONFIG_LINES_MAX 8192
+static BB_MENU_CODE uint64_t config_hash(uint64_t h, const char *p, size_t n)
+{
+	for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)p[i]) * 0x100000001b3ull;   /* FNV-1a, 64 bits */
+	return h;
+}
+#define CONFIG_HASH_SEED 0xcbf29ce484222325ull
+/* config_parse's running hash of the bytes it read; false when a line was cut (an overlong line): not the same text then */
+static uint64_t config_read_hash BB_LATE_BSS;
+static size_t config_read_length BB_LATE_BSS;
+static bool config_read_whole BB_LATE_BSS;
+
+/* Native settings and the legacy import share this parser; the import also has a tighter byte limit.
+ * A PSX3D core option comes over only when it is one of the core's options with one of its values
  * (options_core_list, loaded by config_import_psx3d), or the widescreen switch BreadBox keeps
  * there. Every other line is read as BreadBox reads its own. */
 static bool importable(const char *k, const char *v)
@@ -214,207 +251,364 @@ static bool importable(const char *k, const char *v)
 	return options_supported(k, v);
 }
 
-/* One settings file into g_cfg: leading/trailing spaces, tabs and CR trimmed, '#'/';' comments,
- * key=value. A line longer than the buffer is dropped whole (its tail is never read as a line).
- * import: PSX3D's file (core values: importable), at most CONFIG_FILE_MAX bytes / CONFIG_LINES_MAX lines. */
-static unsigned config_parse(FILE *f, bool import)
+/* Stage complete key/value records before applying anything to live settings. */
+typedef struct config_entry {
+ struct config_entry *next;
+ size_t value;
+ char text[];
+} config_entry;
+static bool config_apply_entry(const char *k,const char *v,bool import)
 {
-	char line[PATH_LEN + 64];
-	unsigned taken = 0, lines = 0;
-	long bytes = 0;
-	while (fgets(line, sizeof(line), f)) {
-		size_t len = strlen(line);
-		bytes += (long)len;
-		if (import && (bytes > CONFIG_FILE_MAX || ++lines > CONFIG_LINES_MAX))
-			break;
-		if (len == sizeof(line) - 1 && line[len - 1] != '\n') {   // too long: skip to its end
-			int c;
-			while ((c = fgetc(f)) != EOF && c != '\n')
-				if (import && ++bytes > CONFIG_FILE_MAX)
-					break;
-			continue;
-		}
-		char *l = trim(line), *eq = strchr(l, '=');
-		if (*l == '#' || *l == ';' || !eq)
-			continue;
-		*eq = 0;
-		char *k = trim(l), *v = trim(eq + 1);
-		if (retired(k) || (!strncmp(k, "core.", 5) && forced_core(k + 5)) || (import && !importable(k, v)))
-			continue;
-		if (!strcmp(k, seen_key)) {
-			if (!import && strlen(v) < sizeof(config_seen_version)) snprintf(config_seen_version, sizeof(config_seen_version), "%s", v);
-			continue;
-		}
-		if (!strcmp(k, "welcome")) {   // the first-launch welcome's flag (welcome.c): not a setting
-			if (!import) config_welcome = atoi(v) ? 1 : 0;
-			continue;
-		}
-		if (strcmp(k, "touch_slots") && strcmp(k, "settings_format")) config_user_changed(k);
-
-		if (strncmp(k, "core.", 5) == 0)
-			config_set_core_override(k + 5, v);
-		else if (strncmp(k, "map_", 4) == 0) {
-			for (int i = 0; i < INPUT_REMAP_N; i++)
-				if (!strcmp(k + 4, input_map_key_name(i))) {
-					// Dense legacy files do not record intent. Preserve every
-					// represented binding, even an old factory-valued choice.
-					input_map_set(i, atoi(v));
-				}
-		} else if (strcmp(k, "hotkey_ff") == 0)
-			input_hotkey_load(0, v);
-		else if (strcmp(k, "hotkey_rewind") == 0)
-			input_hotkey_load(1, v);
-		else if (strcmp(k, "touch_stick") == 0)
-			g_cfg.touch_stick = atoi(v);
-		else if (strcmp(k, "touch_click_left") == 0)
-			g_cfg.touch_click_left = atoi(v) == 1;
-		else if (strcmp(k, "last_dir") == 0)
-			snprintf(g_cfg.last_dir, sizeof(g_cfg.last_dir), "%s", v);
-		else if (strcmp(k, "games_dir") == 0)
-			snprintf(g_cfg.games_dir, sizeof(g_cfg.games_dir), "%s", v);
-		else if (strcmp(k, "last_game") == 0)
-			snprintf(g_cfg.last_game, sizeof(g_cfg.last_game), "%s", v);
-		else if (strcmp(k, "last_game_save") == 0)
-			snprintf(g_cfg.last_game_save, sizeof(g_cfg.last_game_save), "%s", v);
-		else if (strcmp(k, "last_game_state") == 0)
-			snprintf(g_cfg.last_game_state, sizeof(g_cfg.last_game_state), "%s", v);
-		else if (strcmp(k, "last_game_path") == 0)
-			snprintf(g_cfg.last_game_path, sizeof(g_cfg.last_game_path), "%s", v);
-		else if (strcmp(k, "stretch") == 0)
-			g_cfg.stretch = atoi(v) != 0;
-		else if (strcmp(k, "bottom_off") == 0)
-			g_cfg.bottom_off = atoi(v) != 0;
-		else if (strcmp(k, "controller") == 0)
-			g_cfg.controller = atoi(v) == 1;
-		else if (strcmp(k, "debug") == 0)
-			g_cfg.debug = atoi(v) != 0;
-		else if (strcmp(k, "smooth") == 0)
-			g_cfg.smooth = atoi(v) != 0;
-		else if (strcmp(k, "stereo_style") == 0)
-			g_cfg.stereo_screen = atoi(v) == 1;
-		else if (strcmp(k, "show_fps") == 0)
-			g_cfg.show_fps = atoi(v) >= 0 && atoi(v) <= 2 ? atoi(v) : 0;
-		else if (!strcmp(k, "hand_skin") || !strcmp(k, "hand_gloves")) {
-			bool skin = k[5] == 's';
-			for (int i = 0; i < (skin ? HAND_SKINS : HAND_GLOVES); i++)
-				if (!strcmp(v, skin ? hand_skin_id[i] : hand_glove_id[i])) *(skin ? &g_cfg.hand_skin : &g_cfg.hand_glove) = i;
-		}
-		else if (strcmp(k, "theme") == 0) {
-			g_cfg.theme = theme_from_saved_id(v);   // a room style; retired themes (rustic-room, dark, ...) are Day
-		}
-
-		taken++;
+	if (!strcmp(k, seen_key)) {
+		if (!import && strlen(v) < sizeof(config_seen_version)) snprintf(config_seen_version, sizeof(config_seen_version), "%s", v);
+		return true;
 	}
-	if (g_cfg.touch_stick < -1 || g_cfg.touch_stick > 1) g_cfg.touch_stick = -1;
-	return taken;
+	if (!strcmp(k, "welcome")) {   // the first-launch welcome's flag (welcome.c): not a setting
+		if (!import) config_welcome = atoi(v) ? 1 : 0;
+		return true;
+	}
+	if (!strcmp(k,"settings_format"))return true;
+	if (!strcmp(k,"map_singles")) { map_singles=atoi(v); return true; }
+	if (strcmp(k, "touch_slots")) config_user_changed(k);
+
+	if (strncmp(k, "core.", 5) == 0) {
+		bool stored;
+		config_set_override(k + 5,v,&stored);
+		return stored;
+	}
+	else if (strncmp(k, "map_", 4) == 0) {
+		for (int i = 0; i < INPUT_REMAP_N; i++)
+			if (!strcmp(k + 4, input_map_key_name(i))) {
+				// Dense legacy files do not record intent. Preserve every
+				// represented binding, even an old factory-valued choice.
+				input_map_set(i, atoi(v));
+			}
+	} else if (strcmp(k, "hotkey_ff") == 0)
+		input_hotkey_load(0, v);
+	else if (strcmp(k, "hotkey_rewind") == 0)
+		input_hotkey_load(1, v);
+	else if (strcmp(k, "touch_stick") == 0)
+		g_cfg.touch_stick = atoi(v);
+	else if (strcmp(k, "last_dir") == 0)
+		snprintf(g_cfg.last_dir, sizeof(g_cfg.last_dir), "%s", v);
+	else if (strcmp(k, "games_dir") == 0)
+		snprintf(g_cfg.games_dir, sizeof(g_cfg.games_dir), "%s", v);
+	else if (strcmp(k, "last_game") == 0)
+		snprintf(g_cfg.last_game, sizeof(g_cfg.last_game), "%s", v);
+	else if (strcmp(k, "last_game_save") == 0)
+		snprintf(g_cfg.last_game_save, sizeof(g_cfg.last_game_save), "%s", v);
+	else if (strcmp(k, "last_game_state") == 0)
+		snprintf(g_cfg.last_game_state, sizeof(g_cfg.last_game_state), "%s", v);
+	else if (strcmp(k, "last_game_path") == 0)
+		snprintf(g_cfg.last_game_path, sizeof(g_cfg.last_game_path), "%s", v);
+	else if (strcmp(k, "stretch") == 0)
+		g_cfg.stretch = atoi(v) != 0;
+	else if (strcmp(k, "controller") == 0)
+		g_cfg.controller = atoi(v) == 1;
+	else if (strcmp(k, "debug") == 0)
+		g_cfg.debug = atoi(v) != 0;
+	else if (strcmp(k, "smooth") == 0)
+		g_cfg.smooth = atoi(v) != 0;
+	else if (strcmp(k, "stereo_style") == 0)
+		g_cfg.stereo_screen = atoi(v) == 1;
+	else if (strcmp(k, "show_fps") == 0)
+		g_cfg.show_fps = atoi(v) >= 0 && atoi(v) <= 2 ? atoi(v) : 0;
+	else if (!strcmp(k, "hand_skin") || !strcmp(k, "hand_gloves")) {
+		bool skin = k[5] == 's';
+		for (int i = 0; i < (skin ? HAND_SKINS : HAND_GLOVES); i++)
+			if (!strcmp(v, skin ? hand_skin_id[i] : hand_glove_id[i])) *(skin ? &g_cfg.hand_skin : &g_cfg.hand_glove) = i;
+	}
+	else if (strcmp(k, "theme") == 0) {
+		g_cfg.theme = theme_from_saved_id(v);   // a room style; retired themes (rustic-room, dark, ...) are Day
+	}
+	else if (strcmp(k, "action_rail_side") == 0) {
+		if (!strcmp(v, "left") || !strcmp(v, "0")) rail_side_pref = 0;
+		else if (!strcmp(v, "right") || !strcmp(v, "1")) rail_side_pref = 1;
+		else rail_side_pref = -1;
+	}
+	else if (strcmp(k, "action_rail_labels") == 0) {
+		if (!strcmp(v, "0") || !strcmp(v, "off") || !strcmp(v, "false")) rail_labels_pref = 0;
+		else if (!strcmp(v, "1") || !strcmp(v, "on") || !strcmp(v, "true")) rail_labels_pref = 1;
+		else rail_labels_pref = -1;
+	}
+	else if (strcmp(k, "action_rail_style") == 0) {
+		if (!strcmp(v, "hand") || !strcmp(v, "sketch") || !strcmp(v, "0")) button_style_pref = 0;
+		else if (!strcmp(v, "clean") || !strcmp(v, "1")) button_style_pref = 1;
+		else button_style_pref = -1;
+	}
+	else if (config_customize_parse(k, v)) { /* Customize > Font / Icons (config_customize.c) */ }
+	else if (strcmp(k, "paper_style") == 0) {
+		paper_style_pref = -1;
+		for (int i = 0; i < 4; i++)
+			if (!strcmp(v, paper_style_names[i]) || (v[0] == '0' + i && !v[1])) paper_style_pref = i;
+	}
+	else if (strcmp(k, "auto_dim_bottom") == 0) {
+		if (!strcmp(v, "0") || !strcmp(v, "off") || !strcmp(v, "false")) auto_dim_pref = 0;
+		else auto_dim_pref = 1;
+	}
+	return true;
 }
 
-/* One cold scan preserves legacy per-game and per-system handedness. */
-static bool legacy_left_file(const char *path)
+static bool config_entries_finish(config_entry *entry,bool apply,bool import)
 {
- FILE *f=fopen(path,"r");if(!f)return false;
- char line[160],key[64];int value;bool left=false;
- while(fgets(line,sizeof(line),f))if(sscanf(line,"%63[^=]=%d",key,&value)==2 && value &&
-  (!strcmp(key,"touch_click_left") || !strcmp(key,"touch_side")))left=true;
- fclose(f);return left;
-}
-static bool legacy_left_dir(const char *path)
-{
- DIR *d=opendir(path);if(!d)return false;struct dirent *entry;bool left=false;
- while((entry=readdir(d))) {
-  size_t n=strlen(entry->d_name);if(n<4 || strcmp(entry->d_name+n-4,".ini"))continue;
-  char file[PATH_LEN+512];snprintf(file,sizeof(file),"%s/%s",path,entry->d_name);
-  if(legacy_left_file(file)){left=true;break;}
+ bool ok=true;
+ while(entry){
+  config_entry *next=entry->next;
+  if(apply && ok)ok=config_apply_entry(entry->text,entry->text+entry->value,import);
+  free(entry);
+  entry=next;
  }
- closedir(d);return left;
+ return ok;
 }
+
+/* A read, close or allocation failure publishes none of the parsed records.
+ * Only the legacy import has a file-wide limit. */
+static config_result config_parse(FILE *f, bool import, config_entry **entries)
+{
+ char line[PATH_LEN + 64];
+ unsigned lines=0, skipped=0;
+ size_t bytes=0;
+ config_entry **tail=entries;
+ bool complete=true;
+ if(!import){config_read_hash=CONFIG_HASH_SEED;config_read_length=0;config_read_whole=true;}
+ while(complete && fgets(line,sizeof(line),f)){
+  size_t len=strlen(line);
+  if(!import){   /* what config_save compares an unchanged exit against, made here: no second read of the card */
+   if(!len || (len==sizeof(line)-1 && line[len-1]!='\n'))config_read_whole=false;
+   config_read_hash=config_hash(config_read_hash,line,len);config_read_length+=len;
+  }
+  if(++lines>CONFIG_LINES_MAX || (import && (bytes+=len)>CONFIG_IMPORT_MAX)){complete=false;break;}
+  if(len==sizeof(line)-1 && line[len-1]!='\n'){
+   int c=fgetc(f);
+   if(import && c!=EOF && ++bytes>CONFIG_IMPORT_MAX){complete=false;break;}
+   if(c!=EOF && c!='\n'){
+    skipped++;
+    while((c=fgetc(f))!=EOF){
+     if(import && ++bytes>CONFIG_IMPORT_MAX){complete=false;break;}
+     if(c=='\n')break;
+    }
+    continue;
+   }
+  }
+  if(!import && !strncmp(line,"map_",4) && (!len || line[len-1]!='\n')){complete=false;break;}
+  char *k=trim(line),*eq=strchr(k,'=');
+  if(*k=='#' || *k==';' || !eq)continue;
+  *eq=0;
+  char *v=trim(eq+1);
+  k=trim(k);
+  if(!import && !control_record_valid(k,v)){complete=false;break;}
+  if(retired(k) || (!strncmp(k,"core.",5) && forced_core(k+5)) || (import && !importable(k,v)))continue;
+  size_t key_size=strlen(k)+1,value_size=strlen(v)+1;
+  config_entry *entry=malloc(sizeof(*entry)+key_size+value_size);
+  if(!entry){complete=false;break;}
+  entry->next=NULL;entry->value=key_size;
+  memcpy(entry->text,k,key_size);
+  memcpy(entry->text+key_size,v,value_size);
+  *tail=entry;tail=&entry->next;
+ }
+ complete=complete && feof(f) && !ferror(f);
+ if(fclose(f))complete=false;
+ if(skipped)log_printf("config: skipped %u overlong settings line(s)\n",skipped);
+ return complete?CONFIG_READ:CONFIG_PARTIAL;
+}
+
+/* The menu choice already has the right meaning. Retire the old play-only
+ * override without turning an inherited theme default into an explicit choice. */
 static void migrate_touch_side(void)
 {
- const char *marker=APP_SD_ROOT "/config/touch-side-migrated-v1";
+ if(bbp_family_blocked(true))return;
+ const char *marker=bbp_touch_side_marker();
  FILE *f=fopen(marker,"r");if(f){fclose(f);return;}
- bool left=g_cfg.touch_click_left || legacy_left_file(PSX3D_CONFIG) || legacy_left_dir(APP_SD_ROOT "/games") || legacy_left_dir(APP_SD_ROOT "/config");
- if(left){g_cfg.touch_click_left=1;config_user_changed("touch_click_left");config_save();}
- mkdir(APP_SD_ROOT "/config",0777);f=safe_begin(marker);
+ if(user_has("touch_click_left") && !config_save_sync())return;
+ mkdir(bbp_settings_dir(),0777);f=safe_begin(marker);
  if(f){fputs("1\n",f);safe_finish(f,marker,true);}
 }
 
-void config_load(void)
-{
-	FILE *f;
+static config_result config_status = CONFIG_UNREADABLE;
 
-	clear_overrides();
-	nuser = 0;
-	set_defaults();
-	config_welcome = -1;
-	config_seen_version[0] = 0;
-	safe_recover(PSX3D_CONFIG);
-	f = fopen(PSX3D_CONFIG, "r");
-	if (!f) {migrate_touch_side();return;}
-	config_parse(f, false);
-	fclose(f);
-	theme_menu_refresh();
-	g_cfg.bottom_off = 1;
-	migrate_touch_side();
-	config_sync_stereo();
+static void config_defaults_for_load(void)
+{
+ clear_overrides();
+ nuser=0;map_singles=0;
+ set_defaults();
+ config_welcome=-1;
+ config_seen_version[0]=0;
 }
 
-/* J-06: a PSX3D player's app-wide settings come over on BreadBox's very first start: PSX3D's
+#if BB_PROGRESS_PATHS
+static BB_MENU_CODE config_result config_read_at(const char *path, config_entry **entries)
+{
+ char bak[SAFE_PATH_CAP], tmp[SAFE_PATH_CAP];
+ if(snprintf(bak,sizeof bak,"%s.bak",path)>=(int)sizeof bak || snprintf(tmp,sizeof tmp,"%s.tmp",path)>=(int)sizeof tmp)
+  return CONFIG_UNREADABLE;
+ safe_text_result_t checked=safe_text_recover_prepare(path,CONFIG_FILE_MAX);
+ FILE *f=checked==SAFE_TEXT_READY?fopen(path,"r"):NULL;
+ if(f)return config_parse(f,false,entries);
+ if(checked!=SAFE_TEXT_MISSING && checked!=SAFE_TEXT_PARKED)return CONFIG_UNREADABLE;
+
+ checked=safe_text_recover_prepare(bak,CONFIG_FILE_MAX);
+ f=checked==SAFE_TEXT_READY?fopen(bak,"r"):NULL;
+ if(!f){
+  if(checked!=SAFE_TEXT_MISSING && checked!=SAFE_TEXT_PARKED)return CONFIG_UNREADABLE;
+  safe_name_t temp=safe_name(tmp,NULL);
+  return temp==SAFE_NAME_ABSENT?CONFIG_MISSING:temp==SAFE_NAME_PRESENT?CONFIG_PARTIAL:CONFIG_UNREADABLE;
+ }
+ config_result result=config_parse(f,false,entries);
+ /* Text .tmp may be incomplete. Restore only the fully read backup, and
+  * leave its original name on any failure. */
+ if(result==CONFIG_READ &&
+    (safe_name(path,NULL)!=SAFE_NAME_ABSENT || rename(bak,path)))
+  result=CONFIG_UNREADABLE;
+ return result;
+}
+static BB_MENU_CODE bool config_any_at(const char *path, bool require_stat)
+{
+ static const char *const suffix[] = {"", ".bak", ".tmp"};
+ char name[SAFE_PATH_CAP];
+ for(unsigned i=0;i<3;i++){
+  if(snprintf(name,sizeof name,"%s%s",path,suffix[i])>=(int)sizeof name)return true;
+  if(require_stat){struct stat st; if(!stat(name,&st))return true;}
+  else if(safe_name(name,NULL)!=SAFE_NAME_ABSENT)return true;
+ }
+ return false;
+}
+#endif
+
+/* A settings file is small text. Do not open a directory or walk an
+ * unbounded file at boot; preserve such entries under the first .bad name. */
+static BB_MENU_CODE config_result config_read(config_entry **entries)
+{
+#if BB_PROGRESS_PATHS
+	return config_read_at(bbp_config_file(), entries);
+#else
+	safe_text_result_t checked=safe_text_recover_prepare(BBP_CONFIG_FILE,CONFIG_FILE_MAX);
+	FILE *f=checked==SAFE_TEXT_READY?fopen(BBP_CONFIG_FILE,"r"):NULL;
+ if(f)return config_parse(f,false,entries);
+	if(checked!=SAFE_TEXT_MISSING && checked!=SAFE_TEXT_PARKED)return CONFIG_UNREADABLE;
+
+	checked=safe_text_recover_prepare(BBP_CONFIG_FILE ".bak",CONFIG_FILE_MAX);
+	f=checked==SAFE_TEXT_READY?fopen(BBP_CONFIG_FILE ".bak","r"):NULL;
+ if(!f){
+	  if(checked!=SAFE_TEXT_MISSING && checked!=SAFE_TEXT_PARKED)return CONFIG_UNREADABLE;
+  safe_name_t tmp=safe_name(BBP_CONFIG_FILE ".tmp",NULL);
+  return tmp==SAFE_NAME_ABSENT?CONFIG_MISSING:tmp==SAFE_NAME_PRESENT?CONFIG_PARTIAL:CONFIG_UNREADABLE;
+ }
+ config_result result=config_parse(f,false,entries);
+ /* Text .tmp may be incomplete. Restore only the fully read backup, and
+  * leave its original name on any failure. */
+ if(result==CONFIG_READ &&
+    (safe_name(BBP_CONFIG_FILE,NULL)!=SAFE_NAME_ABSENT || rename(BBP_CONFIG_FILE ".bak",BBP_CONFIG_FILE)))
+  result=CONFIG_UNREADABLE;
+ return result;
+#endif
+}
+
+BB_MENU_CODE config_result config_load(void)
+{
+ config_entry *entries=NULL;
+ config_status=config_read(&entries);
+ config_defaults_for_load();
+ if(!config_entries_finish(entries,config_status==CONFIG_READ,false)){
+  config_status=CONFIG_PARTIAL;
+  config_defaults_for_load();
+ }
+ if(g_cfg.touch_stick < -1 || g_cfg.touch_stick > 1)g_cfg.touch_stick=-1;
+ theme_menu_refresh();
+ g_cfg.bottom_off = 0;
+ config_sync_stereo();
+ if(config_status==CONFIG_UNREADABLE || config_status==CONFIG_PARTIAL)
+  log_printf("config: %s; writes disabled\n",config_status==CONFIG_PARTIAL?"incomplete read":"unreadable");
+ config_remember_loaded();
+ return config_status;
+}
+
+bool config_recover_defaults(void)
+{
+ if(config_status!=CONFIG_UNREADABLE && config_status!=CONFIG_PARTIAL)return false;
+ if(sw_o3ds || !bb_writer_begin())return false;
+ bool parked=safe_set_aside(bbp_config_file());
+ bb_writer_end();
+ if(!parked)return false;
+ config_status=CONFIG_MISSING;
+ config_forget_written();
+ return true;
+}
+
+void config_migrate_touch_side(void)
+{
+ if(config_status==CONFIG_READ || config_status==CONFIG_MISSING)migrate_touch_side();
+}
+
+/* a PSX3D player's app-wide settings come over on BreadBox's very first start: PSX3D's
  * config.ini is only read, never changed. It is read like BreadBox's own (config_parse), minus its
  * Continue lines (the save import brings Continue), and BreadBox writes its own file from what it
  * understood (config_save): unknown keys and values stay behind. Never when BreadBox has settings
- * of its own; a file over CONFIG_FILE_MAX is left alone. */
+ * of its own; a file over CONFIG_IMPORT_MAX is left alone. */
 PSX3D_COLD bool config_present(void)
 {
-	static const char *const mine[] = { PSX3D_CONFIG, PSX3D_CONFIG ".bak", PSX3D_CONFIG ".tmp" };
+#if BB_PROGRESS_PATHS
+	return config_any_at(bbp_config_file(), true);
+#else
+	static const char *const mine[] = { BBP_CONFIG_FILE, BBP_CONFIG_FILE ".bak", BBP_CONFIG_FILE ".tmp" };
 	struct stat st;
 	for (unsigned i = 0; i < 3; i++)
 		if (!stat(mine[i], &st))
 			return true;
 	return false;
+#endif
 }
 
 bool config_import_psx3d(void)
 {
 	struct stat st;
-	if (config_present())
+#if BB_PROGRESS_PATHS
+	if (config_present() || config_any_at(bbp_config_file(), false))
 		return false;
-	FILE *in = fopen(APP_LEGACY_PSX3D_ROOT "/config.ini", "r");
+#else
+	if (config_present() || safe_name(BBP_CONFIG_FILE,NULL)!=SAFE_NAME_ABSENT ||
+	    safe_name(BBP_CONFIG_FILE ".bak",NULL)!=SAFE_NAME_ABSENT ||
+	    safe_name(BBP_CONFIG_FILE ".tmp",NULL)!=SAFE_NAME_ABSENT)
+		return false;
+#endif
+	FILE *in = fopen(BBP_LEGACY_CONFIG_FILE, "r");
 	if (!in)
-		in = fopen(APP_LEGACY_PSX3D_ROOT "/config.ini.bak", "r");
+		in = fopen(BBP_LEGACY_CONFIG_FILE ".bak", "r");
 	if (!in)
 		return false;
-	if (!fstat(fileno(in), &st) && st.st_size > CONFIG_FILE_MAX) {
+	if (!fstat(fileno(in), &st) && st.st_size > CONFIG_IMPORT_MAX) {
 		fclose(in);
 		log_printf("config: PSX3D app settings NOT copied (%ld bytes)\n", (long)st.st_size);
 		return false;
 	}
-	clear_overrides();
-	nuser = 0;
-	set_defaults();
-	config_welcome = -1;   // BreadBox's own first start decides it (welcome.c), never PSX3D's file
-	options_core_list();
-	unsigned n = config_parse(in, true);
+ config_entry *entries=NULL;
+ options_core_list();
+ if(config_parse(in,true,&entries)!=CONFIG_READ){
+  config_entries_finish(entries,false,true);
+  log_printf("config: PSX3D app settings NOT copied (incomplete read)\n");
+  return false;
+ }
+ config_defaults_for_load();
+ if(!config_entries_finish(entries,true,true)){
+  config_defaults_for_load();
+  return false;
+ }
+ if(g_cfg.touch_stick < -1 || g_cfg.touch_stick > 1)g_cfg.touch_stick=-1;
+ config_status=CONFIG_MISSING;
 	/* PSX3D's Continue never comes over here (the save import brings it, validated): the four
 	 * Continue fields, last_game through last_game_path (app_config.h), are cleared at once */
 	_Static_assert(offsetof(psx3d_config, last_game_path) - offsetof(psx3d_config, last_game) == 3 * sizeof(g_cfg.last_game),
 		"Continue fields are contiguous");
 	memset(g_cfg.last_game, 0, offsetof(psx3d_config, last_game_path) + sizeof(g_cfg.last_game_path) - offsetof(psx3d_config, last_game));
-	bool ok = !ferror(in);
-	fclose(in);
-	if (ok) {
-		config_save();
-		ok = last_save_ok;
-	}
-	log_printf("config: PSX3D app settings %s (%u settings)\n", ok ? "copied" : "NOT copied", n);
-	return ok;
+ config_forget_written();
+ bool copied=config_save_sync();
+ log_printf("config: PSX3D app settings %s\n",copied?"copied":"NOT copied");
+ return copied;
 }
 
-bool config_last_save_ok(void) {return last_save_ok;}
-void config_save(void)
+/* The settings file's text, made on the menu thread from the live values (NULL: nothing to write). */
+static BB_MENU_CODE char *config_text(void)
 {
- last_save_ok=false;
- if(!bb_writer_begin())return;
-	if (sw_o3ds) {bb_writer_end();return;}   // test mode: leave the real settings alone
+	if (sw_o3ds) return NULL;   // test mode: leave the real settings alone
 	// In a game these belong to the game; config.ini keeps the all-games values.
 	int game_values[GAME_FIELDS] = {0};
 	if (in_game) {
@@ -424,59 +618,200 @@ void config_save(void)
 			*game_fields[i] = default_fields[i];
 		}
 	}
-	FILE *f = safe_begin(PSX3D_CONFIG);
-	if (!f)
-		goto done;
-	fprintf(f, "# " APP_NAME " settings\nsettings_format=3\ntouch_slots=1\n");
-	fprintf(f, "last_dir=%s\n", g_cfg.last_dir);
-	if (g_cfg.games_dir[0])
-		fprintf(f, "games_dir=%s\n", bb_games_dir_session && bb_unreadable_dir[0] ? bb_unreadable_dir : g_cfg.games_dir);   // a session fallback never replaces the saved folder
-	if (g_cfg.last_game_state[0])
-		fprintf(f, "last_game=%s\nlast_game_save=%s\nlast_game_state=%s\nlast_game_path=%s\n",
-			g_cfg.last_game, g_cfg.last_game_save, g_cfg.last_game_state, g_cfg.last_game_path);
-	int screen = in_game ? default_screen : config_screen_mode();
-#define SAVE_INT(key, value, factory) do { int v_ = (value); if (user_has(key) || v_ != (factory)) fprintf(f, key "=%d\n", v_); } while (0)
-	SAVE_INT("smooth", g_cfg.smooth, factory("smooth"));
-	SAVE_INT("show_fps", g_cfg.show_fps, factory("show_fps"));
-	SAVE_INT("stereo_style", g_cfg.stereo_screen, factory("stereo_style"));
-	if (g_cfg.theme != THEME_FACTORY())   // a look, not an intent: the default is never written
-		fprintf(f, "theme=%s\n", theme_get(g_cfg.theme)->id);
-	if (g_cfg.hand_skin != 1 && (unsigned)g_cfg.hand_skin < HAND_SKINS) fprintf(f, "hand_skin=%s\n", hand_skin_id[g_cfg.hand_skin]);
-	if (g_cfg.hand_glove > 0 && g_cfg.hand_glove < HAND_GLOVES) fprintf(f, "hand_gloves=%s\n", hand_glove_id[g_cfg.hand_glove]);
-	SAVE_INT("stretch", screen == 1, factory("screen") == 1);
-	SAVE_INT("touch_stick", in_game ? default_touch_stick : g_cfg.touch_stick, -1);
-	SAVE_INT("touch_click_left", g_cfg.touch_click_left, factory("touch_click_left"));
-	SAVE_INT("controller", in_game ? default_controller : g_cfg.controller, factory("controller"));
-	for (int i = 0; i < INPUT_HOTKEY_N; i++) {
-		int v = in_game ? default_hotkeys[i] : input_hotkey_get(i);
-		if (user_has(input_hotkey_key_name(i)) || v != input_hotkey_factory(i))
-			fprintf(f, "%s=%s\n", input_hotkey_key_name(i), input_hotkey_combo_name(v));
+	char *text = NULL;
+	size_t used = 0;
+	FILE *f = open_memstream(&text, &used);
+	if (f) {
+		fprintf(f, "# " APP_NAME " settings\nsettings_format=3\ntouch_slots=1\n");
+		fprintf(f, "last_dir=%s\n", g_cfg.last_dir);
+		if (g_cfg.games_dir[0])
+			fprintf(f, "games_dir=%s\n", bb_games_dir_session && bb_unreadable_dir[0] ? bb_unreadable_dir : g_cfg.games_dir);   // a session fallback never replaces the saved folder
+		if (g_cfg.last_game_state[0])
+			fprintf(f, "last_game=%s\nlast_game_save=%s\nlast_game_state=%s\nlast_game_path=%s\n",
+				g_cfg.last_game, g_cfg.last_game_save, g_cfg.last_game_state, g_cfg.last_game_path);
+		int screen = in_game ? default_screen : config_screen_mode();
+	#define SAVE_INT(key, value, factory) do { int v_ = (value); if (user_has(key) || v_ != (factory)) fprintf(f, key "=%d\n", v_); } while (0)
+		SAVE_INT("smooth", g_cfg.smooth, factory("smooth"));
+		SAVE_INT("show_fps", g_cfg.show_fps, factory("show_fps"));
+		SAVE_INT("stereo_style", g_cfg.stereo_screen, factory("stereo_style"));
+		int saved_theme = theme_saved_index();
+		if (saved_theme != THEME_FACTORY())
+			fprintf(f, "theme=%s\n", theme_get(saved_theme)->id);
+		if (g_cfg.hand_skin != 1 && (unsigned)g_cfg.hand_skin < HAND_SKINS) fprintf(f, "hand_skin=%s\n", hand_skin_id[g_cfg.hand_skin]);
+		if (g_cfg.hand_glove > 0 && g_cfg.hand_glove < HAND_GLOVES) fprintf(f, "hand_gloves=%s\n", hand_glove_id[g_cfg.hand_glove]);
+		if (rail_side_pref == 0 || rail_side_pref == 1)
+			fprintf(f, "action_rail_side=%s\n", rail_side_pref ? "right" : "left");
+		if (rail_labels_pref == 0 || rail_labels_pref == 1)
+			fprintf(f, "action_rail_labels=%d\n", rail_labels_pref ? 1 : 0);
+		if (button_style_pref == 0 || button_style_pref == 1)
+			fprintf(f, "action_rail_style=%s\n", button_style_pref ? "clean" : "hand");
+		config_customize_write(f);
+		if (paper_style_pref >= 0 && paper_style_pref < 4)
+			fprintf(f, "paper_style=%s\n", paper_style_names[paper_style_pref]);
+		if (user_has("auto_dim_bottom") || auto_dim_pref != 1)
+			fprintf(f, "auto_dim_bottom=%d\n", auto_dim_pref ? 1 : 0);
+		SAVE_INT("stretch", screen == 1, factory("screen") == 1);
+		SAVE_INT("touch_stick", in_game ? default_touch_stick : pending_maps ? pending_maps[CONTROL_STICK] : g_cfg.touch_stick, -1);
+		SAVE_INT("controller", in_game ? default_controller : g_cfg.controller, factory("controller"));
+		for (int i = 0; i < INPUT_HOTKEY_N; i++) {
+			int v = in_game ? default_hotkeys[i] : input_hotkey_get(i);
+			if (user_has(input_hotkey_key_name(i)) || v != input_hotkey_factory(i))
+				fprintf(f, "%s=%s\n", input_hotkey_key_name(i), input_hotkey_combo_name(v));
+		}
+		for (int i = 0; i < INPUT_REMAP_N; i++) {
+			char key[64]; snprintf(key, sizeof(key), "map_%s", input_map_key_name(i));
+			int v = in_game ? default_maps[i] : pending_maps ? pending_maps[i] : input_map_raw(i);
+			int factory = i >= INPUT_PHYSICAL_N ? INPUT_BIND_PRESET : input_map_factory(i);
+			if ((user_has(key) && !(pending_restore&(1u<<i))) || v != factory) fprintf(f, "%s=%d\n", key, v);
+		}
+  unsigned singles=pending_maps?(unsigned)pending_maps[CONTROL_SINGLES]:map_singles;
+  if(singles)fprintf(f,"map_singles=%u\n",singles);
+	#undef SAVE_INT
+		if (g_cfg.debug)
+			fprintf(f, "debug=1\n");
+		if (config_seen_version[0]) fprintf(f, seen_format, config_seen_version);
+		if (config_welcome >= 0)   // kept by every reset: it is not a setting
+			fprintf(f, "welcome=%d\n", config_welcome);
+		for (int i = 0; i < novr; i++) {
+			char key[64]; snprintf(key, sizeof(key), "core.%s", ovr[i].key);
+			if (retired(key) || !user_has(key) || forced_core(ovr[i].key)) continue; // internal synchronization is never user intent
+			if (strcmp(ovr[i].key, WS_KEY) == 0)
+				fprintf(f, "core.%s=%s\n", ovr[i].key, screen == 2 ? WS_Q16 : "0");
+			else fprintf(f, "core.%s=%s\n", ovr[i].key, ovr[i].value);
+		}
+		bool failed = ferror(f) != 0;   /* a memory stream that could not grow: the text is cut, never written */
+		if (fclose(f) || failed) {free(text); text = NULL;}
 	}
-	for (int i = 0; i < INPUT_REMAP_N; i++) {
-		char key[64]; snprintf(key, sizeof(key), "map_%s", input_map_key_name(i));
-		int v = in_game ? default_maps[i] : input_map_raw(i);
-		int factory = i >= INPUT_PHYSICAL_N ? INPUT_BIND_PRESET : input_map_factory(i);
-		if (user_has(key) || v != factory) fprintf(f, "%s=%d\n", key, v);
-	}
-#undef SAVE_INT
-	if (g_cfg.debug)
-		fprintf(f, "debug=1\n");
-	if (config_seen_version[0]) fprintf(f, seen_format, config_seen_version);
-	if (config_welcome >= 0)   // kept by every reset: it is not a setting
-		fprintf(f, "welcome=%d\n", config_welcome);
-	for (int i = 0; i < novr; i++) {
-		char key[64]; snprintf(key, sizeof(key), "core.%s", ovr[i].key);
-		if (retired(key) || !user_has(key) || forced_core(ovr[i].key)) continue; // internal synchronization is never user intent
-		if (strcmp(ovr[i].key, WS_KEY) == 0)
-			fprintf(f, "core.%s=%s\n", ovr[i].key, screen == 2 ? WS_Q16 : "0");
-		else fprintf(f, "core.%s=%s\n", ovr[i].key, ovr[i].value);
-	}
-	last_save_ok=safe_finish(f, PSX3D_CONFIG, true);
-done:
- bb_writer_end();
 	if (in_game)
 		for (int i = 0; i < GAME_FIELDS; i++) *game_fields[i] = game_values[i];
+	return text;
 }
+
+/* Written by the later thread (the SD card is slow: one write took 0.4-1.8 s on the owner's console, on the menu thread, at every
+ * Settings exit). The same atomic steps as every file (tmp, rename, .bak: a power cut leaves the whole old or the whole new file).
+ *
+ * Hand-over: one word, changed only by atomic exchange / compare-exchange (no store-then-load pair between two variables, so no
+ * ARM store-load reordering can strand a text). Bit 0 = a writer job is queued or running; the rest = the newest text not yet
+ * taken (a config_job, or NULL). The menu swaps its text in (latest wins, an older untaken text is freed); the writer takes
+ * the text out, or, finding none, ends its job with 1 -> 0. Nothing is locked while the card is written.
+ *
+ * Results go one way, writer -> menu: the sequence number of the newest text written whole (written_seq) and of the newest text
+ * that failed (failed_seq). The menu alone owns what it asked for last (asked_*). The texts only live on the heap from the
+ * hand-over to the end of their write: nothing of the settings file stays allocated across a game (the comparison keeps a hash). */
+typedef struct {unsigned seq; size_t length; char text[];} config_job;
+enum {CONFIG_WRITE_TRIES = 3, CONFIG_JOB = 1};
+static uintptr_t config_word BB_LATE_BSS;
+static unsigned config_written_seq BB_LATE_BSS, config_failed_seq BB_LATE_BSS;   /* writer -> menu */
+static bool config_notice_due BB_LATE_BSS;   /* a write failed every try: the overlay says so once (config_save_notice_take) */
+static unsigned config_asked_seq BB_LATE_BSS;   /* written by the menu thread only (atomic: the update worker reads it): the newest text handed over */
+static uint64_t config_asked_hash BB_LATE_BSS;
+static size_t config_asked_length BB_LATE_BSS;
+static bool config_asked_known BB_LATE_BSS;   /* written by the menu thread only (atomic, as above). false: what the card holds is not known */
+
+static const char config_unwritten_log[] BB_MENU_CONST = "config: settings NOT written (%d tries): kept to write again\n";
+static BB_MENU_CODE void config_write_run(void *unused)
+{
+	(void)unused;
+	for (;;) {
+		uintptr_t word = __atomic_load_n(&config_word, __ATOMIC_ACQUIRE);
+		if (word == CONFIG_JOB) {   /* nothing new: the job ends (a text swapped in meanwhile fails the exchange) */
+			if (__atomic_compare_exchange_n(&config_word, &word, 0, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break;
+			continue;
+		}
+		if (!__atomic_compare_exchange_n(&config_word, &word, CONFIG_JOB, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) continue;
+		config_job *job = (config_job *)(word & ~(uintptr_t)CONFIG_JOB);
+		bool ok = false;
+		for (int i = 0; i < CONFIG_WRITE_TRIES && !ok; i++) {
+#ifdef __3DS__
+			if (i) svcSleepThread(100000000LL);   /* a busy or briefly failing card: try again shortly */
+#endif
+			ok = config_write(job->text, job->length);
+		}
+		if (ok) __atomic_store_n(&config_written_seq, job->seq, __ATOMIC_RELEASE);
+		else {
+			__atomic_store_n(&config_failed_seq, job->seq, __ATOMIC_RELEASE);
+			__atomic_store_n(&config_notice_due, true, __ATOMIC_RELEASE);
+			log_printf(config_unwritten_log, CONFIG_WRITE_TRIES);
+		}
+		free(job);
+	}
+	bb_writer_end();   /* the reservation the menu took for this job (config_save) */
+}
+/* A load or a recovery that moved the file: what is on the SD card is no longer known */
+static BB_MENU_CODE void config_known(bool known) {__atomic_store_n(&config_asked_known, known, __ATOMIC_RELEASE);}
+static BB_MENU_CODE void config_forget_written(void) {config_known(false);}
+/* After a load: the file read whole is what the next unchanged save compares against (no second read of the card) */
+static BB_MENU_CODE void config_remember_loaded(void)
+{
+	bool known = config_status == CONFIG_READ && config_read_whole;
+	config_known(known);
+	if (!known) return;
+	config_asked_hash = config_read_hash;
+	config_asked_length = config_read_length;
+	unsigned seq = config_asked_seq + 1;
+	__atomic_store_n(&config_written_seq, seq, __ATOMIC_RELEASE);
+	__atomic_store_n(&config_asked_seq, seq, __ATOMIC_RELEASE);
+}
+static BB_MENU_CODE bool config_writable(void) {return (config_status == CONFIG_READ || config_status == CONFIG_MISSING) && !sw_o3ds;}
+
+static BB_MENU_CODE void config_queue_save(bool closing)
+{
+	if (!config_writable()) return;
+	char *text = config_text();
+	if (!text) {config_forget_written(); return;}
+	size_t length = strlen(text);
+	uint64_t hash = config_hash(CONFIG_HASH_SEED, text, length);
+	bool failed = __atomic_load_n(&config_failed_seq, __ATOMIC_ACQUIRE) == config_asked_seq;
+	if (config_asked_known && !failed && hash == config_asked_hash && length == config_asked_length) {   /* nothing changed: no SD operation */
+		free(text);
+		return;
+	}
+	/* one block, text after its header; reserved before it is queued (an update that holds the card: written at the next save) */
+	bool reserved = bb_writer_begin();
+	config_job *job = reserved ? malloc(sizeof(*job) + length + 1) : NULL;
+	if (job) memcpy(job->text, text, length + 1);
+	free(text);
+	if (!job) {
+		if (reserved) bb_writer_end();
+		config_forget_written();
+		return;
+	}
+	job->seq = config_asked_seq + 1;
+	job->length = length;
+	config_asked_hash = hash;
+	config_asked_length = length;
+	__atomic_store_n(&config_asked_seq, job->seq, __ATOMIC_RELEASE);
+	config_known(true);
+	uintptr_t old = __atomic_exchange_n(&config_word, (uintptr_t)job | CONFIG_JOB, __ATOMIC_ACQ_REL);
+	if (old & ~(uintptr_t)CONFIG_JOB) free((void *)(old & ~(uintptr_t)CONFIG_JOB));   /* not taken yet: replaced by the newer text */
+	if (old) bb_writer_end();   /* the running job writes it; it already holds a reservation */
+	else if (!closing) bb_later(BB_JOB_SETTINGS, config_write_run, NULL);
+	else if (!bb_later_try(BB_JOB_SETTINGS, config_write_run, NULL)) {
+		__atomic_store_n(&config_word, 0, __ATOMIC_RELEASE);
+		config_forget_written();
+		free(job);
+		bb_writer_end();
+	}
+}
+BB_MENU_CODE void config_save(void) { config_queue_save(false); }
+BB_MENU_CODE void config_save_on_exit(void) { config_queue_save(true); }
+/* True when the newest settings asked for are on the card whole. After bb_save_settle (the writer has ended) it is final. */
+BB_MENU_CODE bool config_last_save_ok(void)
+{
+	unsigned asked = __atomic_load_n(&config_asked_seq, __ATOMIC_ACQUIRE);
+	return config_writable() && __atomic_load_n(&config_asked_known, __ATOMIC_ACQUIRE) &&
+		__atomic_load_n(&config_written_seq, __ATOMIC_ACQUIRE) == asked;
+}
+/* The result is needed now on the menu thread (a seen-version that rolls back, the PSX3D copy): this write, done.
+ * Only the menu thread calls config_save / config_save_sync; other threads read config_last_save_ok. */
+BB_MENU_CODE bool config_save_sync(void)
+{
+	config_save();
+	bb_save_settle();
+	return config_last_save_ok();
+}
+/* A write failed every try since the last call: the menu shows the save-failed notice */
+BB_MENU_CODE bool config_save_notice_take(void) {return __atomic_exchange_n(&config_notice_due, false, __ATOMIC_ACQ_REL);}
 
 const char *config_core_override(const char *key)
 {
@@ -486,8 +821,9 @@ const char *config_core_override(const char *key)
 	return NULL;
 }
 
-void config_set_core_override(const char *key, const char *value)
+static void config_set_override(const char *key,const char *value,bool *stored)
 {
+ *stored=true;
 	// Retired settings never influence Auto or get written back to config.ini.
 	if (!strcmp(key, "pcsx_rearmed_frameskip_threshold") ||
 	    !strcmp(key, "pcsx_rearmed_frameskip_interval")) return;
@@ -495,20 +831,28 @@ void config_set_core_override(const char *key, const char *value)
 	    (!strcmp(value, "auto_threshold") || !strcmp(value, "fixed_interval"))) value = "auto";
 	for (int i = 0; i < novr; i++) {
 		if (strcmp(ovr[i].key, key) == 0) {
-			char *next = strdup(value);
-			if (!next) return;
+			char *next = bb_smallheap_dup(value);
+			if (!next) { *stored=false; return; }
 			free(ovr[i].value);
 			ovr[i].value = next;
 			return;
 		}
 	}
 	if (novr < MAX_OVERRIDES) {
-		char *next_key = strdup(key), *next_value = next_key ? strdup(value) : NULL;
-		if (!next_value) { free(next_key); return; }
+		char *next_key = bb_smallheap_dup(key), *next_value = next_key ? bb_smallheap_dup(value) : NULL;
+		if (!next_value) { free(next_key); *stored=false; return; }
 		ovr[novr].key = next_key;
 		ovr[novr].value = next_value;
 		novr++;
+		return;
 	}
+	*stored=false;
+}
+
+void config_set_core_override(const char *key,const char *value)
+{
+ bool stored;
+ config_set_override(key,value,&stored);
 }
 
 // Reset settings while keeping the library location and selection. Core option
@@ -517,17 +861,25 @@ void config_reset_defaults(void)
 {
 	if (in_game) return; // global reset is offered in the library
 	psx3d_config old = g_cfg;
-	char app_intent[16][64];int nintent=0;
- for(int i=0;i<nuser && nintent<16;i++) {
-  const char *k=user_keys[i];bool keep=!strcmp(k,"theme") || !strcmp(k,"hand_skin") || !strcmp(k,"hand_glove") || !strcmp(k,"sounds") || !strcmp(k,"music") || !strcmp(k,"debug") || !strcmp(k,"touch_click_left");
+	int old_rail_side = rail_side_pref;
+	int old_rail_labels = rail_labels_pref;
+	int old_button_style = button_style_pref;
+	char old_font[BB_CUSTOMIZE_ID_MAX], old_icons[BB_CUSTOMIZE_ID_MAX];
+	config_customize_keep(old_font, old_icons);
+	int old_paper_style = paper_style_pref;
+	int old_auto_dim = auto_dim_pref;
+	char app_intent[24][64];int nintent=0;
+ for(int i=0;i<nuser && nintent<24;i++) {
+  const char *k=user_keys[i];bool keep=!strcmp(k,"theme") || !strcmp(k,"hand_skin") || !strcmp(k,"hand_glove") || !strcmp(k,"sounds") || !strcmp(k,"music") || !strcmp(k,"debug") || !strcmp(k,"action_rail_side") || !strcmp(k,"action_rail_labels") || !strcmp(k,"action_rail_style") || config_customize_key(k) || !strcmp(k,"paper_style") || !strcmp(k,"auto_dim_bottom");
   for(int h=0;h<INPUT_HOTKEY_N;h++)if(!strcmp(k,input_hotkey_key_name(h)))keep=true;
   if(keep)snprintf(app_intent[nintent++],64,"%s",k);
  }
  int hotkeys[INPUT_HOTKEY_N];
 	for (int i = 0; i < INPUT_HOTKEY_N; i++)
 		hotkeys[i] = input_hotkey_get(i);
+	int saved_theme = theme_saved_index();
 	clear_overrides();
-	nuser = 0;
+	nuser = 0;map_singles=0;
 	set_defaults();
 	strcpy(g_cfg.last_dir, old.last_dir);
 	strcpy(g_cfg.games_dir, old.games_dir);
@@ -538,13 +890,20 @@ void config_reset_defaults(void)
 	// This is the PlayStation reset: the app's own values (look, hands, interface sound and music, developer tools)
 	// and the fast-forward / rewind hotkeys every system shares are not PlayStation settings and stay.
 	for(int i=0;i<nintent;i++)config_user_changed(app_intent[i]);
-	g_cfg.theme = old.theme;
+	theme_select(saved_theme);
+	if (old.theme != saved_theme) theme_show(old.theme);
 	g_cfg.hand_skin = old.hand_skin;
 	g_cfg.hand_glove = old.hand_glove;
 	g_cfg.sounds = old.sounds;
 	g_cfg.music = old.music;
 	g_cfg.debug = old.debug;
  g_cfg.touch_click_left=old.touch_click_left;
+	rail_side_pref = old_rail_side;
+	rail_labels_pref = old_rail_labels;
+	button_style_pref = old_button_style;
+	config_customize_restore(old_font, old_icons);
+	paper_style_pref = old_paper_style;
+	auto_dim_pref = old_auto_dim;
 	for (int i = 0; i < INPUT_HOTKEY_N; i++)
 		input_hotkey_set(i, hotkeys[i]);
 	theme_menu_refresh();
@@ -636,14 +995,16 @@ void config_set_screen_mode(int mode)
 // sdmc:/3ds/PSX3D/games.ini: "<game>=<screen mode>". Widescreen only suits
 // some games (others cull what they think is off-screen and the edges come
 // up empty), so the screen mode is remembered for each game.
-#define GAMES_INI PSX3D_DIR "/games.ini"
+#define GAMES_INI BBP_GAMES_INI_FILE
+#define GAMES_INI_MAX (1024 * 1024)   /* a bigger file is not read (and not rewritten) */
 
 static int game_screen_get(const char *game)
 {
 	char line[PATH_LEN + 16];
 	int mode = -1;
-	safe_recover(GAMES_INI);
-	FILE *f = fopen(GAMES_INI, "r");
+	FILE *f = safe_text_open(GAMES_INI, GAMES_INI_MAX);   // read where it is (the backup when the file is gone): reading renames nothing
+	if (!f && errno == ENOENT)
+		f = safe_text_open(GAMES_INI ".bak", GAMES_INI_MAX);
 	if (!f)
 		return -1;
 	while (fgets(line, sizeof(line), f)) {
@@ -659,10 +1020,11 @@ static int game_screen_get(const char *game)
 }
 
 static char cur_game[PATH_LEN];
+BB_MENU_CODE const char *config_game_key(void){return in_game?cur_game:NULL;}
 static bool legacy_screen_override;
 
-// a game starts: use its own screen mode if it has one
-void config_game_begin(const char *game)
+/* Remember the global settings before reading a game’s overrides. */
+static __attribute__((noinline, section(".bb_menu.text.game_scope_snapshot"))) void game_scope_snapshot(const char *game)
 {
 	snprintf(cur_game, sizeof(cur_game), "%s", game);
 	default_screen = config_screen_mode();
@@ -673,7 +1035,10 @@ void config_game_begin(const char *game)
 	for (int i = 0; i < INPUT_HOTKEY_N; i++) default_hotkeys[i] = input_hotkey_get(i);
 	for (int i = 0; i < GAME_FIELDS; i++) default_fields[i] = *game_fields[i];
 	in_game = true;
-	gamecfg_load(game);
+}
+
+static __attribute__((noinline, section(".bb_menu.text.game_scope_apply"))) void game_scope_apply(const char *game)
+{
 	for (int i = 0; i < GAME_FIELDS; i++) *game_fields[i] = gamecfg_int(game_field_keys[i], default_fields[i]);
 	config_sync_stereo();
 	for (int i = 0; i < INPUT_HOTKEY_N; i++) {
@@ -699,6 +1064,26 @@ void config_game_begin(const char *game)
 		config_set_screen_mode(mode);
 	log_printf("screen: %d (%s)\n", config_screen_mode(), mode >= 0 ? "this game" : "default");
 }
+
+/* Launch already drained pending Settings writes. */
+void config_game_begin(const char *game)
+{
+ game_scope_snapshot(game);
+ gamecfg_load(game);
+ game_scope_apply(game);
+ /* Editing another game must never replace the running hotkey profile. */
+#if defined(__3DS__) || defined(TEST_BUTTON_WRAPPERS)
+ config_open_control_hotkeys(game);
+#endif
+}
+
+__attribute__((noinline,section(".bb_menu.text.config_game_edit_begin"))) void config_game_edit_begin(const char *game)
+{
+	game_scope_snapshot(game);
+	gamecfg_open(game);
+	game_scope_apply(game);
+}
+
 
 // the screen mode changed in the menu: remember it for this game
 void config_game_set_screen(int mode)
@@ -730,51 +1115,13 @@ void config_game_end(void)
 		config_set_screen_mode(default_screen);
 }
 
-// Store only differences, so untouched controls continue to inherit globals.
-void config_controls_save(void)
-{
-	if (!in_game) { config_save(); return; }
-	gamecfg_unset("touch_controls"); // replaced by independent slot bindings
-	gamecfg_unset("map_TOUCH_SELECT"); // obsolete: SELECT is a physical button
-	for (int i = 0; i < INPUT_HOTKEY_N; i++) {
-		const char *key = input_hotkey_key_name(i);
-		if (input_hotkey_get(i) == default_hotkeys[i]) gamecfg_unset(key);
-		else gamecfg_set(key, input_hotkey_combo_name(input_hotkey_get(i)));
-	}
-	for (int i = 0; i < INPUT_REMAP_N; i++) {
-		char key[32];
-		snprintf(key, sizeof(key), "map_%s", input_map_key_name(i));
-		if (input_map_raw(i) == default_maps[i]) gamecfg_unset(key);
-		else gamecfg_set_int(key, input_map_raw(i));
-	}
-	if (g_cfg.touch_stick == default_touch_stick) gamecfg_unset("touch_stick");
-	else gamecfg_set_int("touch_stick", g_cfg.touch_stick);
-}
-
-void config_controls_defaults(void)
-{
-	if (in_game) {
-		for (int i = 0; i < INPUT_REMAP_N; i++) input_map_set(i, default_maps[i]);
-		for (int i = 0; i < INPUT_HOTKEY_N; i++) input_hotkey_set(i, default_hotkeys[i]);
-		g_cfg.touch_stick = default_touch_stick;
-
-	} else {
-		for (int i = 0; i < INPUT_REMAP_N; i++) { char key[64]; snprintf(key, sizeof(key), "map_%s", input_map_key_name(i)); user_forget(key); }
-		for (int i = 0; i < INPUT_HOTKEY_N; i++) user_forget(input_hotkey_key_name(i));
-		user_forget("touch_stick"); user_forget("touch_click_left");
-		input_map_reset();
-		g_cfg.touch_stick = -1;
-		g_cfg.touch_click_left = 0;
-	}
-	config_controls_save();
-	input_touch_reset();
-}
+#include "config_controls.inc"
 
 // Remove the pre-0.2 screen entry too, otherwise it would reappear next launch.
-static bool forget_legacy_screen(void)
+static __attribute__((noinline, noclone, optimize("Os"))) bool forget_legacy_screen(void)
 {
 	safe_recover(GAMES_INI);
-	FILE *in = fopen(GAMES_INI, "r");
+	FILE *in = safe_text_open(GAMES_INI, GAMES_INI_MAX);
 	if (!in) return errno == ENOENT;
 	FILE *out = safe_begin(GAMES_INI);
 	if (!out) { fclose(in); return false; }
@@ -796,7 +1143,8 @@ static bool forget_legacy_screen(void)
 
 bool config_game_reset(void)
 {
-	if (!in_game || !forget_legacy_screen() || !gamecfg_reset()) return false;
+	if (!in_game || (gamecfg_read_failed() && !gamecfg_start_over()) ||
+	    !forget_legacy_screen() || !gamecfg_reset()) return false;
 	legacy_screen_override = false;
 	legacy_mode = -1;
 	config_set_screen_mode(default_screen);
@@ -809,7 +1157,7 @@ bool config_game_reset(void)
 // Clear one override without changing global values or unrelated game keys.
 bool config_game_clear(const char *key)
 {
-	if (!in_game)
+	if (!in_game || gamecfg_read_failed())
 		return false;
 	if (!strcmp(key, "screen")) {
 		if (!forget_legacy_screen())
@@ -860,9 +1208,53 @@ void config_control_clear(int row)
 	input_touch_reset();
 }
 
+// A per-game choice equal to what the game would use without it is not an exception: drop it, so a later change of
+// the system value reaches this game and the Changed mark goes away. (Field keys: game_fields_store; core options:
+// the PlayStation settings page.)
+// Does the game's stored choice for key (screen, rewind, controller) equal what the game would use without it?
+BB_MENU_CODE static bool stored_is_inherited(const char *key)
+{
+	if (!strcmp(key, "screen")) {
+		/* The all-games Widescreen does not turn on a fix that costs much speed (WS_TOO_SLOW), so there the inherited
+		 * picture is 4:3 and a Widescreen choice is an exception. */
+		int policy = ws_console_policy();
+		if (policy < 0) policy = game_capabilities().widescreen;
+		return config_screen_mode() == (default_screen == 2 && policy == WS_TOO_SLOW ? 0 : default_screen);
+	}
+	if (!strcmp(key, "rewind"))
+		return (gamecfg_int(key, 0) != 0) == (factory(key) != 0);
+	if (!strcmp(key, "controller")) {
+		int inherited = game_capabilities().controller >= 0 ? game_capabilities().controller : default_controller;
+		return (gamecfg_int(key, 0) == 1) == (inherited == 1);
+	}
+	return false;
+}
+BB_MENU_CODE void config_game_drop_inherited(const char *key)
+{
+	if (!in_game || !key || !gamecfg_get(key) || !stored_is_inherited(key))
+		return;
+	if (!strcmp(key, "screen")) config_game_clear(key);
+	else { gamecfg_unset(key); options_mark_updated(); }
+}
+
 bool config_game_overridden(const char *key)
 {
 	return in_game && (gamecfg_get(key) || (!strcmp(key, "screen") && legacy_screen_override));
+}
+// The Changed mark of a PlayStation row: the game keeps a choice that differs from what it would use without it. A
+// frontend field stored equal to the system's value (the system changed to match it) is no exception.
+BB_MENU_CODE bool config_game_differs(const char *key)
+{
+	if (!in_game)
+		return false;
+	const char *stored = gamecfg_get(key);
+	if (stored)
+		for (int i = 0; i < GAME_FIELDS; i++)
+			if (!strcmp(key, game_field_keys[i]))
+				return atoi(stored) != default_fields[i];
+	if (stored && stored_is_inherited(key))
+		return false;   // screen, rewind, controller stored equal to what the game would have anyway
+	return config_game_overridden(key);
 }
 
 // Controller (technical layer): the player's per-game choice, the game's
@@ -875,7 +1267,7 @@ int config_controller(void)
 		return game_capabilities().controller;
 	return in_game ? default_controller : g_cfg.controller;
 }
-// Rewind (New 3DS, per game): on unless the player turned it off for this game.
+// Rewind (New 3DS, per game): off unless the player turned it on for this game.
 bool config_rewind_on(void)
 {
 	return g_new3ds && in_game && gamecfg_int("rewind", factory("rewind")) != 0;
@@ -891,7 +1283,62 @@ void config_game_reset_advanced(const char *const *keys, int n)
 
 
 int control_side(void) {return g_cfg.touch_click_left;}
-void control_side_set(int left) {g_cfg.touch_click_left=!!left;config_save();}
+
+BB_MENU_CODE int config_rail_side(void) { return rail_side_pref; }
+BB_MENU_CODE void config_rail_side_set(int side)
+{
+	if (side == 0 || side == 1) {
+		rail_side_pref = side;
+		config_user_changed("action_rail_side");
+	} else {
+		rail_side_pref = -1;
+		user_forget("action_rail_side");
+	}
+	config_save();
+}
+BB_MENU_CODE int config_rail_labels(void) { return rail_labels_pref; }
+BB_MENU_CODE void config_rail_labels_set(int on)
+{
+	if (on == 0 || on == 1) {
+		rail_labels_pref = on;
+		config_user_changed("action_rail_labels");
+	} else {
+		rail_labels_pref = -1;
+		user_forget("action_rail_labels");
+	}
+	config_save();
+}
+BB_MENU_CODE int config_button_style(void) { return button_style_pref; }
+BB_MENU_CODE void config_button_style_set(int style)
+{
+	if (style == 0 || style == 1) {
+		button_style_pref = style;
+		config_user_changed("action_rail_style");
+	} else {
+		button_style_pref = -1;
+		user_forget("action_rail_style");
+	}
+	config_save();
+}
+BB_MENU_CODE int config_paper_style(void) { return paper_style_pref; }
+BB_MENU_CODE void config_paper_style_set(int paper)
+{
+	if (paper >= 0 && paper < 4) {
+		paper_style_pref = paper;
+		config_user_changed("paper_style");
+	} else {
+		paper_style_pref = -1;
+		user_forget("paper_style");
+	}
+	config_save();
+}
+BB_MENU_CODE int config_auto_dim(void) { return auto_dim_pref; }
+BB_MENU_CODE void config_auto_dim_set(int on)
+{
+	auto_dim_pref = on ? 1 : 0;
+	config_user_changed("auto_dim_bottom");
+	config_save();
+}
 
 bool config_setting_changed(const char *key){return key && user_has(key);}
 void config_user_forget(const char *key){user_forget(key);}
@@ -904,27 +1351,51 @@ void config_core_default(const char *key)
  }
  options_mark_updated();
 }
-void config_room_defaults(void)
+void config_customize_defaults(void)
 {
- room_defaults();
+ hands_defaults();
+ rail_side_pref = -1;
+ rail_labels_pref = -1;
+ button_style_pref = -1;
+ config_customize_clear();
+ paper_style_pref = -1;
+ auto_dim_pref = 1;
  user_forget("theme");user_forget("hand_skin");user_forget("hand_gloves");
- theme_menu_refresh();config_save();
+ user_forget("action_rail_side");user_forget("action_rail_labels");user_forget("action_rail_style");user_forget("paper_style");user_forget("auto_dim_bottom");
+ config_save();
 }
 
 const char *bb_settings_hotkey_exception(int slot)
 {return in_game && slot>=0 && slot<INPUT_HOTKEY_N?gamecfg_get(input_hotkey_key_name(slot)):NULL;}
 int bb_settings_hotkey_get(int slot)
 { return slot>=0 && slot<INPUT_HOTKEY_N ? (in_game?default_hotkeys[slot]:input_hotkey_get(slot)):0; }
-static void shared_hotkey_change(int slot,int direction,bool reset)
+/* The Controls screen excludes the other speed shortcut as well as any
+ * system shortcuts. Customize has its own picker. Only save the final pair. */
+static void shared_hotkey_change(int slot,int direction,bool reset,bool controls,
+ bool (*clashes)(void *, unsigned),void *context)
 {
  if(slot<0 || slot>=INPUT_HOTKEY_N)return;
  int effective=input_hotkey_get(slot);
  bool exception=in_game && gamecfg_get(input_hotkey_key_name(slot));
  input_hotkey_set(slot,bb_settings_hotkey_get(slot));
- if(reset)input_hotkey_set(slot,input_hotkey_factory(slot));else input_hotkey_cycle(slot,direction);
+ if(reset)input_hotkey_set(slot,input_hotkey_factory(slot));
+ else {
+  int start=input_hotkey_get(slot);
+  int other=controls?bb_settings_hotkey_get(1-slot):0;
+  for(;;) {
+   input_hotkey_cycle(slot,direction);
+   int next=input_hotkey_get(slot);
+   if(!next || next==start || (next!=other && (!clashes || !clashes(context,input_hotkey_mask(slot)))))break;
+  }
+ }
  if(in_game){default_hotkeys[slot]=input_hotkey_get(slot);if(exception)input_hotkey_set(slot,effective);}
  config_user_changed(input_hotkey_key_name(slot));config_save();
 }
-void bb_settings_hotkey_cycle(int slot,int direction){shared_hotkey_change(slot,direction,false);}
-void bb_settings_hotkey_default(int slot){shared_hotkey_change(slot,0,true);}
-
+#ifdef BB_RETRO_SPEED
+BB_MENU_CODE void bb_settings_hotkey_cycle_filtered(int slot,int direction,
+ bool (*clashes)(void *, unsigned),void *context)
+{shared_hotkey_change(slot,direction,false,true,clashes,context);}
+#endif
+BB_MENU_CODE void bb_settings_controls_cycle(int slot,int direction){shared_hotkey_change(slot,direction,false,true,NULL,NULL);}
+void bb_settings_hotkey_cycle(int slot,int direction){shared_hotkey_change(slot,direction,false,false,NULL,NULL);}
+void bb_settings_hotkey_default(int slot){shared_hotkey_change(slot,0,true,false,NULL,NULL);}

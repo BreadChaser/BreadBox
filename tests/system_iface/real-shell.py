@@ -11,6 +11,12 @@ for path in [*(r/'app').rglob('*'), *(r/'platform/3ds').rglob('*')]:
  source=path.read_text()
  for line in source.splitlines():
   if 'bb_index_busy(' in line:
+   # a returning visit only asks whether the scan has ended (shelf.c return_try), not whether a snapshot is usable
+   if path.name=='shelf.c' and 'arriving && ended != BB_INDEX_SCANNING' in line:continue
+   # The artwork worker plans against the final index; deferring its start leaves the menu usable.
+   if path.name=='covers_collection.c' and 'collection_enabled' in line:continue
+   # The empty library keeps handling input while its message follows a retry.
+   if path.name=='home_empty.c' and 'checking && !bb_index_busy()' in line:continue
    assert '!bb_index_complete()' in line,str(path)+': use snapshot readiness: '+line
  assert not re.search(r'extern.*library_(?:index_busy|poll_index)',source),str(path)
 # A publication used to stat/read Continue again (175.7 ms on warm Azahar).

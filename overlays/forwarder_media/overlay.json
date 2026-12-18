@@ -1,0 +1,24 @@
+{
+  "name": "forwarder_media",
+  "tag": 3,
+  "abi": 2,
+  "import_bytes": 116,
+  "sdk_headers": true,
+  "entry": "bb_forwarder_media_entry",
+  "max_bytes": 65536,
+  "defines": ["BB_FORWARDER_MEDIA_OVERLAY_BUILD"],
+  "include_dirs": ["app/services", "app/ui"],
+  "sources": [
+    "forwarder_media_overlay.c",
+    "fw_clip.c",
+    "fw_wav.c",
+    "fw_ps1_audio.c",
+    "fw_jpeg.c",
+    "fw_snapshot.c",
+    "fw_qr.c",
+    "fw_ui_model.c",
+    "fw_ui_screen.c",
+    "../../modules/resident/mod_libc.c"
+  ],
+  "allowed_app_imports": []
+}

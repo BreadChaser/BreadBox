@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (p / '3ds').mkdir()
     (p / '3ds/svc.h').write_text('unsigned long long svcGetSystemTick(void);\n')
     (p / '3ds.h').write_text('#include <3ds/svc.h>\ntypedef unsigned long long u64;\nu64 osGetTime(void);\n')
-    (p / 'app_paths.h').write_text('#define PSX3D_DIR "."\n')
+    (p / 'app_paths.h').write_text('#define PSX3D_DIR "."\n#define BBP_ROOT PSX3D_DIR\n#include "bb_paths.h"\n')
     (p / 'app_log.h').write_text('void log_printf(const char *, ...);\n')
     (p / 'test.c').write_text(r'''
 #include <assert.h>

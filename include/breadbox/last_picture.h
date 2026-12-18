@@ -8,7 +8,10 @@
 #define BB_PICTURE_H 192
 void bb_last_picture_save(const char *game_path, const void *rgb565, int w, int h, int pitch);   // at quit
 bool bb_last_picture_read(const char *game_path, u16 *px, bool (*cancel)(void *), void *arg);
-bool bb_last_picture_load(const char *game_path, u16 *px);   // BB_PICTURE_W x BB_PICTURE_H, that game's only; NULL: whichever game
+bool bb_last_picture_load(const char *game_path, u16 *px);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+void bb_last_picture_fit(const void *pixels, int w, int h, int pitch, u16 *out);   // w x h into 256 x 192, as saved
+#endif   // BB_PICTURE_W x BB_PICTURE_H, that game's only; NULL: whichever game
 void bb_last_picture_release(void);   // a game starts: the newest picture's memory (its file is written)
 
 void bb_last_picture_from_screen(const char *game_path);    // the top screen's last picture, after a game

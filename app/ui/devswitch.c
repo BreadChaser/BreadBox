@@ -21,6 +21,15 @@ extern int gs_defer, gs_cap_auto;
 extern bool sw_aa;
 void debug_parse_switch(const char *word);
 
+#if !BB_DEV_REMOTE
+/* Release builds keep the switch parser but have no remote: define the state the
+ * menus still assign so their code and layout stay the same. */
+bool dev_remote, dev_bench, dev_bench_home;
+char dev_token[96], dev_update_url[256];
+int dev_ui_slot;
+int bb_remote_slot = -1, bb_remote_stereo = -1;
+#endif
+
 // Per-run overrides never persist to the user's config. Subsystem startup switches
 // remain startup-only: changing SOC/audio allocation mid-session is unsafe.
 bool switches_set(const char *word)
@@ -39,8 +48,16 @@ bool switches_set(const char *word)
 		sw_fs1 = sw_fs3 = false;
 		word = sw_noskip ? "o:frameskip_type=disabled" : "o:frameskip_type=auto";
 	}
-	const char *integer_keys[] = {"state=", "clock=", "cdra=", "gldbg=", "vramdump=", "autosavetest="};
-	const long limits[] = {9, 100, 1024, 0x7fffffff, 1000000, 3600};
+	const char *integer_keys[] = {"state=", "clock=", "cdra=", "gldbg=", "vramdump=",
+#ifdef BB_AUTOSAVE_TEST
+	                              "autosavetest="
+#endif
+	};
+	const long limits[] = {9, 100, 1024, 0x7fffffff, 1000000,
+#ifdef BB_AUTOSAVE_TEST
+	                       3600
+#endif
+	};
 	for (unsigned i = 0; i < sizeof(limits) / sizeof(*limits); i++) {
 		size_t n = strlen(integer_keys[i]);
 		if (!strncmp(word, integer_keys[i], n)) {
@@ -82,7 +99,11 @@ bool switches_set(const char *word)
 	static const char *flags[] = {"prof",         "stats",     "fs1",         "fs3",  "noskip",
 	                              "nogputhread",  "gputhread", "nosputhread", "acap", "renderer=gpu", "state0",    "gpuasync",
 	                              "nogpuasync",   "gpuflush",  "nogpuflush",  "aa", "rtt=old", "rtt=new", "rtt=auto", "rttcache=old", "rttcache=new", "ff=on", "ff=off", "submitstate=old", "submitstate=new", "submitclip=old", "submitclip=new", "submittex=old", "submittex=new", "pmuclass=on", "pmuclass=off", "pmurender=on", "pmurender=off", "pica_prims_old", "pica_prims_fast", "pica_prims_copy", "pica_prims_clip", "pica_prims_round", "skipgate=old", "skipgate=new", "texmask=old", "texmask=new", "texmemo=old", "texmemo=new", "idle=on", "idle=off", "stcap=main", "stcap=gpu", "stcap=auto", };
-	static const char *prefix[] = {"slider=", "stereo=", "state=", "autosavetest=", "gldbg=", "vramdump=", "pmu=", "cdra=", "clock="};
+	static const char *prefix[] = {"slider=", "stereo=", "state=",
+#ifdef BB_AUTOSAVE_TEST
+	                               "autosavetest=",   // writes saves (numbered slot 9) on a timer: only in builds made for it, never in a release
+#endif
+	                               "gldbg=", "vramdump=", "pmu=", "cdra=", "clock="};
 	bool known = false;
 	for (unsigned k = 0; k < sizeof(flags) / sizeof(*flags); k++)
 		if (!strcmp(word, flags[k]))

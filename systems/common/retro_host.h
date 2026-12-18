@@ -36,6 +36,7 @@ typedef struct {
  size_t (*rtc_size)(void);
  bool (*rtc_get)(void *,size_t), (*rtc_set)(const void *,size_t);
  uint32_t (*battery_generation)(void);
+ size_t state_size_growth; /* bytes added since the previous compatible state format */
 } bb_retro_ext;
 typedef struct {
  const bb_system_t *system;
@@ -50,12 +51,26 @@ typedef struct {
  unsigned screen_size; /* 0 Original, 1 Fit, 2 Stretch */
  bool filter;
  bool common_settings; /* schema rows: screen size, filter, audio */
+ bool defer_skipped;   /* the device runner keeps a picture it will not show and uploads it only when asked */
+ bool big_content_rules;   /* systems with large cartridges (Game Boy): a large file is read into linear memory so the heap's one big block stays for the core's own copy of it, and a state saved without its picture says so and keeps the older picture file. One byte: a fifth flag would move the fields behind it and the pinned bb_retro_bind */
  /* Externally paced adapters own upload/NULL/watchdog policy. Installing the
   * callback directly avoids dispatch and a second tick read per picture.
   * Such adapters use bind/run_frame, never step/pace. */
  retro_video_refresh_t video_refresh;
+#if defined(BB_CHEAT_EXTENDED_KEY) || defined(BB_RETRO_CONTENT_BUFFER)
+ /* Uses the 4-byte alignment hole before fps_num so sizeof(bb_retro_desc) stays 136 B on 3DS. */
+ const struct bb_retro_cart_cheats *cart_cheats;
+#endif
  uint64_t fps_num,fps_den; /* optional exact clock ratio, AV fps otherwise */
 } bb_retro_desc;
+#if defined(BB_CHEAT_EXTENDED_KEY) || defined(BB_RETRO_CONTENT_BUFFER)
+typedef struct bb_retro_cart_cheats {
+ const char *db_path;
+ uint8_t db_key[16];
+ unsigned max_active;
+ bool (*valid)(const char *);
+} bb_retro_cart_cheats;
+#endif
 typedef struct {
  /* Device services; platform adapter uses audio.c and the texture presenter. */
  uint64_t (*ticks)(void);
@@ -78,6 +93,10 @@ typedef struct {
  /* PCM auditing is diagnostic work, independent of delivery to the device. */
  bool audit_audio;
 } bb_retro_host;
+#ifdef BB_STATE_PREFLIGHT
+/* The optional adapter preflight runs before the shared runner changes live progress. */
+const char *bb_retro_state_refusal(const bb_retro_host *,const void *,size_t,const char **);
+#endif
 bool bb_retro_open(bb_retro_host *,const bb_retro_desc *,const bb_retro_services *,const struct retro_game_info *);
 void bb_retro_close(bb_retro_host *);
 /* Migration entry: install shared callbacks, then let the adapter own init/load
@@ -95,8 +114,22 @@ void bb_retro_pace(bb_retro_host *);
 void bb_retro_rebase(bb_retro_host *);
 bool bb_retro_battery(bb_retro_host *,void **,size_t *);
 bool bb_retro_state_save(bb_retro_host *,void *,size_t,size_t *);
+size_t bb_retro_legacy_state_size(const bb_retro_host *);
 bb_state_result bb_retro_state_load(bb_retro_host *,const void *,size_t,bool);
 /* Unaligned, pitched source -> RGB565 PICA tiles. False leaves output intact. */
+/* The newest skipped picture: only its address is kept (the core owns the pixels until it runs again), and
+ * bb_retro_flush uploads it when something needs the latest picture (pause, postcard, Continue snapshot). */
+typedef struct {const void *data;unsigned w,h;size_t pitch;enum retro_pixel_format format;bool valid;} bb_retro_deferred;
+void bb_retro_defer(bb_retro_deferred *,const void *,unsigned,unsigned,size_t,enum retro_pixel_format);
+/* Uploads the pending picture; a refused upload (GPU rights lost) keeps it pending and returns false. */
+bool bb_retro_flush(bb_retro_deferred *,bool (*upload)(const void *,unsigned,unsigned,size_t,enum retro_pixel_format));
+/* A snapshot of the newest picture: flush first, and only then read it. False when the newest picture could not be
+ * made current, so a checkpoint never records an older frame as if it were the latest. */
+bool bb_retro_snapshot(bb_retro_deferred *,bool (*upload)(const void *,unsigned,unsigned,size_t,enum retro_pixel_format),bool (*read)(void *),void *context);
+/* One picture from the core. track: pictures can be pending (Game Boy). A skipped picture is only remembered; a shown
+ * one is uploaded and, only once that succeeded, replaces whatever was pending; a refused shown one becomes the pending picture. */
+bool bb_retro_present(bb_retro_deferred *,bool track,bool skipped,bool (*upload)(const void *,unsigned,unsigned,size_t,enum retro_pixel_format),
+ const void *,unsigned,unsigned,size_t,enum retro_pixel_format);
 bool bb_retro_upload(uint16_t *,unsigned,unsigned,const void *,unsigned,unsigned,size_t,enum retro_pixel_format);
 void bb_retro_scale_aspect(unsigned,unsigned,float,unsigned,float *,float *);
 void bb_retro_scale(unsigned,unsigned,unsigned,float *,float *);

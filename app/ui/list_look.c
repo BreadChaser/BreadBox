@@ -5,45 +5,57 @@
 #include <citro2d.h>
 #include "list_look.h"
 #include "theme.h"
+#include "theme_pack.h"
+extern const bb_theme_pack *theme_pack_active(void) __attribute__((weak));
+#ifdef __3DS__
+#include "theme_assets.h"
+#include "r15_screens.h"
+#endif
 #include "ui.h"
 #include "ui_style.h"
 #include "libui.h"
+#include "doodle.h"
 #include "look_style.h"
 #include "covers.h"
+#include "cover_wait.h"
 #include "scene.h"
 #include "ui_format.h"
 #include "cold_code.h"
 #include "ui_trace.h"
+#include "letter_strip.h"
+#include "list_scene.h"
+#include "icons.h"
 
-static C2D_SpriteSheet backdrop;
+#if !defined(__3DS__) || defined(BB_UI_FIXTURES) || defined(BB_UI_TRACE_HOST)
 static flist_t games_list, systems_list;
-static PSX3D_COLD void list_home_rect(const bb_home_picture *, int, float *, float *, float *, float *);
+static void list_home_rect(const bb_home_picture *, int, float *, float *, float *, float *);
+#endif
 static PSX3D_COLD int home_count(const bb_home_picture *h) { return bb_home_count(h->have_continue); }
 static PSX3D_COLD const bb_home_place *home_place(const bb_home_picture *h, int i) { return bb_home_at(i,h->have_continue); }
 
-PSX3D_COLD void list_look_prepare(void)
+/* PSX3D's own pictures of the places (as in PSX3D v0.5.2); -1: the place has none, its shared icon is drawn. */
+static PSX3D_COLD int place_picture(const bb_home_place *p)
 {
- if(!backdrop)backdrop=C2D_SpriteSheetLoad("romfs:/gfx/psx3d_backdrop.t3x");
+ if(!theme_look_get(theme_look())->artwork)return -1;
+ return p->icon==UI_ICON_TOGETHER ? ICON_TOGETHER : p->icon==UI_ICON_SCOPE ? ICON_SETTINGS : p->icon==UI_ICON_QR ? ICON_SHARE : -1;
 }
-PSX3D_COLD void list_look_release(void)
+PSX3D_COLD void list_look_release(void) { list_scene_release(); }   /* before a game: the scene's textures and tables */
+#ifndef __3DS__
+/* The list's section name stays in the first row; the systems or games scroll under it. */
+static PSX3D_COLD const char *section_label(const shelf_view *v)
 {
- if(backdrop)C2D_SpriteSheetFree(backdrop);
- backdrop=NULL;
+ return v->level==SHELF_ALL ? "Systems" : v->sort==SHELF_SORT_RECENT ? "Recently played"
+  : v->sort==SHELF_SORT_MOST ? "Most played" : "All games";
 }
 static PSX3D_COLD const char *row_label(int i, void *ud)
 {
  const shelf_view *v=ud;
- if(i==0)return v->level==SHELF_ALL ? "Systems" : v->sort==SHELF_SORT_RECENT ? "Recently played"
-  : v->sort==SHELF_SORT_MOST ? "Most played" : "All games";
- return v->level==SHELF_ALL ? v->rows[i-1].name : v->rows[v->row].box[i-1].title;
+ return v->level==SHELF_ALL ? v->rows[i].name : v->rows[v->row].box[i].title;
 }
-static PSX3D_COLD bool row_heading(int i, void *ud) { (void)ud;return i==0; }
 static PSX3D_COLD const char *row_value(int i, void *ud)
 {
  static char value[32];
  const shelf_view *v=ud;
- if(i==0)return "";
- i--;
  if(v->level==SHELF_ALL)ui_format_games(value,sizeof(value),v->rows[i].n);
  else {
   const shelf_box *b=&v->rows[v->row].box[i];
@@ -66,6 +78,7 @@ static PSX3D_COLD const char *list_key(unsigned key)
  default:return "";
  }
 }
+#endif
 static PSX3D_COLD void played_line(const shelf_box *b, char *out, size_t cap)
 {
  if(!b || !b->last){snprintf(out,cap,"Not played yet");return;}
@@ -82,10 +95,12 @@ static PSX3D_COLD const shelf_box *focus_game(const shelf_view *v)
  int i=v->sel[r];
  return &v->rows[r].box[i>=0 && i<v->rows[r].n ? i : 0];
 }
+#if !defined(__3DS__) || defined(BB_UI_FIXTURES) || defined(BB_UI_TRACE_HOST)
 static PSX3D_COLD bool list_notice(const shelf_view *v)
 {
  return v->notice && v->t-v->notice_t<UI_LOOK_NOTICE_TIME;
 }
+#ifndef __3DS__
 static PSX3D_COLD void list_scroll(flist_t *list,int selected,int count,int visible)
 {
  flist_update(list,selected,count,visible);
@@ -93,15 +108,37 @@ static PSX3D_COLD void list_scroll(flist_t *list,int selected,int count,int visi
  int first=selected-visible+1;
  if(first>list->scroll_target){list->scroll=list->scroll_target=first;list->scroll_v=0;}
 }
+#endif
+/* The letter strip of an A-Z game list, beside the section name. */
+static PSX3D_COLD bool list_letters(const shelf_view *v, letter_strip_place *at)
+{
+ const theme_t *t=theme();
+ *at=(letter_strip_place){UI_LOOK_LIST_X,UI_LIST_TOP+UI_LIST_ROW,UI_LOOK_LIST_W,UI_LIST_ROW,UI_LIST_FOCUS_Z,
+  UI_LIST_TOP+UI_LIST_ROW+(UI_LIST_ROW-UI_LOOK_TEXT_EM*UI_LIST_TEXT)/UI_LOOK_TWO,UI_LIST_TEXT,t->text_bright,
+  theme_alpha(t->text_muted,UI_LETTERS_DIM_ALPHA),true,BB_LETTERS,ui_text_ex};
+ return v->level==SHELF_ONE && v->sort==SHELF_SORT_AZ && v->rows[v->row].n>0;
+}
 PSX3D_COLD int list_look_library_hit(const shelf_view *v, int x, int y)
 {
- if(v->level==SHELF_ONE && (v->pto==1 || v->pull>UI_LOOK_OUT_THRESHOLD))return shelf_scene_strip_hit(v,x,y);
  const flist_t *f=v->level==SHELF_ALL ? &systems_list : &games_list;
+ letter_strip_place at;
+ bool letters=list_letters(v,&at);
+ int top=UI_LIST_TOP+UI_LIST_ROW*(UI_LOOK_ONE+letters);
+ if(y>=UI_LIST_TOP && y<top) {   /* the section row and the letters' row: a letter, never the list */
+  int hit=letters ? letter_strip_hit(&v->rows[v->row],v->sel[v->row],&at,x,y) : -1;
+  return hit==-1 ? LETTER_STRIP_EMPTY : hit;
+ }
  if(y<UI_LIST_TOP || y>=BAR_TOP)return -1;
  if(list_notice(v) && y>=UI_LIST_TOP+UI_LIST_ROW*(UI_LIST_ROWS-1))return -1;
- int row=flist_row_at(f,UI_LIST_TOP,UI_LIST_ROW,y)-1;
+ int row=flist_row_at(f,top,UI_LIST_ROW,y);
  int n=v->level==SHELF_ALL ? v->nrows : v->rows[v->row].n;
  return row>=0 && row<n ? row : -1;
+}
+/* A touch at y is on the rows themselves (not the section name or the letters): a tap on the chosen row acts. */
+PSX3D_COLD bool list_look_library_in_rows(const shelf_view *v, int y)
+{
+ letter_strip_place at;
+ return y>=UI_LIST_TOP+UI_LIST_ROW*(UI_LOOK_ONE+list_letters(v,&at)) && y<BAR_TOP;
 }
 PSX3D_COLD int list_look_home_hit(const bb_home_picture *h, int x, int y)
 {
@@ -113,6 +150,23 @@ PSX3D_COLD int list_look_home_hit(const bb_home_picture *h, int x, int y)
  }
  return -1;
 }
+#endif
+/* Up and Down follow the entry order; the tile grid also has two side-by-side pairs. */
+PSX3D_COLD int list_look_home_move(const bb_home_picture *h, int direction)
+{
+ if (direction <= LIST_DOWN)
+  return bb_home_step(h->action, direction == LIST_UP ? -1 : 1, h->have_continue)->action;
+ if (look_style()->home_row_height) return -1;
+ int first_pair = h->have_continue ? UI_LOOK_TWO : UI_LOOK_ONE;
+ for (int i = first_pair; i < home_count(h); i++) {
+  if (home_place(h, i)->action != h->action) continue;
+  bool right_cell = (i - first_pair) % UI_LOOK_TWO;
+  if (right_cell == (direction == LIST_LEFT))
+   return home_place(h, i + (right_cell ? -1 : 1))->action;
+  break;
+ }
+ return -1;
+}
 
 #include "components/list_look.inc"
 
@@ -121,11 +175,13 @@ PSX3D_COLD void list_look_library_targets(const shelf_view *v)
 {
  const flist_t *f=v->level==SHELF_ALL?&systems_list:&games_list;
  int n=v->level==SHELF_ALL?v->nrows:v->rows[v->row].n;
- int rows=UI_LIST_ROWS-(list_notice(v)?1:0),first=(int)roundf(f->scroll);
+ letter_strip_place at;
+ int letters=list_letters(v,&at);
+ int rows=UI_LIST_ROWS-UI_LOOK_ONE-letters-(list_notice(v)?1:0),first=(int)roundf(f->scroll),top=UI_LIST_TOP+UI_LIST_ROW*(UI_LOOK_ONE+letters);
  ui_trace_viewport(first,rows);
  for(int i=0;i<n;i++) {
-  int y=UI_LIST_TOP+(int)roundf((i+1-f->scroll)*UI_LIST_ROW);
-  if(y>=UI_LIST_TOP && y+UI_LIST_ROW<=UI_LIST_TOP+rows*UI_LIST_ROW)
+  int y=top+(int)roundf((i-f->scroll)*UI_LIST_ROW);
+  if(y>=top && y+UI_LIST_ROW<=top+rows*UI_LIST_ROW)
    ui_trace_target(i,UI_LOOK_LIST_X,y,UI_LOOK_LIST_W,UI_LIST_ROW);
  }
 }

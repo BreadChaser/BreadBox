@@ -1,10 +1,21 @@
+#include "bb_progress_build.h"
+#include "cold_code.h"
 #include "bb_controls.h"
+#include "control_runtime.h"
+#if BB_PROGRESS_PATHS
+#include "bb_paths.h"
+#endif
 #include <libretro.h>
 #include <string.h>
-static const char *const targets[]={"None","A","B","L","R","Start","Select","Up","Down","Left","Right","Turbo A","Turbo B"};
+#ifdef BB_RETRO_SPEED
+#include "app_input.h"
+#include "bb_settings.h"
+#include "cold_code.h"
+#include "ui_format.h"
+#endif
 static const int ids[]={-1,RETRO_DEVICE_ID_JOYPAD_A,RETRO_DEVICE_ID_JOYPAD_B,RETRO_DEVICE_ID_JOYPAD_L,RETRO_DEVICE_ID_JOYPAD_R,RETRO_DEVICE_ID_JOYPAD_START,RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_UP,RETRO_DEVICE_ID_JOYPAD_DOWN,RETRO_DEVICE_ID_JOYPAD_LEFT,RETRO_DEVICE_ID_JOYPAD_RIGHT};
 static const char *const combos[]={"Off","X","Y","Select + R","Select + L","L + R","Start + Select"};
-#define MAP(k,l,d) {.key=k,.label=l,.values=targets,.kind=BB_SET_CHOICE,.category=BB_CAT_CONTROLS,.models=BB_MODEL_ALL,.nvalues=13,.def={d,d}}
+#define MAP(k,l,d) {.key=k,.label=l,.kind=BB_SET_CHOICE,.category=BB_CAT_CONTROLS,.models=BB_MODEL_ALL,.nvalues=27,.def={d,d}}
 #define HOT(k,l,d) {.key=k,.label=l,.values=combos,.kind=BB_SET_CHOICE,.category=BB_CAT_CONTROLS,.models=BB_MODEL_ALL,.nvalues=7,.def={d,d}}
 static const bb_setting_desc schema[]={
  MAP("a","A button",1),MAP("b","B button",2),MAP("x","X button",0),MAP("y","Y button",0),
@@ -15,61 +26,244 @@ static const bb_setting_desc schema[]={
 };
 /* The Old 3DS has no ZL / ZR (rows 6 and 7): the list leaves them out there. */
 bool bb_controls_row_shown(const bb_controls *c,unsigned row) {return (row!=6 && row!=7) || c->profile.model==BB_NEW;}
+#ifdef BB_RETRO_SPEED
+unsigned bb_controls_rows_shown(const bb_controls *c) {unsigned n=c->speed_ff_row+c->speed_rewind_row;for(unsigned i=0;i<BB_CONTROL_ROWS;i++)n+=bb_controls_row_shown(c,i);return n;}
+unsigned bb_controls_row_at(const bb_controls *c,unsigned shown) {
+ for(unsigned i=0;i<BB_CONTROL_ROWS;i++)if(bb_controls_row_shown(c,i) && !shown--)return i;
+ if(c->speed_ff_row && !shown--)return BB_CONTROL_FF_ROW;
+ if(c->speed_rewind_row && !shown--)return BB_CONTROL_REWIND_ROW;
+ return BB_CONTROL_ROWS-1;
+}
+#else
 unsigned bb_controls_rows_shown(const bb_controls *c) {unsigned n=0;for(unsigned i=0;i<BB_CONTROL_ROWS;i++)n+=bb_controls_row_shown(c,i);return n;}
 unsigned bb_controls_row_at(const bb_controls *c,unsigned shown) {
  for(unsigned i=0;i<BB_CONTROL_ROWS;i++)if(bb_controls_row_shown(c,i) && !shown--)return i;
  return BB_CONTROL_ROWS-1;
 }
+#endif
+#if BB_PROGRESS_PATHS
+BB_COLD_SIZE BB_MENU_CODE void bb_controls_open_game(bb_controls *c,const bbp_game *game,unsigned model,const uint32_t *keys,bool shoulders) {
+#else
 void bb_controls_open(bb_controls *c,const char *sys,const char *key,unsigned model,const uint32_t *keys,bool shoulders) {
+#endif
  memcpy(c->schema,schema,sizeof(schema));c->speed_reserved=shoulders; /* Select+shoulder is reserved for speed controls. */
+#ifdef BB_RETRO_SPEED
+ /* A system whose runner offers fast forward / rewind lists the shared keys and reserves
+  * Select+shoulder for them; a system without it keeps the page and the reservation exactly as they were. */
+#if BB_PROGRESS_PATHS
+ const bb_system_t *system=bb_system_by_id(game->system);
+#else
+ const bb_system_t *system=bb_system_by_id(sys);
+#endif
+ c->speed_ff_row=system && system->fast_forward;
+ c->speed_rewind_row=system && system->rewind && (!system->control_shoulders || model==BB_NEW); /* GBA only consumes Rewind on New. */
+ if(c->speed_ff_row)c->speed_reserved=true;
+ /* An extended controller owns its physical keys. Keep Pause on the fixed
+  * touch cell without also claiming X for the shared Pause chord. */
+ if(system && !system->controls)c->schema[BB_CONTROL_PAUSE].def[0]=c->schema[BB_CONTROL_PAUSE].def[1]=0;
+#else
+ c->speed_ff_row=c->speed_rewind_row=false;
+#endif
  if(!shoulders)for(unsigned i=4;i<6;i++)c->schema[i].def[0]=c->schema[i].def[1]=0;
- bb_profile_open(&c->profile,sys,"controls",key,c->schema,BB_CONTROL_ROWS,model);memcpy(c->keys,keys,sizeof(c->keys));
+#if BB_PROGRESS_PATHS
+ bb_profile_open_game(&c->profile,game,"controls",c->schema,BB_CONTROL_ROWS,model);
+#else
+ bb_profile_open(&c->profile,sys,"controls",key,c->schema,BB_CONTROL_ROWS,model);
+#endif
+ c->shoulders=shoulders;
+ memcpy(c->keys,keys,sizeof(c->keys));
 }
-uint32_t bb_controls_hotkey(const bb_controls *c,unsigned row) {
- if(row<BB_CONTROL_PAUSE || row>=BB_CONTROL_ROWS)return 0;
+#if BB_PROGRESS_PATHS
+void bb_controls_open(bb_controls *c,const char *sys,const char *key,unsigned model,const uint32_t *keys,bool shoulders) {
+ bb_controls_open_game(c,BBP_GAME(sys,key),model,keys,shoulders);
+}
+#endif
+/* The Controls editor may inspect another game. Keep the running pad's
+ * shortcut masks independent and rebuild them only at launch or resume. */
+static uint32_t active_combos[7] BB_LATE_BSS;
+BB_COLD_SIZE BB_MENU_CODE static void combo_masks(const bb_controls *c,uint32_t *out)
+{
  const uint32_t *k=c->keys;
- uint32_t combos[]={0,k[2],k[3],k[9]|k[5],k[9]|k[4],k[4]|k[5],k[8]|k[9]};
- return combos[c->profile.value[row]];
+ out[0]=0;out[1]=k[2];out[2]=k[3];out[3]=k[9]|k[5];
+ out[4]=k[9]|k[4];out[5]=k[4]|k[5];out[6]=k[8]|k[9];
 }
-void bb_controls_map(const bb_controls *c,uint32_t out[16],uint32_t *a,uint32_t *b) {
+BB_MENU_CODE void control_prepare(const bb_controls *c)
+{
+ combo_masks(c,active_combos);
+}
+uint32_t bb_controls_hotkey(const bb_controls *c,unsigned row)
+{
+ if(row<BB_CONTROL_PAUSE || row>=BB_CONTROL_ROWS)return 0;
+ uint32_t masks[7];
+ combo_masks(c,masks);
+ return masks[c->profile.value[row]];
+}
+bool control_early_needed BB_LATE_BSS;
+static struct {
+ control_commands commands;
+ uint32_t turbo,phase,toggle,forward,rewind;
+ unsigned pending;
+ bool resolved;
+} extra BB_LATE_BSS;
+BB_COLD_SIZE BB_MENU_CODE void bb_controls_map(const bb_controls *c,uint32_t out[16],uint32_t *a,uint32_t *b) {
+ memset(&extra,0,sizeof(extra));
+ control_prepare(c);
+ /* The stock X shortcut can run after native speed handling. A custom
+  * speed chord containing X or solar Y needs priority before that call. */
+ control_early_needed=c->profile.system_values || c->profile.overrides;
+#ifdef BB_RETRO_SPEED
+ if((input_hotkey_mask(0)|input_hotkey_mask(1))&(c->keys[2]|c->keys[3]))control_early_needed=true;
+#endif
+#ifdef __3DS__
+ extra.commands.blocked=input_keys_held();
+#endif
+ control_mapped_speed=(control_speed){0};
  memset(out,0,16*sizeof(*out));*a=*b=0;
+ /* Stored actions 21..26 are consecutive. Build their masks once on resume. */
+ static uint32_t *const commands[] BB_MENU_DATA={&extra.commands.save,&extra.commands.load,&extra.commands.pause,
+                            &extra.toggle,&extra.forward,&extra.rewind};
  for(unsigned i=0;i<BB_CONTROL_BUTTONS;i++) {
-  int v=c->profile.value[i];if(v==11)*a|=c->keys[i];else if(v==12)*b|=c->keys[i];else if(v>0 && v<11)out[ids[v]]|=c->keys[i];
- }
-}
-const char *bb_controls_value(const bb_controls *c,unsigned row) {return row<BB_CONTROL_ROWS?(row<BB_CONTROL_PAUSE?targets:combos)[c->profile.value[row]]:"";}
-
-const char *bb_controls_warning(const bb_controls *c,unsigned row) {
- uint32_t mask=bb_controls_hotkey(c,row);if(!mask)return NULL;
- if(c->speed_reserved && (mask==(c->keys[9]|c->keys[4]) || mask==(c->keys[9]|c->keys[5])))
-  return "Reserved for fast-forward / rewind. Choose another hotkey.";
- for(unsigned i=BB_CONTROL_PAUSE;i<BB_CONTROL_ROWS;i++)if(i!=row && mask==bb_controls_hotkey(c,i))
-  return "Hotkey already assigned. Choose another hotkey.";
- return NULL;
-}
-bool bb_controls_change(bb_controls *c,unsigned row,int dir) {
- if(row>=BB_CONTROL_ROWS)return false;
- if(row<BB_CONTROL_PAUSE)return bb_profile_change(&c->profile,row,dir);
- int old=c->profile.value[row],step=dir<0?-1:1;
- // Skip unavailable assignments without ever writing a conflicting profile.
- for(unsigned n=1;n<=7;n++) {
-  int next=(old+7+n*step)%7;
-  c->profile.value[row]=next;bool valid=!bb_controls_warning(c,row);c->profile.value[row]=old;
-  if(valid) {
-   // bb_profile_change accepts one step; temporarily start beside the candidate.
-   c->profile.value[row]=(next+7-step)%7;
-   bool ok=bb_profile_change(&c->profile,row,step);
-   if(!ok)c->profile.value[row]=old;
-   return ok;
+  int v=bb_controls_target(c,i);
+  uint32_t key=c->keys[i];
+  if(v>=21 && v<=CV_RETRO_REWIND) {
+   if(v!=CV_RETRO_REWIND || c->speed_rewind_row)*commands[v-21]|=key;
+   continue;
   }
+  if(v>=13 && v<=20){extra.turbo|=key;v-=10;}
+  if(v==11)*a|=key;else if(v==12)*b|=key;else if(v>0 && v<11)out[ids[v]]|=key;
  }
+}
+#ifdef BB_RETRO_SPEED
+bool bb_controls_row_shared(unsigned row) {return row==BB_CONTROL_FF_ROW || row==BB_CONTROL_REWIND_ROW;}
+const char *bb_controls_label(const bb_controls *c,unsigned row) {
+ return row==BB_CONTROL_FF_ROW?"FF keys":row==BB_CONTROL_REWIND_ROW?"Rewind keys":row<BB_CONTROL_ROWS?c->profile.schema[row].label:"";
+}
+/* The pair a shared row shows, as the buttons it is made of; the game's own hotkey pairs that already use it are the conflict. */
+#endif
+static BB_COLD_SIZE __attribute__((noinline)) bool profile_clash(const bb_controls *c,unsigned row,uint32_t mask)
+{
+ for(unsigned i=BB_CONTROL_PAUSE;i<BB_CONTROL_ROWS;i++)
+  if(i!=row && mask==bb_controls_hotkey(c,i))return true;
  return false;
 }
-unsigned bb_controls_actions(const bb_controls *c,uint32_t held,uint32_t down,uint32_t *gameheld) {
+
+BB_COLD_SIZE const char *bb_controls_warning(const bb_controls *c,unsigned row) {
+ uint32_t mask;
+#ifdef BB_RETRO_SPEED
+ if(bb_controls_row_shared(row))mask=input_hotkey_mask(row-BB_CONTROL_ROWS);
+ else
+#endif
+ {
+  mask=bb_controls_hotkey(c,row);
+  if(c->speed_reserved && mask && (mask==(c->keys[9]|c->keys[4]) || mask==(c->keys[9]|c->keys[5])))
+   return "Reserved for fast-forward / rewind. Choose another hotkey.";
+ }
+ if(!mask)return NULL;
+ bool clash=profile_clash(c,row,mask);
+#ifdef BB_RETRO_SPEED
+ if(c->speed_ff_row && row!=BB_CONTROL_FF_ROW && mask==input_hotkey_mask(0))clash=true;
+ if(c->speed_rewind_row && row!=BB_CONTROL_REWIND_ROW && mask==input_hotkey_mask(1))clash=true;
+#endif
+ return clash?"Hotkey already assigned. Choose another hotkey.":NULL;
+}
+#ifdef BB_RETRO_SPEED
+static bool shared_clash(void *context,unsigned mask) {return mask && profile_clash(context,BB_CONTROL_ROWS,mask);}
+BB_COLD_SIZE bool bb_controls_speed_change(bb_controls *c,unsigned row,int dir) {
+ bb_settings_hotkey_cycle_filtered((int)(row-BB_CONTROL_ROWS),dir<0?-1:1,shared_clash,c);
+ return true;
+}
+BB_COLD_SIZE bool bb_controls_clear(bb_controls *c,unsigned row) {
+ if(!bb_controls_row_shared(row))return bb_profile_clear(&c->profile,row);
+ bb_settings_hotkey_default((int)(row-BB_CONTROL_ROWS));return true;
+}
+#endif
+/* The overlay finds the next allowed pair. Persist the staged candidate
+ * without changing the user's active bindings before a successful write. */
+BB_COLD_SIZE bool bb_controls_store(bb_controls *c,unsigned row,int value)
+{
+#ifdef BB_RETRO_SPEED
+ if(bb_controls_row_shared(row))return bb_controls_speed_change(c,row,value);
+#endif
+ return bb_controls_store_row(c,row,value,bb_profile_set,bb_profile_clear);
+}
+bool bb_controls_change(bb_controls *c,unsigned row,int dir)
+{
+ return bb_controls_cycle(c,row,dir,NULL,0,bb_controls_warning,bb_controls_store);
+}
+BB_MENU_CODE unsigned bb_controls_chords(const bb_controls *c,uint32_t held,uint32_t down,uint32_t *gameheld) {
  unsigned actions=0;*gameheld=held;
  for(unsigned row=BB_CONTROL_PAUSE;row<BB_CONTROL_ROWS;row++) {
-  uint32_t combo=bb_controls_hotkey(c,row);
-  if(combo && (held&combo)==combo){*gameheld&=~combo;if((down&combo) && !bb_controls_warning(c,row) && !actions)actions|=1u<<(row-BB_CONTROL_PAUSE);}
+  uint32_t combo=active_combos[c->profile.value[row]];
+  /* A key is held on the poll it goes down; a dev-remote key arrives as "down" only, and counts as held too. */
+ if(combo && ((held|down)&combo)==combo){*gameheld&=~combo;if((down&combo) && !bb_controls_warning(c,row) && !actions)actions|=1u<<(row-BB_CONTROL_PAUSE);}
  }
  return actions;
+}
+control_speed control_mapped_speed BB_LATE_BSS;
+
+/* The native speed engine gets complete pairs intact. Hide both held and
+ * down from every competing command, including legacy instant shortcuts. */
+BB_COLD_SIZE BB_MENU_CODE unsigned control_resolve(control_commands *m,const bb_controls *c,
+ uint32_t held,uint32_t down,uint32_t *game,uint32_t now)
+{
+ m->blocked&=held;
+ held&=~m->blocked;
+ uint32_t pair=0;
+#ifdef BB_RETRO_SPEED
+ pair=control_speed_keys(held,c->speed_ff_row?input_hotkey_mask(0):0,
+                             c->speed_rewind_row?input_hotkey_mask(1):0);
+#endif
+ m->pair=pair;
+ down&=~(pair|m->blocked);
+ unsigned action=bb_controls_chords(c,held&~pair,down,game);
+ if(!action && (down&m->pause&(*game|~held)))action=1;
+ if(m->save || m->load) {
+  unsigned fire=control_hold_poll(&m->hold,*game,down,m->save,m->load,now);
+  if(!action)action=fire;
+ }
+ *game=(*game&~(m->pause|m->save|m->load))|pair;
+ return action;
+}
+
+BB_COLD_SIZE BB_MENU_CODE unsigned bb_controls_actions(const bb_controls *c,uint32_t held,uint32_t down,uint32_t *gameheld)
+{
+ /* The early speed hook has already resolved this sample. Keep any
+  * injected runner keys added between the two calls. */
+ if(extra.resolved){extra.resolved=false;*gameheld=held;return extra.pending;}
+ uint32_t now=0;
+#if defined(BB_BUTTON_CLOCK_TEST)
+ extern uint32_t bb_button_time;
+ now=bb_button_time;
+#elif defined(__3DS__)
+ if(extra.commands.save || extra.commands.load)now=(uint32_t)osGetTime();
+#endif
+ unsigned action=control_resolve(&extra.commands,c,held,down,gameheld,now);
+ uint32_t pair=extra.commands.pair;
+ uint32_t single=*gameheld&~pair;
+ control_mapped_speed=(control_speed){single&extra.toggle&down,
+                                     single&extra.forward,single&extra.rewind};
+ single&=~(extra.toggle|extra.forward|extra.rewind);
+ if(extra.turbo && extra.phase++%6>=3)single&=~extra.turbo;
+ *gameheld=single|pair;
+ return action;
+}
+
+BB_COLD_SIZE BB_MENU_CODE uint32_t control_early_sample(const bb_controls *c,uint32_t held,uint32_t down)
+{
+ extra.pending=bb_controls_actions(c,held,down,&held);
+ extra.resolved=true;
+ return held;
+}
+
+/* Between the early speed call and the command read, the solar sensor
+ * fallback checks whether a shortcut owns Y. Include the active pair
+ * only for that sample, without changing the saved shortcut. */
+static BB_COLD_SIZE BB_MENU_CODE uint32_t paired_hotkey(const bb_controls *c,unsigned row)
+{
+ return bb_controls_hotkey(c,row)|extra.commands.pair;
+}
+
+BB_COLD_SIZE BB_MENU_CODE uint32_t __wrap_bb_controls_hotkey(const bb_controls *c,unsigned row)
+{
+ return extra.resolved?paired_hotkey(c,row):bb_controls_hotkey(c,row);
 }

@@ -1,17 +1,19 @@
 #include "app_policy.h"
-// Debug-only, single-client TCP transport. SOC calls never run on the emulator
+// Developer TCP transport. SOC calls never run on the emulator
 // thread. All sockets are nonblocking: libctru SOC shares an IPC session, so even
 // a blocking select/poll in this thread could stall another subsystem.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE /* strcasestr, memmem */
 #endif
 #include "devnet.h"
+#include "cold_code.h"
 #include <3ds.h>
 #include <citro2d.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include "app_paths.h"
+#include "bb_paths.h"
 #include "app_log.h"
 #include "platform_video.h"
 #include "app_main.h"
@@ -25,7 +27,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <malloc.h>
-#include <png.h>
+#include "dev_png.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,8 +44,12 @@ const char *const dev_columns[DEV_METRICS] = {
     "lum",       "top_lum",       "xfer_ms", "heap_ms",    "queue_ms",  "gap_ms", "front_run_ms", "front_present_ms", "audio_ms", "loop_ms", "pace_ms", "top_count", "bottom_count", "held_count", "ff", "spu_ms", "spu_wait_ms", "skip_level", "drawn_count", "skipped_count", "audio_underruns", "audio_drops", "audio_gap_ms", "pica_cpu_ms", "phase_list_ms", "phase_prim_ms", "phase_tex_ms", "phase_decode_ms", "phase_state_ms", "phase_submit_ms", "phase_read_ms", "phase_vertex_ms", "draw_mcycles", "skip_mcycles", "idle_mcycles", "draw_vblanks", "skip_vblanks", "idle_vblanks", "renderer_mcycles", "renderer_ev0_k", "renderer_ev1_k", "renderer_samples", "draw_ev0_k", "draw_ev1_k", "draw_spu_ms", "draw_spuwait_ms", "draw_pica_ms", "draw_audio_ms", "draw_dma_ms", "skip_ev0_k", "skip_ev1_k", "skip_spu_ms", "skip_spuwait_ms", "skip_pica_ms", "skip_audio_ms", "skip_dma_ms", "idle_ev0_k", "idle_ev1_k", "idle_spu_ms", "idle_spuwait_ms", "idle_pica_ms", "idle_audio_ms", "idle_dma_ms", "draw_fraction", "picture_interval_ms", "picture_interval_ms2", "picture_intervals"};
 static LightLock lock;
 static Thread worker;
+static Thread file_worker BB_LATE_BSS;
+static int file_core BB_LATE_BSS;
+static s32 file_priority BB_LATE_BSS;
 static u32 *soc_buffer;
 static bool soc_owned, stopping;
+static bool listener_open BB_LATE_BSS;
 static int server = -1;
 static int mailbox; /* 0 idle, 1 request, 2 main owns, 3 reply ready */
 static char request[DEV_COMMAND_MAX], status_json[12288] = "{\"mode\":\"starting\"}";
@@ -272,10 +278,17 @@ bool devnet_shot(const char *path, bool bottom)
 
 bool devnet_stopping(void)
 {
-	LightLock_Lock(&lock);
-	bool b = stopping;
-	LightLock_Unlock(&lock);
-	return b;
+	return __atomic_load_n(&stopping, __ATOMIC_ACQUIRE);
+}
+
+/* Terminal exit can run while the main thread holds the mailbox lock.
+ * The listener owns its socket until close returns. Leave shared SOC to
+ * process teardown because another service may still be using it. */
+BB_MENU_CODE void devnet_retire_listener(void)
+{
+	__atomic_store_n(&stopping, true, __ATOMIC_RELEASE);
+	for (unsigned tries = 0; tries < 15 && __atomic_load_n(&listener_open, __ATOMIC_ACQUIRE); tries++)
+		svcSleepThread(10000000);
 }
 static void nonblock(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK); }
 static bool transfer(int fd, void *buf, size_t size, bool sending)
@@ -297,11 +310,15 @@ static bool transfer(int fd, void *buf, size_t size, bool sending)
 	}
 	return !size;
 }
-static void send_payload(int fd, const char *kind, void *data, size_t len)
+static bool send_length(int fd, const char *kind, size_t len)
 {
 	char h[64];
 	int n = snprintf(h, sizeof(h), "%s %u\n", kind, (unsigned)len);
-	if (transfer(fd, h, n, true))
+	return transfer(fd, h, n, true);
+}
+static void send_payload(int fd, const char *kind, void *data, size_t len)
+{
+	if (send_length(fd, kind, len))
 		transfer(fd, data, len, true);
 }
 static void send_json(int fd, const char *s)
@@ -371,35 +388,26 @@ static bool encode_shot(int client)
 	LightLock_Unlock(&lock);
 	if (!pixels)
 		return false;
-	png_image img = {0};
-	img.version = PNG_IMAGE_VERSION;
-	img.width = 400;
-	img.height = height;
-	img.format = PNG_FORMAT_RGB;
-	// Remote diagnostics are lossless intermediate captures. Avoid spending
-	// seconds compressing on Old 3DS while its main core is saturated.
-	img.flags |= PNG_IMAGE_FLAG_FAST;
-	png_alloc_size_t bytes = 0;
-	void *png = NULL;
-	bool ok = png_image_write_to_memory(&img, NULL, &bytes, 0, pixels, 0, NULL);
-	if (ok)
-		png = malloc(bytes);
-	ok = ok && png && png_image_write_to_memory(&img, png, &bytes, 0, pixels, 0, NULL);
+	size_t bytes;
+	shot_block *png = shot_encode(pixels, 400, height, &bytes);
+	free(pixels);
 	if (response && client >= 0) {
-		if (ok)
-			send_payload(client, "PNG", png, bytes);
-		else
+		if (!png)
 			send_json(client, "{\"error\":\"PNG encoding failed\"}");
-	} else if (ok && path[0]) {
+		else if (send_length(client, "PNG", bytes))
+			for (shot_block *b = png; b; b = b->next)
+				if (!transfer(client, b->data, b->used, true))
+					break;
+	} else if (png && path[0]) {
 		FILE *f = fopen(path, "wb");
 		if (f) {
-			fwrite(png, 1, bytes, f);
+			for (shot_block *b = png; b; b = b->next)
+				if (fwrite(b->data, 1, b->used, f) != b->used)
+					break;
 			fclose(f);
 		}
 	}
-	png_image_free(&img);
-	free(png);
-	free(pixels);
+	shot_free(png);
 	return response;
 }
 
@@ -552,7 +560,7 @@ static void list_dir(int fd, const char *path, bool (*filter)(const char *))
 }
 static bool log_name(const char *n)
 {
-	return !strcmp(n, "log.txt") || (!strncmp(n, "log.", 4) && n[4] >= '1' && n[4] <= '9' && !strcmp(n + 5, ".txt"));
+	return !strcmp(n, BBP_LOG_NAME) || (!strncmp(n, BBP_LOG_STEM, 4) && n[4] >= '1' && n[4] <= '9' && !strcmp(n + 5, BBP_LOG_EXT));
 }
 /* put targets: user data folders and the frontend's own config files only. */
 /* Self-contained dev SD operations, shared by both app targets. All callers
@@ -612,12 +620,16 @@ static void sd_mutate(int fd, const char *command, const char *args)
         if (!ok && !stat(path,&st) && S_ISDIR(st.st_mode)) ok=!rmdir(path);
 #endif
     }
+    else if (!strcmp(command, "rmdir")) {
+        /* Empty folders only: rmdir() itself refuses a folder that still holds anything. */
+        ok=!stat(path,&st) && S_ISDIR(st.st_mode) && !rmdir(path);
+    }
     else {
         /* Rename only, refuse replacement: never remove a destination tree. */
         if (strcmp(path,dest) && stat(dest,&st) && errno==ENOENT && make_parents(dest,false))
             ok=!rename(path,dest);
     }
-    send_json(fd,ok ? "{\"ok\":true}" : "{\"error\":\"SD operation failed (mv refuses existing destinations; rm accepts files only)\"}");
+    send_json(fd,ok ? "{\"ok\":true}" : "{\"error\":\"SD operation failed (mv refuses existing destinations; rm accepts files only, rmdir empty folders only)\"}");
 }
 static void put_file(int fd, const char *args, const u8 *extra, size_t extra_len, bool game_only)
 {
@@ -729,6 +741,19 @@ static void put_file(int fd, const char *args, const u8 *extra, size_t extra_len
 	snprintf(json + used, sizeof(json) - used, ",\"size\":%lld,\"replaced\":%s}", size, existed ? "true" : "false");
 	send_json(fd, json);
 }
+/* Older console tools address the active log by its pre-0.9.6 path. */
+static __attribute__((noinline, section(".bb_menu.text.stream_console_path")))
+void stream_console_path(int fd, const char *path)
+{
+	const char *name = path + sizeof(BBP_ROOT);
+	if (!strncasecmp(path, BBP_ROOT "/", sizeof(BBP_ROOT)) && log_name(name)) {
+		char log_path[PATH_LEN];
+		int n = snprintf(log_path, sizeof log_path, BBP_LOG_FILE_FMT, name);
+		if (n >= 0 && n < (int)sizeof log_path) stream_file(fd, log_path);
+		else send_json(fd, "{\"error\":\"log path too long\"}");
+	} else stream_file(fd, path);
+}
+
 static bool file_command(int fd, const char *command, const u8 *extra, size_t extra_len)
 {
 #ifdef BB_DISC_TIMING
@@ -746,14 +771,9 @@ static bool file_command(int fd, const char *command, const u8 *extra, size_t ex
         return true;
     }
 #endif
+	if (!files_allowed(fd))
+		return true;
 	char path[PATH_LEN];
-	if (!strcmp(command, "crashes") || !strcmp(command, "logs") || !strncmp(command, "ls ", 3) ||
-	    !strncmp(command, "get sdmc:", 9) || !strncmp(command, "put ", 4) || !strncmp(command, "put-game ", 9) || !strncmp(command,"mkdir ",6) ||
-        !strncmp(command,"rm ",3) || !strncmp(command,"mv ",3)) {
-		if (!files_allowed(fd))
-			return true;
-	} else
-		return false;
 	if (!strcmp(command, "crashes")) {
 		/* Luma writes ARM11/ARM9 exception dumps here; fetch with get. */
 		char json[16384] = "{\"ok\":true,\"dumps\":[";
@@ -781,20 +801,21 @@ static bool file_command(int fd, const char *command, const u8 *extra, size_t ex
 		snprintf(json + used, sizeof(json) - used, "]}");
 		send_json(fd, json);
 	} else if (!strcmp(command, "logs"))
-		list_dir(fd, PSX3D_DIR, log_name);
+		list_dir(fd, BBP_LOGS_DIR, log_name);
 	else if (!strncmp(command, "put ", 4))
 		put_file(fd, command + 4, extra, extra_len, false);
 	else if (!strncmp(command, "put-game ", 9))
 		put_file(fd, command + 9, extra, extra_len, true);
     else if (!strncmp(command,"mkdir ",6)) sd_mutate(fd,"mkdir",command+6);
     else if (!strncmp(command,"rm ",3)) sd_mutate(fd,"rm",command+3);
+    else if (!strncmp(command,"rmdir ",6)) sd_mutate(fd,"rmdir",command+6);
     else if (!strncmp(command,"mv ",3)) sd_mutate(fd,"mv",command+3);
 	else if (!sd_path(command + (command[0] == 'l' ? 3 : 4), path, sizeof(path)))
 		send_json(fd, "{\"error\":\"path must be sdmc:/..., without . or .. components\"}");
 	else if (command[0] == 'l')
 		list_dir(fd, path, NULL);
 	else
-		stream_file(fd, path);
+		stream_console_path(fd, path);
 	return true;
 }
 /* Save-state archive commands: token-gated and read-only. Names come from the
@@ -849,7 +870,7 @@ static bool state_game(const char *want_title, char *game, size_t len, char *err
 	for (char *c = want; *c; c++)
 		if (*c == '_')
 			*c = ' ';
-	DIR *dir = opendir(PSX3D_STATE_DIR);
+	DIR *dir = opendir(BBP_STATES_DIR);
 	if (!dir) {
 		snprintf(error, error_len, "{\"error\":\"states folder missing\"}");
 		return false;
@@ -922,9 +943,9 @@ static bool state_command(int fd, const char *command)
 	if (get) {
 		bool thm = fields == 3;
 		if (want_slot < 0)
-			snprintf(path, sizeof(path), PSX3D_STATE_DIR "/%s.sta%s", game, thm ? ".thm" : "");
+			bbp_path(path, sizeof(path), BBP_CONTINUE, BBP_LOOSE(game), 0, thm ? ".thm" : "");
 		else
-			snprintf(path, sizeof(path), PSX3D_STATE_DIR "/%s.st%d%s", game, want_slot, thm ? ".thm" : "");
+			bbp_path(path, sizeof(path), BBP_POSTCARD, BBP_LOOSE(game), (unsigned)want_slot, thm ? ".thm" : "");
 		stream_file(fd, path);
 		return true;
 	}
@@ -934,9 +955,9 @@ static bool state_command(int fd, const char *command)
 	for (int slot = -1; slot < SLOT_COUNT; slot++) {
 		for (int thm = 0; thm < 2; thm++) {
 			if (slot < 0)
-				snprintf(path, sizeof(path), PSX3D_STATE_DIR "/%s.sta%s", game, thm ? ".thm" : "");
+				bbp_path(path, sizeof(path), BBP_CONTINUE, BBP_LOOSE(game), 0, thm ? ".thm" : "");
 			else
-				snprintf(path, sizeof(path), PSX3D_STATE_DIR "/%s.st%d%s", game, slot, thm ? ".thm" : "");
+				bbp_path(path, sizeof(path), BBP_POSTCARD, BBP_LOOSE(game), (unsigned)slot, thm ? ".thm" : "");
 			FILE *f = fopen(path, "rb");
 			if (!f) {
 				if (!thm)
@@ -965,7 +986,157 @@ static bool state_command(int fd, const char *command)
 	send_json(fd, json);
 	return true;
 }
-static void serve_client(int fd)
+static BB_MENU_CODE void finish_client(int fd)
+{
+	// SOC close can reset a connection with response bytes still queued.
+	shutdown(fd, SHUT_WR);
+	u64 deadline = osGetTime() + 1000;
+	char discard[64];
+	while (!devnet_stopping() && osGetTime() < deadline) {
+		int n = recv(fd, discard, sizeof(discard), 0);
+		if (!n || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) break;
+		svcSleepThread(2000000);
+	}
+	closesocket(fd);
+}
+
+typedef enum { FILE_NONE, FILE_SD, FILE_STATE } file_kind;
+typedef struct {
+	int fd;
+	file_kind kind;
+	size_t command_bytes, extra_bytes;
+	char data[];
+} file_job;
+
+static BB_MENU_CODE file_kind file_request_kind(const char *command)
+{
+	if (!strncmp(command, "states ", 7) || !strncmp(command, "get state ", 10))
+		return FILE_STATE;
+#ifdef BB_DISC_TIMING
+	if (!strcmp(command, "sd-space")) return FILE_SD;
+#endif
+	if (!strcmp(command, "crashes") || !strcmp(command, "logs") || !strncmp(command, "ls ", 3) ||
+	    !strncmp(command, "get sdmc:", 9) || !strncmp(command, "put ", 4) || !strncmp(command, "put-game ", 9) ||
+	    !strncmp(command, "mkdir ", 6) || !strncmp(command, "rm ", 3) ||
+	    !strncmp(command, "rmdir ", 6) || !strncmp(command, "mv ", 3))
+		return FILE_SD;
+	return FILE_NONE;
+}
+
+static BB_MENU_CODE bool file_join(uint64_t timeout)
+{
+	if (!file_worker) return true;
+	if (threadJoin(file_worker, timeout) != 0) return false;
+	threadFree(file_worker);
+	file_worker = NULL;
+	return true;
+}
+
+static BB_MENU_CODE void run_file_job(void *arg)
+{
+	file_job *job = arg;
+	if (job->kind == FILE_STATE)
+		state_command(job->fd, job->data);
+	else
+		file_command(job->fd, job->data, (const u8 *)job->data + job->command_bytes, job->extra_bytes);
+	int fd = job->fd;
+	free(job);
+	finish_client(fd);
+}
+
+static BB_MENU_CODE bool start_file_job(int fd, file_kind kind, const char *command,
+                                       const u8 *extra, size_t extra_bytes)
+{
+	size_t command_bytes = strlen(command) + 1;
+	file_job *job = malloc(sizeof(*job) + command_bytes + extra_bytes);
+	if (!job) return false;
+	*job = (file_job){fd, kind, command_bytes, extra_bytes};
+	memcpy(job->data, command, command_bytes);
+	memcpy(job->data + command_bytes, extra, extra_bytes);
+	file_worker = threadCreate(run_file_job, job, 48 * 1024, file_priority, file_core, false);
+	if (file_worker) return true;
+	free(job);
+	return false;
+}
+
+static BB_MENU_CODE bool route_file_job(int fd, const char *command, const u8 *extra,
+                                      size_t extra_bytes, bool *deferred)
+{
+	// Continue to serialize file and mutation requests. A just-replied client
+	// gets a short grace period to close before the next one claims the lane.
+	if (!file_join(20000000)) {
+		send_json(fd, "{\"error\":\"busy\"}");
+		return true;
+	}
+	file_kind kind = file_request_kind(command);
+	if (kind == FILE_NONE) return false;
+	*deferred = start_file_job(fd, kind, command, extra, extra_bytes);
+	if (!*deferred) send_json(fd, NULL);
+	return true;
+}
+
+static BB_MENU_CODE __attribute__((optimize("Oz"))) bool serve_recordings(int fd, const char *command)
+{
+	/* Recording archive commands are read-only and rooted in recordings/. */
+	if (!strncmp(command,"recordings ",11)) {
+		const char *title=command+11;
+/* Bounded truncation is intentional; preserve the validated release code layout. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-truncation"
+		char probe[256]; snprintf(probe,sizeof(probe),"recordings/%s/1.inp",title);
+#pragma GCC diagnostic pop
+		if (!clip_archive_name(probe)) { send_json(fd,"{\"error\":\"invalid recording title\"}"); return true; }
+		char path[PATH_LEN];
+		int length=bbp_path(path,sizeof(path),BBP_RECORDING,BBP_LOOSE(title),0,NULL);
+		DIR *dir=length>=0 && length<(int)sizeof(path)?opendir(path):NULL;
+		if (!dir) {
+			length=snprintf(path,sizeof(path),BBP_LEGACY_RECORDING_FMT,title);
+			if(length>=0 && length<(int)sizeof(path))dir=opendir(path);
+		}
+		if (!dir) { send_json(fd,"{\"error\":\"recording folder missing\"}"); return true; }
+		char json[12288]="{\"ok\":true,\"recordings\":["; size_t used=strlen(json); unsigned count=0;
+		struct dirent *entry;
+		while ((entry=readdir(dir))) {
+/* Bounded truncation is intentional; preserve the validated release code layout. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-truncation"
+			snprintf(probe,sizeof(probe),"recordings/%s/%s",title,entry->d_name);
+#pragma GCC diagnostic pop
+			if (!clip_archive_name(probe) || !strstr(entry->d_name,".inp")) continue;
+			if (used+32>=sizeof(json)) break;
+			used+=snprintf(json+used,sizeof(json)-used,"%s%u",count++?",":"",(unsigned)strtoul(entry->d_name,NULL,10));
+		}
+		closedir(dir);
+		snprintf(json+used,sizeof(json)-used,"],\"truncated\":%s}",entry?"true":"false");
+		send_json(fd,json); return true;
+	}
+	if (!strncmp(command,"get recordings/",15)) {
+		const char *name=command+4;
+		if (!clip_archive_name(name)) { send_json(fd,"{\"error\":\"invalid recording filename\"}"); return true; }
+		char path[PATH_LEN];
+		const char *relative=name + sizeof(BBP_RECORDING_REL) - 1;
+		int length=snprintf(path,sizeof(path),BBP_RECORDING_FMT,relative);
+		FILE *f=length>=0 && length<(int)sizeof(path)?fopen(path,"rb"):NULL;
+		if (!f) {
+			length=snprintf(path,sizeof(path),BBP_LEGACY_RECORDING_FMT,relative);
+			if(length>=0 && length<(int)sizeof(path))f=fopen(path,"rb");
+		}
+		if (!f) { send_json(fd,"{\"error\":\"recording missing\"}"); return true; }
+		fseek(f,0,SEEK_END); long size=ftell(f); rewind(f);
+		if (size<=0 || size>8*1024*1024) { fclose(f); send_json(fd,"{\"error\":\"invalid recording size\"}"); return true; }
+		char header[64]; int n=snprintf(header,sizeof(header),"FILE %ld\n",size);
+		bool ok=transfer(fd,header,n,true); char buffer[8192];
+		while (ok && size>0) {
+			size_t chunk=size>(long)sizeof(buffer)?sizeof(buffer):(size_t)size;
+			ok=fread(buffer,1,chunk,f)==chunk && transfer(fd,buffer,chunk,true);
+			size-=chunk;
+		}
+		fclose(f); return true;
+	}
+	return false;
+}
+
+static void serve_client(int fd, bool *deferred)
 {
 	char line[DEV_COMMAND_MAX];
 	size_t used = 0, extra_len = 0;
@@ -1025,54 +1196,9 @@ static void serve_client(int fd)
 		free(s);
 		return;
 	}
-	if (file_command(fd, command, (const u8 *)line + used, extra_len) || state_command(fd, command))
+	if (route_file_job(fd, command, (const u8 *)line + used, extra_len, deferred))
 		return;
-	/* Recording archive commands are read-only and rooted in recordings/. */
-	if (!strncmp(command,"recordings ",11)) {
-		const char *title=command+11;
-/* Bounded truncation is intentional; preserve the validated release code layout. */
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wformat-truncation"
-		char probe[256]; snprintf(probe,sizeof(probe),"recordings/%s/1.inp",title);
-#pragma GCC diagnostic pop
-		if (!clip_archive_name(probe)) { send_json(fd,"{\"error\":\"invalid recording title\"}"); return; }
-		char path[PATH_LEN]; snprintf(path,sizeof(path),PSX3D_DIR "/recordings/%s",title);
-		DIR *dir=opendir(path);
-		if (!dir) { send_json(fd,"{\"error\":\"recording folder missing\"}"); return; }
-		char json[12288]="{\"ok\":true,\"recordings\":["; size_t used=strlen(json); unsigned count=0;
-		struct dirent *entry;
-		while ((entry=readdir(dir))) {
-/* Bounded truncation is intentional; preserve the validated release code layout. */
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wformat-truncation"
-			snprintf(probe,sizeof(probe),"recordings/%s/%s",title,entry->d_name);
-#pragma GCC diagnostic pop
-			if (!clip_archive_name(probe) || !strstr(entry->d_name,".inp")) continue;
-			if (used+32>=sizeof(json)) break;
-			used+=snprintf(json+used,sizeof(json)-used,"%s%u",count++?",":"",(unsigned)strtoul(entry->d_name,NULL,10));
-		}
-		closedir(dir);
-		snprintf(json+used,sizeof(json)-used,"],\"truncated\":%s}",entry?"true":"false");
-		send_json(fd,json); return;
-	}
-	if (!strncmp(command,"get recordings/",15)) {
-		const char *name=command+4;
-		if (!clip_archive_name(name)) { send_json(fd,"{\"error\":\"invalid recording filename\"}"); return; }
-		char path[PATH_LEN]; snprintf(path,sizeof(path),PSX3D_DIR "/%s",name);
-		FILE *f=fopen(path,"rb");
-		if (!f) { send_json(fd,"{\"error\":\"recording missing\"}"); return; }
-		fseek(f,0,SEEK_END); long size=ftell(f); rewind(f);
-		if (size<=0 || size>8*1024*1024) { fclose(f); send_json(fd,"{\"error\":\"invalid recording size\"}"); return; }
-		char header[64]; int n=snprintf(header,sizeof(header),"FILE %ld\n",size);
-		bool ok=transfer(fd,header,n,true); char buffer[8192];
-		while (ok && size>0) {
-			size_t chunk=size>(long)sizeof(buffer)?sizeof(buffer):(size_t)size;
-			ok=fread(buffer,1,chunk,f)==chunk && transfer(fd,buffer,chunk,true);
-			size-=chunk;
-		}
-		fclose(f); return;
-	}
-	/* End recording archive commands. */
+	if (serve_recordings(fd, command)) return;
 	if (!strncmp(command, "get ", 4)) {
 		const char *name = command + 4;
 		bool valid = !strcmp(name, "results.tsv") || !strcmp(name, "results.md");
@@ -1089,7 +1215,7 @@ static void serve_client(int fd)
 			return;
 		}
 		char path[PATH_LEN];
-		snprintf(path, sizeof(path), PSX3D_DIR "/bench/%s", name);
+		snprintf(path, sizeof(path), BBP_BENCH_RESULT_FMT, name);
 		FILE *f = fopen(path, "rb");
 		if (!f) {
 			send_json(fd, "{\"error\":\"file missing\"}");
@@ -1170,9 +1296,10 @@ static void network_main(void *unused)
 {
 	(void)unused;
 	while (!devnet_stopping()) {
+		bool file_idle = file_join(0);
 		LightLock_Lock(&lock);
-		bool background = background_update;
-		background_update = false;
+		bool background = file_idle && background_update;
+		if (background) background_update = false;
 		LightLock_Unlock(&lock);
 		if (background) {
 			char result[512];
@@ -1184,35 +1311,33 @@ static void network_main(void *unused)
 			mailbox = 1;
 			LightLock_Unlock(&lock);
 		}
-		encode_shot(-1); // queued benchmark PNGs even without a connected client
-		if (server >= 0) {
+		if (file_idle) encode_shot(-1); // queued benchmark PNGs even without a connected client
+		if (server >= 0 && !devnet_stopping()) {
 			struct sockaddr_in peer;
 			socklen_t size = sizeof(peer);
 			int fd = accept(server, (struct sockaddr *)&peer, &size);
 			if (fd >= 0) {
+				bool deferred = false;
 				nonblock(fd);
 				// Restrict to this console's directly attached IPv4 subnet. Never accept
-				// routed internet/Tailscale clients, even if someone forwards the port.
+				// routed internet or VPN clients, even if someone forwards the port.
 				SOCU_IPInfo ip;
 				socklen_t ip_size = sizeof(ip);
-				if (SOCU_GetNetworkOpt(SOL_CONFIG, NETOPT_IP_INFO, &ip, &ip_size) == 0 &&
+				if (!devnet_stopping() && SOCU_GetNetworkOpt(SOL_CONFIG, NETOPT_IP_INFO, &ip, &ip_size) == 0 &&
 				    (peer.sin_addr.s_addr & ip.netmask.s_addr) == (ip.ip.s_addr & ip.netmask.s_addr))
-					serve_client(fd);
-				// SOC close can reset a connection with response bytes still queued.
-				// Half-close first, then let the reader consume its framed response.
-				shutdown(fd, SHUT_WR);
-				u64 close_deadline = osGetTime() + 1000;
-				char discard[64];
-				while (osGetTime() < close_deadline) {
-					int n = recv(fd, discard, sizeof(discard), 0);
-					if (!n || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) break;
-					svcSleepThread(2000000);
-				}
-				closesocket(fd);
+					serve_client(fd, &deferred);
+				if (!deferred) finish_client(fd);
 			}
 		}
 		svcSleepThread(50000000); // 20 cheap nonblocking accepts/s, low priority
 	}
+	// Close the listener here. Only a clean, joined exit may release shared SOC.
+	if (server >= 0) {
+		closesocket(server);
+		server = -1;
+		__atomic_store_n(&listener_open, false, __ATOMIC_RELEASE);
+	}
+	file_join(UINT64_MAX);
 	encode_shot(-1);
 }
 /* Where the worker runs. It sleeps below the main thread, so it must never share the
@@ -1236,6 +1361,7 @@ static s32 devnet_place(int syscore_pct, bool new3ds, s32 main_prio, int *core)
 void devnet_init(void)
 {
 	LightLock_Init(&lock);
+	__atomic_store_n(&stopping, false, __ATOMIC_RELEASE);
 	if (dev_remote) {
 		history = calloc(DEV_HISTORY, sizeof(*history));
 		if (!history)
@@ -1254,15 +1380,20 @@ void devnet_init(void)
 		setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
 		if (bind(server, (struct sockaddr *)&addr, sizeof(addr)) || listen(server, 2))
 			goto fail;
+		__atomic_store_n(&listener_open, true, __ATOMIC_RELEASE);
 	}
 	s32 prio = 0x30;
 	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
 	int core;
 	s32 worker_prio = devnet_place(g_syscore_pct, g_new3ds, prio, &core);
+	file_core = core;
+	file_priority = worker_prio + 1;
 	worker = threadCreate(network_main, NULL, 64 * 1024, worker_prio, core, false);
 	if (!worker && core) {
 		core = 0;
 		worker_prio = prio - 1;
+		file_core = core;
+		file_priority = worker_prio + 1;
 		worker = threadCreate(network_main, NULL, 64 * 1024, worker_prio, core, false);
 	}
 	if (!worker)
@@ -1275,6 +1406,7 @@ fail:
 	if (server >= 0)
 		closesocket(server);
 	server = -1;
+	__atomic_store_n(&listener_open, false, __ATOMIC_RELEASE);
 	if (soc_owned)
 		socExit();
 	soc_owned = false;
@@ -1295,15 +1427,11 @@ bool devnet_exit_timeout(uint64_t timeout)
 				break;
 			svcSleepThread(10000000);
 		}
-		LightLock_Lock(&lock);
-		stopping = true;
-		LightLock_Unlock(&lock);
+		__atomic_store_n(&stopping, true, __ATOMIC_RELEASE);
 		if(threadJoin(worker, timeout)!=0)return false;
 		threadFree(worker);
 		worker = NULL;
 	}
-	if (server >= 0)
-		closesocket(server);
 	if (soc_owned)
 		socExit();
 	free(soc_buffer);

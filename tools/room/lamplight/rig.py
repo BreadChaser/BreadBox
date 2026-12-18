@@ -13,8 +13,9 @@ def hx(h, s=1.0):
 
 
 class Rig:
-    def __init__(self, st):
+    def __init__(self, st, sid=None):
         self.st = st
+        self.sid = sid
         self.tints = {k: hx(v) for k, v in st['tint'].items()}
         self.emit = st.get('emit', {})
 

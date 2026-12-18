@@ -3,7 +3,7 @@
 #include "list_look.h"
 void ui_trace_home(const bb_home_picture *home,const ui_button_t *actions,int count);
 void ui_trace_library(const shelf_view *view,const ui_button_t *actions,int count);
-void ui_trace_picker(const flist_t *list,int count,int selected,bool look,const char *(*name)(int,void *));
+void ui_trace_picker(const flist_t *list,int count,int selected,const char *(*name)(int,void *));
 void ui_trace_welcome(const char *title,int page,int count);
 #else
 #define ui_trace_home(...) ((void)0)
