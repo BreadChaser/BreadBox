@@ -65,8 +65,16 @@ static void p_chip(int x,int y,int w,int h,int r,uint32_t line,uint32_t fill,int
   IO->dot(x+r,y+r,r,fill);IO->dot(x+w-r,y+r,r,fill);IO->dot(x+r,y+h-r,r,fill);IO->dot(x+w-r,y+h-r,r,fill);
  }
  if(!line)return;
- IO->line(x+r,y,x+w-r,y,line,thick);IO->line(x+r,y+h,x+w-r,y+h,line,thick);
- IO->line(x,y+r,x,y+h-r,line,thick);IO->line(x+w,y+r,x+w,y+h-r,line,thick);
+ /* A centered 1px line puts both edges on pixel centers. On hardware
+  * an entire span can disappear. Cover the pixels with solid strips. */
+ if(thick==1) {
+  IO->rect(x+r,y,w-2*r+1,1,line);IO->rect(x+r,y+h,w-2*r+1,1,line);
+  IO->rect(x,y+r,1,h-2*r+1,line);IO->rect(x+w,y+r,1,h-2*r+1,line);
+  if(r<=1)return; /* the strips already meet diagonally */
+ } else {
+  IO->line(x+r,y,x+w-r,y,line,thick);IO->line(x+r,y+h,x+w-r,y+h,line,thick);
+  IO->line(x,y+r,x,y+h-r,line,thick);IO->line(x+w,y+r,x+w,y+h-r,line,thick);
+ }
  for(int q=0;q<4;q++) {                       /* each corner: a quarter of the circle table */
   int cx=q&1?x+w-r:x+r,cy=q>>1?y+h-r:y+r,k0=q==0?8:q==1?12:q==2?4:0;
   for(int k=k0;k<k0+4;k++)IO->line(cx+r*circle[k][0]/100,cy+r*circle[k][1]/100,cx+r*circle[k+1][0]/100,cy+r*circle[k+1][1]/100,line,thick);

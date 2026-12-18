@@ -1,6 +1,6 @@
 # Developer controls
 
-Developer remote control is an opt-in developer facility and is off by default.
+`make release` compiles out developer remote control. In builds that include it, the remote is off by default.
 Enable it in `switches.txt` with `remote token=<secret>`; both the `remote`
 switch and a nonempty token are required. For BreadBox, the file belongs at
 `sdmc:/3ds/BreadBox/switches.txt`. BreadBox never reads PSX3D's

@@ -46,9 +46,13 @@ void r15_draw_header_bounded(const bb_theme_pack *pack, const r15_rect *header,
 	float ew = R15_ZERO;
 	eyebrow = r15_header_eyebrow(title, eyebrow);
 	if (eyebrow && eyebrow[R15_ZERO] && right > x) {
-		float max_ew = (right - x) * R15_SCR_VAL_MAX_FRAC;
-		const char *fit_e = r15_scr_fit(bf, eyebrow, sub_sz, max_ew);
+		const char *fit_e = r15_plain_keys(pack, eyebrow);
 		ew = ui_text_width(bf, sub_sz, fit_e);
+		if (ew > (right - x) * R15_SCR_VAL_MAX_FRAC) {
+			float title_w = title ? ui_text_width(bf, r15_scr_font_sz(bf, R15_SCR_TITLE_FONT), title) : R15_ZERO;
+			fit_e = ui_fit_ex(bf, fit_e, sub_sz, sub_sz, r15_right_room(right - x, title_w), NULL);
+			ew = ui_text_width(bf, sub_sz, fit_e);
+		}
 		u32 ec = col->heading_meta ? col->heading_meta : col->accent;
 		ui_text_ex(bf, right - ew, r15_scr_text_y(baseline, sub_sz),
 		           sub_sz, ec, C2D_WithColor, fit_e);
@@ -108,18 +112,28 @@ static void r15_draw_list_row(const bb_theme_pack *pack, const r15_list_geo *lis
 	u32 ink = row->heading ? col->accent
 	        : row->dim     ? theme_alpha(col->ink_muted, R15_SCR_ALPHA_DIM)
 	                       : col->ink;
+	float lead = (row->accent_value == R15_VALUE_NEW) ? R15_SCR_MARK_SIZE + R15_SCR_TEXT_GAP * R15_HALF_F : R15_ZERO;   /* the star's room, on either side */
 	float val_w = R15_ZERO;
 	if (row->value && row->value[R15_ZERO]) {
-		float val_cap = row_w * R15_SCR_VAL_MAX_FRAC;
 		char tail[R15_SCR_TAIL_CAP];
-		const char *fit_v;
-		if (row->accent_value == R15_VALUE_PATH) {   /* a path: the label stays whole, the path loses its start */
-			float label_w = row->label ? ui_text_width(bf, row_sz, row->label) : R15_ZERO;
-			ui_fit_tail(row->value, val_sz, row_w - label_w - R15_SCR_TEXT_GAP, r15_scr_measure, (void *)bf, tail, sizeof(tail));
-			fit_v = tail;
-		} else
-			fit_v = r15_scr_fit(bf, row->value, val_sz, val_cap);
-		val_w = ui_text_width(bf, val_sz, fit_v);
+		const char *fit_v = r15_plain_keys(pack, row->value);
+		bool path = row->accent_value == R15_VALUE_PATH;
+		if (!path) val_w = ui_text_width(bf, val_sz, fit_v);
+		if (path || val_w > row_w * R15_SCR_VAL_MAX_FRAC) {
+			const char *label = r15_plain_keys(pack, row->label);
+			float label_w = lead + (label ? ui_text_width(bf, row_sz, label) : R15_ZERO);
+			if (path) {
+				ui_fit_tail(row->value, val_sz, row_w - label_w - R15_SCR_TEXT_GAP, r15_scr_measure, (void *)bf, tail, sizeof(tail));
+				fit_v = tail;
+			} else {
+				float cap = r15_right_room(row_w, label_w);
+				float original_sz = val_sz;
+				float min_sz = cap > row_w * R15_SCR_VAL_MAX_FRAC ? r15_scr_font_sz(bf, R15_SCR_TAG_FONT) : val_sz;
+				fit_v = ui_fit_ex(bf, fit_v, val_sz, min_sz, cap, &val_sz);
+				vy += (original_sz - val_sz) * ui_face_baseline(UI_FACE_BODY);
+			}
+			val_w = ui_text_width(bf, val_sz, fit_v);
+		}
 		u32 vc = (row->accent_value && row->accent_value != R15_VALUE_NEW) ? col->accent_3
 		       : is_sel            ? col->ink
 		                           : col->ink_muted;
@@ -128,7 +142,6 @@ static void r15_draw_list_row(const bb_theme_pack *pack, const r15_list_geo *lis
 		           val_sz, vc, C2D_WithColor, fit_v);
 	}
 	if (row->label && row->label[R15_ZERO]) {
-		float lead = (row->accent_value == R15_VALUE_NEW) ? R15_SCR_MARK_SIZE + R15_SCR_TEXT_GAP * R15_HALF_F : R15_ZERO;   /* the star's room, on either side */
 		float max_w = row_w - lead - (val_w > R15_ZERO ? (val_w + R15_SCR_TEXT_GAP) : R15_ZERO);
 		if (max_w > R15_ZERO) {
 			const char *fit = r15_scr_fit(bf, row->label, row_sz, max_w);

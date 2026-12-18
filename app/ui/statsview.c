@@ -21,6 +21,9 @@
 #include "app_main.h"
 #include "game_palette.h"
 #include "devtools.h"
+#ifdef __3DS__
+#include "theme_assets.h"
+#endif
 
 #define ROWS 14
 static char title[80], lines[ROWS][128], brief[128], speed_label[32];
@@ -160,7 +163,7 @@ BB_MENU_CODE bool statsview_draw_corner(void)
 		number[n++] = speed_label[i];
 	number[n] = 0;
 	enum { width = (R15_PP_PAD_X1 - R15_PP_PAD_X0) / 2 - 2 * (R15_PP_FPS_INSET - R15_PP_EDGE) };
-	ui_text_pixels(NULL, mirrored ? R15_PP_FPS_INSET : R15_SCREEN_W - R15_PP_FPS_INSET,
+	ui_text_pixels(theme_assets_body_font(), mirrored ? R15_PP_FPS_INSET : R15_SCREEN_W - R15_PP_FPS_INSET,
 		R15_PP_FPS_BASELINE, 15, 0, -width, g_game_palette.stripe[1], mirrored ? 0 : C2D_AlignRight, number);
 	return true;
 }

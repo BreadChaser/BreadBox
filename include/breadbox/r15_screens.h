@@ -221,6 +221,16 @@ enum {
 #define R15_SCR_TEXT_GAP      10.0f
 #define R15_SCR_MARK_SIZE     14.0f   /* the new-mark star: the shared icon's own 1:1 size */
 #define R15_SCR_VAL_MAX_FRAC  0.48f
+
+/* A short left label lends its spare width to the value. A long one
+ * keeps the normal split, with the same gap in either case. */
+static inline float r15_right_room(float width, float label)
+{
+ float spare = width - label - R15_SCR_TEXT_GAP - R15_HALF_F;  /* allow for rounding the fitted advance */
+ float split = width * R15_SCR_VAL_MAX_FRAC;
+ return spare > split ? spare : split;
+}
+
 #define R15_SCR_TAIL_CAP      512
 #define R15_SCR_ALPHA_TAPE    215
 #define R15_SCR_ALPHA_DIM     175

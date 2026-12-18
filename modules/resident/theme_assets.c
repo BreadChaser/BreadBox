@@ -61,7 +61,7 @@ static void *ta_calloc(size_t n, size_t sz)
 #define ta_ftell(f)           (ta_io ? ta_io->ftell(f) : -1L)
 #define ta_fclose(f)          do { if (ta_io) ta_io->fclose(f); } while (0)
 #define ta_malloc(n)          (ta_io ? ta_io->malloc(n) : NULL)
-#define ta_free(p)            do { if (ta_io && (p)) ta_io->free(p); } while (0)
+static __attribute__((noinline)) void ta_free(void *p) { if (ta_io && p) ta_io->free(p); }
 #define ta_linear_alloc(n)    ((ta_io && ta_io->linear_alloc) ? ta_io->linear_alloc(n) : ta_malloc(n))
 #define ta_linear_free(p)     do { if (ta_io && (p)) { if (ta_io->linear_free) ta_io->linear_free(p); else ta_io->free(p); } } while (0)
 #define ta_gpu_right()        ((!ta_io || !ta_io->gsp_has_gpu_right) ? true : ta_io->gsp_has_gpu_right())
@@ -1090,7 +1090,6 @@ static void load_top_and_sounds(theme_assets_state *st, const bb_theme_pack *pac
 		              BB_THEME_CAP_POSTER_FILE, BB_THEME_CAP_POSTER_W, BB_THEME_CAP_POSTER_H,
 		              true, false, false);
 	}
-	load_body_font(st, pack);
 }
 
 enum {
@@ -1223,6 +1222,7 @@ bool theme_assets_load(const bb_theme_pack *pack)
 	}
 
 	load_top_and_sounds(st, pack);
+	load_body_font(st, pack);
 	return true;
 }
 
@@ -1263,7 +1263,21 @@ void theme_assets_release_top(void)
 	free_tex(&g_assets->tex[BB_THEME_TEX_TOP_BG], &gpu_idled);
 	free_tex(&g_assets->tex[BB_THEME_TEX_PREVIEW], &gpu_idled);
 	free_tex(&g_assets->tex[BB_THEME_TEX_POSTER], &gpu_idled);
-	free_body_font(g_assets, &gpu_idled);
+#ifdef BB_RESIDENT_MODULE_BUILD
+	/* All menu textures are gone. Seat the font at a free edge before
+	 * game allocations. Release on failure to avoid splitting the core's free run. */
+	if (g_assets->body_font_handle && ta_io && ta_io->font_reseat) {
+		void *old = g_assets->body_font_handle;
+		void *next = ta_io->font_reseat(old);
+		if (!next) free_body_font(g_assets, &gpu_idled);
+		else if (next != old) {
+			gpu_idle_once(&gpu_idled);
+			g_assets->body_font_handle = next;
+			g_font_gen++;
+			ta_io->font_free(old);
+		}
+	}
+#endif
 	for (int i = 0; i < BB_THEME_SFX_COUNT; i++) free_sound(&g_assets->sfx[i]);
 	theme_assets_budget_release_top(&g_assets->budget);
 }
@@ -1272,6 +1286,7 @@ void theme_assets_restore_top(void)
 {
 	if (!g_assets || !g_assets->has_pack || !g_assets->budget.top_released) return;
 	load_top_and_sounds(g_assets, &g_assets->pack);
+	if (!g_assets->body_font_ready) load_body_font(g_assets, &g_assets->pack);
 }
 
 bool theme_assets_load_preview(const bb_theme_pack *pack)

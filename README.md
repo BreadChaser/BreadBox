@@ -48,7 +48,7 @@ on first start.
 All screenshots were taken on real consoles.
 
 > [!NOTE]
-> BreadBox 0.9.6 is a release candidate. Speed and compatibility vary by game.
+> BreadBox 0.9.6 is a public beta. Speed and compatibility vary by game.
 > Demanding PlayStation games run slower on Old 3DS; some games have drawing problems.
 > See [Performance](#performance) and [Known issues](#known-issues).
 
@@ -70,7 +70,7 @@ All screenshots were taken on real consoles.
 - The room is the main menu, in a Day or a Night style
 - Your Collection is a bookcase with one shelf per system; take a game out to see its box
 - Box art downloads when BreadBox finds a match
-- A short welcome tour on first start shows you around and finds your games
+- Setup checks your SD card on first start, and a short welcome tour shows you around
 
 **Keeps your progress safe**
 - **Continue** saves your place when you quit and every few minutes while you play. BreadBox tells you when a save on quit fails
@@ -98,7 +98,7 @@ custom firmware, and your own game files.
    Or download [**BreadBox.cia**](https://github.com/BreadChaser/BreadBox/releases/latest/download/BreadBox.cia)
    and install it with FBI.
 2. Copy your games to a folder on the SD card, for example `sdmc:/roms/`.
-3. Start **BreadBox** from the HOME Menu. The welcome tour finds your games folder.
+3. Start **BreadBox** from the HOME Menu. Setup looks for games on your SD card. You can choose a different games folder during the welcome tour.
 
 BreadBox checks for updates over Wi-Fi. A `.3dsx` for the Homebrew Launcher is on the
 [public release page](https://github.com/BreadChaser/BreadBox/releases/latest); it cannot
@@ -148,9 +148,15 @@ More in the guides: [games, BIOS, box art and your files](docs/getting-started.m
 | Supported games | SELECT + R | Fast forward on / off |
 | Supported games | Hold SELECT + L | Rewind when available |
 
-Buttons can be changed for the running game in **Pause → Controls**, and per system in
-**Settings → Systems** (not NES yet). In Controls a button can also get Turbo, or become
-Quick Save or Quick Load: hold that button for half a second to use it.
+Open **Pause → Controls** for this game or **Settings → Systems → [system] → Button mappings**
+for a whole system. The drawing shows what each button does. Select a button and press **A**
+to choose an action from the list beside it. For game buttons, press **Y** or tap the **Turbo**
+checkbox at the bottom of the list. Back on the drawing, **Y** resets buttons and touch
+controls and **L** opens Hotkeys. Hold a Quick Save or Quick Load button for half a second.
+
+On every system, press **Y** in Pause to open Load. If you choose **Reset game**, you can
+use **Undo** in Pause to return to where you were.
+
 The fast forward and rewind shortcuts are in **Settings → Customize**. Old 3DS shows virtual L2
 and R2 buttons and a right stick on the PlayStation touch screen. On an awake touch
 screen, taps use the control below them; the first touch after dimming wakes the screen.
@@ -176,8 +182,10 @@ Every measured game, the scenes and the method: [docs/performance.md](docs/perfo
 - Demanding games run below full speed on the Old 3DS.
 - Real 3D (New 3DS) and some PlayStation picture effects have drawing problems.
 - A few Game Boy Advance games don't play: games that need the link cable, a
-  motion sensor or other extra cartridge hardware, and 64 MB GBA Video carts. See the
-  [compatibility list](docs/compatibility.md#game-boy-advance).
+  motion sensor or other extra cartridge hardware. See the [compatibility list](docs/compatibility.md#game-boy-advance).
+- The 64 MB Game Boy Advance Video cartridges do not start.
+- The first time you start a game, BreadBox creates its save folder, which can add about ten seconds on some SD cards, mostly on Old 3DS.
+- Multi-disc PlayStation games that still use saves from an older version keep playing from those saves without Save Slots for now.
 - Game Boy Advance has no on-screen game buttons. Choose **Settings > Customize > Touch buttons** to move the menu and play controls together.
   **Auto-dim bottom** fades to black after 15 seconds without touch and turns off the bottom backlight except on the original 2DS. Tap once to wake it.
 - European PlayStation discs with LibCrypt protection need a matching `.sbi`

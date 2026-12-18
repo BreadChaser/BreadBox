@@ -14,7 +14,7 @@ Settings          Customize >  Systems >  Collection >  Updates >  About >
   Customize       Theme (Room (Day), Room (Night), PSX3D, Simple) | Hands > (dev switch roomhands)
                   | FF keys | Rewind keys (New) | Touch buttons | Auto-dim bottom  <- the shared shortcuts. one home
                   | Clear all drawings
-  Systems         one row per registered system with settings (PlayStation, Game Boy Advance, Game Boy / Color; NES when built)
+  Systems         one row per registered system with settings (PlayStation, Game Boy Advance, Game Boy / Color; NES)
     <system>      its rows under red headings (Picture, Controls, Saves, Cartridge, Cheats), then More: Advanced >, Help
       Advanced    the rows the adapter marks advanced (PS1: Speed, Compatibility, Troubleshooting), Help
   Collection      Games folder | Import again from PSX3D
@@ -22,14 +22,13 @@ Settings          Customize >  Systems >  Collection >  Updates >  About >
   About           Credits | How to install | Welcome (when the welcome tour is built in)
 ```
 
-- A game's own Settings (the shelf's X, pause > Settings) open straight on its system list, titled with the
-  game; Advanced is one level below it. In a running game the list does not repeat what the pause card owns:
-  Cheats (PlayStation and GBA; Game Boy has Cheats only on the pause card) and GBA's Button mappings.
+- Open a game's settings from its Options or from Pause. Game Boy and NES now have Button mappings
+  and Cheats in the game's Options too. While playing, open Controls or Cheats directly from Pause.
 - B goes up one level (from the top list or a game's list it leaves Settings); tapping the title does the same.
   Each page reopens on the row it was left on. L / R jump to the previous / next section on a system's list
   (L inside a section first goes to its first row); they do not wrap. START opens the focused row's help.
 - Y resets only where a scope is: Customize (room style, hands, the shared shortcuts), a system's pages (that
-  system, or this game). X restores the focused value (Inherit in a game). Reset controls stays on Button mappings.
+  system, or this game). X restores the focused value (Inherit in a game). On the Button mappings drawing, Y resets buttons and touch controls. In the action list, Y toggles Turbo for game buttons.
 - The card's title is the page ("Settings", "Customize", "PlayStation", "Advanced"); the room's oscilloscope
   shows where you are ("PlayStation · Picture": on a system's list, the focused row's section).
 - The shared selection component (`ui_mark.h`) marks every notebook card: Room uses a highlighter stroke;

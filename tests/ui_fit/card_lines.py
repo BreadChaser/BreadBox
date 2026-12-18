@@ -1,5 +1,6 @@
 """Measured card-font advances and the production card's fixed text size."""
 import json
+import slot_fonts
 from pathlib import Path
 import re
 
@@ -40,6 +41,7 @@ def check_dialogs():
                         '-ffunction-sections', '-Wl,--gc-sections', '-Iinclude/breadbox', '-Iapp/ui',
                         'tests/ui_fit/dialog.c', 'app/ui/r15_screens.c', 'modules/resident/r15_chrome.c',
                         '-lm', '-o', exe], cwd=ROOT, check=True)
+        slot_fonts.check(exe, ROOT, FONTS["Azahar"])
         for advances in FONTS.values():
             subprocess.run([exe], input=' '.join(str(advances[chr(c)]) for c in range(32, 127)),
                            text=True, check=True)

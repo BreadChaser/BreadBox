@@ -296,8 +296,7 @@ static void test_part_r15_layout(const bb_resident_exports *exp)
   assert(exp->r15_ui->loading(R15_LOAD_DUE, NULL, now + 100, 1, 0, 0));
   assert(exp->r15_ui->loading(R15_LOAD_DUE, NULL, now + 1, 0, 0, 0));
   assert(mock_r15_rects > before && exp->r15_ui->loading(R15_LOAD_HOLD, NULL, now, 0, 0, 0) == 180);
-  assert(mock_r15_texts > text_before && mock_r15_body_font_uses == body_before);
-  mock_r15_use_body_font = false;
+  assert(mock_r15_texts > text_before && mock_r15_body_font_uses > body_before);
   unsigned v = exp->r15_ui->loading(R15_LOAD_DRAW, NULL, now += 200, 1, 0, 0);
   assert(!exp->r15_ui->loading(R15_LOAD_HOLD, NULL, now, 0, 0, 0));
   assert(v > 30 && v < 70);
@@ -317,10 +316,9 @@ static void test_part_r15_layout(const bb_resident_exports *exp)
   assert(v > 800 && exp->r15_ui->loading(R15_LOAD_REPORT, NULL, now, 100, 100, 0) == v);
   assert(exp->r15_ui->loading(R15_LOAD_REPORT, NULL, now, ~0u, ~0u, 0) == 960);
   assert(!exp->r15_ui->loading(R15_LOAD_END, NULL, now, 0, 0, 0));
-  assert(mock_r15_body_font_uses == body_before && mock_r15_fit_ex_body_uses == fit_body_before);
-  mock_r15_use_body_font = true;
-  mock_r15_texts = text_before;
-  mock_r15_fit_ex_calls = fit_before;
+  assert(mock_r15_body_font_uses - body_before == mock_r15_texts - text_before);
+  assert(mock_r15_fit_ex_calls > fit_before);
+  assert(mock_r15_fit_ex_body_uses - fit_body_before == mock_r15_fit_ex_calls - fit_before);
   assert(!exp->r15_ui->loading(R15_LOAD_REPORT, NULL, now, 800, 900, 0));
   assert(exp->r15_ui->loading(R15_LOAD_BEGIN, "Again", now, 0, 0, 0) == 30);
   exp->r15_ui->loading(R15_LOAD_END, NULL, now, 0, 0, 0);
@@ -329,7 +327,7 @@ static void test_part_r15_layout(const bb_resident_exports *exp)
  assert(mock_r15_rects > 0 && mock_r15_texts > 0 && mock_r15_body_font_uses == mock_r15_texts);
  assert(mock_r15_fit_calls == 0 && mock_r15_fit_ex_calls > 0 && mock_r15_fit_ex_body_uses == mock_r15_fit_ex_calls);
  assert(mock_r15_max_sz > 0.70f);
- /* When body font is NULL (PSX3D, Simple, or Pause after release_top), keep unscaled system sizes. */
+ /* When body font is NULL (Clean or a system-face theme), keep unscaled system sizes. */
  mock_r15_use_body_font = false;
  mock_r15_max_sz = 0.0f; mock_r15_texts = 0; mock_r15_body_font_uses = 0;
  exp->r15_ui->draw_pause_screen("Game", NULL, true, true, false, true, mock_r15_row_cb, (void *)rows, 1, 0, 0);

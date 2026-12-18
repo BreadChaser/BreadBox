@@ -704,8 +704,8 @@ void ui_help_panel(float y0, const char *title, const char *impact, const char *
 
 static float text_width(float size, const char *s) { return ui_text_width(NULL, size, s); }
 
-/* Measured widths, kept: a card asks for the same few (its title, its rows) every frame. Short texts only; the
- * fonts never change while the app runs. */
+/* Measured widths, kept: a card asks for the same few (its title, its rows) every frame. A font
+ * handle can be reused after a theme change or a move at launch. */
 #define WIDTH_CACHE 24
 #define WIDTH_TEXT 128   /* a game title (BB_TITLE_LEN) with room to spare */
 #ifdef __3DS__
@@ -713,19 +713,20 @@ static float text_width(float size, const char *s) { return ui_text_width(NULL, 
 #else
 #define WIDTH_STORE
 #endif
-static struct { C2D_Font font; float size, w; char s[WIDTH_TEXT]; } widths[WIDTH_CACHE] WIDTH_STORE;
+static struct { C2D_Font font; float size, w; uint32_t gen; char s[WIDTH_TEXT]; } widths[WIDTH_CACHE] WIDTH_STORE;
 static unsigned widths_next WIDTH_STORE;
 float ui_text_width(C2D_Font font, float size, const char *s)
 {
 	if (!s) return UI_LOOK_ZERO;
 	const size_t n = strlen(s);
 	if (n >= WIDTH_TEXT) return measure_text(font, size, s);
+	const uint32_t gen = ui_face_font_gen(font);
 	for (unsigned i = UI_LOOK_ZERO; i < WIDTH_CACHE; i++)
-		if (*widths[i].s && widths[i].font == font && widths[i].size == size && !strcmp(widths[i].s, s)) return widths[i].w;
+		if (*widths[i].s && widths[i].font == font && widths[i].gen == gen && widths[i].size == size && !strcmp(widths[i].s, s)) return widths[i].w;
 	const float w = measure_text(font, size, s);
 	if (n) {
 		unsigned i = widths_next++ % WIDTH_CACHE;
-		widths[i].font = font; widths[i].size = size; widths[i].w = w;
+		widths[i].font = font; widths[i].gen = gen; widths[i].size = size; widths[i].w = w;
 		memcpy(widths[i].s, s, n + UI_LOOK_ONE);
 	}
 	return w;

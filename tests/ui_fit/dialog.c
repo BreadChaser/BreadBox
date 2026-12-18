@@ -2,11 +2,13 @@
  * the real list layout. Only painting is stubbed. */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "r15_screens.h"
 #include "theme_assets.h"
 #include "question_text.h"
 #include "ui_words.h"
+#include "ui_fit.h"
 
 static int side;
 static float advance[128];
@@ -26,8 +28,50 @@ static r15_dialog_t drawn;
 #define r15_dialog_draw(d,...) (drawn=*(d))
 #include "../../app/ui/components/main.inc"
 
-int main(void)
+static float slot_measure(const char *s, float size, void *unused)
 {
+ (void)unused;
+ float width=0;
+ for(;*s;s++){
+  unsigned c=(unsigned char)*s;
+  if(c==0xc2) continue; /* middle dot */
+  width+=advance[c==0xb7 ? 127 : c];
+ }
+ return width*size;
+}
+
+static void check_slots(float width, const char *value)
+{
+ const char *label="Slot 3";
+ float label_w=slot_measure(label,R15_SCR_ROW_FONT,NULL);
+ float old_cap=width*R15_SCR_VAL_MAX_FRAC, cap=r15_right_room(width,label_w);
+ char fitted[128];
+ bool cut;
+ ui_fit_bounded(value,R15_SCR_VAL_FONT,R15_SCR_VAL_FONT,old_cap,slot_measure,NULL,fitted,sizeof fitted,NULL);
+ float old_room=width-slot_measure(fitted,R15_SCR_VAL_FONT,NULL)-R15_SCR_TEXT_GAP;
+ float size=ui_fit_bounded(value,R15_SCR_VAL_FONT,cap>old_cap?R15_SCR_TAG_FONT:R15_SCR_VAL_FONT,
+                           cap,slot_measure,NULL,fitted,sizeof fitted,&cut);
+ assert(!cut && !strcmp(fitted,value));
+ float room_left=width-(slot_measure(fitted,size,NULL)+R15_SCR_TEXT_GAP);
+ if(label_w<=old_room){
+  ui_fit_bounded(label,R15_SCR_ROW_FONT,R15_SCR_ROW_FONT,room_left,slot_measure,NULL,fitted,sizeof fitted,&cut);
+  assert(!cut && !strcmp(fitted,label));
+ }
+}
+
+int main(int argc, char **argv)
+{
+ if(argc>1){
+  for(int c=32;c<=127;c++)assert(scanf("%f",&advance[c])==1);
+  for(side=0;side<2;side++){
+   r15_frame_geo f;r15_frame_active(&f);
+   r15_list_geo list;r15_list_layout(&room,&f.content,1,false,&list);
+   float header=f.content.w-2*R15_SCR_HEADER_PAD_X-R15_SCR_DOODLE_RESERVE;
+   assert(slot_measure("SAVE SLOTS",R15_SCR_SUB_FONT,NULL)<=r15_right_room(header,3*30*R15_SCR_TITLE_FONT));
+   for(int i=1;i<argc;i++)check_slots(list.text_right-list.text_x,argv[i]);
+  }
+  return 0;
+ }
  for(int c=32;c<127;c++)assert(scanf("%f",&advance[c])==1);
  const char *messages[]={
   "Could not read this game's saves. Check the SD card.",

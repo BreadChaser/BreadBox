@@ -45,6 +45,7 @@ typedef struct {
  int (*paper_style)(void);
  const char *(*ui_font_id)(void);    /* Customize > Font: "" Theme, hand, clean, classic, mono, pixel, rounded, sd:<name> (may be NULL) */
  const char *(*icon_pack_id)(void);  /* Customize > Icons: "" Theme, hand, clean, sd:<folder> (may be NULL) */
+ void *(*font_reseat)(void *);   /* new handle = moved, input = seated, NULL = release for game */
 } bb_theme_assets_io;
 
 void bb_theme_assets_bind(void);

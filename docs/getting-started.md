@@ -5,7 +5,8 @@ Where to put your games and what BreadBox keeps on the SD card. Install steps ar
 **Games.** Put all your games under one folder, such as `sdmc:/roms/`. Subfolders
 are fine, and so is a mix of systems in one folder. BreadBox looks in common
 places by itself; to use another folder, pick it in **Settings → Collection →
-Games folder**. The Collection opens while BreadBox checks the card for new,
+Games folder**. On first start, Setup checks the card for games. On later starts,
+the Collection opens while BreadBox checks for new,
 removed and renamed games in the background. Hold **Y** at the Room bookcase to
 check right away.
 
@@ -68,15 +69,18 @@ game folder can still have your earlier progress. Keep both copies. To use the n
 in-game save in 0.9.6, copy the battery save into `Saves/Import/` and import it into an
 empty slot below. This brings over the game save, not Continue or postcards.
 
+When you start a game, the loading card shows its name and one progress bar.
+Press **B** while **Cancel** is shown to stop loading.
+
 ## Backups, Quick Save and Undo
 
 On the **Load** board, press **R** for **Backups**: older Auto-saves and Game saves
 BreadBox kept for this game. Putting back a Game save asks first and keeps a copy of
 what you had. Loading an Auto-save does not ask; your latest Continue point stays in Backups.
 
-In **Pause → Controls** you can put **Save** and **Load** on a button (hold it for half a
-second to use it), or press **L** there to choose a Quick save and Quick load hotkey. Quick
-Save keeps one save of its own, apart from your postcards. After a Quick Load, **Undo** in
+In **Pause → Controls**, select a button on the drawing and press **A** to pick **Quick save**
+or **Quick load** from the list. Hold that button for half a second while playing to use it.
+To choose a hotkey instead, press **L** on the drawing. Quick Save keeps one save of its own, apart from your postcards. After a Quick Load, **Undo** in
 Pause returns to where you were.
 
 In Room, press **L** or **R** to turn a box you’re holding. Tap **1**, **2** or **3** on the game card to choose a slot, or use **Up** or **Down** to highlight **Save slots** and press **A**.

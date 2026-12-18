@@ -6,10 +6,27 @@
 static int marks,frames,previewed,highlights,badge_lines,card_height;
 static bool use_swap=true;
 static bb_theme_pack pack={.colors={.ink=1,.ink_muted=0xff234567,.surface=3}};
+/* Count only solid pixel strips. A centered one-pixel line can miss
+ * every sample on the handheld, even when its endpoints are in bounds. */
+static cd_rect box;
+static uint32_t box_ink;
+static int edges,ticks;
 static void rect(int x,int y,int w,int h,uint32_t color)
-{(void)color;assert(x>=0 && y>=0 && x+w<=320 && y+h<=240);}
+{
+ assert(x>=0 && y>=0 && x+w<=320 && y+h<=240);
+ if(!box.w || color!=box_ink)return;
+ if(x==box.x+1 && w==box.w-2 && h==1) {
+  if(y==box.y)edges|=1;
+  if(y==box.y+box.h-1)edges|=2;
+ }
+ if(y==box.y+1 && h==box.h-2 && w==1) {
+  if(x==box.x)edges|=4;
+  if(x==box.x+box.w-1)edges|=8;
+ }
+}
 static void line(int x,int y,int u,int v,uint32_t c,int w)
 {
+ if(box.w && w==2 && x>=box.x && u<box.x+box.w && y>=box.y && v<box.y+box.h)ticks++;
  if(frames && w==1 && y>=25 && y<54 && v>=25 && v<54)badge_lines++;
  rect(x,y,1,1,c);rect(u,v,1,1,c);
 }
@@ -108,6 +125,21 @@ int main(void)
    assert(card_height==m.picker.card.h);
    if(t->id==CV_A) {
     assert(badge_lines==16);
+    cd_rect hit=cd_turbo_box(&m.picker);
+    box=(cd_rect){hit.x+80,hit.y+hit.h/2-6,14,14};
+    for(int hand=0;hand<2;hand++)for(int state=0;state<3;state++) {
+     s.hand_drawn=hand;m.turbo=state!=0;
+     box_ink=state==2?colors.dim:colors.ink;
+     edges=ticks=0;
+     turbo_footer(&s,&(cv_action_t){.id=state==2?CV_LOAD:3});
+     assert(edges==15 && ticks==(state==1?2:0));
+    }
+    m.turbo=false;
+    box=(cd_rect){90,99,40,78};
+    edges=0;
+    p_chip(box.x,box.y,box.w-1,box.h-1,1,box_ink,0,1);
+    assert(edges==15);
+    box.w=0;
     int h=card_height;
     use_swap=false;s.hand_drawn=true;
     pack.colors.ink=0xfff8f7f2;

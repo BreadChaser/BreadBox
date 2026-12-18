@@ -860,15 +860,15 @@ static void test_v2_builtins_fonts_and_room_assets(const char *tmp_dir, const ch
 	assert(gen1 > gen0);
 	assert(theme_assets_has_body_font() && theme_assets_body_font_is_custom());
 	assert(theme_assets_has_tex(BB_THEME_TEX_POSTER));
-	/* Release top on game launch frees custom poster + body font; restore brings them back. */
+	/* The poster is menu-only. The chosen face survives release and restore. */
 	theme_assets_release_top();
 	uint32_t gen2 = theme_assets_font_gen();
-	assert(gen2 > gen1);
-	assert(!theme_assets_has_body_font());
+	assert(gen2 == gen1);
+	assert(theme_assets_has_body_font());
 	assert(!theme_assets_has_tex(BB_THEME_TEX_POSTER));
 	theme_assets_restore_top();
 	uint32_t gen3 = theme_assets_font_gen();
-	assert(gen3 > gen2);
+	assert(gen3 == gen2);
 	assert(theme_assets_has_body_font() && theme_assets_body_font_is_custom());
 	assert(theme_assets_has_tex(BB_THEME_TEX_POSTER));
 

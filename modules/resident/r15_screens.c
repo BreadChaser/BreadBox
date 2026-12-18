@@ -8,12 +8,22 @@
 
 #ifdef BB_RESIDENT_MODULE_BUILD
 #include "r15_mod_shim.h"
-/* Menu fonts disappear between preparation and the core. Use the system
- * face for both the rail and title throughout this one synchronous draw. */
-static bool drawing_launch;
-const void *mod_r15_body_font(void)
+__attribute__((noinline)) const char *mod_r15_fit_ex(const void *font, const char *s, float size,
+                                                     float min, float width, float *out)
 {
- return !drawing_launch && mod_r15_io && mod_r15_io->body_font ? mod_r15_io->body_font() : NULL;
+ return mod_r15_io && mod_r15_io->fit_ex ? mod_r15_io->fit_ex(font, s, size, min, width, out) : s;
+}
+__attribute__((noinline)) float mod_r15_face_baseline(int face)
+{
+ return mod_r15_io && mod_r15_io->face_baseline ? mod_r15_io->face_baseline(face) : 24.0f;
+}
+__attribute__((noinline)) float mod_r15_text_width(const void *font, float size, const char *text)
+{
+ return mod_r15_io && mod_r15_io->text_width ? mod_r15_io->text_width(font, size, text) : 0.0f;
+}
+__attribute__((noinline)) const void *mod_r15_body_font(void)
+{
+ return mod_r15_io && mod_r15_io->body_font ? mod_r15_io->body_font() : NULL;
 }
 extern void mod_r15_chrome_draw_surface(const bb_theme_pack *pack, const r15_frame_geo *frame);
 extern void mod_r15_chrome_draw_rail(const bb_theme_pack *pack, const r15_frame_geo *frame,
@@ -1033,13 +1043,7 @@ unsigned mod_r15_loading(unsigned event, const char *title, unsigned now,
 			unsigned estimate = s.base + (unsigned)((s.limit - s.base) * 0.9f * part);
 			if (estimate > s.value) s.value = estimate;
 		}
-#ifdef BB_RESIDENT_MODULE_BUILD
-		drawing_launch = true;
-#endif
 		draw_progress(s.title, NULL, s.value, at != 0, s.motion / 800.0f);
-#ifdef BB_RESIDENT_MODULE_BUILD
-		drawing_launch = false;
-#endif
 	}
 	return s.value;
 }

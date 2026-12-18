@@ -23,9 +23,10 @@ static const char *expected;
 static float label_x, bar_end;
 static u32 label_align;
 static void *libui_font(void) { return NULL; }
+static void *theme_assets_body_font(void) { return &labels; }
 static void ui_text_pixels(void *font, float x, float y, float pixels, float spacing, float width, u32 color, u32 align, const char *s) {
  labels++; label_x=x; label_align=align;
- assert(width==-104 && y==225 && pixels==15 && !font);
+ assert(width==-104 && y==225 && pixels==15 && font==theme_assets_body_font());
  assert(expected && !strcmp(s,expected));
 }
 static void C2D_DrawRectSolid(float x,float y,float z,float w,float h,u32 c) { bars++; bar_end=x+w; }

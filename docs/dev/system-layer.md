@@ -48,7 +48,7 @@ generic. Content identity keys are `<system>:<key>` and are stable on disk.
   follow-up refactor; the current PS1 bridge is transitional.
 - Large session code remains unsplit, including `emu.c::run_game` and `main()`
   (`shelf_scene.c` and `covers.c` were split in 2026-11).
-- The developer remote is included in the build but ships disabled by default. Only `sdmc:/3ds/BreadBox/switches.txt` enables it; see [developer controls](dev-control.md).
+- `make release` compiles out the developer remote. In builds that include it, enable it in `sdmc:/3ds/BreadBox/switches.txt`; see [developer controls](dev-control.md).
 
 ## Shared runtime behavior
 

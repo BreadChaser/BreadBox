@@ -2,7 +2,7 @@
 
 What changed in each release, newest first. The first block lists short in-app highlights, one point per line. Longer release notes follow under Details.
 
-## v0.9.6 (release candidate)
+## v0.9.6 (public beta)
 
 - Games on your HOME Menu
 - NES games
@@ -10,7 +10,12 @@ What changed in each release, newest first. The first block lists short in-app h
 - Import saves from SD
 - Backups on every system
 - Play from a postcard
-- Remap buttons, with Turbo
+- Any button, any action
+- Turbo checkbox
+- Big libraries open faster
+- Chinese & Japanese names
+- FPS and game speed
+- One loading card
 - Quick Save and Quick Load
 - New bottom controls
 - Themes, papers and fonts
@@ -19,6 +24,14 @@ What changed in each release, newest first. The first block lists short in-app h
 ### Details
 
 - Add a game to your HOME Menu with its own art, 3D case and sound.
+- The HOME Menu shortcut screen opens right away while BreadBox checks for an existing shortcut.
+- BreadBox starts faster when you have a large collection.
+- Chinese and Japanese game names now appear in your collection.
+- Turn on the FPS counter to see frames per second and game speed while you play.
+- Every game starts with its name and one progress bar. Press B while Cancel is shown to stop loading.
+- Game Boy and NES game cards now offer the same Options as the other systems.
+- On every system, press Y in Pause to open Load.
+- Choose Reset game in Pause to start over, then Undo to go back.
 - Each game folder has three Save Slots.
 - PlayStation saves move during Setup or first start.
 - GBA saves move after the first session.
@@ -30,8 +43,11 @@ What changed in each release, newest first. The first block lists short in-app h
 - The postcard board is the same on every system: Save has Postcards, and Load has Postcards and one Backups page (press R) with Auto-saves and Game saves.
 - Putting back a Game save asks first, and BreadBox keeps a copy of what you had.
 - Start a game from one of its postcards on the game card.
-- Controls in Pause draws your 3DS and shows what each button does; change buttons for that game there.
-- Add Turbo to a button, and put Quick Save and Quick Load on a button or a hotkey; Undo in Pause takes back a Quick Load.
+- Pause → Controls shows your 3DS and what each button does.
+- On any system, select a button and press A to choose any action from the list beside it.
+- Press Y or tap the Turbo checkbox at the bottom of the list to turn Turbo on or off.
+- Reset restores buttons and touch controls but keeps shared hotkeys.
+- Assign Quick Save and Quick Load to buttons or hotkeys. Undo in Pause takes back a Quick Load.
 - Room, Simple and PSX3D menus and PlayStation Pause now show controls on the bottom screen.
 - Mix and match themes, papers, fonts and icon packs.
 - Old 3DS: pause saves take about 5 seconds instead of 29; Quit takes about 3 instead of 12.

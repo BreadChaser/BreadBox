@@ -113,7 +113,7 @@ cancelled before the old executable exits. Keep power on during installation.
 4. Run host/layout gates, exact-CIA emulator checks and hardware acceptance
    against the frozen artifacts.
 5. Attach **BreadBox.cia** and **update.json** to the same GitHub release.
-   Never rewrite a released CIA URL. The tools do not upload, tag or push.
+   Never rewrite a released CIA URL. The build and manifest tools in this repository do not upload, tag or push.
 
 Before a release, test the exact CIA on an Old and a New 3DS, including an update
 from the previous release.

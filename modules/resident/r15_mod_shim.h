@@ -54,12 +54,12 @@ extern bool mod_theme_assets_icon_image(int icon_slot, bb_theme_img *out);
  do { if (mod_r15_io && mod_r15_io->draw_image) { const C2D_Image _r15_im = (img); mod_r15_io->draw_image(&_r15_im, (x), (y), (z), (tint), (sx), (sy)); } } while (0)
 #define ui_text_ex(f, x, y, sz, c, fl, s) \
  do { if (mod_r15_io && mod_r15_io->text_ex) mod_r15_io->text_ex((f), (x), (y), (sz), (c), (fl), (s)); } while (0)
-#define ui_text_width(f, sz, s) \
- ((mod_r15_io && mod_r15_io->text_width) ? mod_r15_io->text_width((f), (sz), (s)) : 0.0f)
+float mod_r15_text_width(const void *font, float size, const char *text);
+#define ui_text_width mod_r15_text_width
 #define ui_fit(s, sz, w) \
  ((mod_r15_io && mod_r15_io->fit) ? mod_r15_io->fit((s), (sz), (w)) : (s))
-#define ui_fit_ex(f, s, sz, mn, w, os) \
- ((mod_r15_io && mod_r15_io->fit_ex) ? mod_r15_io->fit_ex((f), (s), (sz), (mn), (w), (os)) : (s))
+const char *mod_r15_fit_ex(const void *font, const char *s, float size, float min, float width, float *out);
+#define ui_fit_ex mod_r15_fit_ex
 #define ui_icon_draw(id, cx, cy, sz, fg, bg) \
  do { if (mod_r15_io && mod_r15_io->icon_draw) mod_r15_io->icon_draw((id), (cx), (cy), (sz), (fg), (bg)); } while (0)
 #define libui_font() \
@@ -68,8 +68,8 @@ const void *mod_r15_body_font(void);
 #define r15_body_font() mod_r15_body_font()
 #define r15_body_scale() \
  ((mod_r15_io && mod_r15_io->body_scale) ? mod_r15_io->body_scale() : 1.0f)
-#define ui_face_baseline(face) \
- ((mod_r15_io && mod_r15_io->face_baseline) ? mod_r15_io->face_baseline(face) : 24.0f)
+float mod_r15_face_baseline(int face);
+#define ui_face_baseline mod_r15_face_baseline
 #define UI_ICON_DISC (mod_r15_icon_to_ui(R15_ACT_ICON_DISC))
 #define UI_ICON_STAR (mod_r15_icon_to_ui(R15_ACT_ICON_STAR))
 

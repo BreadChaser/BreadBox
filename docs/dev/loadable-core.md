@@ -1,8 +1,8 @@
-# Loadable cores (the Game Boy core)
+# Loadable cores (Game Boy and NES)
 
 A core with `<id>_CORE_LOADABLE_KIB` in its `core.mk` is not linked into the app. It is linked on its own at a fixed
 address inside the executable arena, stored in RomFS as `cores/<id>.bin`, copied into the arena when one of its games
-starts and dropped when the game ends. The Game Boy core (Gambatte) is the only one.
+starts and dropped when the game ends. The release build loads both the Game Boy core (Gambatte) and the NES core this way.
 
 Why: the app has three load segments and every speed measurement on the Old 3DS is for one layout of them. Linking the
 Game Boy core into the app moved all 55 pinned core addresses (constants 52 pages, data 67-72 pages), and a whole-page

@@ -6,7 +6,7 @@ name: build
 
 on:
   push:
-    branches: [main, dev, "try/**"]
+    branches: [main, dev, next, "try/**"]
   pull_request:
   workflow_dispatch:
 
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       BB_BUILD_JOBS: 3  # Bounded on shared hosts too; callers can supply another limit.
       BASELINE_BUILD_REFERENCE: 1
