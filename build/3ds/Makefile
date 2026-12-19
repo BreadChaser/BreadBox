@@ -323,6 +323,8 @@ export OFILES_SOURCES := $(filter-out shelf_colors.o,$(OFILES_SOURCES)) shelf_co
 REVIEW_FIX_OFILES := $(filter gba_speed_log.o ps1_pause_save.o,$(OFILES_SOURCES))
 export OFILES_SOURCES := $(filter-out $(REVIEW_FIX_OFILES),$(OFILES_SOURCES)) $(REVIEW_FIX_OFILES)
 export OFILES_SOURCES := $(filter-out pause_panel.o,$(OFILES_SOURCES)) pause_panel.o
+# A first Play's folder behind the running game (game-folder builds; an empty object otherwise) links last.
+export OFILES_SOURCES := $(filter-out bb_first_folder.o,$(OFILES_SOURCES)) $(filter bb_first_folder.o,$(OFILES_SOURCES))
 export OFILES := $(OFILES_BIN) $(OFILES_SOURCES)
 
 export HFILES	:=	$(PICAFILES:.v.pica=_shbin.h) $(SHLISTFILES:.shlist=_shbin.h) \
@@ -579,7 +581,7 @@ COMPACT_OFILES += bb_index.o bb_names.o bb_platform_saves.o breadbox_credits.o c
 COMPACT_OFILES += bb_save.o battery_seal.o box_fallback.o covers_generated_front.o
 # Shelf postcard handoff, background reader, and cold cover/shortcut discovery.
 COMPACT_OFILES += bb_card_postcards.o postcard_fill.o covers_fetch.o bb_forwarder_arg.o cover_wait.o home_helpers.o
-COMPACT_OFILES += nes_blob.o nes_progress.o nes_cart.o bb_paths.o
+COMPACT_OFILES += nes_blob.o nes_progress.o nes_cart.o bb_paths.o bb_first_folder.o
 COMPACT_OFILES += bb_bios.o gba_bios_choice.o ps1_bios.o ps1_bios_files.o gba_bios_files.o
 # Keep the shelf and its separate NES carton bake inside the combined-system text budget
 # (unconditional so BB_EXPERIMENTAL_NES=0 keeps the same merged string pool as shipping).

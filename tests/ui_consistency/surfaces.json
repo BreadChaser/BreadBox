@@ -33,7 +33,7 @@
   "components/update.inc": "d360c8a49bf0764e2b6bf456439e0070a4e6baaf9f3de165a6ccc581ea0e7f25",
   "components/value_card.inc": "7656053e0baf72faf51e8e6558bc14efdc143a6a25bfaf71580ad92ba6f9dd28",
   "components/whatsnew.inc": "70ce0f12ffff842fb7479e8bd234e6d223ddd17eada3630497240f6464a14cb4",
-  "controls_diagram_port.c": "a3c9d2db21967c2e0de0c121f8fde57c959fed363d54e70b8657f4b51b901dc3",
+  "controls_diagram_port.c": "9cafd961a0ae4e1fb46c81b555402fa02292f4eb974b09e1869007aba723977b",
   "desc_note.c": "8494794b19b5e723ac428a208ad51c06c6307a1209bc4e07a2aa4ae0005ec91f",
   "gba.c:draw_top": "6dfdaee32586bf57e36a8e5e6955dccaa85c36fd60617d60c96b2e872c03cdb7",
   "gba_picture_mix.h": "7f60d80fb65771911138dbab7da6fe1d92ef8535a16dc8fdfdbf65a02a587cef",

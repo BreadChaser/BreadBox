@@ -343,7 +343,7 @@ static void pc_card_draw(const pc_view *v, const pc_palette *p, int i)
 	if (!strip)
 		snprintf(n, sizeof(n), "%d", i + UI_LOOK_ONE);
 	else if (ask)
-		snprintf(n, sizeof(n), v->confirm_replace ? "Save over slot %d?\nPress A again" : "Toss slot %d?\nPress X again", v->sel + UI_LOOK_ONE);
+		snprintf(n, sizeof(n), v->confirm_replace ? "Save over postcard %d?\nPress A again" : "Toss postcard %d?\nPress X again", v->sel + UI_LOOK_ONE);
 	else
 		snprintf(n, sizeof(n), "%s", text);
 	char *line = n, *next = strchr(n, '\n');   // a question stands whole on two lines of the strip

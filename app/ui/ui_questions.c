@@ -4,6 +4,7 @@
 #include <string.h>
 #include "app_config.h"
 #include "app_input.h"
+#include "bb_pause.h"
 #include "bb_registry.h"
 #include "cold_code.h"
 #include "devtools.h"
@@ -180,6 +181,14 @@ static void confirm_icons(ui_button_t *bar, const char *a_answer, const char *b_
 }
 // With the default Cancel, A shows the action's first word. With a named B,
 // both tabs show the whole action.
+/* Keep in-game questions on the framed Pause scene (never show_game=true, which draws the full-size PlayStation
+ * frame behind the CRT); launch-time refusals with no paused scene fall back to the menu top instead of black. */
+static void confirm_top(void *unused)
+{
+	(void)unused;
+	if (!bb_pause_scene_top(NULL))
+		ui_menu_top(NULL);
+}
 static bool confirm_loop(const char *title, const char *message, const char *action, const char *back, bool show_game, int n, bool destructive)
 {
  u64 scene_tick = svcGetSystemTick();
@@ -241,7 +250,7 @@ static bool confirm_loop(const char *title, const char *message, const char *act
         u64 now = svcGetSystemTick();
         if (!show_game) ui_dialog_scene_tick((float)(now - scene_tick) / SYSCLOCK_ARM11);
         scene_tick = now;
-		ui_page_present(show_game, show_game ? NULL : ui_menu_top, confirm_draw, &c);
+		ui_page_present(false, show_game ? confirm_top : ui_menu_top, confirm_draw, &c);
 	}
 	return false;
 }

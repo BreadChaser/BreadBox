@@ -365,7 +365,7 @@ BB_MENU_CODE static nes_prepare_result launch_prepare(const bb_launch *l,char *e
 #endif
   free(rom);
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
-  if(bbp_route_declined())return NES_PREP_DECLINED;
+  if(bbp_route_declined()){bb_continue_went_back();return NES_PREP_DECLINED;}   /* nothing was played */
 #endif
   snprintf(error,cap,"Could not read the save files. Keep them and check the SD card.");
   return NES_PREP_FAILED;

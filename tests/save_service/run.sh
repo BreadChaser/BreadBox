@@ -74,11 +74,14 @@ cc -std=gnu11 -g -Wall -Wextra -Werror -Wno-misleading-indentation \
 mkdir "$out/continue-archive-sd"
 "$out/continue-archive" "$out/continue-archive-sd"
 # The real platform save controller, later thread, play log and safe files.
+# (and a first Play's folder steps: the game-folder build's file layer)
+cc -std=gnu11 -g -Wall -Wextra -Werror -DBB_NEW_GAME_FOLDERS=1 -fsanitize=address,undefined -Iinclude/breadbox -Iapp/ui -Iplatform/3ds \
+ -c app/services/bbfs_posix.c -o "$out/bbfs_posix.o"
 cc -std=gnu11 -g -Wall -Wextra -Werror -Wno-misleading-indentation -DSAVE_WRITER_TEST -DBB_SAVE_CLOSE_TEST \
  -fsanitize=address,undefined -pthread -Wl,--wrap=safe_begin,--wrap=realloc,--wrap=fopen,--wrap=rename,--wrap=fwrite,--wrap=fread,--wrap=readdir,--wrap=playlog_flush_now,--wrap=pthread_create \
  -Itests/app/host -Iapp/ui -Iinclude/breadbox -Iplatform/3ds -Isystems/gba -Itests/gba_saves -Icore/deps/libretro-common/include \
  -include tests/gba_saves/host.h -include tests/save_service/platform_sdk.h tests/save_service/exit_playlog.c platform/3ds/bb_platform_saves.c platform/3ds/bb_settings_exit.c \
- app/ui/bb_save.c app/ui/bb_later.c app/ui/older_points.c app/ui/battery_seal.c app/ui/bb_continue_read.c app/services/bb_paths.c app/ui/postcard_files.c app/ui/bb_final.c app/ui/save_writer.c app/ui/safefile.c app/ui/history.c app/ui/playlog.c tests/common/bottom_dim_stub.c app/ui/postcard_fill.c -lz -o "$out/exit"
+ app/ui/bb_save.c app/ui/bb_later.c app/ui/older_points.c app/ui/battery_seal.c app/ui/bb_continue_read.c app/services/bb_paths.c app/ui/postcard_files.c app/ui/bb_final.c app/ui/save_writer.c app/ui/safefile.c app/ui/history.c app/ui/playlog.c tests/common/bottom_dim_stub.c app/ui/postcard_fill.c "$out/bbfs_posix.o" -lz -o "$out/exit"
 mkdir "$out/exit-sd"
 "$out/exit" "$out/exit-sd"
 "$out/exit" "$out/exit-sd" dialog
@@ -87,6 +90,7 @@ timeout 20s "$out/exit" "$out/exit-sd" slow
 timeout 20s "$out/exit" "$out/exit-sd" stalled
 timeout 30s "$out/exit" "$out/exit-sd" direct-close
 timeout 20s "$out/exit" "$out/exit-sd" progress
+timeout 20s "$out/exit" "$out/exit-sd" folder-progress
 timeout 20s "$out/exit" "$out/exit-sd" exit-suspend
 timeout 20s "$out/exit" "$out/exit-sd" exit-dialog-close
 timeout 20s "$out/exit" "$out/exit-sd" full-queue-close
@@ -246,6 +250,18 @@ cc -std=gnu11 -g -Wall -Wextra -Werror -Wno-misleading-indentation -ffunction-se
  -Iapp/ui -Iapp/services -Iinclude/breadbox -Iplatform/3ds -Itests/gba_saves tests/save_service/session_drain.c \
  app/ui/bb_save.c app/ui/bb_later.c app/ui/older_points.c app/ui/bb_final.c app/services/bb_progress_owner.c app/services/bb_move_seed.c app/services/bb_paths.c app/ui/safefile.c app/ui/history.c app/ui/save_writer.c app/ui/battery_seal.c app/ui/postcard_files.c -lz -o "$out/session-drain"
 (cd "$out" && ./session-drain)
+# A first Play's folder job on the save worker: waited tasks, the session beginning behind it, the end waiting for it
+cc -std=gnu11 -g -Wall -Wextra -Werror -Wno-misleading-indentation -ffunction-sections -fdata-sections -Wl,--gc-sections \
+ -DBB_NEW_GAME_FOLDERS=1 -DSAVE_WRITER_TEST -fsanitize=address,undefined -pthread \
+ -Iapp/ui -Iapp/services -Iinclude/breadbox -Iplatform/3ds -Itests/gba_saves tests/save_service/first_folder_queue.c \
+ app/ui/bb_save.c app/ui/bb_later.c app/ui/older_points.c app/ui/bb_final.c app/services/bb_progress_owner.c app/services/bb_move_seed.c app/services/bb_paths.c app/ui/safefile.c app/ui/history.c app/ui/save_writer.c app/ui/battery_seal.c app/ui/postcard_files.c -lz -o "$out/first-folder-queue"
+(cd "$out" && ./first-folder-queue)
+cc -std=gnu11 -g -Wall -Wextra -Werror -Wno-unused-function -Wno-misleading-indentation \
+ -DSAVE_WRITER_TEST -fsanitize=address,undefined -pthread \
+ -Iapp/ui -Iinclude/breadbox -Iplatform/3ds -Itests/gba_saves tests/save_service/first_folder_quit.c \
+ app/ui/bb_save.c app/ui/bb_later.c app/ui/older_points.c app/ui/battery_seal.c app/ui/bb_continue_read.c app/services/bb_paths.c app/ui/postcard_files.c app/ui/bb_final.c app/ui/save_writer.c app/ui/safefile.c app/ui/history.c -lz -o "$out/first-folder-quit"
+mkdir "$out/first-folder-quit-sd"
+"$out/first-folder-quit" "$out/first-folder-quit-sd"
 # Home's Continue boundary on the real queue: PlayStation auto-save and retry count like every other write
 cc -std=gnu11 -g -Wall -Wextra -Werror -Wno-misleading-indentation \
  -DSAVE_WRITER_TEST -fsanitize=address,undefined -pthread \

@@ -8,3 +8,4 @@ float welcome_card_width(void);                        /* room for a line */
 void welcome_card_draw(const shelf_card *c, const ui_button_t *bar, int n);   /* rows in the bar card, buttons in the left rail */
 #endif
 u32 welcome_card_keys(const ui_button_t *bar, int n, u32 keys);   /* the keys, a tap on a button as its key */
+void welcome_card_systems(shelf_card *c);                         /* page 0: title and supported systems list */

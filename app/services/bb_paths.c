@@ -270,6 +270,8 @@ int bbp_playthrough_path(char *out, size_t cap, bbp_kind kind, const bbp_playthr
 	if (kind == BBP_BATTERY || kind == BBP_RTC) {
 		char recorded[128];
 		const char *name = g->save_name;
+		if (!name && bbp_first_folder_save_name && bbp_first_folder_save_name(g->progress_dir, recorded, sizeof recorded))
+			name = recorded;   /* a first Play's folder still being made: the name it will record */
 		if (!name && bbp_recorded_save_name) {
 			if (!bbp_recorded_save_name(g->progress_dir, recorded, sizeof recorded)) goto invalid;
 			name = recorded;

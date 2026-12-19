@@ -4,7 +4,7 @@
   (Continue card) lay the strip and the twelve slots out identically, in the Room and in the list looks;
 - four columns by three rows, every card whole inside the board, no two cards overlapping, every slot at least
   40 x 40 px (a finger), and every card clear of the strip;
-- the question ("Toss slot N? Press X again", "Save over slot N? Press A again") is written in the strip, whole, for every slot;
+- the question ("Toss postcard N? Press X again", "Save over postcard N? Press A again", in every look) is written in the strip, whole, for every slot;
 - a tap anywhere on a card as drawn (the lifted chosen one included) picks that card (pc_hit uses the drawing's own
   transform), and a tap on bare cork picks none;
 - the board draws the side-bar page once and every button of the view.
@@ -117,8 +117,8 @@ int main(void) {
     if (lb.x0 < bx || lb.x1 > bx + bw) FAIL("slot %d question runs off the board", sel + 1);
    }
    char full[64];
-   snprintf(full, sizeof(full), confirm == 1 ? "Toss slot %d? Press X again" : "Save over slot %d? Press A again", sel + 1);
-   if (strcmp(joined, full)) FAIL("slot %d question is not whole inside the strip: \"%s\"", sel + 1, joined);
+   snprintf(full, sizeof(full), confirm == 1 ? "Toss postcard %d? Press X again" : "Save over postcard %d? Press A again", sel + 1);
+   if (strcmp(joined, full)) FAIL("card %d question is not whole inside the strip: \"%s\"", sel + 1, joined);
   }
   /* taps: points just inside each drawn slot's corners and its middle; a later-drawn card covers earlier ones */
   const int base = nframes && frame_w[0] > 100;   /* the strip's own shadow comes first, while a question is asked */

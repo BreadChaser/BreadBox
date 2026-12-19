@@ -1138,7 +1138,7 @@ __attribute__((optimize("Os"))) static bool run_model(const bb_system_t *system,
    s->list.scroll_target=l->selected-1;   /* a section's first row keeps its heading in view */
   if(context->running)ui_pause_frame();else music_update();
   if(!bb_settings_turn())break;
-  ui_begin();room_pace_frame(pace_name);ui_page_present(context->running,draw_top,draw_bottom,s);
+  ui_begin();room_pace_frame(pace_name);ui_page_present(false,draw_top,draw_bottom,s);
   if(entered){room_pace_span(pace_enter,entered);entered=0;}
   if(sw_framelog && s->count>0) {   /* dev: what this presented frame showed */
    const bb_settings_row *f=&s->rows[l->selected].row;

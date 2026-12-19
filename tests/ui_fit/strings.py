@@ -70,6 +70,7 @@ PROGRAM = r'''
 #include "ui_format.h"
 #include "version.h"
 #include "welcome.h"
+#include "ui_terms.h"
 int config_welcome = -1;
 void config_save(void) {}
 /* the same conservative model as width() below, so the welcome's measured lines are checked as they are made */
@@ -97,6 +98,8 @@ int main(void)
 			ui_empty_help(t, sizeof t, dirs[i], at);
 			printf("empty-%s-%s\t%s\n", at ? "library" : "room", i >= 2 ? "custom" : "default", t);
 		}
+	for (int i = 0; i < UI_TERM_NOTHING_SAVED; i++)   /* every postcard notice and row word of both looks, at the widest number (NOTHING_SAVED is drawn nowhere) */
+		for (int look = 0; look < 2; look++) { snprintf(t, sizeof t, ui_terms[i][look], 12); say(look ? "notice-list" : "notice-room", t); }
 	for (unsigned i = 0; i < sizeof credits_pages / sizeof *credits_pages; i++) say("credits", credits_pages[i]);
 	say("credits", credits_game_boy);
 	say("credits", credits_spine_font);
@@ -110,7 +113,7 @@ int main(void)
 	say("continue-bios", UI_CONTINUE_BIOS_NOTE);
 	say("continue-bios", UI_CONTINUE_BIOS_MISSING);
 	/* the first-launch welcome's card lines (welcome.c), at the folders above and the biggest counts */
-	const char *welcome[] = { BB_WELCOME_SYSTEMS_1, BB_WELCOME_SYSTEMS_2, BB_WELCOME_RESCAN, BB_WELCOME_UNTOUCHED };
+	const char *welcome[] = { BB_WELCOME_SYSTEMS_1, BB_WELCOME_SYSTEMS_2, BB_WELCOME_SYSTEMS_3, BB_WELCOME_SYSTEMS_4, BB_WELCOME_SYSTEMS_5, BB_WELCOME_RESCAN, BB_WELCOME_UNTOUCHED };
 	for (unsigned i = 0; i < sizeof welcome / sizeof *welcome; i++) say("welcome", welcome[i]);
 	char title[48], l1[96], l2[96];
 	for (int i = 0; i < 5; i++)
@@ -157,17 +160,31 @@ def checks(tree):
     """(text, px, box, lines) for every shipped string: the boxes they are drawn in."""
     budget = {'empty-room-default': 2, 'empty-library-default': 2, 'empty-room-custom': 3, 'empty-library-custom': 3}
     out = []
-    for kind, text in production(tree):
+    strings = production(tree)
+    for kind, text in strings:
         if kind == 'welcome':   # one ruled line of the room card each (the PSX3D list: tests/welcome)
             out.append((text, FLOOR, ROOM_TEXT, 1))
         elif kind in budget:
             out.append((text, FLOOR, ROOM_TEXT, budget[kind]))
         elif kind in ('over-failed', 'continue-bios'):   # the Continue postcard's red foot line (postcards.inc pc_continue_card)
             out.append((text, FLOOR, CARD_NAME_W, CARD_ALERT_LINES))
+        elif kind in ('notice-room', 'notice-list'):
+            # notice_bar.inc fits its one line to the strip itself (ui_fit_body), so the shipped Room notices are the measure:
+            # no list-look notice may be wider than the widest Room one (today they are the same strings)
+            room = max(width(t, FLOOR) for k, t in strings if k == 'notice-room')
+            out.append((text, FLOOR, room + 0.5, 1))
         elif kind in ('credits', 'install', 'start-over'):
             out.append((text, FLOOR, DIALOG_W, DIALOG_LINES))   # each page whole on the dialog: no split sentence
         else:
             sys.exit(f'ui strings: unknown kind {kind}')
+    pause = (tree / 'app/ui/bb_pause.c').read_text()   # the Pause row's value: the button glyph, then "postcard 12"
+    for m in re.finditer(r'snprintf\(save_text,sizeof\(save_text\),"([^"]*%d[^"]*)"', pause):
+        text = m[1].encode().decode('unicode_escape').encode('latin-1').decode('utf-8') % 12
+        out.append((text, FLOOR, (style('UI_CARD_W') - style('UI_CARD_RIGHT')) * style('UI_CARD_VALUE_MAX'), 1))
+    move = (tree / 'app/services/bb_move.c').read_text()   # the Setup move screen's kind labels
+    labels = re.search(r'labels\[BB_PLAN_KIND_COUNT\]\s*=\s*\{(.*?)\};', move, re.S)
+    for label in re.findall(r'"([^"]*)"', labels[1] if labels else ''):
+        out.append((label, FLOOR, ROOM_TEXT, 1))
     fmt = (tree / 'include/breadbox/ui_format.h').read_text()
     for hint in ('UI_HINT_LR_JUMP', 'UI_HINT_LR_TURN'):   # F04: the shelf card's foot line, one line
         out.append((c_define(hint, src=fmt), FLOOR, ROOM_TEXT, 1))
@@ -191,7 +208,8 @@ def negative_control():
         tree = Path(td)
         for d in ('include/breadbox', 'apps/breadbox', 'app/ui/components', 'overlays/credits'):
             shutil.copytree(root / d, tree / d)
-        for f in ('app/ui/breadbox_credits.c', 'app/ui/bb_pause.c', 'app/ui/welcome.c', 'include/breadbox/breadbox_import.h', 'include/breadbox/app_policy.h'):
+        (tree / 'app/services').mkdir(parents=True, exist_ok=True)
+        for f in ('app/ui/breadbox_credits.c', 'app/ui/bb_pause.c', 'app/services/bb_move.c', 'app/ui/welcome.c', 'include/breadbox/breadbox_import.h', 'include/breadbox/app_policy.h'):
             shutil.copy(root / f, tree / f)
         fmt = tree / 'include/breadbox/ui_format.h'
         text = fmt.read_text()

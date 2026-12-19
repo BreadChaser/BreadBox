@@ -44,4 +44,5 @@ for ((step=1;step<=count;step++)); do run "$step"; done
 # The same faults with the launch's folder listing answering absent names (as on the 3DS).
 listed=$(run listed-count)
 for ((step=1;step<=listed;step++)); do run "listed-$step"; done
+run listed-twice
 printf 'GBA legacy adoption: complete old family, unreadable directory, %d injected file faults and %d with the launch listing PASS\n' "$count" "$listed"

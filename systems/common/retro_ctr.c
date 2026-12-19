@@ -1052,7 +1052,7 @@ bb_run_result bb_retro_ctr_run(const bb_launch *l,const bb_retro_desc *desc,char
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
 progress_failed:
  bb_retro_close(&host);free(rom);
- if(bbp_route_declined && bbp_route_declined())return BB_RUN_QUIT;   /* Back on a save card: no error */
+ if(bbp_route_declined && bbp_route_declined()){bb_continue_went_back();return BB_RUN_QUIT;}   /* Back on a save card: no error, nothing played */
  snprintf(error,cap,"Could not read the save files. Keep them and check the SD card.");
  return BB_RUN_FAILED;
 #endif

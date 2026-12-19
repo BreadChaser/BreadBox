@@ -3,6 +3,7 @@
 #include "cold_code.h"
 #include "shelf.h"
 #include "ui.h"
+#include "welcome.h"
 #ifdef __3DS__
 #include <stdio.h>
 #include "r15_screens.h"
@@ -26,3 +27,13 @@ PSX3D_COLD float welcome_card_measure(const char *s, void *ud) { (void)ud; retur
 PSX3D_COLD float welcome_card_width(void) { return UI_ROOM_TEXT_R - UI_ROOM_TEXT_X; }
 PSX3D_COLD u32 welcome_card_keys(const ui_button_t *bar, int n, u32 keys) { return ui_bar_input(bar, n, keys); }
 #endif
+
+PSX3D_COLD void welcome_card_systems(shelf_card *c)
+{
+	c->title = BB_WELCOME_TITLE;
+	c->row[c->nrows++] = (shelf_card_row){ BB_WELCOME_SYSTEMS_1 };
+	c->row[c->nrows++] = (shelf_card_row){ BB_WELCOME_SYSTEMS_2 };
+	c->row[c->nrows++] = (shelf_card_row){ BB_WELCOME_SYSTEMS_3 };
+	c->row[c->nrows++] = (shelf_card_row){ BB_WELCOME_SYSTEMS_4 };
+	c->row[c->nrows++] = (shelf_card_row){ BB_WELCOME_SYSTEMS_5 };
+}

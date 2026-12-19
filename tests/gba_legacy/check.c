@@ -302,13 +302,14 @@ static void setup(void)
  const char *dirs[]={"sdmc:/3ds",BASE,BASE "/saves",SAVES,BASE "/states",STATES,CONFIG};
  for(unsigned i=0;i<sizeof(dirs)/sizeof(*dirs);i++)assert(!mkdir(dirs[i],0700));
 }
-/* listed-*: each launch with the launch's folder listing, as the 3DS makes it (gba_saveid_resolve). */
+/* listed-*: each launch with the launch's folder listing and its lookup shortcut, as the 3DS makes them
+ * (gba_saveid_resolve); every write, park and check of a written name still asks the card. */
 static bool listed_launches;
 static bool launch(const char *path,char id[GBA_ID_LEN])
 {
- if (listed_launches) gba_save_scan_begin();
+ if (listed_launches) {gba_save_scan_begin();safe_startup_probe(gba_save_scan_absent);}   /* the launch's own lookups only */
  bool ok=gba_saveid_open(path,id);
- if (listed_launches) gba_save_scan_end();
+ if (listed_launches) {safe_startup_probe(NULL);gba_save_scan_end();}
  return ok;
 }
 static void test(unsigned failure,bool whole)
@@ -1107,6 +1108,12 @@ int main(int argc,char **argv)
   char id[GBA_ID_LEN];operation=0;
   assert(launch("Legacy.gba",id));
   printf("%u\n",operation);
+ } else if (!strcmp(argv[1],"listed-twice")) {
+  /* Older flat saves launched twice with the listing on: the second launch writes its records again over the first
+   * ones (their .tmp stages are names the listing never saw: the card must answer for them). */
+  listed_launches=true;setup();fixture(NULL,false);
+  char id[GBA_ID_LEN];
+  for (unsigned i=0;i<2;i++) {assert(launch("Legacy.gba",id) && gba_legacy_complete(id));gba_saveid_close();}
  } else if (!strncmp(argv[1],"listed-",7)) {
   listed_launches=true;
   test((unsigned)strtoul(argv[1]+7,NULL,10),false);

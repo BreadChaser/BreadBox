@@ -828,8 +828,11 @@ static BB_MENU_CODE bool checkpoint_continue(bool ok)
  if(made && pause_scope)cont_fresh=pause_scope_point=true;   /* the waiting pause's point: a second HOME and the pause write none */
  return made;
 }
+unsigned bbp_first_folder_pending(void) __attribute__((weak));   /* app/services/bb_first_folder.c */
+/* HOME, sleep or Close while a first Play's folder is made: no checkpoint in the system's hook (it would wait there for
+ * the folder); the game keeps it in memory, and the game's end writes it behind the folder (bb_save_end). */
 bool bb_save_checkpoint(bool make_continue)
-{bool ok=bb_save_flush();if(make_continue)ok=checkpoint_continue(ok);event_kind=0;return ok;}
+{if(bbp_first_folder_pending && bbp_first_folder_pending())return true;bool ok=bb_save_flush();if(make_continue)ok=checkpoint_continue(ok);event_kind=0;return ok;}
 static int final_failed;   /* A failed final battery keeps its snapshot and unpublished Continue. */
 static BB_MENU_CODE void quit_state_finish(bool battery_written)
 {
@@ -913,6 +916,9 @@ bool bb_save_end(bool make_continue)
  if(playing)aptUnhook(&cause_cookie);
 #endif
  bb_save_pause_put();   /* a pause's Continue point not handed on yet (left before the card's first frame) */
+ /* A first Play's folder still being made (bb_first_folder.h): the pause's Quit waited for it behind its card; a close
+  * or a stopped game waits here (the close watch), so the session never ends while its folder is made. */
+ if(bbp_first_folder_pending && bbp_first_folder_pending())bb_save_settle();
  if(ending && !make_continue && !poisoned && !stopped){   /* the snapshot now, the card and the session's end after the menu is back */
   bool ok=bb_save_queue();
   live=false;thumb=NULL;
@@ -1089,7 +1095,7 @@ bool bb_save_begin(const bb_save_config *c,char *error,size_t cap)
 #endif
  damage_error[0]=0;
  const char *unready=NULL;
- if(!bb_save_settle_timeout(0))unready="Still saving. Try again in a moment.";
+ if(!bb_save_settle_timeout(0) && !(bb_later_first_folders_only && bb_later_first_folders_only()))unready="Still saving. Try again in a moment.";
  else if(bb_save_final_failed())unready="The last game's save is not on the SD card yet. Check the card.";
  if(unready){
   if(error && cap)snprintf(error,cap,"%s",unready);

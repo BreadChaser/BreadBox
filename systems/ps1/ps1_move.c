@@ -964,6 +964,9 @@ bbp_route_result ps1_launch_folder_for_save(const char *path, const char *save_n
 		route = BBP_ROUTE_LEGACY;
 	} else if (rc && ps1_init_route_ctx(rc, id, NULL, NULL, NULL)) {
 		rc->owner.known_live = carried ? held->folder : NULL;
+#if defined(__3DS__) || defined(BB_RESIDENT_MODULE_BUILD)
+		rc->owner.launch_publish = bbm_publish_empty_wait;   /* a first folder behind the moving loading card, as the cartridges */
+#endif
 		route = bbp_route_game_folder(out->folder, sizeof out->folder, &rc->owner, ps1_check_legacy, &rc->legacy, true);
 		/* the session's backup ring: the bound playthrough's (Save Slots: Slot 2 never writes Slot 1's history), named
 		 * as the slot engine names it (bbp_slot_game: the move's destination) */

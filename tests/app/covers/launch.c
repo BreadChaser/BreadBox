@@ -195,6 +195,11 @@ void bb_launch_wait_frame(const char *what, unsigned waited_ms)
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
 static const bbm_resync_policy *installed_policy;
 void bbm_set_launch_resync_policy(const bbm_resync_policy *policy){installed_policy=policy;}
+/* The first-play fast path (app/services/bb_first_folder.c) has its own suite (tests/first_start): here every first
+ * folder takes the wait. */
+bbp_first_folder *bbp_first_folder_prepare(char *out,size_t cap,const bbp_folder_owner *owner){(void)out;(void)cap;(void)owner;return NULL;}
+void bbp_first_folder_discard(bbp_first_folder *job){assert(!job);}
+void bbp_first_folder_run(void *job){(void)job;abort();}
 bool bbp_publish_game_folder(char *out,size_t cap,const bbp_folder_owner *owner)
 {
  assert(owner && bb_writers_busy());

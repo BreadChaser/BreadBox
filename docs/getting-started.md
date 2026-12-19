@@ -152,7 +152,7 @@ it also takes PSX3D's app settings. A notice says how many files came over.
 
 It is a one-way copy: PSX3D's files are never changed, and what you play in
 BreadBox does not go back to PSX3D. Both apps can stay installed. PSX3D numbered
-its save slots from 0 and BreadBox numbers postcards from 1, so PSX3D slot 0 is
+its saved states from 0 and BreadBox numbers postcards from 1, so PSX3D state 0 is
 postcard 1. **Settings → Collection → Import again from PSX3D** copies anything
 new. Details: [Moving from PSX3D](moving-from-psx3d.md).
 

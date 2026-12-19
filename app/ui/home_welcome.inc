@@ -42,9 +42,7 @@ static PSX3D_COLD void welcome_bottom(void *ud)
 	c.page = (u8)(welcome_page + 1);
 	c.pages = (u8)welcome_pages();
 	if (welcome_page == 0) {
-		c.title = BB_WELCOME_TITLE;
-		c.row[c.nrows++] = (shelf_card_row){ BB_WELCOME_SYSTEMS_1 };
-		c.row[c.nrows++] = (shelf_card_row){ BB_WELCOME_SYSTEMS_2 };
+		welcome_card_systems(&c);
 	} else if (welcome_page == 1) {   // while the library is still read: the "Add games" form, never a wrong count
 		int lines = bb_welcome_games(bb_index_complete() ? (int)bb_system_total() : -1, g_cfg.games_dir, title, sizeof(title),
 			line[0], line[1], sizeof(line[0]), welcome_measure, NULL, welcome_card_width());

@@ -108,7 +108,7 @@ Comments begin with `#` or `;`. Keys are case-insensitive, and unknown keys are 
 | `description` | String (`<= 95` bytes) | Optional short description. |
 | `base` | `room-day`, `room-night`, `psx3d`, `simple` | Built-in profile to inherit from (`day`/`night` aliases accepted). |
 | `top_mode` | `room`, `psx3d_grid`, `backdrop`, `solid` | Controls the top-screen presentation engine. |
-| `terms` | `notebook`, `classic` | Terminology style (`postcard` vs `state`). |
+| `terms` | `notebook`, `classic` | Accepted and ignored: every look says "postcard". |
 | `anim_scale` | `0.0` .. `1.0` | Menu animation speed (`0.0` = instant). |
 | `display_font` | `true`, `false` | Use display title font vs clean sans. |
 | `font` | `hand`, `clean`, `custom` | Body text font: built-in `Kalam Bold` (`hand`), system sans (`clean`), or custom `assets/font.bcfnt` (auto-detected whenever `assets/font.bcfnt` exists). |

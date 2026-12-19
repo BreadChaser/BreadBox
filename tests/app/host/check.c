@@ -136,6 +136,9 @@ static float counted_text_width(C2D_Font f,float size,const char *t){prose_measu
 #include "../../../app/ui/ui_dialog.c"
 bool bb_loading_active(void){return false;}
 void bb_loading_pause(bool paused){(void)paused;}
+#if !defined(BB_PAUSE_EQ) && !defined(BB_FEATURES_EQ)
+bool bb_pause_scene_top(const char *tag){(void)tag;return false;}
+#endif
 #include "../../../app/ui/ui_questions.c"
 #include "../../../app/ui/look_style.c"
 #include "../../../app/ui/card_notice.c"

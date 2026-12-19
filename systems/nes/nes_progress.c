@@ -332,6 +332,11 @@ BB_MENU_CODE bbp_route_result bb_nes_progress_route_as(char out[512], const bb_c
  nes_route_state s;
  build_nes_state(&s, cart, legacy, save_dir, title ? title : "", owner);
  s.spec.batch = batch;
+#if defined(__3DS__) || defined(BB_RESIDENT_MODULE_BUILD) || defined(BB_LAUNCH_PUBLISH_TEST)
+ /* A first Play makes the folder on the worker behind the loading card (Cancel works), as GBA does. The route
+  * publishes only when it creates and never through this for a batch (bbp_route_locked), so no condition here. */
+ s.spec.launch_publish = bbm_publish_empty_wait;
+#endif
  bbp_route_result r = bbp_route_game_folder(out, 512, &s.spec, nes_check_legacy, &s.legacy, create);
  if(r == BBP_ROUTE_NEW && create) {
   /* the loose claim finishes the first move only (a cut between its claim and its commit) */
@@ -340,10 +345,7 @@ BB_MENU_CODE bbp_route_result bb_nes_progress_route_as(char out[512], const bb_c
    return BBP_ROUTE_BLOCKED;
   }
  } else if(r == BBP_ROUTE_LEGACY) {
-  if(!bb_nes_loose_owner_ok(save_dir, cart->key, owner)) {
-   if(out) out[0] = 0;
-   return BBP_ROUTE_BLOCKED;
-  }
+  if(!bb_nes_loose_owner_ok(save_dir, cart->key, owner)) return BBP_ROUTE_BLOCKED;   /* out is "" (the route) */
  }
  return r;
 }

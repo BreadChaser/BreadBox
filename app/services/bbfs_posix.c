@@ -42,7 +42,20 @@ bbfs_rc bbfs_stat(const char *path, bool *is_dir, uint64_t *size)
 	return BBFS_OK;
 }
 
-bbfs_rc bbfs_mkdir(const char *path) { return mkdir(path, 0777) ? from_errno(errno) : BBFS_OK; }
+/* A folder transaction's step (a new folder, a new file, a rename): the close watch sees the save worker move on
+ * (bb_platform_saves.c), however long the card takes for the whole folder. */
+static bbfs_rc step_done(bbfs_rc rc)
+{
+#if defined(__3DS__) && defined(BB_UI_FIXTURES)
+	static int slow = -1;   /* tests: a slow card, 2 s inside every step (marker sdmc:/first-folder-slow, read once) */
+	if (slow < 0) slow = !access("sdmc:/first-folder-slow", F_OK);
+	if (slow) svcSleepThread(2000000000LL);
+#endif
+	safe_worker_note(1);
+	return rc;
+}
+
+bbfs_rc bbfs_mkdir(const char *path) { return step_done(mkdir(path, 0777) ? from_errno(errno) : BBFS_OK); }
 
 static bbfs_rc wrap(FILE *f, uint64_t left, bool sized, bbfs_file **out)
 {
@@ -61,10 +74,10 @@ static bbfs_rc wrap(FILE *f, uint64_t left, bool sized, bbfs_file **out)
 bbfs_rc bbfs_create(const char *path, bbfs_file **out)
 {
 	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
-	if (fd < 0) return from_errno(errno);
+	if (fd < 0) return step_done(from_errno(errno));
 	FILE *f = fdopen(fd, "wb");
 	if (!f) { close(fd); return BBFS_ERR; }
-	return wrap(f, 0, false, out);
+	return step_done(wrap(f, 0, false, out));
 }
 
 bbfs_rc bbfs_open_read(const char *path, bbfs_file **out)
@@ -123,7 +136,7 @@ static bool sd_path(const char *path, uint16_t out[512])
 }
 #endif
 
-bbfs_rc bbfs_rename(const char *from, const char *to)
+static bbfs_rc rename_once(const char *from, const char *to)
 {
 #ifdef __3DS__
 	bool dir = false;
@@ -145,6 +158,8 @@ bbfs_rc bbfs_rename(const char *from, const char *to)
 	return rename(from, to) ? from_errno(errno) : BBFS_OK;
 #endif
 }
+
+bbfs_rc bbfs_rename(const char *from, const char *to) { return step_done(rename_once(from, to)); }
 
 bbfs_rc bbfs_unlink(const char *path) { return unlink(path) ? from_errno(errno) : BBFS_OK; }
 bbfs_rc bbfs_rmdir(const char *path) { return rmdir(path) ? from_errno(errno) : BBFS_OK; }

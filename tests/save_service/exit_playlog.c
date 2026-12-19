@@ -30,6 +30,7 @@ bool breadbox_import_busy(void){return false;}
 #include "playlog.h"
 #include "postcard_fill.h"
 #include "bb_paths.h"
+#include "bbfs.h"
 bool bb_index_defer(void (*fn)(void *),void *arg) {bb_later(BB_JOB_PLAYLOG,fn,arg);return true;}
 bool bb_index_defer_low(void (*fn)(void *),void *arg){return bb_index_defer(fn,arg);}
 bool bb_index_cancelled(void){return false;}
@@ -695,6 +696,32 @@ static void progressing_jobs(void)
  assert(!abandoned && !timeout_logs && apt_turns>=24 && playlog_flushes==1);
 }
 
+/* A first Play's folder still made on the save worker when the app closes: one job of many slow card steps (new
+ * folders, renames: bbfs). Each step tells the close watch the worker moves on; the job as a whole takes longer
+ * than the 20 s the watch allows without progress, and must not be taken for a stalled one. */
+static void folder_steps(void *unused)
+{
+ (void)unused;
+ for(unsigned i=0;i<paced_calls;i++){
+  paced_job(NULL);
+  char dir[32];snprintf(dir,sizeof(dir),"folder-step-%u",i);
+  assert(bbfs_mkdir(dir)==BBFS_OK);
+ }
+}
+static void progressing_folder(void)
+{
+ paced_calls=12;
+ poll_seconds=2;
+ bb_later(BB_JOB_STATE,folder_steps,NULL);   /* the folder job's kind exists in game-folder builds only */
+ pthread_mutex_lock(&lock);
+ while(!paced_waiting)pthread_cond_wait(&cond,&lock);
+ pthread_mutex_unlock(&lock);
+ assert(bb_platform_saves(BB_SAVES_EXIT)==BB_SAVES_CLOSE);
+ if(abandoned || timeout_logs){fprintf(stderr,"exit: a slow folder job was taken for a stalled one\n");exit(1);}
+ struct stat st;assert(!stat("folder-step-11",&st));
+ puts("Exit waits for a slow first-play folder: each step counts as progress PASS");
+}
+
 static void suspend_exit_question(void)
 {
  const char *path="exit-suspended.sav";
@@ -790,6 +817,7 @@ int main(int argc, char **argv)
   puts("Stalled writes and retries time out, keep ownership and recover the old save PASS");
   return 0;
  }
+ if(argc==3 && !strcmp(argv[2],"folder-progress")){progressing_folder();return 0;}
  if(argc==3 && !strcmp(argv[2],"progress")){
   progressing_exit(false,false);
   progressing_exit(false,true);

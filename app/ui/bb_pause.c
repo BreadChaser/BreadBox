@@ -168,7 +168,7 @@ void bb_pause_row_value(int kind,const bb_pause_slots *sl,ui_card_row_t *out)
  switch(kind) {
  case BB_PAUSE_SAVE:
   if(sl->saved_card>=0 && svcGetSystemTick()<sl->saved_until){snprintf(save_text,sizeof(save_text),"Saved");out->tone=UI_TONE_GREEN;}
-  else if(sl->free_card>=0){snprintf(save_text,sizeof(save_text),"\xee\x80\x82 slot %d",bb_slot_shown(sl->free_card));   /* the X button's glyph, not the letter */out->tone=UI_TONE_BLUE;}
+  else if(sl->free_card>=0){snprintf(save_text,sizeof(save_text),"\xee\x80\x82 postcard %d",bb_slot_shown(sl->free_card));   /* the X button's glyph, not the letter */out->tone=UI_TONE_BLUE;}
   else snprintf(save_text,sizeof(save_text),"All %d used",PC_SLOTS);
   out->value=save_text;break;
  case BB_PAUSE_LOAD:out->value=">";out->dim=false;break;
@@ -919,6 +919,18 @@ static BB_MENU_CODE bool pause_saving_frame(void *arg)
     return true;
 }
 static unsigned pause_ms(u64 from,u64 to){return (unsigned)((to-from)/(SYSCLOCK_ARM11/1000));}
+unsigned bbp_first_folder_pending(void) __attribute__((weak));   /* app/services/bb_first_folder.c */
+/* A first Play's folder still being made (bb_first_folder.h): Quit, postcards, Reset, system rows and the game's
+ * own files (Settings, Controls, Cheats) wait for it behind the "Saving..." card, then run as always. A Close or
+ * lost screens end the card; the writes behind it then wait for the folder under the close watch. */
+static BB_MENU_CODE void folder_wait(int row)
+{
+    if(row!=K_QUIT && row!=K_SETTINGS && row!=K_CONTROLS && row!=K_CHEATS &&
+       row!=K_SAVE && row!=K_LOAD && row!=K_RESET && row!=K_SYSTEM)return;
+    pause_wait wait={svcGetSystemTick(),svcGetSystemTick()};
+    while(bbp_first_folder_pending && bbp_first_folder_pending() && pause_saving_frame(&wait)){}
+    if(notice_until==UINT64_MAX)notice_until=0;
+}
 
 static BB_MENU_CODE bool pause_open_and_save(bool saving,pause_wait *wait,bool *continue_waiting,u32 *opening_keys)
 {
@@ -1033,13 +1045,17 @@ BB_MENU_CODE bool bb_pause_run(void)
         k=bb_pause_swap_keys(menu_row,k,swaps);
         if(k&UI_SWAP_REMOTE){leaving=quit;goto done;}
         if(k&KEY_B) break;
-        if(k&KEY_X) {int r=save_now();if(r==2){quit=true;goto done;}if(r==1)goto done;}
+        if(k&KEY_X) {folder_wait(K_SAVE);int r=save_now();if(r==2){quit=true;goto done;}if(r==1)goto done;}
         pause_item it=items[menu_row];
         if(it.kind==K_SYSTEM && (k&(KEY_LEFT|KEY_RIGHT))) {
             const bb_pause_row *extra=system_row(menu_row);
-            if(extra->arrows && extra->activate && extra->activate(k&KEY_LEFT?-1:1)) {sfx_play(SFX_VALUE);pending_keys|=KEY_B;continue;}
+            if(extra->arrows && extra->activate) {
+                folder_wait(K_SYSTEM);
+                if(extra->activate(k&KEY_LEFT?-1:1)) {sfx_play(SFX_VALUE);pending_keys|=KEY_B;continue;}
+            }
         }
         if(k&KEY_A) {
+            folder_wait(it.kind);
             switch(it.kind) {
             case K_RESUME: goto done;
             case K_UNDO:

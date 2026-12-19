@@ -20,10 +20,10 @@ A notice says how many files came over.
 It is a one-way copy. PSX3D's folder is never changed, and what you play in
 BreadBox does not go back to PSX3D. Both apps can stay installed side by side.
 
-## Save slot numbers
+## Postcard numbers
 
-PSX3D numbered its save slots from 0. BreadBox numbers postcards from 1, so PSX3D
-slot 0 is postcard 1, slot 1 is postcard 2, and so on.
+PSX3D numbered its saved states from 0. BreadBox numbers postcards from 1, so PSX3D
+state 0 is postcard 1, state 1 is postcard 2, and so on.
 
 ## When both apps have a file
 

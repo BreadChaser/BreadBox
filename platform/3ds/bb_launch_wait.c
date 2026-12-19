@@ -95,10 +95,12 @@ static BB_MENU_CODE void log_drain_done(u64 start,u64 ticks_per_ms)
 }
 
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+#include "bb_first_folder.h"
 #include "bb_move.h"
 #include "bb_writers.h"
 
 static bool folder_published BB_MENU_BSS;
+static bool folder_later BB_MENU_BSS;   /* this launch's folder is still being made by the save worker */
 typedef struct {
  void (*run)(void *);
  void *arg;
@@ -149,8 +151,25 @@ static BB_MENU_CODE void publish_empty(void *arg)
  job->ok=bbp_publish_game_folder(job->out,job->cap,job->owner);
 }
 
+static BB_MENU_CODE void run_first_folder(void *job)
+{
+ bbp_first_folder_run(job);
+ bb_writer_end();
+}
+
+/* A game with nothing earlier starts at once and the save worker makes its folder behind it (bb_first_folder.h);
+ * any other first folder is made while the loading card waits. */
 BB_MENU_CODE int bbm_publish_empty_wait(char *out,size_t cap,const bbp_folder_owner *owner)
 {
+ folder_published=folder_later=false;
+ bbp_first_folder *first=bbp_first_folder_prepare(out,cap,owner);
+ if(first && bb_writer_begin()){
+  bb_later(BB_JOB_FOLDER,run_first_folder,first);
+  folder_later=true;
+  return 1;
+ }
+ bbp_first_folder_discard(first);
+ if(cap)out[0]=0;
  fresh_folder_job job={.owner=owner,.out=out,.cap=cap};
  int result=launch_storage_wait(publish_empty,&job);
  folder_published=result>0 && job.ok;
@@ -159,6 +178,8 @@ BB_MENU_CODE int bbm_publish_empty_wait(char *out,size_t cap,const bbp_folder_ow
 
 BB_MENU_CODE int bb_launch_after_folder(void (*run)(void *),void *arg)
 {
+ /* the folder is still being made: no hint now (it is never the authority; the next start writes it) */
+ if(folder_later){folder_later=false;return 1;}
  if(!folder_published)return 0;
  folder_published=false;
  return launch_storage_wait(run,arg)<0 ? -1 : 1;   /* a refused hint can be rebuilt on the next launch */
@@ -197,7 +218,7 @@ bool bb_launch_drain(const char *path)
  if(prepared)return true;
  __atomic_add_fetch(&launch_requests,1,__ATOMIC_ACQ_REL);
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
- folder_published=false;
+ folder_published=folder_later=false;
 #endif
  card_up=false;touch_armed=false;
  config_save();   /* a settings write that failed or was refused is asked for again: the save writer below waits for it */

@@ -137,7 +137,7 @@ bb_plan_kind bbm_file_kind(const char *rel)
 const char *bbm_kind_label(bb_plan_kind kind)
 {
 	static const char *const labels[BB_PLAN_KIND_COUNT] = {
-		"battery save", "clock", "memory card", "Continue point", "state",
+		"battery save", "clock", "memory card", "Continue point", "postcard",
 		"postcard picture", "postcard time", "settings", "controls", "cheats",
 		"drawing", "pin board", "save file"
 	};

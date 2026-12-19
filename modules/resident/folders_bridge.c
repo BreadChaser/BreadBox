@@ -36,6 +36,13 @@ static const uint16_t export_offsets[] = {
 #undef BB_FOLDER_VALUE
 };
 
+/* The module's own cartridge owner check (a request the module built names it, not the app's entry point). */
+bool bbp_is_cartridge_verify(bbp_owner_result (*verify)(const char *, void *))
+{
+    return verify && (verify == bbp_verify_cartridge_owner ||
+        (folders != (const bb_folder_exports *)(uintptr_t)1 && verify == folders->bbp_verify_cartridge_owner));
+}
+
 bool bb_folders_bind(const bb_folder_exports *api, uintptr_t base, size_t text_bytes, size_t slot_bytes)
 {
     if (!bb_resident_data_in_range(api, sizeof(*api), base, slot_bytes))

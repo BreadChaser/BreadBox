@@ -154,5 +154,53 @@ for route in ('gba/gba.c','ps1/emu.c','common/retro_ctr.c','gb/gb_blob.c','nes/n
  for api in ('video_present_vsync','ui_page_present'):
   if not check_launch(p,clean(p.read_text())+api+'(false,ui_menu_top,my_draw,NULL);'):
    errors.append(route+': private wait mutation escaped the guard')
+# Controls and in-game Settings draw the framed Pause scene in top() (bb_pause_scene_top).
+# Passing show_game=true makes video_present_screens draw the full-size PlayStation frame at
+# z=0.5f before ui_pause_scene (wall/bezel/glass at z=0.1..0.4f), leaving an oversized second
+# copy behind the CRT.
+cdp_clean=clean((src/'controls_diagram_port.c').read_text())
+cdp_presents=[re.sub(r'\s+','',m) for m in re.findall(r'\bui_page_present\s*\([^;]*?\)',cdp_clean)]
+if cdp_presents!=['ui_page_present(false,top,bottom,&f)']:
+ errors.append('controls_diagram_port.c: must call ui_page_present(false,top,bottom,&f), got '+str(cdp_presents))
+set_clean=clean((root/'app/settings/settings_ui.c').read_text())
+set_presents=[re.sub(r'\s+','',m) for m in re.findall(r'\bui_page_present\s*\([^;]*?\)',set_clean)]
+if set_presents!=['ui_page_present(false,draw_top,draw_bottom,s)','ui_page_present(false,draw_top,draw_bottom,s)']:
+ errors.append('settings_ui.c: all ui_page_present calls must pass show_game=false, got '+str(set_presents))
+q_clean=clean((src/'ui_questions.c').read_text())
+q_presents=[re.sub(r'\s+','',m) for m in re.findall(r'\bui_page_present\s*\([^;]*?\)',q_clean)]
+if q_presents!=['ui_page_present(false,ui_menu_top,pick_draw,&p)','ui_page_present(false,show_game?confirm_top:ui_menu_top,confirm_draw,&c)','ui_page_present(false,ui_menu_top,pick_n_draw,&p)']:
+ errors.append('ui_questions.c: all ui_page_present calls must pass show_game=false and route show_game through confirm_top, got '+str(q_presents))
+if not re.search(r'static\s+void\s+confirm_top\s*\(\s*void\s*\*[^)]*\)\s*\{[^{}]*if\s*\(\s*!\s*bb_pause_scene_top\s*\(\s*NULL\s*\)\s*\)\s*ui_menu_top\s*\(\s*NULL\s*\)\s*;',q_clean):
+ errors.append('ui_questions.c: confirm_top must call bb_pause_scene_top(NULL) and fall back to ui_menu_top(NULL)')
+# A first Play makes its save folder behind the shared loading card on every cartridge system (the launch wait).
+for route in ('gba/gba_saveid_folders.inc','nes/nes_progress.c','gb/sys_gb.c'):
+ code=re.sub(r'\s+','',clean((root/'systems'/route).read_text()))
+ if not re.search(r'(?:if\(create&&!batch\))?\w+\.spec\.launch_publish=bbm_publish_empty_wait;',code):
+  errors.append(route+': a first Play must make its save folder through bbm_publish_empty_wait')
+# One name per thing (owner 2026-12-19): a postcard place is "postcard N" in every look, "slot" only names a Save Slot.
+# The check reads the real sources: the Pause row, the board questions, the Room wall card, the notices and the Setup label.
+def postcard_words(r):
+ bad=[]
+ pause=(r/'app/ui/bb_pause.c').read_text()
+ for m in re.finditer(r'snprintf\(save_text,sizeof\(save_text\),"([^"]*)"',pause):
+  if re.search(r'(?i)\bslot\b|\bstate\b|%s',m[1]):bad.append('bb_pause.c: the postcard row says '+repr(m[1]))
+ board=(r/'app/ui/components/postcards.inc').read_text()
+ for m in re.finditer(r'"((?:Toss|Save over) [^"]*)"',board):
+  if not re.match(r'(?:Toss|Save over) postcard %d\?',m[1]):bad.append('postcards.inc: question says '+repr(m[1]))
+ walls=re.findall(r'snprintf\(what, sizeof\(what\), "([^"]*)"',(r/'app/ui/room_board.c').read_text())
+ if len(walls)<2:bad.append('room_board.c: the wall card labels were not read')
+ for w in walls:
+  if re.search(r'(?i)slot|state',w):bad.append('room_board.c: the wall card label says '+repr(w))
+ terms=(r/'include/breadbox/ui_terms.h').read_text()
+ body=terms[terms.index('ui_terms[UI_TERM_COUNT][2]'):terms.index('static PSX3D_COLD')]
+ cells=re.findall(r'\{([^{},]+),([^{},]+)\}',body)
+ if len(cells)<8:bad.append('ui_terms.h: the term table was not read')
+ for left,right in cells:
+  if left.strip()!=right.strip():bad.append('ui_terms.h: the two columns differ: '+left.strip()+' | '+right.strip())
+ move=(r/'app/services/bb_move.c').read_text()
+ lab=re.search(r'labels\[BB_PLAN_KIND_COUNT\]\s*=\s*\{(.*?)\};',move,re.S)
+ if not lab or '"state"' in lab[1]:bad.append('bb_move.c: a Setup label still says "state"')
+ return bad
+errors+=postcard_words(root)
 if errors:sys.exit('\n'.join(errors))
 print('UI boundary PASS: controllers contain no raw drawing; components add no numeric literals; reviewed game/backdrop exceptions unchanged')

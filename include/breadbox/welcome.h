@@ -42,8 +42,11 @@ int bb_welcome_brought(char *l1, char *l2, size_t cap, unsigned kinds, bb_welcom
 
 // The cards' fixed words (tests/ui_fit/strings.py measures them)
 #define BB_WELCOME_TITLE "Welcome"
-#define BB_WELCOME_SYSTEMS_1 "PlayStation and"
-#define BB_WELCOME_SYSTEMS_2 "Game Boy Advance."
+#define BB_WELCOME_SYSTEMS_1 "Currently on BreadBox:"
+#define BB_WELCOME_SYSTEMS_2 "- PlayStation"
+#define BB_WELCOME_SYSTEMS_3 "- Game Boy Advance"
+#define BB_WELCOME_SYSTEMS_4 "- Game Boy / Color"
+#define BB_WELCOME_SYSTEMS_5 "- NES"
 #define BB_WELCOME_RESCAN "Hold \xee\x80\x83 to look again"
 #define BB_WELCOME_ADD "Add games"
 #define BB_WELCOME_PSX3D "Brought from PSX3D"

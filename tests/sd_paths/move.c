@@ -1357,7 +1357,7 @@ static void planned_progress_suite(void)
 	assert(!strcmp(bbm_file_kind_label("Slot 1/Some Game.rtc"), "clock"));
 	assert(!strcmp(bbm_file_kind_label("Slot 1/Memory card 1.mcr"), "memory card"));
 	assert(!strcmp(bbm_file_kind_label("Slot 1/Continue.state"), "Continue point"));
-	assert(!strcmp(bbm_file_kind_label("Slot 1/Postcard 3.state"), "state"));
+	assert(!strcmp(bbm_file_kind_label("Slot 1/Postcard 3.state"), "postcard"));
 	assert(!strcmp(bbm_file_kind_label("Slot 1/Postcard 3.state.thm"), "postcard picture"));
 	assert(!strcmp(bbm_file_kind_label("Settings.ini"), "settings"));
 	assert(!strcmp(bbm_file_kind_label("Controls.ini"), "controls"));

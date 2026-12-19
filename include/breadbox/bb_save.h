@@ -208,6 +208,9 @@ unsigned bb_later_epoch(void);   /* advances whenever a job that changes the Con
 bool bb_later_settings_idle(void);   /* no settings write queued or running there */
 bool bb_later_continue_idle(void);   /* no such job queued or running: Home may read the point */
 bool bb_save_settle_timeout(uint64_t timeout); /* false retains worker and its file ownership */
+/* Nothing but first-play folder jobs is queued or running (bb_first_folder.h), also while the worker thread is still
+ * ending after the last one: the game starting now queued them, and its session may begin behind them. */
+bool bb_later_first_folders_only(void) __attribute__((weak));   /* host suites without the queue: absent */
 void bb_save_settle(void);
 /* Nonblocking menu check before the import worker takes save/history ownership. */
 bool bb_save_background_idle(void);

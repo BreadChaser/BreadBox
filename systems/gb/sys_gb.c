@@ -174,6 +174,9 @@ BB_MENU_CODE static __attribute__((optimize("Oz"))) bbp_route_result progress_ro
  gb_route_ctx c;
  if(!build_gb_route(&c,full,sampled,save_dir,title,caption))return BBP_ROUTE_BLOCKED;
  c.spec.batch=batch;   /* a batch move (first-start setup) never ends or keeps a session's reservation */
+#if defined(__3DS__) || defined(BB_LAUNCH_PUBLISH_TEST)
+ c.spec.launch_publish=bbm_publish_empty_wait;   /* a first Play's folder behind the loading card, as GBA (a batch never uses it) */
+#endif
  return bbp_route_key_family(out,cap,&c.spec,&c.game,sampled,create);
 }
 

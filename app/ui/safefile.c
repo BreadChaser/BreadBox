@@ -278,10 +278,13 @@ static PSX3D_COLD bool retry_pause(refusal_t *why)
 	return true;
 }
 static PSX3D_COLD int scheduled_stat(const char *p,struct stat *st){if(!safe_checkpoint()){errno=ECANCELED;return -1;}return SCHEDULED_IO(stat(p,st),p);}
-static PSX3D_COLD int scheduled_remove(const char *p){if(!safe_checkpoint()){errno=ECANCELED;return -1;}return SCHEDULED_IO(remove(p),p);}
-static PSX3D_COLD int scheduled_rename(const char *a,const char *b){if(!safe_checkpoint()){errno=ECANCELED;return -1;}return SCHEDULED_IO(rename(a,b),a);}
+/* A write into a first Play's folder waits until the save worker has made it, or makes it again after a failure (bb_first_folder.c). */
+void bbp_first_folder_gate(const char *path) __attribute__((weak));
+#define FIRST_FOLDER_GATE(p) do{if(bbp_first_folder_gate)bbp_first_folder_gate(p);}while(0)
+static PSX3D_COLD int scheduled_remove(const char *p){if(!safe_checkpoint()){errno=ECANCELED;return -1;}FIRST_FOLDER_GATE(p);return SCHEDULED_IO(remove(p),p);}
+static PSX3D_COLD int scheduled_rename(const char *a,const char *b){if(!safe_checkpoint()){errno=ECANCELED;return -1;}FIRST_FOLDER_GATE(b);return SCHEDULED_IO(rename(a,b),a);}
 static PSX3D_COLD int scheduled_close(FILE *f,const char *path){(void)safe_checkpoint();return SCHEDULED_IO(fclose(f),path);}
-static PSX3D_COLD FILE *scheduled_open(const char *p,const char *mode){if(!safe_checkpoint()){errno=ECANCELED;return NULL;}return SCHEDULED_IO(fopen(p,mode),p);}
+static PSX3D_COLD FILE *scheduled_open(const char *p,const char *mode){if(!safe_checkpoint()){errno=ECANCELED;return NULL;}if(mode[0]!='r')FIRST_FOLDER_GATE(p);return SCHEDULED_IO(fopen(p,mode),p);}
 #undef rename
 #undef fclose
 #define stat(...) scheduled_stat(__VA_ARGS__)
@@ -1204,23 +1207,19 @@ BB_LATE_COLD void safe_release(void *data)
 		free(data);
 }
 
-#ifdef __3DS__
 static bool (*startup_absent)(const char *) BB_LATE_BSS;
 
 BB_MENU_CODE void safe_startup_probe(bool (*absent)(const char *))
 {
     startup_absent = absent;
 }
-#endif
 
 BB_MENU_CODE void *safe_startup_load(const char *path, const safe_format_t *fmt, safe_info_t *info)
 {
-#ifdef __3DS__
     if (startup_absent && startup_absent(path)) {
         *info = (safe_info_t){.outcome = SAFE_ABSENT};
         return NULL;
     }
-#endif
     return safe_load(path, fmt, 0, info);
 }
 

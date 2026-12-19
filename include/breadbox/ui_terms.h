@@ -1,4 +1,4 @@
-// Words with a per-theme term: one table, the Room's word beside the list themes' word (PSX3D v0.5.2 said "state").
+// Words with a per-theme term: one table, the Room's word beside the list themes' word. Both columns say "postcard" (owner 2026-12-19: one name in every look); the column stays for a future theme word.
 #pragma once
 #include <string.h>
 #include "ui_words.h"
@@ -10,10 +10,10 @@ extern bool theme_is_room(void) __attribute__((weak));
 enum { UI_TERM_SAVE, UI_TERM_LOAD, UI_TERM_SAVED, UI_TERM_LOADED, UI_TERM_LOADED_BACKUP, UI_TERM_SAVE_FAILED, UI_TERM_LOAD_FAILED,
  UI_TERM_NOTHING_SAVED, UI_TERM_COUNT };
 static const char *const ui_terms[UI_TERM_COUNT][2] __attribute__((unused)) = {
- {"Save postcard","Save state"},{"Load postcard","Load state"},
- {UI_PC_SAVED,"State %d saved"},{UI_PC_LOADED,"State %d loaded"},{UI_PC_LOADED " from its backup","State %d loaded from its backup"},
- {UI_PC_SAVE_FAILED,"Could not save the state. Check the SD card."},{UI_PC_LOAD_FAILED,"Could not load the state."},
- {UI_PC_NOTHING_SAVED,"Nothing saved yet. Press X to save a state."},
+ {"Save postcard","Save postcard"},{"Load postcard","Load postcard"},
+ {UI_PC_SAVED,UI_PC_SAVED},{UI_PC_LOADED,UI_PC_LOADED},{UI_PC_LOADED " from its backup",UI_PC_LOADED " from its backup"},
+ {UI_PC_SAVE_FAILED,UI_PC_SAVE_FAILED},{UI_PC_LOAD_FAILED,UI_PC_LOAD_FAILED},
+ {UI_PC_NOTHING_SAVED,UI_PC_NOTHING_SAVED},
 };
 static PSX3D_COLD __attribute__((unused)) const char *ui_term(int term)
 {

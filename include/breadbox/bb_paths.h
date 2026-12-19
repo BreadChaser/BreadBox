@@ -222,6 +222,8 @@ typedef struct bbp_game {
 /* The save name recorded in a game folder (owner-state module). False: it cannot be read, and no battery or clock
  * path is made. */
 bool bbp_recorded_save_name(const char *progress_dir, char *out, size_t cap) __attribute__((weak));
+/* The save name a first Play's folder will record while the save worker still makes it (bb_first_folder.c). */
+bool bbp_first_folder_save_name(const char *progress_dir, char *out, size_t cap) __attribute__((weak));
 #endif
 
 typedef enum bbp_kind {

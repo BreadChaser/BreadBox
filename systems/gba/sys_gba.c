@@ -118,9 +118,9 @@ static ADAPTER bb_run_result run(const bb_launch *l,char *error,size_t cap)
   else continue_failure(error,cap);
   return BB_RUN_FAILED;
  }
- if(result<0 && gba_save_declined)return BB_RUN_QUIT;   /* Back at the damaged-save question */
+ if(result<0 && gba_save_declined){bb_continue_went_back();return BB_RUN_QUIT;}   /* Back at the damaged-save question: nothing played */
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
- if(result<0 && bbp_route_declined())return BB_RUN_QUIT;   /* Back on a save card (two copies, hold): no error */
+ if(result<0 && bbp_route_declined()){bb_continue_went_back();return BB_RUN_QUIT;}   /* Back on a save card (two copies, hold): no error, nothing played */
 #endif
  if(result<0)snprintf(error,cap,"%s",gba_picture_error()?gba_picture_error():gba_error());
  return result<0?BB_RUN_FAILED:BB_RUN_QUIT;

@@ -1,3 +1,4 @@
+#include "gba_save_scan.h"
 #include "gba_left_behind.h"
 #include "question_text.h"
 #include "bb_after_game.h"
@@ -273,7 +274,8 @@ static int path_owner_read(const char *path,char path_out[512],gba_cart_id *cart
     for (int layout=0;layout<2;layout++) {
         if (layout==0 && !gba_rom_owner_new_path(path,file)) return -1;
         if (layout==1) gba_rom_owner_path(path,file);
-        if (gba_saveid_record_absent_cached(file)) continue;   /* the batch's listing: no copy of such a record */
+        /* the batch's listing, or the launch's listing of the old folders: no copy of such a record (read only) */
+        if (gba_saveid_record_absent_cached(file) || gba_save_scan_absent(file)) continue;
         safe_info_t info={0};
         played_cart *rec=safe_load(file,&fmt,0,&info);
         if (rec && info.weak) {

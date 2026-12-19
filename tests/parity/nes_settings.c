@@ -89,6 +89,7 @@ void log_printf(const char *format, ...) { (void)format; }
 bool breadbox_import_busy(void) { return false; }
 bool bb_pause_active(void) { return true; }
 bool theme_is_room(void) { return false; }
+void bb_continue_went_back(void) {}
 
 int bb_index_count(const bb_system_t *system)
 {

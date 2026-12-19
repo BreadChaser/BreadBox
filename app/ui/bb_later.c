@@ -22,6 +22,19 @@ static struct {
 void bb_later_place(int core,int prio){later.core=core;later.prio=prio;}
 static unsigned char later_kind[LATER_MAX] BB_LATE_BSS;   /* each queued job's kind (BB_LATER_KINDS), by its place in later.q */
 static unsigned char later_now=BB_JOB_KINDS;   // the kind running now, under later.lock
+bool bb_later_first_folders_only(void)
+{
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ if(!later.init)return false;
+ LightLock_Lock(&later.lock);
+ bool only=later_now==BB_JOB_KINDS || later_now==BB_JOB_FOLDER;
+ for(unsigned i=0;only && i<later.n;i++)only=later_kind[i]==BB_JOB_FOLDER;
+ LightLock_Unlock(&later.lock);
+ return only;
+#else
+ return false;
+#endif
+}
 static BB_MENU_CODE void later_main(void *unused)
 {
  (void)unused;

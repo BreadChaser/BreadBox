@@ -141,9 +141,7 @@ void safe_recover(const char *path);
 void *safe_load(const char *path, const safe_format_t *fmt, unsigned skip, safe_info_t *info);
 /* A launch-scoped shortcut for initial progress reads. The callback proves
  * that all recovery names are absent and declines on uncertainty. */
-#ifdef __3DS__
 void safe_startup_probe(bool (*absent)(const char *));
-#endif
 void *safe_startup_load(const char *path, const safe_format_t *fmt, safe_info_t *info);
 // Whole-file buffers (safe_load's result, a deep check's copy) come from
 // alloc while one is set (NULL: malloc). A buffer from safe_load goes back

@@ -216,6 +216,7 @@ fi
 run ps1-save-move bash tests/sd_paths/ps1_move.sh
 run gen-tx bash tests/gen_tx/run.sh --quick   # the second-cut pass: tests/gen_tx/run.sh with no argument
 run owner-state bash tests/owner_state/check.sh   # the low-level owner readers are used only by the owner-state module
+run first-start bash tests/first_start/run.sh   # NES and Game Boy make a first Play's folder behind the loading card
 run route-sweep bash tests/route_sweep/run.sh --quick   # full M1+M2 sweep: tests/route_sweep/run.sh --full
 run share-room python3 tests/share_room/check.py
 run art-smdh24 python3 tests/art/smdh24.py

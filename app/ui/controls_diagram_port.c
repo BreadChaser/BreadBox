@@ -89,7 +89,7 @@ static uint32_t frame(const char *title,const char *scope,const char *notice,con
  frame_ctx f={.title=title,.scope=scope,.notice=notice,.bar=bar,.nbar=nbar,.draw=draw,.ud=ud};
  if(!cdp_game)music_update();
  ui_begin();
- ui_page_present(cdp_game,top,bottom,&f);
+ ui_page_present(false,top,bottom,&f);
  input_poll();
  u32 keys=input_keys_down();
  if((keys|input_keys_held())&KEY_TOUCH) {
