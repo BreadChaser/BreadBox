@@ -6,7 +6,7 @@ assert 'model_items[model_count]=CATEGORY_ROW+CAT_CHEATS' in p and 'MODEL_HOTKEY
 for key in ['memcard1','memcard2','analog_combo','analog_axis_modifier']:
  assert 'pcsx_rearmed_'+key in p,key
 assert 'scope==BB_RESET_CONTROLS' in p and 'else if(model.game)' in p
-assert 'ps1_settings_identity' in p and 'config_game_begin(name)' in p
+assert 'ps1_settings_identity' in p and 'config_game_edit_begin(name)' in p
 shell=(r/'app/settings/settings_ui.c').read_text()
 assert 'pcsx_rearmed_' not in shell and 'game_t' not in shell
 assert 'for(unsigned i=0;i<bb_system_count' in shell

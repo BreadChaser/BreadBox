@@ -7,7 +7,8 @@ text wraps: the character and line budgets are only a proxy; the wrapped pages a
 close paths is tests/shelf (shelf_run) and tests/config_reset."""
 import pathlib, re, sys
 root = pathlib.Path(__file__).resolve().parents[2]
-src = (root / 'app/ui/breadbox_credits.c').read_text()
+src = (root / 'overlays/credits/credits_overlay.c').read_text()
+resident = (root / 'app/ui/breadbox_credits.c').read_text()
 block = re.search(r'credits_pages\[\]\s*=\s*\{(.*?)\n\};', src, re.S).group(1)
 block = block.replace('" PSX3D_VERSION "', '0.0.0')
 pages = re.findall(r'^\s*"((?:[^"\\]|\\.)*)",?\s*$', block, re.M)
@@ -31,7 +32,9 @@ for need in ['GPL-2.0-or-later', 'PCSX-ReARMed', 'notaz', 'Exophase', 'gpSP', 'N
 for bad in ['licence', 'colour', 'docs/third-party', 'PSX3D only', 'PS1 only']:   # BIOS / HLE may be named: credits are attribution prose
     if bad.lower() in whole.lower(): errors.append(f'credits contain "{bad}"')
 for needed in ['bb_credits_run', 'bb_install_help_run', 'aptMainLoop()']:
-    if needed not in src: errors.append(f'breadbox_credits.c lacks {needed} (HOME-close guard / entry points)')
+    if needed not in resident: errors.append(f'breadbox_credits.c lacks {needed} (HOME-close guard / entry points)')
+if 'apt_main_loop()' not in src:
+    errors.append('credits_overlay.c lacks apt_main_loop() HOME-close guard')
 # both entry points must stop drawing after HOME > Close
 for caller in ['app/settings/settings_ui.c', 'app/services/share.c']:
     text = (root / caller).read_text()

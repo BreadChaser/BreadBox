@@ -4043,6 +4043,9 @@ gba_light_entry.o(.text.C3Di_LightEnvDirty)
 *libpng16.a:pngwrite.o(.text.png_write_image_16bit)
 . = 0x14b94c;
 *libpng16.a:pngwrite.o(.text.png_write_flush)
+/* The developer encoder replaces pngwrite. Use its two 64-byte slots
+ * for the small helpers so they stay out of the general menu pool. */
+*dev_png.o(.text.shot_word)
 . = 0x14b98c;
 *libpng16.a:pngwrite.o(.text.png_destroy_write_struct)
 . = 0x14ba58;
@@ -4053,6 +4056,7 @@ gba_light_entry.o(.text.C3Di_LightEnvDirty)
 *libpng16.a:pngwrite.o(.text.png_image_write_main)
 . = 0x14c218;
 *libpng16.a:pngwrite.o(.text.png_image_write_memory)
+*dev_png.o(.text.shot_free)
 . = 0x14c258;
 *libpng16.a:pngwrite.o(.text.png_image_write_to_memory)
 . = 0x14c370;

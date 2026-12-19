@@ -30,88 +30,33 @@ static void draw_top(void *ud)
 	}
 	C2D_DrawRectSolid(0, 0, 0.6f, UI_TOP_SCREEN_WIDTH, UI_SCREEN_HEIGHT, theme()->help_bg);
 	char line[128], when[40];
-	if (b->page == STATES_PAGE_RING) {
-		if (ring_unavailable(b)) {
-			draw_preview(NULL, b->ring_sel, "Backups unavailable", UI_CHECK_SD_RETRY);
-			return;
-		}
-		slot_t *s = &b->ring[b->ring_sel];
-		if (b->ring_sel >= b->ring_n) {
-			draw_preview(NULL, b->ring_sel, "Nothing here yet", "Automatic saves appear here");
-			return;
-		}
-		char why[64];
-		ring_why(why, sizeof(why), &b->ring_e[b->ring_sel]);
-		age_text(when, sizeof(when), s->saved);
-		snprintf(line, sizeof(line), "%s  -  %s", why, when);
-		draw_preview(s->tex_ok ? &s->tex : NULL, b->ring_sel, "No preview", ui_fit(line, UI_FONT_BODY, 390));
-		return;
-	}
-	if (b->page == STATES_PAGE_CARDS) {
-		C2D_Font font = libui_font();
-		u32 white = theme()->help_title, dim = theme()->text_muted;
-		float dx = ui_depth(-0.6f);
-		if (b->card_sel >= b->cards_n) {
-			ui_text_ex(font, 200 + dx, 100, 0.6f, dim, C2D_AlignCenter, "No memory card copies yet");
-			return;
-		}
-		card_copy_t *c = &b->cards[b->card_sel];
-		age_text(when, sizeof(when), (u32)c->e.when);
-		ui_text_ex(font, 200 + dx, 50, UI_TEXT_FLOOR, white, C2D_AlignCenter, c->label);
-		snprintf(line, sizeof(line), "%s  -  %s", card_kind(c->e.kind), when);
-		ui_text_ex(NULL, 200 + dx, 90, UI_FONT_SUBTITLE, white, C2D_AlignCenter, line);
-		int now = cards_saves_now(c->card);
-		if (b->card_saves >= 0)
-			snprintf(line, sizeof(line), "%d save%s on this copy, %d on the card now", b->card_saves,
-				b->card_saves == 1 ? "" : "s", now);
-		else
-			snprintf(line, sizeof(line), "This copy could not be read");
-		ui_text_ex(NULL, 200 + dx, 120, UI_FONT_BODY, dim, C2D_AlignCenter, line);
-		ui_text_ex(NULL, 200 + dx, 170, UI_FONT_VALUE, dim, C2D_AlignCenter,
-			"Putting a card back restarts the game. The card as it is now is kept.");
-		return;
-	}
-	slot_t *s = &b->slot[b->sel];
-	when_text(when, sizeof(when), s->saved);
-	if (b->saving && !s->used)
-		snprintf(line, sizeof(line), "Slot %d  -  new save", SLOT_NO(b->sel));
-	else if (s->used && !s->saved)   // copied in without a date
-		snprintf(line, sizeof(line), "Slot %d", SLOT_NO(b->sel));
-	else if (s->used)
-		snprintf(line, sizeof(line), "Slot %d  -  %s", SLOT_NO(b->sel), when);
-	else
-		snprintf(line, sizeof(line), "Slot %d  -  empty", SLOT_NO(b->sel));
-	// for saving to an empty slot: the frame that would be saved
-	C3D_Tex *t = s->tex_ok ? &s->tex : (b->saving && b->now_ok ? &b->now : NULL);
-	draw_preview(t, b->sel, s->used ? "No preview" : "Empty", line);
+ slot_t *s=&b->slot[PC_CONTINUE];
+ char why[64];
+ history_ring_why(why,sizeof why,b->points+b->ring_sel);
+ history_age_text(when,sizeof when,s->saved);
+ snprintf(line,sizeof line,"%s  -  %s",why,when);
+ draw_preview(s->tex_ok?&s->tex:NULL,b->ring_sel,"No preview",ui_fit(line,UI_FONT_BODY,390));
 }
 
-static void backup_row(int row,void *ud,ui_card_row_t *out)
+#ifdef __3DS__
+static void backup_r15_row(int row,void *ud,r15_row_view *out)
 {
  out->label=state_label(row,ud);
  out->value=state_value(row,ud);
 }
-
-static void backups_card(browser_t *b)
-{
- int n=backup_rows(b),sel=*backup_selection(b);
- const ui_card_t card={.title=b->page==STATES_PAGE_CARDS?"Memory cards":"Auto-saves"};
- ui_card_draw(&state_list,n,sel,backup_row,b,&card);
-}
-
+#endif
 static void draw_bottom(void *ud)
 {
-	browser_t *b = ud;
- if(b->page==STATES_PAGE_SLOTS){postcards_bottom(&slot_view);return;}
- if(theme_is_room())backups_card(b);
- else {
-  scene_draw(true);
-  int n=backup_rows(b),sel=*backup_selection(b);
-  ui_list_draw(&state_list,n,sel,state_label,state_value,b,accent[sel&3],NULL);
-  if(!n)ui_text_ex(NULL,160,90,UI_FONT_BODY,theme()->text_muted,C2D_AlignCenter,"No memory card copies yet");
- }
-	ui_button_t bar[STATES_BAR_MAX];
-	ui_bar_draw(bar, states_bar(b, bar));
+ browser_t *b=ud;
+ if(!b->older){postcards_bottom(&slot_view);return;}
+ ui_button_t bar[STATES_BAR_MAX];
+ int n=states_bar(b,bar);
+#ifdef __3DS__
+ r15_bar_card_draw_cb(&state_list,"Auto-saves","BACKUPS",NULL,b->ring_n,b->ring_sel,backup_r15_row,b,bar,n);
+#else
+ ui_list_draw(&state_list,b->ring_n,b->ring_sel,state_label,state_value,b,accent[b->ring_sel&3],NULL);
+ ui_bar_draw(bar,n);
+#endif
 }
 
 static void resume_top(void *ud)
@@ -123,5 +68,5 @@ static void resume_top(void *ud)
 static void resume_bottom(void *ud)
 {
 	resume_t *r = ud;
-	bb_continue_present_card(r->title, r->tex_ok ? &r->tex : NULL, TW, TH, r->saved, "PS1", r->older, r->over_failed);
+	bb_continue_present_card(r->title, r->tex_ok ? &r->tex : NULL, TW, TH, r->saved, "PS1", r->older, r->note);
 }

@@ -10,3 +10,11 @@ void bb_games_dir_chosen(void);     // the player chose a folder: it replaces th
 void bb_games_dir_found(const char *found);   // discovery found a root: the saved folder if it is that, else a session fallback
 void bb_games_dir_unreadable(void); // nothing found for the saved folder: keep it, flag it
 bool bb_games_dir_retry(void);      // the saved folder reads again: use it
+
+typedef enum {
+ BB_GAMES_DIR_IDLE, BB_GAMES_DIR_CHECKING, BB_GAMES_DIR_FOUND, BB_GAMES_DIR_ABSENT
+} bb_games_dir_probe;
+/* A menu-frame handoff. Discovery owns all filesystem calls on the index worker. */
+bool bb_games_dir_discover_start(bool refresh);
+bb_games_dir_probe bb_games_dir_discover_poll(void);
+void bb_games_dir_discover_cancel(void);

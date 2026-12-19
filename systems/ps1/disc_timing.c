@@ -49,7 +49,8 @@ PSX3D_COLD int cdt_prepare(int enabled)
 #ifdef __arm__
     clock_abi();
 #endif
-    FILE *f = fopen(PSX3D_DIR "/cdtime.txt", "r");
+    FILE *f = fopen(BBP_CDTIME_FILE, "r");
+    if (!f) f = fopen(BBP_LEGACY_CDTIME_FILE, "r");
     char line[128];
     unsigned scanned = 0;
     while (f && lines < 32 && scanned++ < 128 && fgets(line, sizeof(line), f)) {

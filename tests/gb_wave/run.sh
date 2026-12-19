@@ -20,7 +20,7 @@ for mode in fast exact; do
   { "$out/ultrasonic-$mode"; "$out/noise-$mode"; "$out/square-$mode"; } > "$out/ultrasonic-$mode.txt"
 done
 python3 tests/gb_wave/ultrasonic.py "$out/ultrasonic-fast.txt" "$out/ultrasonic-exact.txt"
-# The whole sound unit (packed stereo sum, NR50/NR51) on register sequences from the review.
+# The whole sound unit (packed stereo sum, NR50/NR51) on fixed register sequences.
 for mode in fast exact; do
   flag=; [[ $mode == exact ]] && flag="-DBB_GB_WAVE_EXACT -DBB_GB_NOISE_EXACT -DBB_GB_SQUARE_EXACT"
   c++ -std=c++11 -O1 -g -Wall -Wextra -Werror -Wno-parentheses -fsanitize=address,undefined -fno-sanitize-recover=all $flag \

@@ -10,7 +10,6 @@
 #include "blargg_common.h"
 
 class Nes_Emu;
-class Nes_Cart;
 
 struct game_genie_patch_t
 {
@@ -21,10 +20,6 @@ struct game_genie_patch_t
 	// Decode Game Genie code
 	const char *decode( const char* in );
 	
-	// Apply patch to cartridge data. Might not work for some codes, since this really
-	// requires emulator support. Returns number of bytes changed, where 0
-	// means patch wasn't for that cartridge.
-	int apply( Nes_Cart& ) const;
 };
 
 class Cheat_Value_Finder {

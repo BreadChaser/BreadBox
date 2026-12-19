@@ -16,6 +16,7 @@
  */
 #ifndef BB_SYSTEM_H
 #define BB_SYSTEM_H
+#include "bb_progress_build.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -79,11 +80,12 @@ typedef struct {               /* one game for the cover worker; strings are bor
 	const char *key;           /* cover cache key "<id>/<name>" (or the PS1 No-Intro name) */
 	const char *code;          /* product code for cover_candidates, NULL = none */
 	const char *path;          /* the game file (first disc), NULL = none */
+	char made[256];            /* a key the system makes on request (not stored per game); key may point here */
 } bb_cover_item;
 
 /* ---- Settings schema (one table drives system and game pages) ----------- */
 typedef enum { BB_SET_CHOICE, BB_SET_TOGGLE, BB_SET_SLIDER, BB_SET_ACTION } bb_setting_kind;
-enum { BB_CAT_DISPLAY, BB_CAT_AUDIO, BB_CAT_CONTROLS, BB_CAT_PERFORMANCE, BB_CAT_ADVANCED };
+enum { BB_CAT_DISPLAY, BB_CAT_AUDIO, BB_CAT_CONTROLS, BB_CAT_PERFORMANCE, BB_CAT_SAVES, BB_CAT_CHEATS, BB_CAT_ADVANCED };
 #define BB_SET_LIVE      1u    /* applies while playing, no reload */
 #define BB_SET_GAME_ONLY 2u    /* not on the system page */
 typedef struct {
@@ -97,17 +99,24 @@ typedef struct {
 
 /* ---- Memory declaration (checked by the shell before launch) ------------ */
 typedef struct {
-	uint32_t heap_kib;         /* worst game, after the menu released its buffers */
-	uint32_t linear_kib;
+	uint32_t heap_kib;         /* minimum contiguous heap block after menu release */
+	uint32_t linear_kib;       /* minimum contiguous linear block after menu release */
 	uint32_t exec_kib;         /* slice of the shared executable arena */
 	uint32_t keep_kib;         /* still held after stop(): must be 0 */
 } bb_budget;
+
+static inline bool bb_budget_fits(const bb_budget *b, size_t heap_block, size_t linear_block, size_t exec_bytes)
+{
+ return !b->keep_kib && b->exec_kib && b->exec_kib<=exec_bytes/1024 &&
+        b->heap_kib<=heap_block/1024 && b->linear_kib<=linear_block/1024;
+}
 
 /* ---- Launch / run --------------------------------------------------------- */
 #define BB_SLOT_NONE (-1)
 #define BB_SLOT_CONTINUE 10
 #define BB_SLOT_UNDO 11
 #define BB_SLOT_QUICK 12 /* private hotkey state, outside the postcard slots (bb_slots.h: those are 1..12 = files 0..9, 13, 14) */
+struct bb_postcard_launch;
 typedef struct {
 	const char *save_name, *title; /* PS1 legacy save/display names, optional */
 	const char *path;          /* content path as listed, including archives/playlists */
@@ -118,6 +127,7 @@ typedef struct {
 	bool remote;               /* dev remote load: no prompts */
  bool resume;               /* shell Continue selection: no second prompt */
 	int8_t stereo;             /* -1 = setting, else forced value */
+ const struct bb_postcard_launch *postcard; /* local, verified menu selection */
 } bb_launch;
 
 typedef enum { BB_RUN_QUIT, BB_RUN_FAILED, BB_RUN_STALLED, BB_RUN_RELOAD } bb_run_result;
@@ -148,6 +158,7 @@ typedef struct {
   * is padded with battery_fill to the core's size. */
  bool (*battery_native)(size_t bytes);
  unsigned char battery_fill;
+ bool protect_continue;  /* keep an existing point until loaded or archived; reject a failed launch restore */
  /* Optional full content owner for version-2 on-disk states. */
  bool (*state_owner)(const char *key, unsigned char *digest);
  size_t (*legacy_state_size)(void);             /* optional older payload length, core bytes only */
@@ -196,11 +207,60 @@ typedef struct {
  bool (*resolve)(void *data,char *path,size_t cap);
  void (*release)(void *data);
 } bb_path_snapshot;
+#if BB_PROGRESS_PATHS
+typedef enum {
+ BB_PLAN_BATTERY = 0,      /* "battery save" */
+ BB_PLAN_CLOCK,            /* "clock" */
+ BB_PLAN_MEMORY_CARD,      /* "memory card" */
+ BB_PLAN_CONTINUE,         /* "Continue point" */
+ BB_PLAN_STATE,            /* "state" */
+ BB_PLAN_POSTCARD_PIC,     /* "postcard picture" */
+ BB_PLAN_POSTCARD_TIME,    /* "postcard time" */
+ BB_PLAN_SETTINGS,         /* "settings" */
+ BB_PLAN_CONTROLS,         /* "controls" */
+ BB_PLAN_CHEATS,           /* "cheats" */
+ BB_PLAN_DRAWING,          /* "drawing" */
+ BB_PLAN_PIN_BOARD,        /* "pin board" */
+ BB_PLAN_OTHER,            /* "save file" */
+ BB_PLAN_KIND_COUNT
+} bb_plan_kind;
+
+typedef struct {
+ unsigned files;                        /* total files in this move (receipted + pending); 0 = nothing to move */
+ unsigned receipted;                    /* files already covered by a valid moved.id receipt (0 or == files) */
+ unsigned pending;                      /* of those, in a move committed but not installed yet (a cut after its
+                                         * commit): a batch still runs that game, which installs it */
+ unsigned kinds_mask;                   /* bitmask (1u << bb_plan_kind) of kinds present */
+ unsigned by_kind[BB_PLAN_KIND_COUNT];  /* per-kind file count; sum(by_kind) == files */
+ bool retained;                         /* existing saves intentionally left in their old location */
+} bb_move_plan;
+#endif
 /* Transitional shell operations: existing libraries/settings stay inside
  * adapters until S6-S9 replace them with shared services. */
+struct bb_slot_info;
+struct bb_numbered_state_token;
+typedef struct bb_legacy_continue_ops {
+ bool (*read)(const char *prefix, uint32_t *saved, uint16_t *pixels, bool *thumb,
+              bool (*cancel)(void *), void *arg);
+ /* Card inventory requests the loose name. Slot pills supply a catalog key and
+  * request occupancy from the same identity, without probing loose states. */
+ bool (*card_lookup)(const char *path, char *name, size_t cap, const char *key, unsigned seen[2]);
+ bool (*postcard_preview)(const char *base, int card, char *path, size_t cap,
+                          struct bb_slot_info *info, struct bb_numbered_state_token *token,
+                          uint16_t *pixels);
+#if BB_PS1_FOLDERS
+ /* The last game's state base once its progress moved to a game folder (any thread). false: the 0.9.5 base
+  * applies; true: out holds the base ("" when the folder could not be checked: nothing to read). */
+ bool (*state_base)(char *out, size_t cap);
+ /* Selected library game on the index worker, independent of Home's last game. */
+ int (*card_earlier)(const char *path);
+#endif
+} bb_legacy_continue_ops;
+
 typedef struct {
- bool legacy_continue;  /* Continue reads the PS1 savestate metadata and thumbnail (states_auto_read) */
- bool (*continue_capture)(const char *title,bb_path_snapshot *out);
+ /* Read Continue metadata for a system with legacy state paths. */
+ const struct bb_legacy_continue_ops *legacy_continue;
+ bool (*continue_capture)(const char *title,const char *key,bb_path_snapshot *out);
  bool (*poll_library)(bool refresh); /* UI thread: publish prepared index records without file I/O */
  bool (*catalog)(int row,bb_catalog_item *out);
  bool (*launch)(int row,char *path,size_t cap);
@@ -216,13 +276,70 @@ typedef struct {
  const char *(*autostart)(void);
  void (*capture_launch)(const char *path); /* Copy index data before shutdown, without SD access. NULL releases it. */
  bool (*library_final)(void); /* UI thread: this system's published list is complete for the current scan (NULL: the index's) */
+#if BB_PROGRESS_PATHS
+ /* The settings page has a ROM path and a listing key. The adapter confirms
+  * the content owner before it opens any per-game settings file. */
+ bool (*settings_route)(const char *path, const char *key, bool running);
+ /* A legacy runner can expose its already verified folder without changing
+  * its pinned launch call sites or the save session's configuration type. */
+ const char *(*progress_folder)(const char *key);
+ /* Cheap per-system legacy pre-check (first-boot Setup): zero ROM reads/hashes, zero writes.
+  * Returns false when no old-layout files exist for this system at all (skip every ROM with total += 0);
+  * returns true when legacy files exist or a legacy folder could not be read (fail closed). */
+ bool (*has_legacy)(void);
+ /* Optional batch scope around repeated plan_path() calls for this system: open=true caches the legacy folder
+  * inventory once for the batch; open=false releases it. NULL allowed; plan_path() also works without a scope. */
+ void (*plan_scope)(bool open);
+ /* Count-only move plan for this game (first-boot Setup): zero writes, zero SD mutation. Fills *out with the exact
+  * file count and per-kind breakdown that move_path(path) will copy, or already receipted in moved.id.
+  * Returns true when planned cleanly (out->files == 0 if nothing to move), false if unreadable or blocked. */
+ bool (*plan_path)(const char *path, bb_move_plan *out);
+ /* The first-start step: move this game's old progress into its folder (a serialized launch step; a game with no
+  * old progress is left alone). 0 moved or already moved, 2 stays on the old route for now, 3 failed (bb_move.h). */
+ int (*move_path)(const char *path);
+ /* Earlier saves for this game from its options before play (bbp_earlier_saves): 1 restored, 0 none chosen, -1 not. */
+ int (*earlier_saves)(const char *path);
+ /* Setup plans this system from its own library rows (catalog/count: a game with all its discs), and only once
+  * library_final() says the list is final; false: from the game index's entries. */
+ bool setup_library_rows;
+ /* Slot Create/Copy under the folder lease. A missing or failed lookup blocks the operation. */
+ bool (*slot_shared_ports)(const char *folder, unsigned *mask);
+ /* Import reads through the selected system under that same lease. */
+ bool (*slot_import_ports)(const char *folder, unsigned *mask, bool *needs_libretro);
+ bool (*slot_disc_identity)(const char *path, const char *base, char *name, size_t cap, char serial[10]);
+ bool (*slot_cart_header)(const char *path, unsigned char *header);
+ void *(*slot_open_archive)(const char *path, uint64_t *bytes);
+#endif
 } bb_shell_ops;
+
+#if BB_PS1_FOLDERS
+static inline int (*bb_card_earlier(const bb_shell_ops *shell))(const char *)
+{
+ const bb_legacy_continue_ops *legacy = shell->legacy_continue;
+ return legacy && legacy->card_earlier ? legacy->card_earlier : shell->earlier_saves;
+}
+#else
+#define bb_card_earlier(shell) ((shell)->earlier_saves)
+#endif
+
+#if BB_PROGRESS_PATHS
+/* Cartridge systems explicitly have no shared memory cards. */
+static inline bool bb_no_shared_ports(const char *folder, unsigned *mask)
+{
+ (void)folder;
+ *mask = 0;
+ return true;
+}
+#endif
 
 /* ---- Packaging: how the system's games stand on the BreadBox shelf --------- */
 enum { BB_PACKAGE_CARTON, BB_PACKAGE_CASE };   /* cardboard box; clear case with a hinge */
+typedef enum { BOX_FRONT_NONE, BOX_FRONT_JEWEL, BOX_FRONT_CARTON } box_front_style;
 typedef struct {
 	float width, height, depth;  /* mm: cover width and height, spine thickness */
 	uint8_t style;               /* BB_PACKAGE_* */
+	bool upright_spine;          /* title from the head, oval maker mark at the foot */
+	uint8_t fallback_front;      /* box_front_style, zero for the plain package */
 	uint32_t spine_head, band;   /* colours (r | g<<8 | b<<16 | a<<24) of the band on the box's back: its edges, its middle */
 	const char *band_label;      /* a system name printed at the spine's foot and down a band on the back; NULL (as on
 	                                the retail boxes, which print neither): no foot text, no band */
@@ -235,6 +352,7 @@ struct bb_settings_ops;
 typedef struct {
 	bool raw_first;
 	bool library_rows;   /* the shell's own library rows (cover ids under 65536) are this system's games */
+	bool prepare_cover_dir; /* create this system's player cover directory at boot */
 	bool (*eligible)(const char *path);
 	uint8_t (*publisher_id)(const char *path);
 	const char *(*publisher_name)(uint8_t id);

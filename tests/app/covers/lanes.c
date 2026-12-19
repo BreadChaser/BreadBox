@@ -4,17 +4,20 @@
 #define COVERS_THREADED
 #define COVERS_CUSTOM_LIBRARY
 #include "sdk.h"
+#include "../../common/sd_mkdir.h"
 #include <stdatomic.h>
 #include <pthread.h>
 static void svcSleepThread(long long ns) { usleep(ns / 1000); }
 static atomic_bool hold_load, hold_publish;
-static atomic_uint entered, loads, publishing;
+static atomic_uint entered, loads, publishing, settled_logs;
 static void log_printf(const char *fmt, ...)
 {
  if (!strcmp(fmt, "covers: start #%d\n")) {
   atomic_fetch_add(&loads, 1);
   atomic_fetch_add(&entered, 1);
   while (atomic_load(&hold_load)) usleep(100);
+ } else if (!strncmp(fmt, "covers: all settled", 19)) {
+  atomic_fetch_add(&settled_logs, 1);
  } else if (atomic_load(&hold_publish) && !strcmp(fmt, "covers: #%d %s -> %s%s in %llums [%s%s]\n")) {
   va_list args;
   va_start(args, fmt);
@@ -33,10 +36,16 @@ static const game_t *library_get(int i);
 static int lib_n;
 static int library_count(void) { return lib_n; }
 // every stat() the cover code makes is counted (the status report must not touch the card unless asked to)
-static atomic_uint stat_calls;
+static atomic_uint stat_calls, mount_attempts;
+int __wrap_mkdir(const char *path, mode_t mode)
+{
+ if (!strcmp(path, "sdmc:")) atomic_fetch_add(&mount_attempts, 1);
+ return test_sd_mkdir(path, mode);
+}
 static int counted_stat(const char *path, struct stat *st) { atomic_fetch_add(&stat_calls, 1); return (stat)(path, st); }
 #define stat(path, st) counted_stat(path, st)
 #include "implementation.h"
+#include "../../../app/services/spine_recipe_load.c"
 #include "../../../systems/ps1/ps1_spine_logos.h"
 bool breadbox_import_pause(void) { return true; }
 void breadbox_import_resume(void) {}
@@ -65,8 +74,10 @@ static bool cart_cover(int index, bb_cover_item *out)
  *out = (bb_cover_item){ .title = title[item], .key = key[item], .path = rom[item] };
  return true;
 }
-static const bb_spine_art cart_spine = { .raw_first = true };
-static const bb_system_t cart = { .spine_art = &cart_spine, .id = "gba", .cover_db = "Nintendo - Game Boy Advance", .cover_item = cart_cover, .logo_url = "https://test.invalid/logo.png" };
+static const bb_spine_art cart_spine = { .prepare_cover_dir = true, .raw_first = true };
+static int cart_count(void){return cart_n;}
+static const bb_shell_ops cart_shell={.count=cart_count};
+static const bb_system_t cart = { .shell=&cart_shell,.spine_art = &cart_spine, .id = "gba", .cover_db = "Nintendo - Game Boy Advance", .cover_item = cart_cover, .logo_url = "https://test.invalid/logo.png" };
 /* The system whose games are the shell's own library rows (ids under 65536, bare keys). */
 static const bb_spine_art row_spine = { .raw_first = true, .library_rows = true };
 static bb_system_t rows = { .spine_art = &row_spine, .id = "rows", .cover_db = "Sony - PlayStation" };
@@ -143,6 +154,37 @@ static int pick_fill(int lane)
  return covers_fill_pick(lane, &record);
 }
 
+static void check_collection_progress(void)
+{
+ char saved[sizeof(key[1])];
+ strcpy(saved,key[1]);strcpy(key[1],key[0]);
+ bool offline=sw_nonet;
+ sw_nonet=true;
+ covers_collection_start();
+ covers_lock();
+ int status;
+ do status=pick_fill(0);while(status==-2);
+ assert(status==-1);
+ covers_collection_finish(hash_of(0),true,false,false);
+ covers_collection_finish(hash_of(1),true,false,false);
+ covers_collection_finish(hash_of(2),false,false,true);
+ covers_collection_finish(hash_of(3),false,true,false);
+ covers_collection_finish(hash_of(4),false,false,false);
+ LightLock_Unlock(&covers_list_lock);
+ bb_cover_totals totals;
+ assert(covers_collection_progress(&totals));
+ assert(totals.planned && totals.offline && totals.total==N-1);
+ assert(totals.ready==1 && totals.missing==1 && totals.unverified==1);
+ covers_lock();
+ covers_collection_finish(hash_of(4),true,false,false);
+ LightLock_Unlock(&covers_list_lock);
+ assert(covers_collection_progress(&totals) && totals.ready==2 && !totals.unverified);
+ covers_lock();
+ covers_fill_reset();
+ LightLock_Unlock(&covers_list_lock);
+ strcpy(key[1],saved);sw_nonet=offline;
+}
+
 static void hold_next_spine(void)
 {
  atomic_store(&publishing, 0);
@@ -155,12 +197,44 @@ static void prepare_spine(int offset)
  cover_record record;
  assert(cover_game(BASE + offset, &record));
  char file[PATH_LEN];
- snprintf(file, sizeof(file), COVER_DIR "/gba/%016llx.slg3", (unsigned long long)disk_hash(&record));
+ snprintf(file, sizeof(file), BBP_SHELF_DIR "/gba/%016llx.slg3", (unsigned long long)disk_hash(&record));
  u8 pixels[128] = {0};
  spine_logo_pixels logo = { .data = pixels, .w = 1, .h = 1, .light = (u8)offset };
  assert(spine_logo_bytes(1, 1) == sizeof(pixels));
- write_logo(file, &record, &logo);
+ assert(write_logo(file, &record, &logo));
  covers_lock(); cards_add(disk_hash(&record)); LightLock_Unlock(&covers_list_lock);   // as the app's own write does
+}
+
+static void check_collection_revisits_cache_claim(void)
+{
+ covers_collection_start();
+ covers_lock();
+ cover_record record;
+ sw_nonet = true;
+ while (covers_collection_pick(1, &record) == -2) {}
+ sw_nonet = false;
+ for (int i = 1; i < N; i++)
+  covers_collection_finish(hash_of(i), true, false, false);
+ covers_slots[0] = (slot_t){.game = BASE, .cache_only = true, .state = 1};
+ lane_work neighbor = {.pick = 0, .game = BASE, .filled = -1, .key = hash_of(0)};
+ claim_slot(&covers_lanes[0], &neighbor);
+ assert(neighbor.pick == 0 && covers_inflight_has(hash_of(0)));
+ assert(covers_collection_pick(1, &record) == -1);
+ LightLock_Unlock(&covers_list_lock);
+
+ /* A neighbor checks only the card. A cache miss still needs a download. */
+ lane_do(&covers_lanes[0], JOB_COVER, &neighbor);
+ covers_lock();
+ assert(covers_collection_pick(1, &record) == BASE);
+ atomic_store(&settled_logs, 0);
+ covers_collection_finish(hash_of(0), true, false, false);
+ assert(atomic_load(&settled_logs) == 1);
+ covers_collection_finish(hash_of(0), true, false, false);
+ assert(atomic_load(&settled_logs) == 1);
+ covers_core->inflight[1] = 0;
+ covers_slots[0] = (slot_t){.game = -1};
+ covers_fill_reset();
+ LightLock_Unlock(&covers_list_lock);
 }
 
 static bool visible_logo(int game, unsigned layout, unsigned frame)
@@ -250,24 +324,26 @@ static void check_spine_priority(void)
    covers_spine_offer(BASE + i, rom[i], 1, 3, i);
   lane_work logos[COVER_LANES], cover;
   covers_lock();
+  // When not priming, a player foreground cover (!cache_only) is claimed BEFORE spine cache reads.
   covers_slots[0] = (slot_t){.game = BASE, .state = 1, .last_used = covers_use_clock};
+  lane_claim(&covers_lanes[0], &cover);
+  assert(cover.pick == 0 && !cover.cache_only && covers_slots[0].state == 5 && covers_core->fg_jobs == 1);
+  // The remaining lanes read spine logos in parallel alongside the foreground cover.
   for (int i = 0; i < lanes - 1; i++) {
-   lane_claim(&covers_lanes[i], &logos[i]);
+   lane_claim(&covers_lanes[i + 1], &logos[i]);
    assert(logos[i].pick >= SLOTS && logos[i].cache_only && logos[i].game == BASE + i);
   }
-  assert(covers_slots[0].state == 1 && covers_spine_loading() == lanes - 1);
-  lane_claim(&covers_lanes[lanes - 1], &cover);
-  assert(cover.pick == 0 && covers_slots[0].state == 5 && covers_core->fg_jobs == 1);
+  assert(covers_spine_loading() == lanes - 1);
   LightLock_Unlock(&covers_list_lock);
 
   unsigned requests = covers_attempts;
   for (int i = 0; i < lanes - 1; i++) {
    cover_t result = {0};
    bool retry;
-   bool cached = covers_spine_load(&covers_lanes[i], &logos[i].record, true, &retry, &result);
+   bool cached = covers_spine_load(&covers_lanes[i + 1], &logos[i].record, true, &retry, &result);
    assert(cached == (i == 0) && retry == !cached && covers_attempts == requests);
    covers_lock();
-   slot_done(&logos[i], i, cached, retry, &result);
+   slot_done(&logos[i], i + 1, cached, retry, &result);
    assert(!result.data && cover_slot(logos[i].pick)->state == (cached ? 2 : 1));
    covers_busy_workers--;
    LightLock_Unlock(&covers_list_lock);
@@ -277,11 +353,34 @@ static void check_spine_priority(void)
   assert(visible_logo(BASE, 1, 3));
   covers_lock();
   lane_work next;
-  lane_claim(&covers_lanes[0], &next);
+  lane_claim(&covers_lanes[1], &next);
   assert(next.pick >= SLOTS && next.cache_only && covers_core->fg_jobs == 1);
   cover_t none = {0};
-  slot_done(&next, 0, false, false, &none);
+  slot_done(&next, 1, false, false, &none);
   covers_busy_workers -= 2;
+  covers_core->fg_jobs = 0;
+  covers_core->inflight[0] = 0;
+  covers_slots[0] = (slot_t){.game = -1};
+  covers_spine_clear();
+  LightLock_Unlock(&covers_list_lock);
+
+  // Cache-only neighbor preloads still yield to spine cache reads, while spines keep one lane free for covers.
+  for (int i = 0; i < 18; i++)
+   covers_spine_offer(BASE + i, rom[i], 1, 3, i);
+  covers_lock();
+  covers_slots[0] = (slot_t){.game = BASE, .state = 1, .cache_only = true, .last_used = covers_use_clock};
+  for (int i = 0; i < lanes - 1; i++) {
+   lane_claim(&covers_lanes[i], &logos[i]);
+   assert(logos[i].pick >= SLOTS && logos[i].cache_only && logos[i].game == BASE + i);
+  }
+  assert(covers_slots[0].state == 1 && covers_spine_loading() == lanes - 1);
+  lane_claim(&covers_lanes[lanes - 1], &cover);
+  assert(cover.pick == 0 && cover.cache_only && covers_slots[0].state == 5);
+  for (int i = 0; i < lanes - 1; i++) {
+   cover_t none2 = {0};
+   slot_done(&logos[i], i, false, false, &none2);
+  }
+  covers_busy_workers -= lanes;
   covers_core->fg_jobs = 0;
   covers_core->inflight[lanes - 1] = 0;
   covers_slots[0] = (slot_t){.game = -1};
@@ -312,7 +411,7 @@ static void check_spine_priority(void)
  covers_fill_finish(2, true, false);
  __atomic_store_n(&covers_lanes[0].on_fill, false, __ATOMIC_RELAXED);
  covers_spine_clear();
- covers_fill_clear();
+ covers_fill_reset();
  LightLock_Unlock(&covers_list_lock);
  cart_n = previous;
 }
@@ -374,7 +473,7 @@ static int scan_busy_checked;
 DIR *__real_opendir(const char *path);
 DIR *__wrap_opendir(const char *path)
 {
- if (strstr(path, COVER_DIR "/")) { assert(covers_busy_workers > 0); scan_busy_checked++; }
+ if (strstr(path, BBP_SHELF_DIR "/")) { assert(covers_busy_workers > 0); scan_busy_checked++; }
  return __real_opendir(path);
 }
 
@@ -397,11 +496,11 @@ static void check_row_spines(void)
  assert(cover_game(0, &record) && disk_hash(&record) == scanning);
  row_group = group;
  char file[PATH_LEN];
- snprintf(file, sizeof(file), COVER_DIR "/rows/%016llx.slg3", (unsigned long long)scanning);
+ snprintf(file, sizeof(file), BBP_SHELF_DIR "/rows/%016llx.slg3", (unsigned long long)scanning);
  u8 pixels[128] = {0};
  spine_logo_pixels logo = { .data = pixels, .w = 1, .h = 1, .light = 9 };
- mkdir(COVER_DIR "/rows", 0777);
- write_logo(file, &record, &logo);
+ mkdir(BBP_SHELF_DIR "/rows", 0777);
+ assert(write_logo(file, &record, &logo));
  // The spine cache listed once a boot: which spines get a logo from the card before any was drawn. Before the
  // listing a spine's logo is not known (a return waits); the listing is a lane job a launch's drain waits for.
  assert(!spine_cards_listed() && covers_spine_on_card(0) == -1 && covers_spine_on_card(1) == -1);
@@ -443,7 +542,7 @@ static void check_row_spines(void)
  // The finished listing says it has no logo file: no card open at all (each failed one cost ~120 ms on the White).
  unsigned opens = slg_opens;
  assert(!covers_spine_load(lane, &second, true, &retry, &result) && retry && !result.data && slg_opens == opens);
- snprintf(file, sizeof(file), COVER_DIR "/rows/%016llx.slg3", (unsigned long long)disk_hash(&second));
+ snprintf(file, sizeof(file), BBP_SHELF_DIR "/rows/%016llx.slg3", (unsigned long long)disk_hash(&second));
  FILE *f = fopen(file, "wb");
  assert(f && fputs("SLG3 damaged", f) >= 0 && !fclose(f));
  assert(covers_spine_cards_job() && covers_spine_on_card(1) == 1);   // listed: its file is there
@@ -461,7 +560,7 @@ static void check_row_spines(void)
  __atomic_store_n(&lane->on_fill, false, __ATOMIC_RELAXED);
  LightLock_Unlock(&covers_list_lock);
  assert(covers_spine_due(1, 3) == 0);   // only the network could bring it now: never waited for
- snprintf(file, sizeof(file), COVER_DIR "/rows/%016llx.slg2-none", (unsigned long long)disk_hash(&second));
+ snprintf(file, sizeof(file), BBP_SHELF_DIR "/rows/%016llx.slg2-none", (unsigned long long)disk_hash(&second));
  remember_missing(file, &second, time(NULL));
  unsigned asks = covers_attempts;
  assert(!covers_spine_load(lane, &second, false, &retry, &result) && !retry && covers_attempts == asks);
@@ -593,11 +692,12 @@ static void check_spine_kept_seat(void)
  covers_kept_shelf_seat();
  assert(covers_spine_kept == k && test_pool_blocks == 3);
  // no linear memory even at the end of the release: dropped (logged), nothing left on the heap or in the pool
- covers_lock();
- spine_kept *again = malloc(size);   // a launch's keep, waiting on the heap for the seat
+ spine_kept *again = malloc(size);   // the same shelf for the failed-seat case below
+ assert(again);
  memcpy(again, k, size);
- KEPT_FREE(k);
- covers_spine_kept = NULL;
+ assert(covers_kept_shelf_release());
+ assert(test_pool_largest() == room && !covers_spine_kept && !covers_kept_shelf_release());
+ covers_lock();
  covers_core->spine_kept_heap = again;
  LightLock_Unlock(&covers_list_lock);
  void *full[12];
@@ -617,6 +717,42 @@ static void check_spine_kept_seat(void)
  test_pool_free(fixed2);
  test_pool_on = false;
  assert(!test_pool_blocks && !covers_spine_kept && live_tex_bytes == baseline);
+}
+
+/* A drawing on an Old 3DS shelf: every finished logo may go (the screens draw the spines from the atlases), the
+ * one drawn this frame too, never one being upgraded; all or nothing; the GPU drained first; painted spines do not ask
+ * again until the drawing lets the memory go. */
+static void check_spine_trim(void)
+{
+ size_t baseline = live_tex_bytes;
+ slot_t *a = stage_spine(2, 11, 11);
+ covers_spine_upload();
+ slot_t *b = stage_spine(4, 11, 12);
+ covers_spine_upload();
+ slot_t *u = stage_spine(6, 11, 13);
+ covers_spine_upload();
+ assert(a->state == 3 && a->tex_ok && b->state == 3 && b->tex_ok && u->state == 3 && u->tex_ok);
+ a->last_used = 5; b->last_used = 9; u->last_used = 1; covers_core->spine_frame = 9;   // b is drawn this frame (every visible one is)
+ u->upgrading = true;   // its full-size logo is on the way: it stays
+ size_t a_bytes = (size_t)a->tex.width * a->tex.height * 2u, b_bytes = (size_t)b->tex.width * b->tex.height * 2u;
+ test_linear_base = 926 * 1024 + live_tex_bytes;   // 926K free, as on the Old with a shelf open
+ assert(linearSpaceFree() == 926 * 1024 && !covers_spine_held());
+ int idles = test_gpu_idles;
+ assert(!covers_spine_trim(926 * 1024 + a_bytes + b_bytes + 1) && a->tex_ok && b->tex_ok && u->tex_ok);   // not enough even with all: none go
+ assert(!covers_spine_held() && linearSpaceFree() == 926 * 1024 && test_gpu_idles == idles);   // nothing goes: no GPU wait either
+ assert(covers_spine_trim(926 * 1024 + a_bytes + b_bytes) && !a->tex_ok && !b->tex_ok && u->tex_ok);   // the one drawn this frame too
+ assert(linearSpaceFree() == 926 * 1024 + a_bytes + b_bytes && covers_spine_held() && test_gpu_idles > idles);
+ assert(covers_spine_trim(0) && !covers_spine_held());   // the drawing let it go: the logos may come back
+ u->upgrading = false;
+ test_linear_base = (size_t)1 << 30;
+ covers_core->spine_trimmed = true;   // a drawing holds the logos' memory
+ covers_lock();
+ covers_core->pack_tried = ~0u;
+ covers_spine_clear();   // the logos released (a game start) while a drawing still held their memory: nothing to hold back now
+ LightLock_Unlock(&covers_list_lock);
+ assert(live_tex_bytes == baseline && !covers_spine_held());
+ covers_core->spine_trimmed = true;
+ assert(covers_spine_trim(0) && !covers_spine_held());   // let go with no logo list at all
 }
 
 // The shelf left for a game: its boxes' colours and logos kept in one block; after the game the main lane writes them
@@ -828,7 +964,7 @@ static void check_spine_pack_other_system(void)
  covers_spine_upload();
  assert(slot->state == 3);
  char dir[PATH_LEN], file[PATH_LEN];
- snprintf(dir, sizeof(dir), COVER_DIR "/rows");
+ snprintf(dir, sizeof(dir), BBP_SHELF_DIR "/rows");
  spine_kept_path("rows", file, sizeof(file));
  remove(file);
  rmdir(dir);
@@ -841,6 +977,13 @@ static void check_spine_pack_other_system(void)
  test_keep_colors = NULL;
  spine_kept *k = covers_spine_kept;
  assert(k && k->n == 1 && k->logos == 0 && k->sys == &rows);   // the other system's logo stays out
+ assert(covers_spine_pack_job() && !access(file, F_OK));
+ assert(covers_kept_shelf_release() && !covers_spine_kept && !access(file, F_OK));
+ /* An archive survives the launch retry and can be carried forward again. */
+ test_keep_colors = keep_rows_fixture;
+ covers_lock(); covers_spine_keep(); LightLock_Unlock(&covers_list_lock);
+ test_keep_colors = NULL;
+ covers_kept_shelf_seat();
  assert(covers_spine_pack_job() && !access(file, F_OK));
  // nothing asks for the block (Home): it still goes, 5 s after the first frame that could use it
  covers_lock();
@@ -1043,6 +1186,16 @@ static void check_shelf_file_life(void)
  assert(covers_spine_kept && covers_spine_kept->logos == 0);
  assert(covers_spine_pack_job());
  struct stat after; assert(!stat(file, &after) && after.st_size == before.st_size);
+ shelf_scene_launch_settled = false;
+ test_keep_colors = keep_rows_logo_fixture;
+ covers_lock(); covers_spine_keep(); LightLock_Unlock(&covers_list_lock);
+ test_keep_colors = NULL;
+ covers_kept_shelf_seat();
+ assert(covers_spine_kept && covers_spine_kept->launch && !covers_spine_kept->write);
+ assert(!covers_spine_pack_job());
+ assert(!stat(file, &after) && after.st_ino == before.st_ino);
+ covers_lock(); covers_spine_kept_free(); LightLock_Unlock(&covers_list_lock);
+ shelf_scene_launch_settled = true;
  // a new note replaces one already written
  test_keep_colors = keep_rows_logo_fixture;
  covers_spine_note_shelf();
@@ -1052,7 +1205,7 @@ static void check_shelf_file_life(void)
  assert(!remove(file));
  // a folder that cannot be made: one try, dropped; a missing parent is made
  char dir[PATH_LEN], deep[PATH_LEN];
- snprintf(dir, sizeof(dir), COVER_DIR "/rows");
+ snprintf(dir, sizeof(dir), BBP_SHELF_DIR "/rows");
  spine_kept_path("rows", file, sizeof(file));
  remove(file); rmdir(dir);
  write_bytes(dir, (const u8 *)"x", 1);
@@ -1064,6 +1217,10 @@ static void check_shelf_file_life(void)
  snprintf(deep, sizeof(deep), COVER_DIR "/deep/er/file.pk");
  assert(covers_folder_for(deep));
  assert(covers_folder_for("/at-the-root.pk"));   // a root-level file: its folder is there
+ assert(!__real_mkdir("sdmc:", 0700));
+ assert(covers_folder_for("sdmc:/file.pk") && covers_folder_for("sdmc:/deep/er/file.pk"));
+ assert(!atomic_load(&mount_attempts));
+ assert(!rmdir("sdmc:/deep/er") && !rmdir("sdmc:/deep") && !rmdir("sdmc:"));
  assert(!rmdir(COVER_DIR "/deep/er") && !rmdir(COVER_DIR "/deep"));
  covers_lock(); covers_spine_kept_free(); covers_core->pack_tried = ~0u; covers_spine_clear(); covers_thumbs_loaded = covers_own_pngs_ok = true; LightLock_Unlock(&covers_list_lock);
 }
@@ -1251,7 +1408,7 @@ static void check_lane_rule(void)
    if (first == JOB_SMALL_COVERS) covers_thumbs_loading = false;
    if (first == JOB_MARK_CARD) covers_logos[w.logo].loading = false;
    if (first != JOB_NONE) covers_busy_workers--;
-   assert(covers_job_allowed(JOB_COVER) && covers_job_allowed(JOB_SMALL_COVERS) && covers_job_allowed(JOB_PRESETS));
+   assert(covers_job_allowed(JOB_COVER) && covers_job_allowed(JOB_SMALL_COVERS) && covers_job_allowed(JOB_DATA_PACK));
   }
   covers_paused = paused;
   LightLock_Unlock(&covers_list_lock);
@@ -1310,16 +1467,16 @@ static void check_lane_rule(void)
   cards.listed = false;
   __atomic_store_n(&flush_due, 0, __ATOMIC_RELAXED);
   covers_spine_clear();
-  covers_fill_clear();
+  covers_fill_reset();
   covers_core->fg_jobs = 0;
   assert(!covers_busy_workers);
   LightLock_Unlock(&covers_list_lock);
  }
- // the daily preset check is not claimed during the network's backoff (it would skip at once and be claimed again,
+ // the daily data pack check is not claimed during the network's backoff (it would skip at once and be claimed again,
  // the main lane spinning on the list lock: the 899114d70 boot stall)
  covers_lock();
  covers_paused = false;
- test_presets_due = true;
+ test_datapack_due = true;
  bool listed_before = cards.listed;
  cards.listed = true;
  {
@@ -1327,11 +1484,84 @@ static void check_lane_rule(void)
   __atomic_store_n(&covers_net_retry_at, osGetTime() + 60000, __ATOMIC_RELAXED);
   assert(lane_claim(&covers_lanes[0], &w) == JOB_NONE);
   __atomic_store_n(&covers_net_retry_at, 0, __ATOMIC_RELAXED);
-  assert(lane_claim(&covers_lanes[0], &w) == JOB_PRESETS);
-  covers_presets_claimed = false;
+  assert(lane_claim(&covers_lanes[0], &w) == JOB_DATA_PACK);
+  covers_datapack_claimed = false;
   covers_busy_workers--;
+  /* Background storage migration beats JOB_CARD_LIST and JOB_SPINE_NET, yields to priming via
+   * storage_migrate_stop(), resumes after PAUSED, defers on ERROR, and falls back to legacy .cv2. */
+  test_storage_migration_pending = true;
+  test_storage_migration_result = BB_STORAGE_DONE;
+  covers_core->storage_migrate_tried = false;
+  cards.listed = false;
+  LightLock_Unlock(&covers_list_lock);
+  covers_spine_offer(BASE + 4, rom[4], 30, 30, 1);
+  find_slot(BASE + 4, 30)->slot.cache_only = false;          // JOB_SPINE_NET waiting
+  covers_lock();
+  assert(lane_claim(&covers_lanes[0], &w) == JOB_STORAGE_MIGRATE);
+  covers_busy_workers--;
+  if (covers_lane_count > 1) assert(lane_claim(&covers_lanes[1], &w) != JOB_SPINE_NET);
+  /* Priming suppresses JOB_STORAGE_MIGRATE and triggers storage_migrate_stop(). */
+  covers_core->priming = true;
+  assert(!covers_job_allowed(JOB_STORAGE_MIGRATE));
+  assert(storage_migrate_stop());
+  unsigned stop_before = test_storage_stop_checks;
+  LightLock_Unlock(&covers_list_lock);
+  covers_storage_migrate_work();
+  covers_lock();
+  assert(test_storage_stop_checks == stop_before + 1);
+  assert(!covers_core->storage_migrate_tried && test_storage_migration_pending);
+  covers_core->priming = false;
+  assert(!storage_migrate_stop());
+  /* Explicit BB_STORAGE_PAUSED leaves migration eligible to resume. */
+  test_storage_migration_result = BB_STORAGE_PAUSED;
+  LightLock_Unlock(&covers_list_lock);
+  covers_storage_migrate_work();
+  covers_lock();
+  assert(!covers_core->storage_migrate_tried && test_storage_migration_pending);
+  assert(lane_claim(&covers_lanes[0], &w) == JOB_STORAGE_MIGRATE);
+  covers_busy_workers--;
+  /* BB_STORAGE_ERROR defers for this session (no spin loop) while keeping pending true for next boot. */
+  cards.listed = true;
+  test_storage_migration_result = BB_STORAGE_ERROR;
+  LightLock_Unlock(&covers_list_lock);
+  covers_storage_migrate_work();
+  covers_lock();
+  assert(covers_core->storage_migrate_tried && test_storage_migration_pending && cards.listed);
+  {
+   cover_job after_err = lane_claim(&covers_lanes[0], &w);
+   assert(after_err != JOB_STORAGE_MIGRATE);
+   if (after_err != JOB_NONE) job_done(after_err, &w);
+  }
+  /* Legacy .cv2 fallback while pending; disabled once migration completes. */
+  {
+   char legacy_cv2[PATH_LEN], new_cv2[PATH_LEN];
+   snprintf(legacy_cv2, sizeof(legacy_cv2), "%s/pending-fallback.cv2", BBP_COVERS_DIR);
+   snprintf(new_cv2, sizeof(new_cv2), "%s/pending-fallback.cv2", BBP_COVER_CACHE_DIR);
+   remove(new_cv2);
+   cover_t src = { .data = calloc(1, COVER_PACK_BYTES), .w = 64, .h = 64 };
+   assert(src.data);
+   write_cv2(legacy_cv2, &src);
+   free(src.data);
+   cover_t got = {0};
+   assert(read_cv2_or_legacy("pending-fallback", new_cv2, &got) && got.w == 64 && got.h == 64);
+   covers_buf_free(got.data);
+   test_storage_migration_pending = false;
+   assert(!read_cv2_or_legacy("pending-fallback", new_cv2, &got));
+   remove(legacy_cv2);
+  }
+  /* BB_STORAGE_DONE completes migration and invalidates spine_card_state.listed so spines re-scan. */
+  test_storage_migration_pending = true;
+  test_storage_migration_result = BB_STORAGE_DONE;
+  covers_core->storage_migrate_tried = false;
+  cards.listed = true;
+  LightLock_Unlock(&covers_list_lock);
+  covers_storage_migrate_work();
+  covers_lock();
+  assert(!test_storage_migration_pending && covers_core->storage_migrate_tried && !cards.listed);
+  covers_core->storage_migrate_tried = false;
+  covers_spine_clear();
  }
- test_presets_due = false;
+ test_datapack_due = false;
  cards.listed = listed_before;
  covers_paused = paused;
  LightLock_Unlock(&covers_list_lock);
@@ -1487,8 +1717,61 @@ static void stress_spine_transitions(void)
  assert(!covers_core->priming && !covers_core->spine_slots && live_tex_bytes == baseline);
 }
 
+static void check_spines_without_recipes(void)
+{
+ const char *names[] = {"ps1", "gba", "gb", "nes"};
+ assert(!mkdir("romfs:", 0700));
+ assert(!mkdir("romfs:/spines", 0700));
+ FILE *recipes = fopen(BB_NES_SPINE_RECIPES, "wb");
+ assert(recipes);
+ assert(fputs("BBS1\nnes/A different game\t00000000 1 0 0 65535 65535 0 0 65535 65535 90 0 0\n", recipes) >= 0);
+ assert(!fclose(recipes));
+ bb_spine_recipe fixture;
+ assert(bb_spine_recipe_read(BB_NES_SPINE_RECIPES, "nes/A different game", &fixture));
+ for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++) {
+  bb_system_t system = { .id = names[i], .spine_art = &cart_spine };
+  cover_record item = { .system = &system };
+  snprintf(item.key, sizeof(item.key), "%s/Studio control", names[i]);
+  if (i == 0) strcpy(item.key, "Studio control (USA)");
+  snprintf(item.path, sizeof(item.path), "roms/%s/Control", names[i]);
+  char file[PATH_LEN];
+  snprintf(file, sizeof(file), BBP_SPINE_LOGO_FMT, names[i], (unsigned long long)disk_hash(&item), ".slg3");
+  u8 ink[128];
+  for (unsigned p = 0; p < sizeof(ink); p++) ink[p] = (u8)(p * 13 + i * 17);
+  spine_logo_pixels stored = { .data = ink, .w = 2, .h = 1, .light = 77, .publisher = 3 };
+  covers_folder_for(file);
+  assert(write_logo(file, &item, &stored));
+
+  cover_t base, studio;
+  bool base_retry, studio_retry;
+  assert(covers_spine_load(&covers_lanes[0], &item, true, &base_retry, &base));
+  assert(covers_studio_spine_load(&covers_lanes[0], &item, true, &studio_retry, &studio));
+  assert(base_retry == studio_retry && base.lowres == studio.lowres);
+  assert(base.w == studio.w && base.h == studio.h);
+  assert(base.brightness == studio.brightness && base.publisher == studio.publisher);
+  assert(!memcmp(base.data, studio.data, spine_logo_bytes(base.w, base.h)));
+  free(base.data);
+  free(studio.data);
+  assert(!remove(file));
+ }
+ puts("PASS studio spine payloads: PlayStation, GBA, Game Boy and an NES game without a recipe match the base byte for byte");
+}
+
+static void check_transfer_limits(void)
+{
+ file_limits manifest = transfer_limits(APP_DATA_URL "manifest.json", true, false);
+ file_limits section = transfer_limits(APP_DATA_URL "1/cheats-ps1.bbc", true, false);
+ file_limits cover = transfer_limits("https://example.invalid/cover.png", false, false);
+ file_limits background = transfer_limits("https://example.invalid/cover.png", false, true);
+ assert(manifest.timeout == 30 && manifest.low_speed == 0);
+ assert(section.timeout == 300 && section.low_speed == 1024);
+ assert(cover.timeout == 30 && cover.low_speed == 0);
+ assert(background.timeout == 600 && background.low_speed == 1);
+}
+
 int main(void)
 {
+ check_transfer_limits();
  for (int i = 0; i < CARTS; i++) {
   snprintf(key[i], sizeof key[i], "gba/Game %02d", i);
   snprintf(title[i], sizeof title[i], "Game %02d", i);
@@ -1496,15 +1779,21 @@ int main(void)
   order[i] = i;
  }
  covers_init();
+ assert(!mkdir(BBP_SHELF_DIR, 0777));
+ assert(!mkdir(BBP_SHELF_DIR "/gba", 0777));
  covers_lane_count = 3;
  covers_thumbs_loaded = covers_own_pngs_ok = true;
  covers_core->pack_tried = ~0u;   // no settled-shelf file read back unless a check asks for it
  covers_paused = false;
+ check_spines_without_recipes();
+ check_collection_progress();
+ check_collection_revisits_cache_claim();
  check_spine_identity();
  check_spine_priority();
  check_spine_textures();
  check_spine_kept();
  check_spine_kept_seat();
+ check_spine_trim();
  check_spine_pack();
  check_priming();
  check_spine_pack_other_system();
@@ -1563,7 +1852,7 @@ int main(void)
  for (;;) { int p = pick_fill(0); if (p == -2) continue; if (p < 0) break; covers_fill_finish(0, true, false); }
  assert(fill->exhausted && pick_fill(0) == -1);
  LightLock_Unlock(&covers_list_lock);
- covers_lock(); covers_fill_clear(); LightLock_Unlock(&covers_list_lock);
+ covers_lock(); covers_fill_reset(); LightLock_Unlock(&covers_list_lock);
  assert(covers_hint_n == 0 && fill->ndone == 0);
  covers_thumbs_free();   // the dummy small copy
 
@@ -1583,7 +1872,7 @@ int main(void)
   covers_fill_finish(0, true, false); covers_fill_finish(1, true, false);
   for (;;) { int p = pick_fill(0); if (p == -2) continue; if (p < 0) break; assert(p != BASE + 11); covers_fill_finish(0, true, false); }   // settled by key
   LightLock_Unlock(&covers_list_lock);
-  covers_lock(); covers_fill_clear(); LightLock_Unlock(&covers_list_lock);
+  covers_lock(); covers_fill_reset(); LightLock_Unlock(&covers_list_lock);
   snprintf(key[11], sizeof key[11], "%s", saved);
  }
  // ---- thumbs.pk (the whole file) is not rewritten while lanes are bringing covers: once, when they are done
@@ -1638,7 +1927,7 @@ int main(void)
   covers_thumbs_loaded = covers_own_pngs_ok = true;
   covers_paused = false;
   lib_n = 0;
-  covers_lock(); covers_fill_clear(); LightLock_Unlock(&covers_list_lock);
+  covers_lock(); covers_fill_reset(); LightLock_Unlock(&covers_list_lock);
   cover_lane *l0 = &covers_lanes[0];
   unsigned writes = 0, covers_done = 0;
   cards.listed = true;   // (the card listing is a reveal job lane 0 would take first)
@@ -1733,7 +2022,7 @@ int main(void)
  // a library change waits for a fill under way, then forgets the list
  atomic_store(&hold_load, true);
  covers_thumbs_free(); covers_thumbs_loaded = true;
- covers_lock(); covers_fill_clear(); LightLock_Unlock(&covers_list_lock);
+ covers_lock(); covers_fill_reset(); LightLock_Unlock(&covers_list_lock);
  atomic_store(&entered, 0);
  set_hint(3);
  want_entered = 1; wait_for(entered_reached);

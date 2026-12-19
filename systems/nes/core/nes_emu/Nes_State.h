@@ -57,7 +57,7 @@ public:
 	enum { ram_size = 0x800 };
 	enum { sram_max = 0x2000 };
 	enum { spr_ram_size = 0x100 };
-	enum { nametable_max = 0x800 };
+	enum { nametable_max = 0x1000 };
 	enum { chr_max = 0x2000 };
 	uint8_t *ram, *sram, *spr_ram, *nametable, *chr;
 	nes_state_t             nes;
@@ -69,7 +69,7 @@ public:
 	
 	bool nes_valid, cpu_valid, joypad_valid, apu_valid, ppu_valid;
 	bool mapper_valid, ram_valid, spr_ram_valid;
-	short sram_size, nametable_size, chr_size;
+	int sram_size, nametable_size, chr_size;
 	
 	// Invalidate all state
 	void clear();

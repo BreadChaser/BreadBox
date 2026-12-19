@@ -35,6 +35,9 @@ public:
 	
 	// CPU time that frame will have ended by
 	int frame_length() const { return frame_length_; }
+	void set_pal( bool pal ) { pal_ = pal; }
+	/* PAL has fifty more scanlines between the start of vblank and pre-render. */
+	ppu_time_t pal_line_offset() const { return pal_ ? 50 * scanline_len : 0; }
 	
 	// End frame rendering and return PPU timestamp for next frame
 	ppu_time_t end_frame( nes_time_t );
@@ -54,10 +57,31 @@ private:
 	int read_( unsigned addr, nes_time_t ); // note swapped arguments!
 	
 	// NES<->PPU time conversion
+	bool pal_ = false;
 	int extra_clocks;
-	ppu_time_t ppu_time( nes_time_t t ) const { return t * ppu_overclock + extra_clocks; }
-	nes_time_t nes_time( ppu_time_t t ) const { return (t - extra_clocks) / ppu_overclock; }
-	
+	ppu_time_t ppu_time( nes_time_t t ) const
+	{
+		return pal_ ? (t * 16 + extra_clocks) / 5 : t * ppu_overclock + extra_clocks;
+	}
+	nes_time_t nes_time( ppu_time_t t ) const
+	{
+		return pal_ ? (t * 5 - extra_clocks) / 16 : (t - extra_clocks) / ppu_overclock;
+	}
+public:
+	// PPU clocks since the frame began at CPU time t of this frame, and the first CPU time at or after PPU clock t
+	ppu_time_t frame_ppu_clock( nes_time_t t ) const { return ppu_time( t ); }
+	nes_time_t frame_cpu_time_at( ppu_time_t t ) const
+	{
+		return pal_ ? (t * 5 - extra_clocks + 15) / 16 : (t - extra_clocks + ppu_overclock - 1) / ppu_overclock;
+	}
+private:
+	// The renderer advances only when the requested time is past the dot.
+	// At PAL's fractional ratio, rounding a CPU cycle down can land on that dot again.
+	nes_time_t before_bg_event( ppu_time_t dot ) const
+	{
+		return pal_ ? frame_cpu_time_at( dot + 1 ) - 1 : nes_time( dot );
+	}
+
 	// frame
 	nes_time_t nmi_time_;
 	int end_vbl_mask;

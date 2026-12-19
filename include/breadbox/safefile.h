@@ -27,8 +27,8 @@ typedef struct {
 	bool (*valid)(const void *head);
 	bool (*deep)(const void *data, size_t size);
 	// the backup about to be replaced (a version two saves old): keep it
-	// somewhere else (history.c renames it away). NULL, or if it is still
-	// there afterwards: it is deleted.
+	// somewhere else (history.c renames it away). NULL permits disposal. If a
+	// hook leaves a Continue backup in place, publish via verified .tmp.
 	void (*retire)(const char *bak, void *ctx);
 	union {
 		void *ctx;         // context when retire is set
@@ -41,14 +41,32 @@ typedef struct {
 // there and good, so nothing may take its place or start without it.
 typedef enum { SAFE_NAME_ABSENT, SAFE_NAME_PRESENT, SAFE_NAME_UNREADABLE } safe_name_t;
 safe_name_t safe_name(const char *path, long *size);
+/* Read exactly one candidate into caller-owned storage. A short or growing
+ * record is unreadable. Only ENOENT on open proves this name absent. */
+safe_name_t safe_read_exact(const char *path, void *data, size_t size);
+/* Read up to size in bounded chunks, reporting progress to tracked writers. */
+size_t safe_read_chunks(FILE *file, void *data, size_t size);
 
 #define SAFE_PATH_CAP 528
-/* Canonical slot candidates, in load order. */
+/* A Continue publication gap has no current file. Its completed .tmp
+ * precedes .bak, including after a history move refused rotation. */
+static inline safe_source_t safe_order(safe_source_t step,bool gap)
+{
+ if(!gap || step==SAFE_CURRENT)return step;
+ return step==SAFE_BACKUP?SAFE_TEMP:SAFE_BACKUP;
+}
+/* Canonical slot candidates. */
 bool safe_candidate_path(char out[SAFE_PATH_CAP], const char *path, safe_source_t source);
 safe_name_t safe_candidates(const char *path, unsigned *present);
 /* Checks an individual candidate through EOF. The selected copy still needs
  * format validation with safe_load. */
 safe_name_t safe_read_candidate(const char *path);
+/* Compare existing files exactly, including EOF, without writing either. */
+bool safe_compare_files(const char *a, const char *b, size_t size);
+/* Copy to a distinct caller-owned private stage, then re-open and compare
+ * all bytes and EOF. The caller serializes the source, owns stage cleanup
+ * and publishes only after a successful verification. */
+bool safe_copy_stage(const char *source, const char *stage, size_t size);
 bool safe_verify(const char *path, const void *data, size_t size);
 /* As safe_verify, compared in chunks of the caller's scratch buffer (at least
  * 4 KB; NULL compares through a 4 KB stack buffer). Fewer, larger SD reads. */
@@ -89,6 +107,21 @@ typedef struct {
 // Write size = fmt->size bytes. keep_backup: a good current version stays as
 // <name>.bak; a damaged one is kept as <name>.bad instead.
 bool safe_write(const char *path, const safe_format_t *fmt, const void *data, bool keep_backup);
+/* Overwrite an optional, CRC-checked metadata sidecar (.time, .thm) directly
+ * without temporary/backup rotation. A power cut leaves a short or mismatched
+ * file that every reader ignores; the save state itself is untouched. */
+bool safe_write_sidecar(const char *path, const void *data, size_t size);
+/* The exit watchdog measures the workers it drains. Each worker brackets
+ * a job. The counter measures I/O and job completion without implying durability.
+ * Report bytes transferred or one unit for a completed directory operation. */
+typedef enum { SAFE_WRITER_LATER, SAFE_WRITER_BATTERY, SAFE_WRITER_POSTCARD, SAFE_WRITERS } safe_writer_role;
+void safe_track_job(safe_writer_role role, bool running);
+void safe_worker_note(size_t amount);
+unsigned safe_worker_progress(void);
+
+/* Call before the first write and free the result only after fclose.
+ * NULL means the stream retains the ordinary stdio buffering. */
+void *safe_output_buffer(FILE *file, unsigned long long bytes);
 
 // Text files: fprintf into the returned <name>.tmp, then safe_finish() puts it
 // in place (ok = false or a write error throws it away). No .bak is kept.
@@ -108,9 +141,7 @@ void safe_recover(const char *path);
 void *safe_load(const char *path, const safe_format_t *fmt, unsigned skip, safe_info_t *info);
 /* A launch-scoped shortcut for initial progress reads. The callback proves
  * that all recovery names are absent and declines on uncertainty. */
-#ifdef __3DS__
 void safe_startup_probe(bool (*absent)(const char *));
-#endif
 void *safe_startup_load(const char *path, const safe_format_t *fmt, safe_info_t *info);
 // Whole-file buffers (safe_load's result, a deep check's copy) come from
 // alloc while one is set (NULL: malloc). A buffer from safe_load goes back
@@ -124,6 +155,8 @@ void safe_release(void *data);
 typedef struct {
 	bool (*deep)(const void *data, size_t size);
 	int (*check)(FILE *f, size_t size);
+	/* Format-specific history for writers whose legacy_size occupies ctx. */
+	bool (*archive)(const char *backup);
 } safe_stream_check;
 // checks: a table ended by {NULL, NULL}; NULL: none.
 void safe_set_stream_checks(const safe_stream_check *checks);
@@ -179,6 +212,14 @@ extern int safe_test_crash_after;
 /* Optional serialized writer scheduler; unset between background permits. */
 void safe_set_checkpoint(bool (*fn)(void *),void *ctx);
 bool safe_checkpoint(void);
+/* One read-only inventory on the library worker. Separate from the save
+ * writer's checkpoint so either thread can finish without waking the other. */
+void safe_set_read_cancel(bool (*fn)(void *),void *ctx);
+bool safe_read_cancelled(void *unused);
+bool safe_read_bound(void);   /* this thread is the worker running that inventory */
+#ifdef __3DS__
+void *safe_zip_open(const void *path);
+#endif
 /* Optional diagnostic observer, bound to the same thread as the checkpoint.
  * Never called on the UI/other writers while an importer stack is suspended. */
 void safe_set_io_observer(void (*fn)(const char *,const char *,bool));

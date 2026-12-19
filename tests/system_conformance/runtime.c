@@ -138,7 +138,7 @@ static void gb_check_legacy_continue(const bb_save_config *cfg,const void *state
  assert(!unlink(backup) || errno==ENOENT);
  FILE *f=fopen(temp,"wb");
  assert(f && fwrite(old,1,total,f)==total && !fclose(f));
- assert(bb_save_can_load(BB_SLOT_CONTINUE,NULL));
+ assert(bb_save_exists(BB_SLOT_CONTINUE));
  unsigned char current=((unsigned char *)ram)[0];
  assert(bb_save_state(BB_SLOT_CONTINUE,false));
  assert(battery(&ram,&ram_bytes) && ((unsigned char *)ram)[0]==current);
@@ -157,7 +157,7 @@ int main(int argc,char **argv){
  BIND(init);BIND(deinit);BIND(run);BIND(reset);BIND(unload_game);BIND(load_game);BIND(get_system_info);BIND(get_system_av_info);
  BIND(get_memory_data);BIND(get_memory_size);BIND(serialize_size);BIND(serialize);BIND(unserialize);
  FILE *f=fopen(argv[2],"rb");assert(f);fseek(f,0,SEEK_END);long len=ftell(f);rewind(f);void *rom=malloc(len);assert(rom && fread(rom,1,len,f)==(size_t)len);fclose(f);
- test_system=(bb_system_t){.abi=BB_SYSTEM_ABI,.id=argv[3],.save=&saves};
+ test_system=(bb_system_t){.abi=BB_SYSTEM_ABI,.models=BB_MODEL_ALL,.id=argv[3],.save=&saves};
  const struct retro_variable vars[]={{"gpsp_bios","builtin"},{"gpsp_boot_mode","game"},{NULL,NULL}};
  bb_retro_desc d={.system=&test_system,.core=&core,.variables=vars,.system_dir=".",.max_width=256,.max_height=240};
 #ifdef BB_GB_TEST

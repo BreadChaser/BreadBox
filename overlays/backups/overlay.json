@@ -1,0 +1,15 @@
+{
+  "name": "backups",
+  "tag": 5,
+  "abi": 2,
+  "import_bytes": 124,
+  "sdk_headers": true,
+  "defines": ["__3DS__"],
+  "include_dirs": ["app/ui"],
+  "feature_sources": {"bbp_visit_owner": {"define": "BB_NEW_GAME_FOLDERS=1", "sources": []}},
+  "entry": "backup_entry",
+  "max_bytes": 16384,
+  "sources": ["sheet.c", "inventory.c", "../../modules/resident/mod_libc.c"],
+  "dependencies": ["../../app/ui/point_picture.inc", "../../app/ui/backup_overlay.h", "../../include/breadbox/backup_sheet.h", "../../include/breadbox/history.h", "../../include/breadbox/memory_cards.h"],
+  "allowed_app_imports": []
+}

@@ -88,6 +88,7 @@ void Nes_Apu::reset( bool pal_mode, int initial_dmc_dac )
 	// to do: time pal frame periods exactly
 	frame_period = pal_mode ? 8314 : 7458;
 	dmc.pal_mode = pal_mode;
+	noise.pal_mode = pal_mode;
 	
 	square1.reset();
 	square2.reset();
@@ -250,7 +251,8 @@ void Nes_Apu::end_frame( nes_time_t end_time )
 	if ( dmc.next_irq != no_irq ) {
 		dmc.next_irq -= end_time;
 	}
-	if ( earliest_irq_ != no_irq ) {
+	// 0 means "asserted now" and stays so (a state load passes a negative end_time)
+	if ( earliest_irq_ != no_irq && earliest_irq_ != 0 ) {
 		earliest_irq_ -= end_time;
 		if ( earliest_irq_ < 0 )
 			earliest_irq_ = 0;
@@ -340,9 +342,11 @@ void Nes_Apu::write_register( nes_time_t time, nes_addr_t addr, int data )
 		{
 			// mode 0
 			frame = 1;
-			frame_delay += frame_period;
+			frame_delay += frame_period - 1; // the sequencer restarts one clock before the old model (Blargg apu_test 4-jitter)
 			if ( irq_enabled )
-				next_irq = time + frame_delay + frame_period * 3;
+			{
+				next_irq = time + frame_delay + frame_period * 3 + 1;
+			}
 		}
 		
 		irq_changed();

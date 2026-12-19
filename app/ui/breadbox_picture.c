@@ -16,7 +16,7 @@
 #include "safefile.h"
 #include "bb_save.h"
 
-#define PICTURE_FILE PSX3D_SAVE_DIR "/last-picture.thm"
+#define PICTURE_FILE BBP_LAST_PICTURE_FILE
 #define PICTURE_MAGIC 0x504c4242u   // "BBLP"
 
 typedef struct { u32 magic, w, h, saved; char path[256]; } picture_head;
@@ -42,13 +42,9 @@ void bb_last_picture_release(void)
 
 // Fit w x h (RGB565, pitch in pixels) into 256 x 192, aspect kept, black bars;
 // each pixel averages 2x2 samples of its source area.
-void bb_last_picture_save(const char *game_path, const void *pixels, int w, int h, int pitch)
+static inline void picture_fit(const void *pixels, int w, int h, int pitch, u16 *out)
 {
-	if (!game_path || !pixels || w <= 0 || h <= 0) return;
-	if (!recent) recent = malloc(sizeof(*recent));
-	if (!recent) return;
-	u16 *out = recent->px;
-	memset(out, 0, sizeof(recent->px));
+	memset(out, 0, BB_PICTURE_W * BB_PICTURE_H * sizeof(u16));
 	const u16 *src = pixels;
 	float scale = fminf((float)BB_PICTURE_W / w, (float)BB_PICTURE_H / h);
 	int ow = (int)(w * scale), oh = (int)(h * scale), ox = (BB_PICTURE_W - ow) / 2, oy = (BB_PICTURE_H - oh) / 2;
@@ -64,12 +60,23 @@ void bb_last_picture_save(const char *game_path, const void *pixels, int w, int 
 			out[(oy + y) * BB_PICTURE_W + ox + x] = (u16)((r / 4) << 11 | (g / 4) << 5 | b / 4);
 		}
 	}
+}
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+void bb_last_picture_fit(const void *pixels, int w, int h, int pitch, u16 *out) { picture_fit(pixels, w, h, pitch, out); }
+#endif
+
+void bb_last_picture_save(const char *game_path, const void *pixels, int w, int h, int pitch)
+{
+	if (!game_path || !pixels || w <= 0 || h <= 0) return;
+	if (!recent) recent = malloc(sizeof(*recent));
+	if (!recent) return;
+	picture_fit(pixels, w, h, pitch, recent->px);
 	recent->head = (picture_head){ PICTURE_MAGIC, BB_PICTURE_W, BB_PICTURE_H, (u32)time(NULL), "" };
 	snprintf(recent->head.path, sizeof(recent->head.path), "%s", game_path);
 	picture_file *copy = malloc(sizeof(*copy));
 	if (!copy) { write_file(recent); return; }
 	memcpy(copy, recent, sizeof(*copy));
-	bb_later(write_copy, copy);
+	bb_later(BB_JOB_LAST_PICTURE, write_copy, copy);
 }
 
 // The top screen's framebuffer (RGB8, 240 x 400 turned a quarter, BGR bytes) still

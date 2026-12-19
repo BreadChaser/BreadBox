@@ -4,20 +4,12 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "gba_cart_vfs.h"
+#include "cold_code.h"
 #include "libretro.h"
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <unistd.h>
-
-#ifdef __3DS__
-#include "cold_code.h"
-#else
-#define BB_MENU_CODE
-#endif
-
 typedef struct retro_vfs_file_handle file_handle;
 extern file_handle *gpsp_retro_vfs_file_open_impl(const char *, unsigned, unsigned);
 extern int gpsp_retro_vfs_file_close_impl(file_handle *);
@@ -37,24 +29,6 @@ static struct {
 
 static file_handle *rom_handle(void) { return (file_handle *)&rom; }
 
-BB_MENU_CODE bool gba_cart_vfs_prepare_warm(const char *path, uint32_t verified_bytes)
-{
-    if (rom) return false;
-    FILE *file = fopen(path, "rb");
-    if (!file) return false;
-    struct stat st;
-    if (fstat(fileno(file), &st) || st.st_size < 192 || gba_cart_mapped_bytes(st.st_size) != verified_bytes) {
-        fclose(file);
-        return false;
-    }
-    /* A zero block size selects direct reads for a ROM with a verified hit.
-     * Keep offsets on the descriptor. The FILE only owns its lifetime. */
-    rom = file;
-    loading.path = path;
-    loading.size = verified_bytes;
-    return true;
-}
-
 void gba_cart_vfs_finish(void)
 {
     if (rom && loading.path) {
@@ -71,7 +45,7 @@ static bool report_progress(bool (*progress)(unsigned, unsigned), unsigned *next
     return progress(at, size);
 }
 
-static bool read_cartridge(FILE *file, unsigned char **buffers, unsigned count, unsigned block,
+BB_COLD_SIZE static bool read_cartridge(FILE *file, unsigned char **buffers, unsigned count, unsigned block,
                            gba_cart_id *cart, bool (*progress)(unsigned, unsigned))
 {
     struct stat st;
@@ -111,13 +85,14 @@ static bool read_cartridge(FILE *file, unsigned char **buffers, unsigned count, 
     return !gba_cart_needs_banks(length, cart->header);
 }
 
-bool gba_cart_vfs_prepare(const char *path, unsigned char **buffers, unsigned count, unsigned block,
+BB_COLD_SIZE bool gba_cart_vfs_prepare(const char *path, unsigned char **buffers, unsigned count, unsigned block,
                           gba_cart_id *cart, void (*resident_done)(void),
                           bool (*progress)(unsigned, unsigned))
 {
     if (!block || rom) return false;
     FILE *file = fopen(path, "rb");
     if (!file) return false;
+    (void)setvbuf(file, NULL, _IONBF, 0);
     if (!read_cartridge(file, buffers, count, block, cart, progress)) {
         fclose(file);
         return false;
@@ -156,21 +131,8 @@ static int64_t cart_seek(file_handle *file, int64_t offset, int position)
         position == RETRO_VFS_SEEK_POSITION_END ? (int64_t)loading.size : -1;
     if (at < 0 || offset < -at || offset > (int64_t)GBA_CART_MAX_BYTES - at) return -1;
     at += offset;
-    if (!loading.block && at != loading.position && lseek(fileno(rom), at, SEEK_SET) != at) return -1;
     loading.position = (uint32_t)at;
     return at;
-}
-
-static BB_MENU_CODE uint32_t read_warm(int fd, unsigned char *out, uint32_t bytes)
-{
-    uint32_t done = 0;
-    while (done < bytes) {
-        ssize_t got = read(fd, out + done, bytes - done);
-        if (got < 0 && errno == EINTR) continue;
-        if (got <= 0) break;
-        done += (uint32_t)got;
-    }
-    return done;
 }
 
 static int64_t cart_read(file_handle *file, void *data, uint64_t count)
@@ -179,12 +141,8 @@ static int64_t cart_read(file_handle *file, void *data, uint64_t count)
     /* gpSP opens the file to size its cache. On the first read the actual
      * allocated count is available, including partial allocation. */
     if (loading.path && !loading.required && count) {
-        unsigned block = loading.block ? loading.block : 1024u * 1024u;
-        unsigned cache_bytes = gpsp_gamepak_buffer_count * block;
-        if (!loading.block && loading.size > cache_bytes)
-            gba_cart_vfs_finish(); /* Keep this open stream for buffered paging. */
-        else
-            loading.required = cache_bytes < loading.size ? cache_bytes : loading.size;
+        unsigned cache_bytes = gpsp_gamepak_buffer_count * loading.block;
+        loading.required = cache_bytes < loading.size ? cache_bytes : loading.size;
     }
     if (!loading.path) return fread(data, 1, count, rom);
     unsigned char *out = data;
@@ -192,11 +150,6 @@ static int64_t cart_read(file_handle *file, void *data, uint64_t count)
     if (start >= loading.size) return 0;
     uint32_t remaining = loading.size - start;
     if (count < remaining) remaining = (uint32_t)count;
-    if (!loading.block) {
-        uint32_t done = read_warm(fileno(rom), out, remaining);
-        loading.position += done;
-        return done;
-    }
     while (remaining && loading.position < loading.resident) {
         unsigned block = loading.position / loading.block, within = loading.position % loading.block;
         unsigned size = loading.block - within;

@@ -1417,6 +1417,7 @@ execute_load_builder(s8,  0, read_memory8s )
 execute_load_builder(u16, 1, read_memory16 )
 execute_load_builder(s16, 1, read_memory16s)
 execute_load_builder(u32, 2, read_memory32 )
+#include "sram_timing.inc"
 
 .data
 .align 4

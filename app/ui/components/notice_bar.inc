@@ -23,7 +23,7 @@ static PSX3D_COLD void notice_bar_draw(const char *s,int alpha)
   theme_alpha(ui_bar_color(UI_COL_NOTICE),alpha));
  C2D_DrawRectSolid(UI_NOTICE_LEFT,UI_NOTICE_TOP,UI_Z_NOTICE,UI_TOP_SCREEN_WIDTH,UI_NOTICE_RULE,
   theme_alpha(theme()->accent[UI_NOTICE_ACCENT],alpha));
- ui_text_ex(NULL,UI_NOTICE_INSET,UI_NOTICE_TOP+UI_NOTICE_TEXT_INSET,size,
-  theme_alpha(theme()->heading,alpha),UI_TEXT_ALIGN_LEFT,ui_fit(s,size,UI_NOTICE_TEXT_WIDTH));
+ ui_text_body(UI_NOTICE_INSET,UI_NOTICE_TOP+UI_NOTICE_TEXT_INSET,size,
+  theme_alpha(theme()->heading,alpha),UI_TEXT_ALIGN_LEFT,ui_fit_body(s,size,UI_NOTICE_TEXT_WIDTH));
  C2D_Flush();C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
 }

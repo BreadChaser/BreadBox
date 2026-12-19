@@ -19,6 +19,7 @@ core.mk keys (make syntax, prefixed with the id; see docs/dev/new-system.md):
                       uses, and the C expression of its translation-cache bytes
   <id>_CORE_FIXED_CALLS
                       optional: object.o:caller:original:replacement:call_count
+  <id>_CORE_WRAP_SYMS  optional: inter-object calls to route to the app's namespaced __wrap_ symbols
   <id>_CORE_RESTORE_DATA
                       1 = every load restores the core's mutable initialized data to
                       its first-bind image (a C++ core with constant-initialized statics)
@@ -28,11 +29,14 @@ core.mk keys (make syntax, prefixed with the id; see docs/dev/new-system.md):
   <id>_CORE_SESSION_MEMORY
                       1 = the core allocates only from a per-launch arena and ends the
                       session instead of failing (tools/build/core_memory.py, systems/<id>/<id>_mem.c)
+  <id>_CORE_MEMORY_PROVIDER
+                      prefix of an existing session allocator to share (defaults to <id>)
 build/3ds/Makefile reads <id>_CORE_INCLUDES and <id>_CORE_LIBS from the same file."""
 from pathlib import Path
 import os, re, shlex, subprocess, sys, tempfile
 
-from coremk import ROOT, data_section, loadable_header, loadable_kib, resets_data, session_memory, settings
+from coremk import (ROOT, data_section, loadable_header, loadable_kib, memory_provider,
+                    resets_data, session_extent, session_memory, session_slots, settings)
 import core_calls
 import core_memory
 from jobs import make_parallelism
@@ -42,8 +46,9 @@ arm = Path(env.get('DEVKITARM', '/opt/devkitpro/devkitARM')) / 'bin' / 'arm-none
 env.setdefault('CTRULIB', '/opt/devkitpro/libctru')
 
 
-def build(system):
+def build(system, claim_kib=None):
     cfg = settings(system)
+    provider = memory_provider(system)
     if cfg.get('PREPARE'):
         subprocess.run(shlex.split(cfg['PREPARE']), cwd=ROOT, env=env, check=True)
     core = ROOT / cfg['DIR']
@@ -59,6 +64,8 @@ def build(system):
                  (Path(__file__).parent / 'core_memory.py').stat().st_mtime_ns,
                  (ROOT / 'systems' / system / 'core.mk').stat().st_mtime_ns)
     fixed_calls = {}
+    wraps = cfg.get('WRAP_SYMS', '').split()
+    wrap_flags = ['--wrap=' + name for name in wraps]
     for spec in cfg.get('FIXED_CALLS', '').split():
         obj, caller, source, target, count = spec.split(':')
         fixed_calls.setdefault(obj, []).append((caller, source, target, int(count)))
@@ -88,18 +95,19 @@ def build(system):
                     for spec in fixed_calls.get(name, ()):
                         core_calls.retarget(path, *spec)
                     ordered.append(str(path))
-                subprocess.run([str(arm)+'ld','-r',*ordered,'-o',str(raw)],check=True)
+                subprocess.run([str(arm)+'ld','-r',*wrap_flags,*ordered,'-o',str(raw)],check=True)
         else:
-            subprocess.run([str(arm) + 'ld', '-r', '--whole-archive', str(archive), '--no-whole-archive', '-o', str(raw)], check=True)
+            subprocess.run([str(arm) + 'ld', '-r', *wrap_flags, '--whole-archive', str(archive), '--no-whole-archive', '-o', str(raw)], check=True)
         if session_memory(system):
             # Every allocation and file call of the core goes to its session arena (before the prefix: these stay undefined).
-            core_memory.apply(system, raw, str(arm) + 'nm', str(arm) + 'objcopy')
+            core_memory.apply(system, raw, str(arm) + 'nm', str(arm) + 'objcopy', provider)
         symbols = subprocess.check_output([str(arm) + 'nm', '-g', '--defined-only', str(raw)], text=True)
         rename = out / 'symbols.txt'
         rename.write_text(''.join('%s %s%s\n' % (line.split()[-1], cfg['PREFIX'], line.split()[-1])
                                   for line in symbols.splitlines() if line.split()))
         sections = subprocess.check_output([str(arm) + 'objdump', '-h', str(raw)], text=True)
-        args = [str(arm) + 'objcopy', '--redefine-syms=' + str(rename)]
+        args = [str(arm) + 'objcopy', '--redefine-syms=' + str(rename),
+                *('--redefine-sym=__wrap_' + name + '=__wrap_' + cfg['PREFIX'] + name for name in wraps)]
         for line in sections.splitlines():
             words = line.split()
             if len(words) >= 3 and words[0].isdigit():
@@ -114,15 +122,18 @@ def build(system):
                     system, cfg['PREFIX'], str(out / ('retro_bindings_' + system + '.c')), cfg.get('HOST_OMIT',''),
                     *(['--restore-data'] if resets_data(system) else []),
                     *(['--session-memory'] if session_memory(system) else []),
-                    *(['--loadable'] if loadable_kib(system) else [])], check=True)
+                    *(['--memory-provider=' + provider] if provider != system else []),
+                    *(['--loadable'] if loadable_kib(system) else []),
+                    *(['--core-lifetime'] if cfg.get('LOADABLE_RUNTIME') == 'cxx' else [])], check=True)
     if loadable_kib(system):
         # The loader's room (systems/<id>/<id>_blob.c): the image starts on the arena's first whole page.
-        text = loadable_header(system)
+        text = loadable_header(system, claim_kib)
         # The app's functions the core calls (its session functions and host hooks, bb_<id>_*): nothing in the app
         # calls them, so the app's link keeps them by name (-u) for the core's second link to find
         # (build/3ds/Makefile; core-loadable.py). Library functions the core calls are not listed: forcing one into the
         # app would change its layout; the core links those it does not find (core_memory.STATIC_MEMBERS).
-        names = sorted(n for n in core_memory.undefined(str(arm) + 'nm', blob) if n.startswith('bb_%s_' % system))
+        names = [n for n in core_memory.undefined(str(arm) + 'nm', blob)
+                 if n.startswith((f'bb_{system}_', f'bb_{provider}_mem_'))]
         keep = ''.join('-u %s\n' % n for n in names)
         exports = out / 'app-exports.rsp'
         if not exports.exists() or exports.read_text() != keep:
@@ -144,5 +155,10 @@ def build(system):
 
 
 if __name__ == '__main__':
+    slots = session_slots(sys.argv[1:])
+    claim_kib = None
+    if slots:
+        room, session = session_extent(slots)
+        claim_kib = (room + session + 4096) // 1024
     for system in sys.argv[1:]:
-        build(system)
+        build(system, claim_kib)

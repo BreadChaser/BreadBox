@@ -22,6 +22,7 @@
 
 void update_scanline(void);
 void video_reload_counters(void);
+void video_reset_map_pairs(void);
 
 extern s32 affine_reference_x[2];
 extern s32 affine_reference_y[2];

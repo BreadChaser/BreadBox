@@ -7,7 +7,9 @@
 #include "implementation.h"
 bool breadbox_import_pause(void){return true;}
 void breadbox_import_resume(void){}
-static bool cart_cover(int index,bb_cover_item *out) {assert(index==0 || index==1);*out=(bb_cover_item){.title=game.title,.key=game.cover_key,.code=game.group,.path=game.ndiscs?game.discs[0]:NULL};return true;}
+static bool cart_cover(int index,bb_cover_item *out) {assert(index==0 || index==1);*out=(bb_cover_item){.title=game.title,.code=game.group,.path=game.ndiscs?game.discs[0]:NULL};
+ snprintf(out->made,sizeof(out->made),"%s",game.cover_key);out->key=out->made;   /* as gba_cover_item: the key lives in the item */
+ return true;}
 static const bb_system_t cart={.id="gba",.cover_item=cart_cover,.logo_url="https://test.invalid/logo.png"};
 const bb_system_t *const bb_systems[]={&cart};
 const unsigned bb_system_count=1;

@@ -1,4 +1,5 @@
 // Shared list components: content and actions come from the home/library controllers.
+#if !defined(__3DS__) || defined(BB_UI_FIXTURES) || defined(BB_UI_TRACE_HOST)
 /* A tall first tile followed by Collection and the paired places. */
 static PSX3D_COLD void list_home_grid_rect(const bb_home_picture *h, int i, float *x, float *y, float *w, float *height)
 {
@@ -26,12 +27,25 @@ static BB_MENU_CODE void list_home_rect(const bb_home_picture *h, int i, float *
  *x=UI_LOOK_TILE_X;*y=UI_LOOK_TILE_Y+i*(row_height+UI_LOOK_HOME_ROW_GAP);
  *w=UI_LOOK_TILE_W;*height=row_height;
 }
+#endif
 PSX3D_COLD void list_look_backdrop(bool bottom)
 {
  const theme_t *t=theme();
- /* PSX3D's top screen is its moving scene; without memory for it, and everywhere else, the plain page colour. */
+ const bb_theme_pack *pack=theme_pack_active ? theme_pack_active() : NULL;
+ /* PSX3D's top screen is its moving scene; custom backdrop themes draw top_bg.png; solid themes fill top_bg. */
+#ifdef __3DS__
+ if(!bottom && pack && pack->top_mode==BB_THEME_TOP_BACKDROP) {
+  C2D_Image top_img;
+  if(theme_assets_image(BB_THEME_TEX_TOP_BG,&top_img)) {
+   C2D_DrawImageAt(top_img,UI_LOOK_ZERO,UI_LOOK_ZERO,UI_LOOK_TOP_Z,NULL,
+    (float)UI_TOP_SCREEN_WIDTH/(float)top_img.subtex->width,(float)UI_SCREEN_HEIGHT/(float)top_img.subtex->height);
+   return;
+  }
+ }
+#endif
  if(!bottom && theme_look_get(theme_look())->artwork && list_scene_draw())return;
- C2D_DrawRectSolid(UI_LOOK_ZERO,UI_LOOK_ZERO,UI_LOOK_TOP_Z,bottom ? UI_BOTTOM_SCREEN_WIDTH : UI_TOP_SCREEN_WIDTH,UI_SCREEN_HEIGHT,t->surface);
+ u32 bg=(!bottom && pack && !pack->is_builtin) ? pack->colors.top_bg : t->surface;
+ C2D_DrawRectSolid(UI_LOOK_ZERO,UI_LOOK_ZERO,UI_LOOK_TOP_Z,bottom ? UI_BOTTOM_SCREEN_WIDTH : UI_TOP_SCREEN_WIDTH,UI_SCREEN_HEIGHT,bg);
 }
 static PSX3D_COLD void list_title(const char *title, const char *line)
 {
@@ -93,6 +107,7 @@ PSX3D_COLD void list_look_home_top(const bb_home_picture *h)
   ui_icon_draw(p->icon,UI_LOOK_TOP_CENTER,UI_LOOK_ICON_Y,UI_LOOK_ICON_SIZE,theme()->heading,theme()->surface);
  list_title(h->title,h->played);
 }
+#ifndef __3DS__
 PSX3D_COLD void list_look_home_bottom(const bb_home_picture *h)
 {
  list_look_backdrop(true);
@@ -131,6 +146,7 @@ PSX3D_COLD void list_look_home_bottom(const bb_home_picture *h)
  }
  /* A tap on a Home entry opens it. */
 }
+#endif
 PSX3D_COLD void list_look_library_top(const shelf_view *v)
 {
  list_look_backdrop(false);
@@ -152,8 +168,11 @@ PSX3D_COLD void list_look_library_top(const shelf_view *v)
 }
 PSX3D_COLD void list_look_library_bottom(const shelf_view *v, const ui_button_t *actions, int count)
 {
+#ifdef __3DS__
+ (void)actions;(void)count;
+ shelf_r15_draw_bottom(v);
+#else
  list_look_backdrop(true);
- doodle_layer();
  flist_t *f=v->level==SHELF_ALL ? &systems_list : &games_list;
  int n=v->level==SHELF_ALL ? v->nrows : v->rows[v->row].n;
  int sel=v->level==SHELF_ALL ? v->hsel : v->sel[v->row];
@@ -165,6 +184,7 @@ PSX3D_COLD void list_look_library_bottom(const shelf_view *v, const ui_button_t 
  list_scroll(f,sel,n,visible_rows);
  flist_draw_sections(f,n,sel,UI_LOOK_LIST_X,top,UI_LOOK_LIST_W,UI_LIST_ROW,visible_rows,
   row_label,row_value,(void *)v,look_style()->row_edge,NULL);
+ doodle_layer(UI_LIST_Z_DOODLE);
  if(n>visible_rows)
   C2D_DrawRectSolid(UI_LOOK_SCROLL_X,top+UI_LIST_ROW*visible_rows*f->scroll/n,UI_LOOK_PANEL_Z,UI_LOOK_SCROLL_W,
    UI_LIST_ROW*visible_rows*visible_rows/(float)n,theme()->scrollbar);
@@ -174,4 +194,5 @@ PSX3D_COLD void list_look_library_bottom(const shelf_view *v, const ui_button_t 
   ui_text_ex(NULL,UI_LOOK_TILE_INSET,UI_LOOK_NOTICE_Y,UI_TEXT_FLOOR,theme()->text_bright,UI_LOOK_ZERO,ui_fit(v->notice,UI_TEXT_FLOOR,UI_LOOK_TILE_W));
  }
  ui_bar_draw(actions,count);
+#endif
 }

@@ -1,0 +1,26 @@
+{
+  "name": "ps1_bios_files",
+  "sources": [
+    "ps1_bios_files.c"
+  ],
+  "trampoline_ofiles": [
+    "ps1_bios_files.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_bb_bios_classify_ps1",
+    "read_version"
+  ],
+  "api_header": "10_ps1_bios_files.h",
+  "export": {
+    "field": "ps1_bios_files",
+    "type": "bb_ps1_bios_files_api",
+    "table": "ps1_bios_files_api",
+    "methods": [
+      "classify",
+      "image_size",
+      "preference"
+    ]
+  },
+  "runtime_inc": "10_ps1_bios_files_runtime.inc",
+  "host_test": "10_ps1_bios_files_test.inc"
+}

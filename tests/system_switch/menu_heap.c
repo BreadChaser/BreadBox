@@ -80,11 +80,24 @@ static const game order[] = {
 enum { N = sizeof(order) / sizeof(order[0]) };
 
 typedef struct {
-	bool keep_unfinished_grain, move_continue_picture, keep_ps1_builder, keep_logos, grow_lists, keep_overlay;
+	bool keep_unfinished_grain, move_continue_picture, keep_ps1_builder, keep_logos, grow_lists, keep_overlay,
+	     names_on_heap;
 } lifetimes;
 
 static void *boot_continue;   /* after: the permanent picture buffer */
 static void *kept_continue, *kept_grain, *kept_builder, *kept_logo, *ps1_list, *gba_list, *overlay;
+/* The GBA list's names (path, title, cover key of 95 games) and the cover misses: strdup'd on the heap until
+ * fix/boxart-strings-off-heap, made again when the library is republished (a game added between boot and the
+ * first launch: the Old's run of 2026-11-30 lost 1.6 MB of its largest block) and kept through every game. After
+ * the fix they live in fixed areas reserved before any temporary menu blocks. */
+enum { NAMES = 95 * 3, MISSES = 64 };
+static void *names[NAMES], *misses[MISSES];
+static int nmisses;
+static void republish(const lifetimes *l)
+{
+	if (!l->names_on_heap) return;
+	for (int i = 0; i < NAMES; i++) { release(names[i]); names[i] = alloc(24 + (size_t)(i * 37 % 48)); }
+}
 
 static size_t play(const lifetimes *l, const game *g, int cycle, bool *game_ok)
 {
@@ -97,6 +110,10 @@ static size_t play(const lifetimes *l, const game *g, int cycle, bool *game_ok)
 	void *workspace = alloc(4352 * KIB), *stack = alloc(192 * KIB);
 	void *snapshot = alloc(48 * KIB), *items = alloc(1 * MIB);
 	void *builder = alloc(168 * KIB);   /* PS1 library builder, mid-scan */
+	/* the index found a game added since boot (first visit) or later (every 10th): the GBA list is published again
+	 * while the bookcase is built; covers not found on the server are remembered */
+	if (cycle == 0 || cycle % 10 == 4) republish(l);
+	if (l->names_on_heap && nmisses < MISSES) for (int i = 0; i < 4 && nmisses < MISSES; i++) misses[nmisses++] = alloc(32);
 	/* Continue published: the picture taken over from the job */
 	if (l->move_continue_picture) { release(kept_continue); kept_continue = job_pixels; job_pixels = NULL; }
 	void *boxes = alloc(444 * KIB);
@@ -134,6 +151,9 @@ static size_t run(const lifetimes *l, bool reverse, size_t *baseline, bool *all_
 	(void)textbuf; (void)socket_buffer; (void)romfs; (void)playlog;
 	boot_continue = l->move_continue_picture ? NULL : alloc(96 * KIB);
 	kept_continue = kept_grain = kept_builder = kept_logo = ps1_list = gba_list = overlay = NULL;
+	memset(names, 0, sizeof(names)); nmisses = 0;
+	if (l->names_on_heap) republish(l);   /* the list read from the index cache at boot */
+	else alloc(256 * KIB);   /* fixed name and record storage rounded up, reserved at boot */
 	if (!l->grow_lists) { ps1_list = alloc(168 * KIB); gba_list = alloc(76 * KIB); }   /* reserved at boot */
 	*baseline = largest();
 	size_t worst = *baseline;
@@ -150,7 +170,7 @@ static size_t run(const lifetimes *l, bool reverse, size_t *baseline, bool *all_
 
 int main(void)
 {
-	const lifetimes before = {true, true, true, true, true, true}, after = {0};
+	const lifetimes before = {true, true, true, true, true, true, true}, after = {0};
 	for (int reverse = 0; reverse < 2; reverse++) {
 		size_t base_before, base_after;
 		bool games_before, games_after;
@@ -161,14 +181,15 @@ int main(void)
 		assert(worst_before + 2 * MIB < base_before);   /* the old lifetimes split the heap: the model sees it */
 		assert(worst_after + 64 * KIB >= base_after);   /* the fixed ones keep it whole at every launch */
 		assert(games_after);
-		static const char *const names[] = {"unfinished grain", "Continue picture", "PS1 builder", "logo", "grown lists", "overlay text"};
-		for (int culprit = 0; culprit < 6; culprit++) {   /* each old lifetime alone splits the heap (field order) */
+		static const char *const culprits[] = {"unfinished grain", "Continue picture", "PS1 builder", "logo", "grown lists",
+			"overlay text", "names on the heap"};
+		for (int culprit = 0; culprit < 7; culprit++) {   /* each old lifetime alone splits the heap (field order) */
 			lifetimes one = after;
 			((bool *)&one)[culprit] = true;
 			size_t base_one;
 			bool games_one;
 			size_t worst_one = run(&one, reverse, &base_one, &games_one);
-			printf("  %s alone: %zu KiB of %zu\n", names[culprit], worst_one / KIB, base_one / KIB);
+			printf("  %s alone: %zu KiB of %zu\n", culprits[culprit], worst_one / KIB, base_one / KIB);
 			assert(worst_one + 64 * KIB < base_one);
 		}
 	}

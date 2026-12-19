@@ -18,6 +18,14 @@ The lists come from the [libretro-database](https://github.com/libretro/libretro
 - Game Boy Advance and Game Boy lists are matched to a game by the CRC-32 of the whole ROM file against the retail dump
   list in the same database, so a ROM hack or modified file gets no list.
 
+## Newer lists from a data pack
+
+When a data pack (`docs/data-pack.md`) is installed on the card, the app reads the pack's list of a system in place of the
+one that ships. A missing or damaged installed section gives way to the previous copy, then to the shipped list.
+A game that is absent from a valid list has no entries from that list. With no pack installed the app reads the
+shipped lists directly. An enabled PlayStation code from a downloaded list is saved with its exact text, so it stays
+on and can be turned off even when the next pack drops it. The player's own cheat files take priority.
+
 ## Rebuild the files
 
 ```bash
@@ -36,6 +44,20 @@ in `assets/romfs/cheats/` open with the reader the app uses.
 frontend tests use, no emulator window): once switched on before the game starts and once from a saved state in the middle of the game,
 each run in its own forked process. It records whether a fixed-value code lands in RAM and stays (against a control run without
 cheats), whether the game crashes, hangs or freezes its picture, and counts by the class of the name (lives, health, time, money,
-items). `summarize.py` turns the results into counts and `name-fixes.tsv` lines. `audit_job.sh` is the job for a compute-swarm node
+items). `summarize.py` turns the results into counts and `name-fixes.tsv` lines. `audit_job.sh` runs the audit in a temporary job directory
 (the disc images are read there and deleted with the job). A code that fails is left out of the list or its name says it only works
 before the game starts; the rest ships as it is.
+
+### NES catalogue
+
+The NES packer takes a reviewed image catalogue via `--nes-only DATABASE OUT --nes-headers CATALOGUE.json`.
+Each JSON row contains the exact No-Intro game `name`, a relative `image` path to an iNES or NES 2.0 dump,
+the 16-byte `header` as hex, `timing` (`auto`, `ntsc` or `pal`), and `payload_sha256` for PRG+CHR.
+Audit the source and any timing or header aliases before recording a row. The packer checks the actual header,
+timing and payload SHA-256, and matches the payload to the DAT's `.unh` CRC-32 and SHA-1.
+Entries without a verified match or with conflicting layouts are omitted. Cartridge images stay outside the pack.
+
+An NES BBCH v3 key contains 16 big-endian bytes: payload CRC-32, PRG byte count, CHR byte count, mapper
+(16 bits), submapper and a 0/1 trainer flag. The player's `.cht` name continues to use the payload CRC-32.
+Handwritten codes follow a corrected header. A switch added from a bundled list records its layout in the file
+and activates only with the matching key.

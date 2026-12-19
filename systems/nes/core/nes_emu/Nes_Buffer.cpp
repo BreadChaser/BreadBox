@@ -232,3 +232,46 @@ void Nes_Nonlinearizer::RestoreAudioBufferState()
 	accum = extra_accum;
 	prev = extra_prev;
 }
+
+// Audio state inside save states (see Blip_Buffer.h)
+void Nes_Nonlinearizer::write_audio_state( uint8_t* out ) const
+{
+	for ( int i = 0; i < 8; i++ )
+	{
+		out [i] = (uint8_t) ((unsigned long long) (long long) accum >> (8 * i));
+		out [8 + i] = (uint8_t) ((unsigned long long) (long long) prev >> (8 * i));
+	}
+}
+
+void Nes_Nonlinearizer::read_audio_state( uint8_t const* in )
+{
+	unsigned long long a = 0, p = 0;
+	for ( int i = 0; i < 8; i++ )
+	{
+		a |= (unsigned long long) in [i] << (8 * i);
+		p |= (unsigned long long) in [8 + i] << (8 * i);
+	}
+	accum = (long) (long long) a;
+	prev = (long) (long long) p;
+}
+
+void Nes_Buffer::write_audio_state( uint8_t* out ) const
+{
+	buf.write_audio_state( out );
+	tnd.write_audio_state( out + Blip_Buffer::audio_state_bytes );
+	nonlin.write_audio_state( out + 2 * Blip_Buffer::audio_state_bytes );
+}
+
+bool Nes_Buffer::check_audio_state( uint8_t const* in ) const
+{
+	// both buffers are read out together: their read positions must agree
+	return buf.check_audio_state( in ) && tnd.check_audio_state( in + Blip_Buffer::audio_state_bytes ) &&
+			!memcmp( in + 4, in + Blip_Buffer::audio_state_bytes + 4, 8 );
+}
+
+void Nes_Buffer::read_audio_state( uint8_t const* in )
+{
+	buf.read_audio_state( in );
+	tnd.read_audio_state( in + Blip_Buffer::audio_state_bytes );
+	nonlin.read_audio_state( in + 2 * Blip_Buffer::audio_state_bytes );
+}

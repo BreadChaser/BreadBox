@@ -41,7 +41,7 @@ static box_t rect_box(const rect_t *r) {   /* the card is only translated: its f
 static C3D_Tex tex = { 256, 256, 0, 0 };
 static const char *names[] = { "Crash Bandicoot", "Kirby - Nightmare in Dream Land",
  "The Legend of Zelda - A Link to the Past & Four Swords", "Tom Clancy's Splinter Cell - Pandora Tomorrow & Chaos Theory", "Tetris" };
-/* the mock's balanced lines (NOTES.md "Fix round on A"), at the conservative font model */
+/* the balanced lines of the design, at the conservative font model */
 static const char *const kirby[] = { "Kirby - Nightmare", "in Dream Land" };
 static int views;
 static void view(const char *what, const pc_continue *c, int want_lines, const char *const *want) {

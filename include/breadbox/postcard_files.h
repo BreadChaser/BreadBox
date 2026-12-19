@@ -33,6 +33,10 @@ typedef struct {
 
 bool postcard_scan_shared_slots(const char *state_base, uint32_t *present, uint32_t *recovery);
 bool postcard_present(const char *path);
+uint32_t postcard_slots_present(const char *base,bool (*exists)(unsigned));
+bool postcard_archive_continue(const char *path,const char *key,const char *magic,
+ uint32_t (*saved)(const char *,const char *),hist_kind_t (*prior)(const char *,time_t *),hist_kind_t kind,
+ const safe_format_t *keep_live,const postcard_metadata *meta);
 bool postcard_preserve_unverified(const char *path, const safe_format_t *, const char *group, const char *ext);
 postcard_result postcard_preserve_expected(const char *path, const safe_format_t *, const char *group,
 	const char *ext, const postcard_metadata *, const void *expected);
@@ -42,6 +46,9 @@ postcard_change postcard_archive_expected(const char *path, const safe_format_t 
 	const char *ext, hist_kind_t kind, const postcard_metadata *, bool remove_slot, const void *expected);
 bool postcard_last_deleted(const char *group, const char *base, const char *slot_prefix, hist_entry_t *out, unsigned *slot);
 postcard_result postcard_restore(const char *path, const hist_entry_t *entry);
-void postcard_recover_toss_tree(const char *states_root);
+bool postcard_recover_toss_tree(const char *states_root);
+bool postcard_recover_toss_folder(const char *game_folder);
+bool postcard_has_pending_toss(const char *game_folder);
+bool postcard_recover_toss_saves(const char *saves_root);
 
 #endif

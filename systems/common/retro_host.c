@@ -15,6 +15,10 @@
 #define BB_GB_GAP
 #endif
 static bb_retro_host *active;
+#ifdef BB_SNES_STATE_LOAD
+#include "retro_state.h"
+static bool *state_untouched;
+#endif
 static void rh_core_log(enum retro_log_level level,const char *fmt,...)
 {
  (void)level;if(!active || !active->services.log)return;
@@ -26,6 +30,11 @@ static bool rh_environment(unsigned cmd,void *data)
  bb_retro_host *h=active;if(!h)return false;
  if(h->desc->ext && h->desc->ext->environment && h->desc->ext->environment(cmd,data))return true;
  switch(cmd){
+#ifdef BB_SNES_STATE_LOAD
+ case BB_RETRO_STATE_UNTOUCHED:
+  if(!state_untouched)return false;
+  *state_untouched=true;return true;
+#endif
  case RETRO_ENVIRONMENT_SHUTDOWN:h->shutdown=true;return true;
  case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:((struct retro_log_callback *)data)->log=rh_core_log;return true;
  case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:*(const char **)data=h->desc->system_dir;return true;
@@ -193,7 +202,15 @@ bb_state_result bb_retro_state_load(bb_retro_host *h,const void *buf,size_t len,
  if(keep && bb_retro_battery(h,&ram,&n)){
   saved=malloc(n);if(!saved)return BB_STATE_OTHER;memcpy(saved,ram,n);
  }
+#ifdef BB_SNES_STATE_LOAD
+ bool untouched=false;
+ state_untouched=&untouched;
+#endif
  bool ok=h->desc->core->unserialize(buf,len);
+#ifdef BB_SNES_STATE_LOAD
+ state_untouched=NULL;
+ if(!ok && untouched){free(saved);return BB_STATE_DAMAGED;}
+#endif
  if(saved){
   /* Some cores replace their backing allocation on state restore. */
   void *current=NULL;size_t size=0;

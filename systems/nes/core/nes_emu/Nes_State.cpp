@@ -141,12 +141,7 @@ const char * Nes_State_::write_blocks( Nes_File_Writer& out ) const
 		RETURN_ERR( out.write_block( FOUR_CHAR('SPRT'), spr_ram, spr_ram_size ) );
 	
 	if ( nametable_size )
-	{
-		RETURN_ERR( out.write_block_header( FOUR_CHAR('NTAB'), nametable_size ) );
-		RETURN_ERR( out.write( nametable, 0x800 ) );
-		if ( nametable_size > 0x800 )
-			RETURN_ERR( out.write( chr, 0x800 ) );
-	}
+		RETURN_ERR( out.write_block( FOUR_CHAR('NTAB'), nametable, nametable_max ) );
 	
 	if ( chr_size )
 		RETURN_ERR( out.write_block( FOUR_CHAR('CHRR'), chr, chr_size ) );
@@ -245,35 +240,45 @@ const char * Nes_State_::read_blocks( Nes_File_Reader& in )
 			break;
 		
 		case FOUR_CHAR('MAPR'):
+			if ( in.remain() < 0 || in.remain() > (long) sizeof mapper->data )
+				return "Bad save state: mapper block size";
 			mapper->size = in.remain();
 			RETURN_ERR( in.read_block_data( mapper->data, sizeof mapper->data ) );
 			mapper_valid = true;
 			break;
 		
 		case FOUR_CHAR('SPRT'):
+			if ( in.remain() != spr_ram_size )
+				return "Bad save state: sprite RAM block size";
 			spr_ram_valid = true;
 			RETURN_ERR( in.read_block_data( spr_ram, spr_ram_size ) );
 			break;
 			
 		case FOUR_CHAR('NTAB'):
-			nametable_size = in.remain();
-			RETURN_ERR( in.read( nametable, 0x800 ) );
-			if ( nametable_size > 0x800 )
-				RETURN_ERR( in.read( chr, 0x800 ) );
+			if ( in.remain() != nametable_max )
+				return "Bad save state: name table block size";
+			nametable_size = nametable_max;
+			RETURN_ERR( in.read( nametable, nametable_max ) );
 			break;
 			
 		case FOUR_CHAR('LRAM'):
+			if ( in.remain() != ram_size )
+				return "Bad save state: RAM block size";
 			ram_valid = true;
 			RETURN_ERR( in.read_block_data( ram, ram_size ) );
 			break;
 			
 		case FOUR_CHAR('CHRR'):
-			chr_size = in.remain();
+			if ( in.remain() != chr_max )
+				return "Bad save state: CHR RAM block size";
+			chr_size = chr_max;
 			RETURN_ERR( in.read_block_data( chr, chr_max ) );
 			break;
 			
 		case FOUR_CHAR('SRAM'):
-			sram_size = in.remain();
+			if ( in.remain() != sram_max )
+				return "Bad save state: save RAM block size";
+			sram_size = sram_max;
 			RETURN_ERR( in.read_block_data( sram, sram_max ) );
 			break; 
 		

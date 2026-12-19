@@ -4,7 +4,7 @@
 # 3DS SDK; they do not run on the 3DS and cannot certify GPU, SOC or APT timing, or the
 # real worker threads. What each one executes is described in docs/building.md.
 #
-# Usage: HOST_TEST_JOBS=N bash tools/build/host-tests.sh [name-filter]
+# Usage: HOST_TEST_JOBS=N [BB_HOST_PROFILE=loose] bash tools/build/host-tests.sh [name-filter]
 # Needs: cc, python3, pkg-config, FreeType, libpng, libcurl, zlib, OpenSSL,
 # ImageMagick (`magick` or `convert`). Logs go to $HOST_TEST_OUT (default: a temp dir).
 # Each group gets its own empty TMPDIR and XDG_CACHE_HOME under it and keeps its
@@ -30,9 +30,36 @@ SH
 	chmod +x "$out/bin/magick"
 	export PATH="$out/bin:$PATH"
 fi
+# BB_HOST_PROFILE=folders_on: every suite in the folder layout's shipping profile (BB_NEW_GAME_FOLDERS=1), through the
+# cc of tools/build/host-profile-cc.sh first on PATH. ci.sh host-tests.
+export BB_HOST_PROFILE=${BB_HOST_PROFILE:-folders_on}
+if [[ $BB_HOST_PROFILE == folders_on ]]; then
+	# a host-tests.sh run inside a suite (build-contract) keeps the outer run's compiler: its cc is already this wrapper
+	BB_PROFILE_REAL_CC=${BB_PROFILE_REAL_CC:-$(command -v cc)} BB_PROFILE_ROOT=$PWD
+	export BB_PROFILE_REAL_CC BB_PROFILE_ROOT
+	mkdir -p "$out/profile-bin"
+	ln -sf "$PWD/tools/build/host-profile-cc.sh" "$out/profile-bin/cc"
+	export PATH="$out/profile-bin:$PATH"
+elif [[ $BB_HOST_PROFILE != loose ]]; then
+	echo "host-tests.sh: unknown BB_HOST_PROFILE ${BB_HOST_PROFILE}" >&2; exit 2
+fi
 fi
 filter=${1:-}
 $list_only && filter=''
+# HOST_TEST_SHARD=K/N: only every N-th suite from the K-th (1-based, in this file's order, after the name filter), so N
+# jobs on N machines run the whole set between them (ci.sh host-tests takes the same variable).
+shard_k=0 shard_n=0 shard_seen=0
+if [[ -n ${HOST_TEST_SHARD:-} ]]; then
+	[[ $HOST_TEST_SHARD =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && (( BASH_REMATCH[1] <= BASH_REMATCH[2] )) ||
+		{ echo "host-tests.sh: HOST_TEST_SHARD must be K/N with 1 <= K <= N" >&2; exit 2; }
+	shard_k=${BASH_REMATCH[1]} shard_n=${BASH_REMATCH[2]}
+fi
+unset HOST_TEST_SHARD   # this run's alone: a suite that runs host-tests.sh itself (build-contract) runs whole
+in_shard() { # true when the next suite (past the filter) belongs to this shard
+	(( shard_n )) || return 0
+	shard_seen=$((shard_seen + 1))
+	(( (shard_seen - 1) % shard_n == shard_k - 1 ))
+}
 all_names=()
 cores=$(nproc 2>/dev/null || echo 1)
 default_jobs=$((cores / 2))
@@ -63,15 +90,27 @@ scratch_note() { # scratch_note <scratch> <log>: a failed suite whose temp folde
 	[[ -d $1/tmp ]] || printf 'host-tests: %s/tmp vanished while the suite ran: deleted from outside the suite (2026-11-20 flake: four suites at once)\n' "$1" >> "$2"
 }
 
+# In the folder profile a suite whose own script names BB_NEW_GAME_FOLDERS already builds both layouts as it means to:
+# the profile's cc leaves it alone (BB_PROFILE_OWN_FLAG).
+profile_own_flag() {
+	local arg
+	for arg; do
+		if [[ -f $arg ]] && grep -q BB_NEW_GAME_FOLDERS "$arg"; then export BB_PROFILE_OWN_FLAG=1; return; fi
+	done
+	unset BB_PROFILE_OWN_FLAG
+}
+
 run_serial() { # run <name> <command...> (legacy execution path)
 	local name=$1 start=$SECONDS
 	shift
 	[[ -z $filter || $name == *$filter* ]] || return 0
+	in_shard || return 0
 	# A crashing sanitizer handler can loop forever: cap the log (100 MB) instead of the disk.
 	local scratch="$out/scratch/$name"
 	rm -rf "$scratch"; mkdir -p "$scratch/tmp" "$scratch/cache"
 	local rc=0
 	(ulimit -f 204800; export TMPDIR="$scratch/tmp" XDG_CACHE_HOME="$scratch/cache"
+		profile_own_flag "$@"
 		"${norandom[@]}" "$@") > "$out/$name.log" 2>&1 || rc=$?
 	[[ $rc == 0 ]] || scratch_note "$scratch" "$out/$name.log"
 	rm -rf "$scratch"
@@ -95,6 +134,7 @@ register_suite() { # register_suite <name> <command...>
 	local name=$1 index=${#suite_names[@]}
 	shift
 	[[ -z $filter || $name == *$filter* ]] || return 0
+	in_shard || return 0
 	local args_file="$out/.parallel/$index.args"
 	mkdir -p "$out/.parallel"
 	printf '%s\0' "$@" > "$args_file"
@@ -115,6 +155,7 @@ run_parallel_suite() { # run_parallel_suite <index>
 	done
 	(ulimit -f 204800
 		export TMPDIR="$scratch/tmp" XDG_CACHE_HOME="$scratch/cache" PYTHONPYCACHEPREFIX="$scratch/cache/pycache"
+		profile_own_flag "${command[@]}"
 		"${norandom[@]}" "${private_command[@]}") > "$out/$name.log" 2>&1 || rc=$?
 	[[ $rc == 0 ]] || scratch_note "$scratch" "$out/$name.log"
 	local elapsed=$((SECONDS - start))
@@ -159,13 +200,24 @@ finish_parallel() {
 }
 
 run() { # run <name> <command...>
- if $list_only; then printf '%s\n' "$1"; return; fi
+ if $list_only; then in_shard && printf '%s\n' "$1"; return; fi
  [[ -z $filter || $1 == *$filter* ]] && all_names+=("$1")
 	if (( jobs == 1 )); then run_serial "$@"; else register_suite "$@"; fi
 }
 
 # Frontend code against a fake SDK: menus, settings, input, config, presets, widescreen, clips.
 run auto-update bash tests/update/run.sh
+run forwarder-cia    bash tests/forwarder/run.sh
+run sd-paths bash tests/sd_paths/run.sh
+# Local opt-in only. The gate requires every suite in --list to run on every host.
+if [[ $filter == casefold ]]; then
+	run casefold bash tests/sd_paths/run_casefold.sh bash tests/sd_paths/run.sh
+fi
+run ps1-save-move bash tests/sd_paths/ps1_move.sh
+run gen-tx bash tests/gen_tx/run.sh --quick   # the second-cut pass: tests/gen_tx/run.sh with no argument
+run owner-state bash tests/owner_state/check.sh   # the low-level owner readers are used only by the owner-state module
+run first-start bash tests/first_start/run.sh   # NES and Game Boy make a first Play's folder behind the loading card
+run route-sweep bash tests/route_sweep/run.sh --quick   # full M1+M2 sweep: tests/route_sweep/run.sh --full
 run share-room python3 tests/share_room/check.py
 run art-smdh24 python3 tests/art/smdh24.py
 run looks            bash tests/looks/run.sh
@@ -178,7 +230,7 @@ run room-restore python3 tests/room/restore.py
 run room-tv python3 tests/room/tv.py
 run room-stops python3 tests/room/stops.py
 run room-build-sh bash tests/room/build-sh.sh
-run room-missing python3 tests/room/missing.py
+run room-missing bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Itests/app/host -Iapp/ui -Iinclude/breadbox -Iplatform/3ds -Icore/deps/libretro-common/include tests/room/look.c app/ui/look_theme.c app/ui/theme.c -o "$0/room-look" && "$0/room-look"' "$out"
 run room-loaders python3 tests/room/loaders.py
 run room-hands-ready python3 tests/room/hands_ready.py
 run room-light-wiring python3 tests/room/light-wiring.py
@@ -188,11 +240,13 @@ run room-lightmap python3 tests/room/lightmap.py
 run ui-fit bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iinclude/breadbox tests/ui_fit/check.c -o "$1/ui-fit" && "$1/ui-fit"' _ "$out"
 run bb-text bash tests/bb_text/run.sh
 run ui-strings python3 tests/ui_fit/strings.py
-run welcome bash -c 'cc -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iinclude/breadbox -Iapp/ui tests/welcome/check.c app/ui/welcome.c -o "$1/welcome" && "$1/welcome"' _ "$out"
+run welcome bash -c 'cc -D_GNU_SOURCE -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iinclude/breadbox -Iapp/ui tests/welcome/check.c app/ui/welcome.c app/ui/whatsnew_model.c -o "$1/welcome" && "$1/welcome"' _ "$out"
+run first-run-keys python3 tests/welcome/first_run_keys.py
 run ui-sound python3 tests/ui_sound/check.py
+run dsp-dump bash tests/dspdump/run.sh
 run postcard-text python3 tests/postcards/text_fit.py
 run continue-card python3 tests/postcards/continue_card.py
-run postcard-board python3 tests/postcards/board_room.py
+run postcard-board python3 tests/postcards/board_grid.py
 run place-cards python3 tests/place_cards/check.py
 run card-headers python3 tests/ui_consistency/card_headers.py
 run update-lines     python3 tests/ui_fit/update_lines.py
@@ -202,6 +256,8 @@ run ui-mark bash -c 'python3 tools/ui/mark_masks.py --check && cc -std=gnu11 -Wa
 run ui-paper bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iinclude/breadbox tests/ui_paper/check.c -lm -o "$1/ui-paper" && "$1/ui-paper"' _ "$out"
 run text-baseline bash tests/text_baseline/run.sh
 run play-controls    bash tests/play_controls/run.sh
+run bottom-dim       bash tests/bottom_dim/run.sh
+run play-panel       bash tests/play_panel/run.sh
 run ps1-pad          bash tests/ps1_pad/run.sh
 run disc-timing      python3 tests/disc_timing/check.py
 run disc-thread      python3 tests/disc_timing/thread.py
@@ -212,8 +268,13 @@ run ps1-save-osd     python3 tests/ps1_messages/osd_saved.py
 run ps1-card-close   python3 tests/ps1_card_question/check.py
 run parity           bash tests/parity/run.sh
 run cheat-lists      bash tests/cheatdb/run.sh
+run snes-cheat-dispatch bash tests/snes_cheat_dispatch/run.sh
+run data-pack        bash tests/datapack/run.sh
 run ps1-cheat-undo   bash tests/ps1_cheat_undo/run.sh
 run retro-quicknes   bash tests/retro_host/quicknes.sh
+run nes-cart         bash tests/nes_cart/run.sh
+run nes-accuracy    bash tests/nes_accuracy/run_host.sh
+run nes-fuzz        bash tests/nes_accuracy/run_fuzz.sh
 run retro-tooling    python3 tests/retro_host/tooling.py
 run retro-host       bash tests/retro_host/run.sh
 run shell-guard      python3 tools/architecture/shell-guard.py --strict
@@ -240,11 +301,14 @@ run gb-palette-lines   bash tests/gb_palette_lines/run.sh
 run gb-cart            bash tests/gb_cart/run.sh
 run gb-state           env BB_GB_STATE_BUILD="$out/gb-state" bash tests/gb_state/run.sh
 run core-blob          bash tests/core_blob/run.sh
+run menu-overlay       bash tests/menu_overlay/run.sh
+run backup-sheet       bash tests/backup_sheet/run.sh
 run arena            bash tests/arena/run.sh
 run system-build     python3 tests/system_build/check.py
 run layout-budget    python3 tests/layout_budget/check.py
 run app-targets      bash tests/app_targets/run.sh
 run ui-consistency   python3 tests/ui_consistency/check.py
+run ui-wording      python3 tests/ui_consistency/wording.py
 run pause-shared     python3 tests/ui_consistency/pause_shared.py
 run ps1-continue     python3 tests/save_service/ps1_continue_question.py
 run ps1-back         python3 tests/save_service/ps1_back.py
@@ -253,6 +317,8 @@ run ui-list-input    python3 tests/ui_consistency/input.py
 run system-3d        bash -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/system_3d/check.c -o "$0/system-3d" && "$0/system-3d"' "$out"
 run psx3d-import bash tests/psx3d_import/run.sh
 run save-service bash tests/save_service/run.sh
+run save-convert bash tests/save_convert/run.sh
+run import_metadata_gba bash tests/import_metadata_gba/run.sh
 run save-slots   bash tests/save_slots/run.sh
 run doodle bash tests/doodle/run.sh
 run notice-store bash tests/notice_store/run.sh
@@ -290,16 +356,21 @@ run gba-exit-failure python3 tests/gba_dispatch/exit-failure.py
 run gba-range        python3 tests/gba_dispatch/range.py
 run gba-burst        python3 tests/gba_dispatch/burst.py
 run gba-state-timing python3 tests/gba_dispatch/state-timing.py
+run gba-sram-timing  python3 tests/gba_dispatch/sram-timing.py
 run gba-state-bios python3 tests/gba_state_bios/run.py
+run gba-state-exact python3 tests/gba_state_exact/run.py
+run card-dim-in     bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -Iinclude/breadbox -Iapp/ui tests/card_dim_in/check.c -o "$0/card-dim-in" && "$0/card-dim-in"' "$out"
 run gba-firered-idle bash -c 'cc -O2 -Wall -Wextra -Werror tests/gba_dispatch/firered-idle.c -o "$TMPDIR/firered-idle" && "$TMPDIR/firered-idle"'
 run gba-skip-table   python3 tests/gba/skip-table.py
 run gba-cpuset       python3 tests/gba_dispatch/cpuset.py
 run gba-match       python3 tests/gba_match/check.py
 run gba-core-fixes  python3 tests/gba/core-fixes.py
 run gba-stereo       bash tests/gba_stereo/run.sh
+run gba-stereo-fill  bash tests/gba_stereo_fill/run.sh
 run gba-observation  python3 tests/gba/hw1.py
 run gba-remote       python3 tests/gba/remote.py
 run shared-library   bash tests/bb_library/run.sh
+run name-areas       sh tests/bb_names/run.sh
 run library-letters  bash tests/library_letters/run.sh
 run card-tilt        bash tests/card_tilt/run.sh
 run card-slide       bash tests/card_slide/run.sh
@@ -308,16 +379,20 @@ run page-turn-faults bash tests/page_turn/faults.sh
 run shelf-card       bash tests/shelf_card/run.sh
 run gba-cart         bash tests/gba_cart/run.sh
 run gba-identity     bash tests/gba_identity/run.sh
+run gba-move-settled bash tests/gba_move_settled/run.sh
 run gba-legacy bash tests/gba_legacy/run.sh
 run gba-state-owner bash tests/save_service/state-owner.sh
 run bb-disc          bash tests/bb_disc/run.sh
 run shared-index     bash tests/bb_index/run.sh
+run setup-work       bash tests/setup_work/run.sh
 run bb-formats       bash tests/bb_formats/run.sh
 run ui-format        bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iinclude/breadbox tests/ui_format/check.c -o "$0/ui-format" && "$0/ui-format"' "$out"
 run folder-picker    bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iinclude/breadbox tests/ui_format/folder_peek.c app/ui/folder_peek.c -o "$0/folder-picker" && "$0/folder-picker"' "$out"
 run config-reset     bash tests/config_reset/run.sh
 run settings-exit    bash tests/settings_exit/run.sh
 run controls-rows    bash tests/bb_controls_rows/run.sh
+run control-view     bash tests/control_view/run.sh
+run bios-choice      bash tests/bb_bios/run.sh
 run remote-pause     bash tests/remote_pause/run.sh
 run gb-banking       env BB_GB_BANKING_BUILD="$out/gb-banking" bash tests/gb_cart/banking.sh
 run gb-lcd           env BB_GB_LCD_BUILD="$out/gb-lcd" bash tests/gb_lcd/run.sh
@@ -338,18 +413,30 @@ run gba-library      python3 tests/gba_library/run.py
 run frontend-ui      env PSX3D_MOCKUPS="$out/mockups" bash tests/app/host/run.sh
 run theme-scenes     python3 tests/themes/run.py
 run theme-values     python3 tests/themes/values.py
+run theme-engine     bash tests/themes/run.sh
 run shelf-carton     bash -c 'cc -std=c11 -Wall -Wextra -Werror tests/shelf_carton/check.c -lm -o "$0/shelf-carton" && "$0/shelf-carton"' "$out"
 run shelf            bash tests/shelf/run.sh
 run shelf-scene-live bash tests/shelf_scene_live/run.sh
+run box-fallback     bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox tests/shelf/box_fallback.c app/ui/box_fallback.c -o "$0/box-fallback" && "$0/box-fallback"' "$out"
 run shelf-frame      bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds -Itests/app/host tests/shelf_frame/check.c app/ui/shelf_frame.c app/ui/room_bbr.c app/ui/hands.c -lm -o "$0/shelf-frame" && "$0/shelf-frame"' "$out"
 run cue-tracks       sh tests/cue_tracks/run.sh
 run scene-batch      bash tests/scene_batch/run.sh
 run room-light       bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/light.c app/ui/room_light.c app/ui/room_bbr.c -lm -o "$0/room-light" && "$0/room-light"' "$out"
 run room-steam       bash -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iinclude/breadbox tests/room/steam.c -o "$0/room-steam" && "$0/room-steam"' "$out"
 run room             bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/check.c app/ui/home_view.c app/ui/room_bbr.c -lm -o "$0/room" && "$0/room" && python3 tests/room/transition.py && python3 tests/room/swap-sites.py && python3 tests/room/box-light.py' "$out"
-run room-walls       bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/walls.c app/ui/room_board.c app/ui/room_bbr.c -lm -o "$0/room-walls" && "$0/room-walls"' "$out"
+run room-walls       bash -c '
+  cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/walls.c app/ui/room_board.c app/ui/room_bbr.c -lm -o "$0/room-walls" && "$0/room-walls"
+  python3 - "$0/room_board_scan.inc" <<'\''PY'\''
+from pathlib import Path; import sys
+s = Path("app/ui/room_walls.c").read_text()
+start = s.index("typedef struct {\n#if BB_PS1_FOLDERS")
+Path(sys.argv[1]).write_text(s[start:])
+PY
+  cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -I"$0" -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/board_stop.c app/ui/room_board.c app/ui/room_bbr.c app/ui/safefile.c -Wl,--wrap=fopen -lm -o "$0/room-board-stop" && "$0/room-board-stop"
+' "$out"
 run room-depth       bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/depth.c app/ui/room_board.c app/ui/room_bbr.c -lm -o "$0/room-depth" && "$0/room-depth"' "$out"
 run hands            bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/hands.c app/ui/hands.c -lm -o "$0/hands" && "$0/hands" && python3 tests/room/hands-sleeve.py' "$out"
+run hands-stale      bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/hands_stale_track.c app/ui/hands.c -lm -o "$0/hands-stale" && "$0/hands-stale"' "$out"
 run turn-loop        bash -c 'cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/turn_loop.c app/ui/hands.c -lm -o "$0/turn-loop" && "$0/turn-loop"' "$out"
 run gba-color        bash tests/gba_color/run.sh
 run settings-b       bash tests/settings_b/run.sh
@@ -359,11 +446,13 @@ run settings-spec    env SPEC_DUMP="$out/settings-menu.tsv" bash tests/settings/
 run renderer-config  bash tests/renderer_config.sh
 run widescreen       bash tests/widescreen/run.sh
 run presets          bash tests/presets/run.sh
-run presets-update   bash tests/app/presetupdate/run.sh
+run data-pack-runtime bash tests/app/datapack/run.sh
+run heap-split      bash -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iinclude/breadbox tests/heap_split/check.c -o "$0/heap-split" && "$0/heap-split"' "$out"
 run statsview        bash -c 'cc -std=c99 -Wall -Wno-unused-parameter -Wno-unused-function -fsanitize=address,undefined -g -Itests/app/host/skip -Iinclude/breadbox tests/statsview/check.c -o "$0/statsview" && "$0/statsview" > /dev/null' "$out"
 run stereo-flat     bash -c 'cc -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/stereo/flat.c systems/ps1/gpustereo_core.c -lm -o "$0/stereo-flat" && "$0/stereo-flat"' "$out"
 run stereo-exact    bash -c 'cc -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/stereo/exact.c systems/ps1/gpustereo_core.c -lm -o "$0/stereo-exact" && "$0/stereo-exact"' "$out"
 run audio-resampler  bash -c 'cc -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -g tests/audio_resample_test.c platform/3ds/audio_resample.c platform/3ds/audio_tsm.c -lm -o "$0/audio-resampler" && "$0/audio-resampler"' "$out"
+run audio-capture    bash -c 'cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Wno-format -Wno-pointer-to-int-cast -fsanitize=address,undefined -g -Itests/app/host/skip -Iinclude/breadbox -Iplatform/3ds tests/audio_capture/check.c platform/3ds/audio_resample.c platform/3ds/audio_tsm.c -lm -o "$0/audio-capture" && "$0/audio-capture"' "$out"
 run oldmode-switch  bash -c 'cc -Wall -Wextra -Werror -Iinclude/breadbox tests/oldmode/check.c platform/3ds/bb_oldmode.c -o "$0/oldmode-switch" && "$0/oldmode-switch"' "$out"
 run gpu-movie-conversion-host python3 tests/mdec/check.py host
 run gpu-movie-conversion-arm  python3 tests/mdec/check.py arm
@@ -375,6 +464,7 @@ run frameskip        bash tools/frameskip/check.sh
 run dev-server       bash tests/app/dev/run.sh
 run sd-throughput    bash tests/sd_bench/run.sh
 run covers           bash tests/app/covers/run.sh
+run nes-logo         bash tests/nes_logo/run.sh
 run boxart           bash tests/app/boxart/run.sh
 run library          bash tests/app/library/run.sh
 run save-safety      bash tests/app/save/run.sh
@@ -395,6 +485,7 @@ run title-version   python3 tests/title_version/check.py
 run app-version     python3 tests/app_version/check.py
 # Core/renderer/video code extracted from the sources and run on the host.
 run video-scanout    python3 tests/app/vout/check.py
+run boot-scanout     bash tests/app/boot_scanout/run.sh
 run display-fit      bash tests/app/display/run.sh
 run video-teardown   python3 tools/frontend-overhead/library_check.py
 run pica-atlas       bash tests/pica_atlas/run.sh
@@ -419,7 +510,8 @@ if (( jobs > 1 )); then
 fi
 
 echo
-python3 - "$out/summary.json" "$passed" "${#failed[@]}" "${#skipped[@]}" "$filter" "${all_names[@]}" <<'PYCODE'
+# a shard is not a complete run either (its "filter" names the shard)
+python3 - "$out/summary.json" "$passed" "${#failed[@]}" "${#skipped[@]}" "$filter${HOST_TEST_SHARD:+ shard $HOST_TEST_SHARD}" "${all_names[@]}" <<'PYCODE'
 import json, sys
 with open(sys.argv[1], 'w') as f:
  json.dump(dict(passed=int(sys.argv[2]), failed=int(sys.argv[3]), skipped=int(sys.argv[4]),
@@ -434,7 +526,7 @@ if [[ ${#failed[@]} -ne 0 ]]; then
 	exit 1
 fi
 
-if (( ${#skipped[@]} )); then
+if (( ${#skipped[@]} )) && [[ $filter != casefold ]]; then
  echo "skipped suites fail this run: ${skipped[*]}" >&2
  exit 1
 fi

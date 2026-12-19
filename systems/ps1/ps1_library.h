@@ -38,6 +38,8 @@ extern game_t *ps1_library_games;
 extern int ps1_library_ngames;
 extern ps1_library_omissions ps1_library_omit;
 void ps1_library_game_free(game_t *g);
+char *ps1_name(const char *s);   // a list name: in the list's boot areas (bb_names_pair), the heap when they are full
+void ps1_name_free(char *s);      // every list name is given back here, never with free()
 
 // ps1_disc_groups.c
 void ps1_library_add_disc(u32 dir_id, const char *path);

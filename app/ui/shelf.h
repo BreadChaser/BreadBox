@@ -71,10 +71,28 @@ typedef struct {
 } shelf_view;
 
 
-int shelf_run(char *path, size_t cap);
-int shelf_run_destination(char *path, size_t cap, const ui_destination *entry);
+void shelf_draw_with_cover_status(const shelf_view *view);
+void shelf_log_leave(const shelf_view *view,int result);
+bool shelf_present_scan_error(void);
+
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+/* Save Slots: the game card's slot leaves with the path the shelf hands back (*slot: the chosen pill, else 0 = the Active
+ * slot); set only when a game is handed back. */
+#define SHELF_SLOT_OUT , unsigned *slot
+#define SHELF_SLOT(x) , (x)
+/* a game handed back: its card's slot with it, marked as the card's start (0x20: BBP_LAUNCH_CARD) */
+#define SHELF_SLOT_HANDED(slot) (*(slot) = shelf_card_slot() | 0x20u)
+unsigned shelf_card_slot(void);
+#else
+#define SHELF_SLOT_OUT
+#define SHELF_SLOT(x)
+#define SHELF_SLOT_HANDED(slot) ((void)0)
+#endif
+int shelf_run(char *path, size_t cap SHELF_SLOT_OUT);
+int shelf_run_destination(char *path, size_t cap, const ui_destination *entry SHELF_SLOT_OUT);
 const void *shelf_picked(void);
 void shelf_release(void);
+void shelf_kept_colors_seat(void);   // at launch, after the menu textures are free
 // A game of `s` was just played (path as launched): the next shelf_run opens that game's shelf
 // with the game selected, never the shelf the camera was left at.
 void shelf_played(const bb_system_t *s, const char *path);
@@ -110,8 +128,6 @@ typedef struct {
 void shelf_scene_card(const shelf_card *c);
 float shelf_scene_line_width(const char *s);   // a card line's width at its size (what fits UI_ROOM_TEXT_R - UI_ROOM_TEXT_X)
 // The cold start's picture on the top screen (k 0..1): the room fades up out of the dark, the lamp first.
-void shelf_scene_intro(float k);
-void shelf_scene_dawn(bool top);   // the picture before the room exists (home_dawn)
 float bb_library_strip_length(const shelf_row *row);
 float shelf_scene_strip_position(const shelf_row *row,float x);
 int shelf_scene_strip_hit(const shelf_view *v, float x, float y);   // box under a strip touch, -1
@@ -130,6 +146,12 @@ bool shelf_card_details(const shelf_view *v, ui_text_fn text, const char *note, 
 int shelf_card_letter_hit(const shelf_view *v, float x, float y);   // a letter under a touch (card coordinates): its first game, -1
 void shelf_card_sketch(const shelf_view *v);   // the row's games as one-line bars on the game card
 int shelf_room_letter_hit(const shelf_view *v, float x, float y);   // the game card's letter strip: that letter's first game, -1
+bool shelf_r15_draw_bottom(const shelf_view *v) __attribute__((weak));
+u32 shelf_r15_touch(shelf_view *v, u32 k, void (*draw_top)(void *)) __attribute__((weak));
+int shelf_r15_card_keys(shelf_view *v, u32 *kp, u32 *heldp, void (*draw_top)(void *)) __attribute__((weak));
+bool shelf_r15_rescan_held(const shelf_view *v) __attribute__((weak));   // a held touch on the wall's Rescan tab only
+void shelf_borrow_rows(void (*call)(void *), void *ud);   // run call with the shelf's rows kept (shelf_release leaves them)
+bool shelf_rows_borrowed(void);
 void shelf_scene_frame(const shelf_view *v);  // after covers_pump(): spine baking at the next frame start
 void shelf_scene_release(void);
 void shelf_scene_grain_release(void);   /* game launch only, after the library index drained */
@@ -137,6 +159,7 @@ bool shelf_scene_prepare(void);              // the spine atlases and the desk's
 bool shelf_scene_wall_pose(const shelf_view *v, room_pose *out);
 bool shelf_scene_in_room(void);               // the room is loaded with its bookcase (else no Library: shelf_run leaves)
 void shelf_scene_begin(const shelf_view *v, bool returning);  // the Library comes on (shelf_run)
+extern bool shelf_scene_launch_settled;   // the launch used the visible spines in their final state
 extern bool shelf_scene_launch;   // the Library was left for a game (not for Home): its shelf is kept for the return
 bool shelf_scene_settled(const shelf_view *v);   // the Room shelf's visible spines all final (no frame submitted; may upload a texture: GPU right needed)
 bool shelf_scene_prime(const shelf_view *v);   // prepare visible spines behind the held LCD frame

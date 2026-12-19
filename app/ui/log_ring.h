@@ -19,6 +19,11 @@ bool log_ring_closed(void);
 /* hands what it holds to write() line by line, in order, while open; only what write() took
  * leaves the ring. One drainer at a time (log.c holds its file lock). Returns the bytes written. */
 unsigned log_ring_drain(bool (*write)(const char *p, unsigned n, void *ctx), void *ctx);
-/* lines dropped (full ring) since the last call */
+/* lines dropped (full ring, or a kept line that gave way) since the last call */
 unsigned log_ring_take_dropped(void);
+/* A line that must not be lost (one per failure, from one thread at a time): its own small store that
+ * ordinary lines never fill, drained first. Never waits; a full store lets its oldest kept line go (counted). */
+#define LOG_RING_KEPT 3
+#define LOG_RING_KEPT_LINE 120
+void log_ring_put_kept(const char *line, unsigned n);
 #endif

@@ -253,7 +253,7 @@ void room_board_postcard(uint16_t *cell, const room_picture *pic, const char *ti
 	room_board_text(cell, ROOM_BOARD_CELL, 2, 40, 63, t, INK);
 	char what[16], when[16];
 	if (kind == ROOM_CARD_CONTINUE) snprintf(what, sizeof(what), "CONTINUE");
-	else snprintf(what, sizeof(what), "SLOT %d", (unsigned)(slot + 1) % 100);   // the player counts 1..12; slot is the card index (bb_slots.h)
+	else snprintf(what, sizeof(what), "%d", (unsigned)(slot + 1) % 100);   // the number alone: the player counts 1..12; slot is the card index (bb_slots.h). "POSTCARD 12" is 43 px of the 39 left beside the date
 	date_text(when, sizeof(when), time);
 	room_board_text(cell, ROOM_BOARD_CELL, 2, 46, 62 - text_w(when) - 2, what, rgb(96, 92, 104));
 	room_board_text(cell, ROOM_BOARD_CELL, 62 - text_w(when), 46, 63, when, POSTMARK);

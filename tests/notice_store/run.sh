@@ -10,3 +10,7 @@ cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-r
  -I"$root/tests/app/host" -I"$root/include/breadbox" \
  "$root/tests/notice_store/check.c" -lz "${flags[@]}" -o "$out/check"
 "$out/check"
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -O1 \
+ -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$root/tests/app/host" -I"$root/include/breadbox" \
+ "$root/tests/notice_store/migrate.c" -Wl,--wrap=rename -lz -o "$out/migrate"
+(cd "$out" && ./migrate)

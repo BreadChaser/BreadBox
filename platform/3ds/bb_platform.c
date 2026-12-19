@@ -1,9 +1,9 @@
 /* Console budget checks are outside the portable registry/session controller. */
 #include <malloc.h>
+#include <string.h>
 #include <reent.h>
 #include "cold_code.h"
 #include "bb_arena.h"
-#include "../../build/systems/arena-size.h"
 #include "icons.h"
 #include "app_log.h"
 #include "app_config.h"
@@ -18,29 +18,22 @@
 #include "bb_system.h"
 #include "icons.h"
 #include "scene.h"
+#include "menu_look.h"
 #include "bb_index.h"
 #include "shelf.h"
 #include "room.h"
+#include "look_theme.h"
 #include "bb_memprobe.h"
 #include "bb_save.h"
 #include "libui.h"
 #include "whatsnew.h"
+extern void theme_assets_restore_top(void) __attribute__((weak));
 extern char *fake_heap_end;
 uint32_t bb_heap_available(void)
 {
  return bb_heap_bytes((unsigned)mallinfo().fordblks,(uintptr_t)_sbrk_r(_impure_ptr,0),(uintptr_t)fake_heap_end);
 }
 unsigned bb_platform_model(void) {return g_new3ds?BB_NEW:BB_OLD;}
-bool bb_platform_budget(const bb_system_t *system)
-{
- unsigned model=g_new3ds?BB_NEW:BB_OLD;
- const bb_budget *b=&system->budget[model];
- if(!(system->models & (1u<<model)) || b->keep_kib)return false;
- unsigned heap=bb_heap_available();
- return b->heap_kib<=heap/1024 &&
-        b->linear_kib<=linearSpaceFree()/1024 && b->exec_kib<=BB_EXEC_BYTES/1024;
-}
-
 /* A GPU copy whose end is really waited for (video.c's thumbnail of the game's picture): through
  * citro3d's own queue, waited for at its frame boundary. C3D_SyncTextureCopy waits for a PPF
  * event, and one an earlier transfer left latched (the frame presented just before) let it
@@ -54,7 +47,7 @@ void bb_sync_texture_copy(u32 *in, u32 indim, u32 *out, u32 outdim, u32 size, u3
  video_gpu_idle();
 }
 
-void bb_platform_restore_menu(void)
+BB_COLD_SIZE BB_MENU_CODE void bb_platform_restore_menu(void)
 {
  room_pace_return_start();
  if(!aptShouldClose()) {
@@ -63,8 +56,12 @@ void bb_platform_restore_menu(void)
   if(gspHasGpuRight())icons_preload();
   /* the room's 400x240 target before the bookshelf's spine atlases take the
    * VRAM (after a game the library opens first): the order of a fresh start */
-  if(gspHasGpuRight())room_scene_open();
-  if(gspHasGpuRight()){libui_init();bb_whatsnew_prepare();}
+  if(gspHasGpuRight()) {
+   bool look_ready=menu_look_apply(g_cfg.theme,MENU_LOOK_RESUME);
+   if(theme_assets_restore_top)theme_assets_restore_top();
+   libui_init();bb_whatsnew_prepare();
+   if(!look_ready)menu_look_room_notice();
+  }
   shelf_restore_request();
  }
 }
@@ -73,7 +70,7 @@ bool bb_platform_claim(const bb_system_t *s)
 {
  return bb_exec_claim(s);
 }
-void bb_platform_drop(void)
+BB_COLD_SIZE void bb_platform_drop(void)
 {
  bb_exec_release();
  bb_mem_probe("system ended",NULL);
@@ -83,3 +80,5 @@ int bb_platform_count(const bb_system_t *system)
 {
  return bb_index_count(system);
 }
+
+#include "video_scanout.inc"

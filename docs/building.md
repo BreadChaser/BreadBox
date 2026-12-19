@@ -27,7 +27,7 @@ tools/build/container.sh bash tools/build/ci.sh all
 make -j3                # BreadBox 3dsx and ELF
 make -j3 release        # installable CIA and its executable container, numbered as this version's release
 make -j3 cia VERSION=N  # a test CIA (alias: make breadbox); N from the title numbers below
-make BB_EXPERIMENTAL_NES=1   # adds the experimental QuickNES system
+make BB_EXPERIMENTAL_NES=0   # leaves out NES (QuickNES; on by default)
 make BB_EXPERIMENTAL_GB=0    # leaves out Game Boy and Game Boy Color (on by default)
 make BB_GB_LAYER3D=0         # leaves out layered 3D for Game Boy and Game Boy Color (on by default)
 ```
@@ -44,8 +44,7 @@ headers, which the renderer and batching code include.
 
 `apps/breadbox.mk` selects packaging, object directories, the system list and the
 version header. `include/breadbox/app_policy.h` supplies compile-time names, SD
-roots, title IDs, release URLs and the PS1 preset feed. The PS1 preset pack is
-still published on the frozen PSX3D release page. On first start, BreadBox
+roots, title IDs, release URLs and the [game data feed](data-pack.md). On first start, BreadBox
 imports compatible settings, memory cards, and save states from
 `sdmc:/3ds/PSX3D`; it leaves the original files in place.
 
@@ -92,6 +91,14 @@ Use makerom with `tools/build/makerom-version-fix.patch`, as the container does.
 Stock makerom can drop version bits. Packaging parses the resulting TMD and
 checks the requested version and the BreadBox title ID. Always run makerom from
 the repository root: RSF RomFS paths are relative to that directory.
+
+### Old 3DS memory mode
+`make cia` sets the exheader `SystemMode` the Old 3DS reads via `OLD_MEMORY_MODE` (default `80MB`; pass
+`OLD_MEMORY_MODE=64MB` for the normal 64 MB fallback). `80MB` grants 80 MiB of application memory on Old 3DS/2DS
+at the price of a console restart when the app starts and again when it quits. A New 3DS reads `SystemModeExt`
+(`124MB`) and ignores `SystemMode`. The executable is identical for both values: at start-up it reads the memory it
+was given (`include/breadbox/heap_split.h`, `platform/3ds/bb_memory_mode.c`). A `.3dsx` always runs in the host's
+normal mode.
 
 ## Tests and layout
 
@@ -240,8 +247,8 @@ page.
 
 Every link prints `Menu layout gaps:` with, for code, constants, data and late
 zeroed state, the gap room in total, what marked definitions use and what is
-free. `tools/layout/gap-budget.json` holds the free room measured at one base
-commit; branches never edit it. A branch that takes (or frees) room declares
+free. `tools/layout/gap-budget.json` records the room measured at the base
+commit. Feature branches leave the base measurements alone. A branch that takes (or frees) room declares
 its draw in a file of its own, `tools/layout/gap-budget.d/<feature>.json`
 (bytes taken per kind, for `shipping` and `gb_on`; a file without `gb_on` takes
 its shipping draw in the Game Boy build too, since the code is in both). The layout
@@ -253,12 +260,26 @@ never edit the same line, so one landing never makes the other re-record.
 declaration and the projected free room; `merge-to-trunk.sh` refuses a merge
 whose projected room would cross a fail floor.
 
-The link warns when free code room drops under 96 KiB and fails under 48 KiB
-(constants: 4 KiB and 1 KiB; data and late zeroed state warn under 1 KiB and
-stop at zero). The growth test sizes its fixture from the free room of the
-build under test (75 % of each kind, `GAP_FILL` to change it), proves the
-packer and all pins under that load, and checks that an over-full fixture is
-refused. Nobody edits a fixture size.
+The link warns below 96 KiB of text and 4 KiB of read-only room. It fails
+below 20,948 B of text, or 8 KiB for Game Boy rapid-input hooks, and below
+1 KiB of read-only room. The same floors apply to the release link, which
+has far more room: it leaves the development commands out (127,406 B of
+text free on 2026-12-15, when the developer build had 37,934 B). When a
+floor changes, measure the release link again as well. The text and read-only floors reserve space for
+later work in the developer builds and console test packages. The
+2026-12-11 links measured up to 9,324 B of text, 908 B of read-only and
+272 B of late zeroed room used by hooks; on 2026-12-15 the Game Boy
+rapid-input link took 14,804 B of text with folders on (12,256 B at
+384e0919d later that day). The bundle release CIA had
+151,924 B of text, 5,458 B of read-only and 12,851 B of initialized room
+free. Change a floor only after measuring all six links with alarms on:
+plain, Game Boy-off console hooks and Game Boy rapid-input hooks, each
+with folders off and on.
+
+Initialized and late zeroed room warn below 1 KiB and stop at zero. The
+growth test sizes its fixture from the build’s free room (75 % of each
+kind, adjustable with `GAP_FILL`), proves the packer and pins under that load,
+and checks that the packer refuses an over-full fixture.
 
 Fixed layout windows keep the image stable around unmarked code. Each block of
 the GBA and PlayStation build that grows freely (the frontend's code, its
@@ -300,8 +321,14 @@ Boy on; `tools/build/hooks-link.sh`, which reads `<name>.patch` files from the
 directory in `BB_TEST_HOOKS`). Hook code and data are marked for the gap pool
 like any menu code, so a change that leaves too little room for them fails
 here, before the test packages break. The import, postcard file, cover fetch
-and cheat menu objects compile for size in all builds. Fixture builds also
-compile the remote, fixture and tracing objects for size. The gap floors
+and cheat menu objects, and the services that never run inside a game's frame
+(library index, old GBA progress import, Share), compile for size in
+all builds (`COMPACT_OFILES` in `build/3ds/Makefile`); code a game calls every
+frame stays `-O2`. Their unmarked code sits in the frontend window after its
+last pinned function, so the bytes it gives up become gap room at the
+window's end. Fixture builds also
+compile the remote, fixture and tracing objects and the list look (whose
+cold drawing code goes to the gaps there) for size. The gap floors
 apply to the fixture links too. Without `BB_TEST_HOOKS` (a contributor's
 build, GitHub's build) the step prints one line and is skipped.
 
@@ -320,11 +347,10 @@ serial helpers), which it can therefore never move; that window has no spare
 room, so new cold code is `BB_MENU_CODE`. A `BB_MENU_OBJECT` file moves its
 cold code to the gaps too.
 
-Game Boy is on by default, and a build without it (`BB_EXPERIMENTAL_GB=0`) has the same layout: the core is an image loaded at run time
+Game Boy and NES are on by default, and builds without either (`BB_EXPERIMENTAL_GB=0`, `BB_EXPERIMENTAL_NES=0`) keep the same fixed windows and core pins: each core is an image loaded at run time
 (`docs/dev/loadable-core.md`) and its adapter is in the gaps. CI's layout step builds the Game Boy-off configuration too and fails unless
 every pin, fixed window and hot block holds and the PlayStation and GBA code words equal the shipping build's
-(`tools/layout/gb-report.sh`, `config-report.py --require`). NES builds have no fixed windows; the layout checks skip
-them with a message.
+(`tools/layout/gb-report.sh`, `config-report.py --require`). `tools/layout/nes-report.sh` compares the default build against NES-off and NES-only.
 Function approvals in `accepted-changes.json` leave the data pins in force.
 
 Words count as relocations only when the value lands inside the same symbol's
@@ -392,6 +418,9 @@ review all frozen-name and per-function changes. Never re-record from an
 unqualified candidate. `baseline_guard.py` continues to restrict `--record` to
 the original accepted hardware ELF; public-source qualification did not grant
 permission to erase the existing frozen name contract.
+
+SD game folders and Save Slots are on by default. Use `make BB_NEW_GAME_FOLDERS=0` for the loose fallback.
+CI runs `host-tests` (folders), then `host-tests-loose`. Both layouts must pass.
 
 `make host-tests` requires no built ELF or reference download. Real-ELF
 baseline negative controls belong to `ci.sh layout`, which always enforces the

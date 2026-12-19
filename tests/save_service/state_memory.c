@@ -76,22 +76,24 @@ int main(int argc,char **argv)
  assert(!linear_live);
  /* Another launch: the "Continue?" check finds the point and it resumes while the heap is fragmented. */
  begin();position=0;fragmented=true;
- uint32_t saved=0;
- assert(bb_save_can_load(BB_SLOT_CONTINUE,&saved));
+ assert(bb_save_exists(BB_SLOT_CONTINUE));
  assert(bb_save_state(BB_SLOT_CONTINUE,false) && position==43);
  assert(bb_save_state(postcard,false) && position==42);
  fragmented=false;assert(bb_save_end(false));bb_save_settle();
  assert(!linear_live && linear_used>=4);
  /* Linear memory for one buffer only: the postcard's new state takes it, so the copy it replaces is
-  * checked by streaming; the overwrite rotates (the earlier copy becomes the backup). It loads back
+  * checked by streaming and the rotated copy moves into history. It loads back
   * with two (the state and the battery copy it restores). */
  char card[32];snprintf(card,sizeof(card),"game.state%u",postcard);
  begin();position=51;fragmented=true;linear_cap=1;
  assert(bb_save_state(postcard,true));
  position=0;linear_cap=2;assert(bb_save_state(postcard,false) && position==51);
  linear_cap=~0u;fragmented=false;assert(bb_save_end(false));bb_save_settle();
- char card_bak[40];snprintf(card_bak,sizeof(card_bak),"%s.bak",card);
- assert(file_position(card)==51 && file_position(card_bak)==42 && !linear_live);
+ hist_entry_t earlier[HIST_RING];
+ int kept=history_list("test-test-unique",false,earlier,HIST_RING);
+ assert(file_position(card)==51 && kept>=2 && !linear_live);
+ assert(earlier[0].kind==HIST_SAVE && !strcmp(earlier[0].ext,".state1") && file_position(earlier[0].path)==42);
+ assert(earlier[1].kind==HIST_SAVE && file_position(earlier[1].path)==41);
  /* No memory anywhere to check either copy: a Continue point whose current file is damaged (header
   * intact) never pushes the good backup out; the damaged one is set aside (.bad), bytes kept. */
  begin();position=98;assert(bb_save_state_end(BB_SLOT_CONTINUE,true));assert(bb_save_end(false));bb_save_settle();

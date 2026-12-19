@@ -3,6 +3,9 @@
 #include "statsview.h"
 #include <stddef.h>
 #include <stdint.h>
+#ifndef BB_DEV_REMOTE
+#define BB_DEV_REMOTE 1   /* local builds keep console testing; a release build sets 0 */
+#endif
 /* Explicit switches.txt opt-in only. No sockets/threads/probes when disabled. */
 extern bool dev_remote, dev_bench, dev_bench_home;
 extern char dev_token[96], dev_update_url[256];
@@ -37,6 +40,10 @@ void dev_game_started(const char *title, bool state_ok);
  * before the first frame: dev_game_started reports the failure and the next dev_tick leaves the game. */
 void dev_game_refused(const char *why);
 void dev_game_ended(bool ok);
+#ifdef BB_REMOTE_RUN_FAILED_REPLY
+char *dev_load_failed_reply(size_t *cap);
+bool dev_reply_load_failure(const char *reason);
+#endif
 void dev_system_sample(const char *system, double elapsed, unsigned emulated, unsigned drawn, unsigned shown, double emu_ms, double present_ms, const char *audio, double guest_fps, const char *fields);
 void dev_sample(const statsview_sample *s, const char *probe, int top_lum, double cycles, double ev0,
                 double ev1);

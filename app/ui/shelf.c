@@ -1,3 +1,4 @@
+#include "bb_loading.h"
 #include "ui_trace_views.h"
 /* BreadBox bookshelf controller (room themes): content, navigation, motion and
  * launch. Painting is shelf_scene*.c; the screens are components/shelf.inc.
@@ -35,6 +36,7 @@
 #include "bb_index.h"
 #include "devtools.h"
 #include "shelf.h"
+#include "bb_card_postcards.h"
 #include "library_model.h"
 #include "cold_code.h"
 #include "list_look.h"
@@ -42,17 +44,19 @@
 #include "shelf_input.h"
 #include "covers_match.h"
 #include "safefile.h"
-#include "presetupdate.h"
+#include "bb_datapack.h"
 #include "ui_motion.h"
 #include "ui_follow.h"
 #include "doodle.h"
 #include "bb_after_game.h"
+#include "shelf_color_cache.h"
+#include "shelf_colors.h"
 
 #define DT (1.0f / 120)
 #define SLOT_X0 40.0f       // first spine edge on every shelf, mm
 #define ROW_GAP_MIN 180.0f  // board to board, mm (the mock's three shelves)
 #define CASE_W_MIN 640.0f
-#define MAX_BOXES 1024
+#define MAX_BOXES SHELF_CACHE_MAX
 #define MAX_ROWS 8
 
 static shelf_view view;
@@ -62,9 +66,6 @@ static shelf_box *boxes;
 static int nboxes;
 static unsigned generation;
 static bool favorite_rebuild_pending;
-// what the shelves were built from: the shared index and every system's published count
-// (the PlayStation library is published after the index settles)
-static unsigned library_key(void) { return bb_index_generation() * 2654435761u + (unsigned)bb_system_total(); }
 
 const void *shelf_picked(void) { return NULL; }
 
@@ -73,32 +74,38 @@ static float ease(float x) { return ui_motion_ease(x); }
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 static float rnd(int i) { float x = sinf(i * 127.1f + 311.7f) * 43758.5453f; return x - floorf(x); }
 
+static BB_MENU_CODE void lay_out_row(int r, bool keep_scale)
+{
+	shelf_row *row = &rows[r];
+	bb_library_sort(row, view.sort);
+	row->hmax = 0;
+	for (int i = 0; i < row->n; i++) row->hmax = fmaxf(row->hmax, row->box[i].h);
+	if (!keep_scale) row->s = row->hmax > 0 ? fminf(SHELF_CLOSE_MAX, SHELF_CLOSE_PX / row->hmax) : SHELF_CLOSE_MAX;
+	const float s = row->s;
+	float x = SLOT_X0;
+	for (int i = 0; i < row->n; i++) {
+		shelf_box *b = &row->box[i];
+		float gap = 1.2f + rnd(r * 50 + i) * 1.6f;
+		// whole close-up pixels: left edge, thickness and height
+		float left = roundf((x + gap) * s) / s;
+		b->t = fmaxf(1, roundf(b->t * s)) / s;
+		b->h = roundf(b->h * s) / s;
+		b->x = left + b->t / 2;
+		x = left + b->t;
+	}
+	row->hmax = 0;   // now on the grid too
+	for (int i = 0; i < row->n; i++) row->hmax = fmaxf(row->hmax, row->box[i].h);
+	row->end = x;
+}
+
 static void lay_out(void)
 {
-	float maxh = 0, end = CASE_W_MIN - 60;
-	for (int r = 0; r < view.nrows; r++) {
-		shelf_row *row = &rows[r];
-		bb_library_sort(row, view.sort);
-		row->hmax = 0;
-		for (int i = 0; i < row->n; i++) row->hmax = fmaxf(row->hmax, row->box[i].h);
-		float s = row->s = row->hmax > 0 ? fminf(SHELF_CLOSE_MAX, SHELF_CLOSE_PX / row->hmax) : SHELF_CLOSE_MAX;
-		float x = SLOT_X0;
-		for (int i = 0; i < row->n; i++) {
-			shelf_box *b = &row->box[i];
-			float gap = 1.2f + rnd(r * 50 + i) * 1.6f;
-			// whole close-up pixels: left edge, thickness and height
-			float left = roundf((x + gap) * s) / s;
-			b->t = fmaxf(1, roundf(b->t * s)) / s;
-			b->h = roundf(b->h * s) / s;
-			b->x = left + b->t / 2;
-			x = left + b->t;
-			if (b->h > maxh) maxh = b->h;
-		}
-		row->hmax = 0;   // now on the grid too
-		for (int i = 0; i < row->n; i++) row->hmax = fmaxf(row->hmax, row->box[i].h);
-		row->end = x;
-		if (x > end) end = x;
-	}
+ float maxh = 0, end = CASE_W_MIN - 60;
+ for (int r = 0; r < view.nrows; r++) {
+  lay_out_row(r, false);
+  maxh = fmaxf(maxh, rows[r].hmax);
+  end = fmaxf(end, rows[r].end);
+ }
 	view.row_gap = maxh + 43 > ROW_GAP_MIN ? maxh + 43 : ROW_GAP_MIN;
 	view.case_w = end + 60;
 	view.case_top = view.nrows * view.row_gap;
@@ -107,16 +114,9 @@ static void lay_out(void)
 	view.layout++;
 }
 
-// Shelves from the registry: Favorites on top, then every system with games.
-// The return pending after a game, or while the open shelf's system is read in again: one target, one rule.
-// Set by: a game that ended (visit_begin: its shelf opens if it was started there or shown by the dev remote, else
-// the systems screen chooses its system), or a build without the open shelf's system (its library read in again).
-// Applied (return_try) once the system's shelf holds the game, found by its catalog path and never by row, or once a
-// scan that finished after it was set is complete: then the shelf without that game (the one played last selected).
-// Cleared for good by: applying it, a key that changes the view, leaving the Collection, a scan finished after it
-// was set with no shelf for that system, a scan that ended after it was set without a complete result. Meanwhile
-// no other system's shelf stands in for it: the systems screen.
-// Once applied, later builds keep that game chosen by its key (sel_recall), as they keep every shelf's choice.
+// After play or a catalog rebuild, keep the return target by system and catalog path.
+// Use the systems wall until that shelf publishes. Clear the target on player navigation,
+// a settled scan without it, or a failed scan. Later builds keep the chosen box by key.
 static struct { const bb_system_t *sys; char *path; bool open; unsigned scans; } ret BB_LATE_BSS;   // path: heap, a 512 byte static would not fit the late zeroed window
 // the game a shelf started: its system and catalog path (the path a system reports back can differ: a disc list)
 static const bb_system_t *launched_sys;
@@ -142,7 +142,7 @@ static int row_of(const bb_system_t *s, int fallback)
 // Each shelf's chosen box, by system, also while that shelf is missing from a build.
 static const bb_system_t *sel_sys[MAX_ROWS];
 static int sel_box[MAX_ROWS], nsel;
-static bool sel_clamped[MAX_ROWS];
+static bool sel_clamped[MAX_ROWS], list_unseen;   // list_unseen: rebuilt, not yet presented (shelf_unseen_keys)
 static char sel_key[MAX_ROWS][sizeof(((shelf_box *)0)->key)];
 static void sel_remember(const bb_system_t *s, int box, const char *key)
 {
@@ -169,87 +169,6 @@ static void sel_capture(int r)
 	if (!sel_clamped[r] || view.sel[r] != edge)
 		sel_remember(rows[r].system, view.sel[r], rows[r].n ? rows[r].box[view.sel[r]].key : "");
 }
-// Box colours by game identity (system + key). Learnt from the small covers a box a frame, they are kept across
-// rebuilds (a library publication makes the boxes again) and come back from the kept boxes after a game, also when
-// the library was published again meanwhile. Freed with the shelf: nothing of it rides through a game.
-typedef struct { const bb_system_t *system; u64 key; u32 color, accent; bool nocover, logo, old; } box_color;
-static struct { box_color *v; int n; unsigned thumbs_made; } colors;
-static BB_MENU_CODE int color_cmp(const void *a, const void *b)
-{
- const box_color *x=a,*y=b;
- if(x->system!=y->system)return (uintptr_t)x->system<(uintptr_t)y->system?-1:1;
- return x->key<y->key?-1:x->key>y->key;
-}
-// One game's entries in order of trust: a colour before "no cover", then the newer one.
-static BB_MENU_CODE int color_rank_cmp(const void *a, const void *b)
-{
- const box_color *x=a,*y=b;
- int c=color_cmp(a,b);
- return c?c:(x->color==0)!=(y->color==0)?(x->color==0)-(y->color==0):x->old-y->old;
-}
-// A box's entry, if it knows anything (a colour, "no cover", a logo on the card).
-static BB_MENU_CODE bool color_entry(const shelf_box *b, box_color *out)
-{
- if(!(b->color || b->nocover || b->logo) || !b->key[0])return false;
- *out=(box_color){b->system,covers_name_hash(b->key),b->color,b->accent,b->nocover && !b->color,b->logo,false};
- return true;
-}
-// Known entries (n of them, from boxes or the kept file) join the table: they replace older entries of the same game.
-static BB_MENU_CODE void colors_join(const box_color *add, int n)
-{
- box_color *v=n?malloc((size_t)(colors.n+n)*sizeof(*v)):NULL;
- if(!v)return;
- int m=0;
- for(int i=0;i<n;i++)v[m++]=add[i];
- for(int i=0;i<colors.n;i++){v[m]=colors.v[i];v[m++].old=true;}
- qsort(v,m,sizeof(*v),color_rank_cmp);
- int k=0;
- for(int i=0;i<m;i++)if(!k || color_cmp(&v[k-1],&v[i]))v[k++]=v[i];
-  else v[k-1].logo|=v[i].logo;   // a game's logo seen on the card in any of its entries stays known
- for(int i=0;i<k;i++)v[i].old=false;
- free(colors.v);colors.v=v;colors.n=k;
-}
-static BB_MENU_CODE void colors_remember(const shelf_box *b, int n)
-{
- int known=0;
- box_color e;
- for(int i=0;i<n;i++)known+=color_entry(&b[i],&e);
- box_color *add=known?malloc((size_t)known*sizeof(*add)):NULL;
- if(!add)return;
- int m=0;
- for(int i=0;i<n;i++)if(color_entry(&b[i],&add[m]))m++;
- colors_join(add,m);
- free(add);
-}
-// A small cover was made (downloaded or filled), maybe for a box off screen: "no cover" is no longer known.
-static BB_MENU_CODE void colors_covers_changed(void)
-{
- unsigned made=covers_thumbs_made();
- if(made==colors.thumbs_made)return;
- colors.thumbs_made=made;
- for(int i=0;i<nboxes;i++)boxes[i].nocover=false;
- int k=0;
- for(int i=0;i<colors.n;i++)if(colors.v[i].color || colors.v[i].logo){   // a logo on the card stays known
-  colors.v[k]=colors.v[i];
-  if(!colors.v[k].color)colors.v[k].nocover=false;
-  k++;
- }
- colors.n=k;
-}
-static BB_MENU_CODE void colors_apply(shelf_box *b, int n)
-{
- for(int i=0;i<n && colors.n;i++) {
-  if(!b[i].key[0])continue;
-  box_color q={b[i].system,covers_name_hash(b[i].key),0,0,false,false,false};
-  const box_color *c=bsearch(&q,colors.v,colors.n,sizeof(q),color_cmp);
-  if(!c)continue;
-  b[i].logo|=c->logo;
-  if(b[i].color && b[i].accent)continue;
-  if(!b[i].color)b[i].color=c->color;
-  if(!b[i].accent)b[i].accent=c->accent;
-  if(!b[i].color)b[i].nocover=c->nocover;
- }
-}
 static void build(void)
 {
 	favorite_rebuild_pending=false; // this build satisfies any deferred Favorite geometry
@@ -258,7 +177,7 @@ static void build(void)
 	// while) and the pulled box by system, never by position (a PlayStation game used to come back
 	// on the Game Boy Advance shelf).
 	int nkeep = view.nrows;
-	for (int r = 0; r < nkeep; r++) sel_capture(r);
+	for (int r = 0; r < nkeep; r++) if (rows[r].box) sel_capture(r);
 	const bb_system_t *row_sys = nkeep ? rows[view.row].system : NULL, *hsel_sys = nkeep ? rows[view.hsel].system : NULL,
 		*prow_sys = nkeep && view.prow < nkeep ? rows[view.prow].system : NULL;
 	int keep_row = nkeep ? view.row : -1, keep_hsel = view.hsel, keep_prow = view.prow;
@@ -268,10 +187,10 @@ static void build(void)
 	// The library as it is before it is read: a publication during the build (the index worker) leaves it stale, so
 	// the next poll builds again. Taken after the build, a GBA list published mid-build was never shown (2026-11-27).
 	const unsigned key = library_key();
-	colors_remember(boxes, nboxes);   // the colours learnt so far stay with their games
+	shelf_colors_remember(boxes, nboxes);   // the colours learnt so far stay with their games
  nboxes=bb_library_build(rows,MAX_ROWS,boxes,MAX_BOXES,&view.nrows,&view.total,
   view.last_title,sizeof(view.last_title),shelf_geometry_fill);
-	colors_apply(boxes, nboxes);
+	shelf_colors_apply(boxes, nboxes);
 	lay_out();
 	if (nkeep) {
 		for (int r = 0; r < view.nrows; r++) view.sel[r] = sel_recall(rows[r].system);
@@ -296,6 +215,20 @@ static void build(void)
 	generation = key;
 }
 
+// Keep the system rows, cover hints and spine cells. Removing a Favorite
+// while looking at that row must also keep the scale of its baked spines.
+static BB_MENU_CODE void refresh_favorites(void)
+{
+ shelf_row *fav = &rows[0];
+ if (view.row != 0) sel_capture(0);
+ shelf_colors_remember(fav->box, fav->n);
+ nboxes = bb_library_favorites(fav, boxes, view.total, MAX_BOXES);
+ shelf_colors_apply(fav->box, fav->n);
+ lay_out_row(0, view.row == 0);
+ if (view.row != 0) view.sel[0] = sel_recall(NULL);
+ if (view.sel[0] >= fav->n) view.sel[0] = fav->n ? fav->n - 1 : 0;
+}
+
 static void pull(float to, float dur) { view.pfrom = view.pull; view.pto = to; view.pt0 = view.t; view.pdur = dur > .05f ? dur : .05f; view.rev = 0; view.sped = false; }
 // The take-out and the put-back run at the hands' clip lengths (squeezed they snap); any key
 // during one acts at once without a cut: it reverses from where it is, or hurries the rest.
@@ -307,7 +240,7 @@ static bool putting_back(void) { return view.pto == 0 && view.pull > .002f && pr
  * the load up to UI_SHELF_HANDS_WAIT_S, then goes without and does not wait again in this menu (the load goes on in the background: the next box may use it). */
 static BB_MENU_CODE int take_out_state(const shelf_row *wr, float waited)
 {
-	bool cover_ready = covers_full(wr->box[view.sel[view.row]].cover) || waited > UI_SHELF_COVER_WAIT_S;
+	bool cover_ready = covers_takeout_ready(wr->box[view.sel[view.row]].cover) || waited > UI_SHELF_COVER_WAIT_S;
 	if (!theme_is_room() || room_hands_failed()) return cover_ready ? 1 : 0;
 	if (room_hands_loaded()) {
 		if (shelf_scene_case_ready(&view) && cover_ready) return 2;
@@ -432,8 +365,7 @@ static float want_out = -1;   // when A asked for the selected box (-1: not)
 static ui_follow follow BB_LATE_BSS, follow_back BB_LATE_BSS;   // the one repeat of that A (or of the B that puts it back), kept until the box is out (in); ui_follow.h
 static int want_row, want_idx;   // which box it was
 static void follow_off(void) { want_out = -1; ui_follow_cancel(&follow); ui_follow_cancel(&follow_back); }   // leaving the shelf's box screen: no repeat press is kept for later
-// A card, HOME or a dialog took the screen and the clock restarts after it: whatever was kept before it is stale.
-// Every place that restarts the frame clock (`last`) goes through here, so the 0.5 s stall rule cannot be defeated by it.
+// Restart the frame clock after a card, HOME or a dialog, preserving the stall rule.
 static void clock_restart(u64 *last) { follow_off(); *last = svcGetSystemTick(); }
 // Sleep and HOME are told by the system, not guessed from the clock (the tick counter pauses in lid sleep).
 static aptHookCookie follow_apt_cookie BB_LATE_BSS;
@@ -465,25 +397,10 @@ static void favorite(void)
 	shelf_row *r = &rows[view.row];
 	if (!r->n) return;
 	shelf_box *b = &r->box[view.sel[view.row]];
- int live_row;
- if(!bb_library_favorite(boxes,nboxes,b,&live_row))return;
-	// A changed index also changes cover game indices. Defer geometry until the
-	// normal drain invalidates cover slots; a metadata-only rebuild is safe only
-	// while the exact published catalog is still current.
-	if(generation != library_key()){favorite_rebuild_pending=true;sfx_play(SFX_SELECT);return;}
-	// the Favorites shelf changes: keep the camera on the same game elsewhere
-	int row = view.row, sel = view.sel[row];
-	const bb_system_t *s = b->system; int srow = live_row;
-	bool out = view.pto == 1;
-	// Only shelf order changes here; the published catalog and cover slot indices do not.
-	build();
-	if (row == 0) {
-		view.sel[0] = sel < rows[0].n ? sel : rows[0].n ? rows[0].n - 1 : 0;
-		if (out) view.pull = view.pto = 0;
-	} else {
-		for (int i = 0; i < rows[row].n; i++)
-			if (rows[row].box[i].system == s && rows[row].box[i].row == srow) view.sel[row] = i;
-	}
+ if(!bb_library_favorite(boxes,nboxes,b))return;
+ // A new catalog must still go through the publication drain.
+ if(generation != library_key())favorite_rebuild_pending=true;
+ else refresh_favorites();
 	sfx_play(SFX_SELECT);
 }
 
@@ -497,15 +414,18 @@ static const shelf_box *chosen_box(void)
 	return view.level == SHELF_ONE && rows[view.row].n ? &rows[view.row].box[view.sel[view.row]] : NULL;
 }
 #define SHELF_LAUNCH_TITLE "Can't start this game"
+static void draw_top(void *unused);
 static const char *launch_why;   // why the last launch() failed
 static bool launch(char *path, size_t cap)
 {
 	const shelf_box *b = theme_is_room() ? shelf_pulled_box(&view) : chosen_box();
 	launch_why = BB_LIBRARY_LAUNCH_GONE;
 	if (!b) return false;
+	bb_card_postcards_drain("Opening game", draw_top);
  int row=-1;
  bool ok=bb_library_launch(b,path,cap,&launch_why,&row);
-	if (ok) {
+	if (!ok) bb_card_postcards_clear();
+	else {
 		bb_catalog_item item = {0};
 		bb_library_item(b->system, row, &item);
 		launched_sys = b->system;
@@ -532,32 +452,16 @@ static const ui_button_t *bar(int *count)
  return buttons;
 }
 
-static u32 shelf_bar_input(u32 keys)
-{
- int count;
- const ui_button_t *buttons = bar(&count);
- return ui_bar_input(buttons, count, keys);
-}
+static void draw_top(void *unused);
+#ifdef __3DS__
+static u32 shelf_bar_input(u32 keys) { return (keys & KEY_TOUCH) ? shelf_r15_touch(&view, keys, draw_top) : keys; }
+#else
+static u32 shelf_bar_input(u32 keys) { int count; const ui_button_t *buttons = bar(&count); return ui_bar_input(buttons, count, keys); }
+#endif
 
 // A check that could not read part of the card says so once per check, through the shared dialog.
 // Only a real read error: a slow or big card always finishes, and a memory limit keeps the games found before
 // (bb_index.h). No counts: the player can't act on them.
-#define SHELF_SCAN_TITLE "Some games may be missing"
-#define SHELF_SCAN_ERROR "BreadBox couldn't read part of your games folder. Check the SD card, then hold Y in your collection to check it again."
-static bool scan_stopped_early(void)
-{
-	return bb_index_status() == BB_INDEX_ERROR;
-}
-static bool scan_card(void)
-{
-	static unsigned told;
-	unsigned scans = bb_index_scans();
-	if (!scan_stopped_early() || scans == told) return false;
-	told = scans;
-	ui_confirm_notice(SHELF_SCAN_TITLE, SHELF_SCAN_ERROR, "A  Back", NULL, false);
-	return true;
-}
-
 static bool built, stats_stale;
 static int stats_at;
 // A return rebuild can wait for an in-flight cover read. Favorite/sort may
@@ -574,113 +478,8 @@ static bool cover_drain(bool needed)
  cover_drain_pending=true;
  return covers_stop();
 }
-// The shelves' boxes go to the game (shelf_release); a copy waits on the SD card, so the
-// shelf is there the moment the game ends, while the library is being read in again.
-#define BOXES_FILE PSX3D_DIR "/cache/shelf-boxes.dat"
-static struct { bool saved; int nboxes, off[MAX_ROWS], n[MAX_ROWS], nrows; unsigned generation; u64 games; } kept;
-// The shelf's games in order (system and identity of every box): equal means the same shelf, whatever the library's
-// publication count says (the index publishes the same games again after a game). Made once per build.
-static BB_MENU_CODE u64 boxes_games(void)
-{
- static unsigned layout;static u64 games;static bool known;
- if(known && layout==view.layout)return games;
- u64 h=1469598103934665603ull;
- for(int i=0;i<nboxes;i++)h=(h^(covers_name_hash(boxes[i].key)+(u64)(uintptr_t)boxes[i].system))*1099511628211ull;
- for(int r=0;r<view.nrows;r++)h=(h^(u64)rows[r].n)*1099511628211ull;
- layout=view.layout;games=h;known=true;
- return h;
-}
-static BB_MENU_CODE void keep_boxes(void)
-{
-	kept.saved = false;
-	kept.nrows = 0;
-	if (!boxes || !built || !nboxes) { log_printf("shelf: no boxes to keep (%d, built %d)\n", nboxes, built); return; }
-	colors_covers_changed();   // "no cover" kept only while no small cover was made since
-	mkdir(PSX3D_DIR "/cache", 0777);
-	FILE *f = fopen(BOXES_FILE, "wb");
-	bool ok = f && fwrite(boxes, sizeof(*boxes), nboxes, f) == (size_t)nboxes;
-	if (f) ok &= fclose(f) == 0;
-	log_printf("shelf: %d boxes kept for after the game: %s\n", nboxes, ok ? "written" : "not written");
-	if (!ok) return;
-	for (int r = 0; r < view.nrows; r++) { kept.off[r] = rows[r].box ? (int)(rows[r].box - boxes) : 0; kept.n[r] = rows[r].n; }
-	kept.nrows = view.nrows;
-	kept.nboxes = nboxes;
-	kept.generation = generation;
-	kept.games = boxes_games();
-	kept.saved = true;
-}
-// Owned worker snapshot: only the main thread installs it into the shelf.
-// What the kept boxes knew, as colour-table entries (32 B a game). The file is read a few boxes at a time: a buffer
-// for all of them (2.6 MB) was the biggest block of a return, and the small blocks made meanwhile (a library's
-// names) sat above it and split the Old 3DS's largest free block through the next game.
-static struct { int done, count, n; bool read, discard; unsigned failures; u64 retry_at; box_color *data; } restore BB_LATE_BSS;
-enum { RESTORE_CHUNK = 8 };
-static BB_MENU_CODE void restore_read(void *unused)
-{
- (void)unused;
- box_color *data = bb_index_cancelled() || restore.count <= 0 ? NULL : malloc((size_t)restore.count * sizeof(*data));
- shelf_box *chunk = data ? malloc(RESTORE_CHUNK * sizeof(*chunk)) : NULL;
- FILE *f = chunk ? fopen(BOXES_FILE, "rb") : NULL;
- if(f)safe_sd_lag();
- bool ok = f != NULL;
- int n = 0;
- for(int at=0; ok && at<restore.count; at+=RESTORE_CHUNK) {
-  int want = restore.count-at < RESTORE_CHUNK ? restore.count-at : RESTORE_CHUNK;
-  ok = fread(chunk, sizeof(*chunk), want, f) == (size_t)want;
-  for(int i=0; ok && i<want; i++) n += color_entry(&chunk[i], &data[n]);
- }
- if(f)fclose(f);
- free(chunk);
- if(!ok || bb_index_cancelled()){free(data);data=NULL;n=0;}
- restore.n=n;restore.data=data;__atomic_store_n(&restore.done,2,__ATOMIC_RELEASE);
-}
-void shelf_restore_request(void)
-{
- if(!kept.saved || __atomic_load_n(&restore.done,__ATOMIC_ACQUIRE))return;
- u64 now=svcGetSystemTick();
- if(restore.retry_at && now<restore.retry_at)return;
- restore.count=kept.nboxes;
- __atomic_store_n(&restore.done,1,__ATOMIC_RELEASE);
- if(!bb_index_defer_visible(restore_read,NULL)) {
-  __atomic_store_n(&restore.done,0,__ATOMIC_RELEASE);
-  restore.retry_at=now+SYSCLOCK_ARM11/10; // at most one failure per 100 ms, not per caller
-  if(++restore.failures>=3)kept.saved=false;
- } else {restore.failures=0;restore.retry_at=0;restore.read=false;}
-}
-static BB_MENU_CODE bool restore_boxes(void)
-{
- shelf_restore_request();
- if(__atomic_load_n(&restore.done,__ATOMIC_ACQUIRE)!=2)return false;
- if(restore.discard){free(restore.data);restore.data=NULL;restore.discard=false;__atomic_store_n(&restore.done,0,__ATOMIC_RELEASE);return false;}
- // Their colours at once, by identity, also into a library published again meanwhile (build() keeps them);
- // the live catalog owns geometry, favorites, history and navigation.
- bool data=restore.data!=NULL;
- if(data){colors_join(restore.data,restore.n);free(restore.data);restore.data=NULL;}
- restore.read|=data;
- if(built && boxes)colors_apply(boxes,nboxes);
- bool match=kept.saved && kept.nrows==view.nrows && library_key()==kept.generation;
- if(!match && kept.saved && !bb_index_complete())return false;
- if(match && restore.read && (!built || generation!=library_key()))return false;
- bool adopted=restore.read && match;
- restore.read=false;
- __atomic_store_n(&restore.done,0,__ATOMIC_RELEASE);
- kept.saved=false;
- if(adopted)log_printf("shelf: %d kept boxes published from worker (colors only, no relayout)\n",nboxes);
- return adopted;
-}
-// A rescan (Y): colours learnt again from the covers (they may have changed), cells made again with the next layout.
-static BB_MENU_CODE void colors_forget(void)
-{
- free(colors.v);colors.v=NULL;colors.n=0;
- for(int i=0;i<nboxes;i++){boxes[i].color=boxes[i].accent=0;boxes[i].nocover=boxes[i].logo=false;}
- kept.saved=restore.read=false;restore.discard=__atomic_load_n(&restore.done,__ATOMIC_ACQUIRE)!=0;   // a kept-box read from before it is dropped
- view.layout++;
-}
-// The kept boxes' colours are on the shelf (or there are none to wait for): a covered return may show it.
-static BB_MENU_CODE bool restore_colors_ready(void)
-{
- return !kept.saved || restore.read || (__atomic_load_n(&restore.done,__ATOMIC_ACQUIRE)==2 && !restore.data && built);
-}
+bool shelf_scene_launch_settled BB_LATE_BSS;
+
 // After a game: the played box's play time and date, once the index is back (no rebuild):
 // found by its path (started from the shelf, the TV's Continue or remotely), 16 boxes a frame
 static const bb_system_t *stats_sys;
@@ -719,7 +518,7 @@ static void first_view(void)
 }
 static void ensure_built(void)
 {
- if(restore_boxes()){first_view();return;}
+ if(shelf_colors_restore(&view, boxes, nboxes, built, generation)){first_view();return;}
 	if (!boxes) boxes = calloc(MAX_BOXES, sizeof(*boxes));
 	if (!boxes) return;
 	if (!built || generation != library_key()) { build(); built = true; }
@@ -746,7 +545,7 @@ bool shelf_preload_step(void)
 	unsigned key = library_key();
 	still = key == seen ? still + 1 : 0;
 	seen = key;
-	if (restore_boxes()) {shelf_preload_end(true); if(step==0)preload_step = 1; return false; }   // back from a game: as they were
+	if (shelf_colors_restore(&view, boxes, nboxes, built, generation)) {shelf_preload_end(true); if(step==0)preload_step = 1; return false; }   // back from a game: as they were
 	refresh_played();
 	if (step == 0 || (step == 3 && (!built || generation != key))) {   // the shelves, once the library index has settled
 		if (!library_settled(still)) {shelf_preload_end(true);return false;}
@@ -774,13 +573,14 @@ bool shelf_preload_step(void)
 }
 bool shelf_wall_pose(room_pose *out)
 {
-	if (!view.nrows) return false;   // the shelves' layout is kept while their boxes are given to a game
+	if (!view.rows || !view.nrows) return false;   // the shelves' layout is kept while their boxes are given to a game
 	return shelf_scene_wall_pose(&view, out);
 }
-void shelf_build_now(void)
+BB_MENU_CODE void shelf_build_now(void)
 {
-	if (!boxes) boxes = calloc(MAX_BOXES, sizeof(*boxes));
-	if (boxes && !view.rows) { build(); built = true; }
+ if (view.rows || boxes) return;
+ boxes = calloc(MAX_BOXES, sizeof(*boxes));
+ if (boxes) { build(); built = true; }
 }
 
 static void draw_top(void *unused);
@@ -807,30 +607,30 @@ void shelf_show(const bb_system_t *s, const char *path) { shelf_played(s, path);
 void shelf_new_visit(void) { visit.fresh = true; }   // the player chose Collection in the Room
 BB_MENU_CODE void shelf_continue_visit(void) { visit.shown = true; }
 
-// The cover gives the library time to publish the return target.
 #define SHELF_RETURN_MAX_TICKS (3ULL * SYSCLOCK_ARM11)
-// Then the visible spines get their final look behind it (colours, tints, system logo): a readiness wait,
-// capped. On the White a cold read of every small cover takes 1 s; the wait needs none of it when the kept
-// colours are back. At the cap the shelf shows what it has and the rest arrives on screen.
+// While covered, wait for the return target and visible spines. Reveal the available art at the deadline.
 #define SHELF_RETURN_ART_TICKS (SYSCLOCK_ARM11)
 #define SHELF_RETURN_PARTIAL_TICKS (SHELF_RETURN_MAX_TICKS - SYSCLOCK_ARM11 / 2)
 
 /* The active row can be ready while another adapter is still restoring its
  * catalog. The other rows determine the cubby layout and camera too. */
-static BB_MENU_CODE bool return_catalog_ready(void)
+static BB_MENU_CODE bool shelf_adapters_final(void)
 {
-	// The shelf as it is published now has the same games as the one we left: showing it now shows what the
-	// rescan will show (the colours come with the games), whatever the publication count says.
-	if (kept.nrows && kept.nrows == view.nrows && kept.nboxes == nboxes && generation == library_key() &&
-	    boxes_games() == kept.games) return true;
-	const bb_index_status_t status = bb_index_status();
-	if (status == BB_INDEX_ERROR || status == BB_INDEX_LIMITED) return true;
-	if (status == BB_INDEX_SCANNING || !bb_index_complete()) return false;
-	for (unsigned i = 0; i < bb_system_count; i++) {
+ for (unsigned i = 0; i < bb_system_count; i++) {
 		const bb_shell_ops *ops = bb_systems[i]->shell;
 		if (ops && ops->library_final && !ops->library_final()) return false;
 	}
 	return true;
+}
+static BB_MENU_CODE bool return_catalog_ready(void)
+{
+	// The shelf as it is published now has the same games as the one we left: showing it now shows what the
+	// rescan will show (the colours come with the games), whatever the publication count says.
+	if (shelf_colors_catalog_matches(&view, boxes, nboxes, generation)) return true;
+	const bb_index_status_t status = bb_index_status();
+	if (status == BB_INDEX_ERROR || status == BB_INDEX_LIMITED) return true;
+	if (status == BB_INDEX_SCANNING || !bb_index_complete()) return false;
+	return shelf_adapters_final();
 }
 
 static BB_MENU_CODE void return_place(shelf_view *v, int row, int at, bool open)
@@ -876,8 +676,7 @@ static void return_try(bool arriving, bool expired)
 	return_place(&view, r, at, ret.open);
 }
 
-// A visit from Home opens on the systems. A game reached from its shelf or
-// through Continue opens on that game, as does a game the dev remote shows.
+// Home opens on systems. Return from a game, Continue or the dev remote opens on that game.
 static bool visit_begin(void)
 {
 	bool returning = played.sys != NULL;
@@ -906,12 +705,12 @@ static BB_MENU_CODE int shelf_publications(bool launching,bool *publication_chan
                                           bool allow_partial)
 {
 		// Every visit follows publication, including a scan started in the room.
-		// Rebuild only after the held box is back and the catalog has settled.
+		// Let a cold shelf pick up new lists twice a second, with the box put back.
 		(*publication_changed) |= bb_index_poll(true); // Adapter presentation can finish after shared counts stop changing.
 		if(refresh_requested && bb_index_status()!=BB_INDEX_SCANNING && view.notice && !strcmp(view.notice,"Checking collection...")) {
-			view.notice=scan_stopped_early() ? NULL : "Collection checked";view.notice_t=view.t;   // an early stop has its card
+			view.notice=(bb_index_status() == BB_INDEX_ERROR) ? NULL : "Collection checked";view.notice_t=view.t;   // an early stop has its card
 		}
-		if (!returning && !launching && view.pull < .002f && scan_card()) {
+		if (!returning && !launching && view.pull < .002f && shelf_present_scan_error()) {
 			if (!aptMainLoop() || !gspHasGpuRight()) return 0;   // closed inside the card: no more drawing
 			settle_input(); clock_restart(last);
 		}
@@ -926,13 +725,16 @@ static BB_MENU_CODE int shelf_publications(bool launching,bool *publication_chan
 		// the library changed: the shelves again, once the covers' worker has paused (never
 		// waited for here: it may be in a download, a stalled frame of half a second)
 		static unsigned seen_key, still;
+		static u64 partial_at BB_LATE_BSS;
 		still = library_key() == seen_key ? still + 1 : 0;
 		seen_key = library_key();
+		bool partial = !bb_index_complete() && bb_index_busy() &&
+		               logic0 - partial_at >= SYSCLOCK_ARM11 / 2;
 		u64 l2 = svcGetSystemTick();
 		if(theme_is_room())room_scene_library_follow(false);   // the bookcase follows the library here too
 		u64 l3 = svcGetSystemTick();
-		if(kept.saved || __atomic_load_n(&restore.done,__ATOMIC_ACQUIRE))restore_boxes();
-		colors_covers_changed();
+		shelf_colors_restore(&view, boxes, nboxes, built, generation);
+		shelf_colors_covers_changed(boxes, nboxes);
 		refresh_played();
 		u64 l4 = svcGetSystemTick();
 		if (l4 - logic0 > SYSCLOCK_ARM11 / 125)   // over 8 ms: which part (the pace line only says "logic")
@@ -949,7 +751,7 @@ static BB_MENU_CODE int shelf_publications(bool launching,bool *publication_chan
 		}
 		const bool rebuild = view.pull < .002f && view.pto == 0 && want_out < 0 && !launching &&
 		                     (*publication_changed || generation != library_key()) &&
-		                     (allow_partial || returning || library_settled(still));   // behind the cover: build what is published
+		                     (allow_partial || returning || partial || library_settled(still));
 		if (returning) cover_drain_pending=false;   // the first presented frame releases the pause
 		if (cover_drain(rebuild)) {
 			// the covers' slots point at the old list: let them go. Not covers_reset(): that is the
@@ -958,7 +760,8 @@ static BB_MENU_CODE int shelf_publications(bool launching,bool *publication_chan
 			u64 t0 = svcGetSystemTick();
 			if (!covers_library_try_begin()) return -2;
 			covers_library_end();
-			build(); (*publication_changed)=false; favorite_rebuild_pending=false;
+			build(); (*publication_changed)=false; favorite_rebuild_pending=false; follow_off(); list_unseen = true;   // no row input (and no A kept for the old list) until one frame of the new list is out
+			partial_at=logic0;
 			if (returning) cover_drain_pending=false;
 			else cover_drain(false);
 			if(refresh_requested){view.notice="Collection updated";view.notice_t=view.t;}
@@ -971,6 +774,7 @@ static BB_MENU_CODE int shelf_publications(bool launching,bool *publication_chan
 
 static PSX3D_COLD u32 shelf_touch(u32 k)
 {
+#ifndef __3DS__
 		if (k & KEY_TOUCH) {
 			touchPosition tp;
 			hidTouchRead(&tp);
@@ -989,6 +793,7 @@ static PSX3D_COLD u32 shelf_touch(u32 k)
 				}
 			}
 		}
+#endif
  return k;
 }
 
@@ -1016,10 +821,10 @@ static PSX3D_COLD int shelf_system_keys(u32 k,u32 held,shelf_repeat *repeat,shel
 			// Rescan is a deliberate hold, including a held touch on its existing tab.
 			if(k & KEY_Y){view.notice="Hold Y to rescan";view.notice_t=view.t;}
 			u32 rescan_keys = held | (k & KEY_Y);
-			if (held & KEY_TOUCH) rescan_keys |= shelf_bar_input(KEY_TOUCH) & KEY_Y;
+			if (held & KEY_TOUCH) rescan_keys |= shelf_r15_rescan_held ? (shelf_r15_rescan_held(&view) ? KEY_Y : 0) : (shelf_bar_input(KEY_TOUCH) & KEY_Y);
 			if (shelf_hold_action(rescan_hold, (rescan_keys & KEY_Y) != 0, view.t)) {
 				if(!covers_stop_wait()){covers_resume();return -1;} covers_reset();
-				colors_forget();
+				shelf_colors_forget(&view, boxes, nboxes);
 				bb_games_dir_retry();
 				library_result loaded=library_load_result(g_cfg.games_dir,true);
                 if (!aptMainLoop()) return 0; // lifecycle takes ownership of the pause
@@ -1059,8 +864,30 @@ static __attribute__((noinline)) BB_MENU_CODE u32 follow_keys(u32 k, u32 shoulde
 	return k;
 }
 
-static BB_MENU_CODE bool shelf_game_keys(u32 k,u32 held,shelf_repeat *repeat,shelf_hold *rescan_hold,bool *launching)
+// Rows kept while a screen opened from the shelf still draws it: the shelf is not freed under it when that screen starts a
+// game session (shelf_release). A count, so a borrowing call may open another.
+static int rows_borrowed;
+BB_MENU_CODE void shelf_borrow_rows(void (*call)(void *), void *ud) { rows_borrowed++; call(ud); rows_borrowed--; }
+BB_MENU_CODE bool shelf_rows_borrowed(void) { return rows_borrowed > 0; }
+
+// Game Options and the card's shortcut screen draw this shelf synchronously, including after a shortcut audio session:
+// they run with the rows borrowed (shelf_borrow_rows), so a game session they start leaves the shelf standing.
+typedef struct { const bb_system_t *system; const bb_catalog_item *item; void (*draw_top)(void *); } options_call;
+static BB_MENU_CODE void options_open(void *ud)
 {
+	const options_call *c = ud;
+	bb_card_postcards_drain("Options", c->draw_top);
+	bb_settings_game(c->system, c->item->path, c->item->key, c->item->title, c->draw_top, NULL);
+}
+static BB_MENU_CODE bool shelf_game_keys(u32 k,u32 held,shelf_repeat *repeat,shelf_hold *rescan_hold,bool *launching,bool *postcard)
+{
+		*postcard = false;
+		const int card_rc = shelf_r15_card_keys ? shelf_r15_card_keys(&view, &k, &held, draw_top) : 0;
+		if (card_rc >= 2) {
+			if (card_rc == 3) { *postcard = true; view.play_t0 = view.t; *launching = true; sfx_play(SFX_LAUNCH); }
+			else settle_input();
+			return true;
+		}
 		const int was_row=view.row,was_sel=view.sel[view.row];
 		const u32 shoulder = (k | held) & (KEY_L | KEY_R);   // turns and pages use them up below; for a kept repeat they still are another key (held too: a tap between two polls leaves only the hold)
 		// one shelf
@@ -1099,7 +926,7 @@ static BB_MENU_CODE bool shelf_game_keys(u32 k,u32 held,shelf_repeat *repeat,she
 				k &= ~(KEY_L | KEY_R);
 			}
 		}
-		const bool moved = view.row != was_row || view.sel[view.row] != was_sel;
+		const bool moved = view.row != was_row || view.sel[view.row] != was_sel || card_rc == 1;
 		if (moved) k = ui_moved(k);   // a step, a repeat or a jump with A: the move only
 		// A while the box is asked for or coming out: kept once, applied when it is out (A, A = take out, play).
 		// The object is the box in the hand while one is out (a move puts it back and selects another), else the selection.
@@ -1148,8 +975,10 @@ static BB_MENU_CODE bool shelf_game_keys(u32 k,u32 held,shelf_repeat *repeat,she
 			const shelf_box *out = !theme_is_room() ? chosen_box() : (view.pto == 1 || view.pull > .002f) ? shelf_pulled_box(&view) : NULL;
 			if (out) {
                 bb_catalog_item item;
-                if(bb_library_resolve(out,&item)>=0)
-                    bb_settings_game(out->system,item.path,item.key,item.title,draw_top,NULL);
+                if(bb_library_resolve(out,&item)>=0) {
+                    options_call oc = { out->system, &item, draw_top };
+                    shelf_borrow_rows(options_open, &oc);
+                }
                 settle_input(); return true;
             }
 			else if (!theme_is_room()) sfx_cancel();   // a list without games: no game for Options (Sort is on the systems' bar)
@@ -1161,9 +990,8 @@ static BB_MENU_CODE bool shelf_game_keys(u32 k,u32 held,shelf_repeat *repeat,she
  return false;
 }
 
-// The covers this shelf will want, nearest the selection first: the chosen shelf outward from the chosen box
-// (the spines in view come first), then the other shelves nearest first. The covers fetch in this order while
-// nothing else waits. Rebuilt only when the selection, the shelf or the boxes moved.
+// Request the chosen shelf's nearest spines first, then the neighboring shelves.
+// Rebuild the request only when its selection, shelf or boxes change.
 static BB_MENU_CODE void shelf_cover_hint(void)
 {
 	if (view.nrows <= 0 || view.row < 0 || view.row >= view.nrows) return;
@@ -1187,10 +1015,23 @@ static BB_MENU_CODE void shelf_cover_hint(void)
 	covers_hint(ids, n, key);
 }
 
+static __attribute__((noinline, section(".bb_menu.text.shelf_poll_datapack")))
+void shelf_poll_datapack(bool launching, const ui_destination *entry)
+{
+	if (!launching && !entry && !input_keys_held() && view.pull < .002f &&
+	    fabsf(view.zoom - view.zto) <= .002f && fabsf(view.cv) <= 1.5f)
+		datapack_poll();
+}
+
 static BB_MENU_CODE void shelf_present(bool launching, u64 logic0, const ui_destination *entry)
 {
 	if (view.pto == 0 && view.pull <= .002f) room_hands_pull(true);   // the without-hands choice ends at put-back
+	if (launching && !bb_loading_active()) {
+		const shelf_box *box = chosen_box();
+		if (box) bb_loading_begin(box->title, box->key);
+	}
 	shelf_cover_hint();
+	if (!launching) covers_collection_start();
 	if (hands_cover.cover1 > 0 && covers_full(hands_cover.cover1 - 1)) {
 		log_printf("cover full-res for hands: %lu ms\n", (unsigned long)((svcGetSystemTick() - hands_cover.t0) / (SYSCLOCK_ARM11 / 1000)));
 		hands_cover.cover1 = 0;
@@ -1198,8 +1039,7 @@ static BB_MENU_CODE void shelf_present(bool launching, u64 logic0, const ui_dest
 	if (rows[view.row].n && view.level == SHELF_ONE)
 		covers_focus(rows[view.row].box[view.sel[view.row]].cover);
 	covers_pump();
-	// Apply downloaded presets in the library, before the next game starts.
-	if (!launching) presets_update_poll();
+	shelf_poll_datapack(launching, entry);
 	if (theme_is_room()) shelf_scene_frame(&view);
 	music_update();
 	const char *moment = launching ? "library start" : view.pull > .002f ? "library hands"
@@ -1230,7 +1070,7 @@ static void return_ready_log(u64 art, bool expired)
 	log_printf("return ready: %u ms after the game, art wait %lu ms%s, kept colors %s; %s\n", room_pace_return_ms(),
 	           (unsigned long)(art / (SYSCLOCK_ARM11 / 1000)),
 	           expired ? " (cover deadline)" : art >= SHELF_RETURN_ART_TICKS ? " (art cap)" : "",
-	           restore_colors_ready() ? "back" : "not back", what);
+	           shelf_colors_ready(built) ? "back" : "not back", what);
 }
 #endif
 
@@ -1252,7 +1092,7 @@ static BB_MENU_CODE bool shelf_first_frame(bool returning, bool allow_partial, b
 		*art_started = now;
 	}
 	bool ready = !returning || !theme_is_room() || expired || now - *art_started >= SHELF_RETURN_ART_TICKS ||   // kept shelf: its own colours
-	             ((restore_colors_ready() || covers_spine_kept_for(view.row < view.nrows ? view.rows[view.row].system : NULL)) && shelf_scene_prime(&view));
+	             ((shelf_colors_ready(built) || covers_spine_kept_for(view.row < view.nrows ? view.rows[view.row].system : NULL)) && shelf_scene_prime(&view));
 	covers_priming(returning && !ready);   // until the reveal the cover lanes serve this shelf's spines only
 #ifdef BB_UI_FIXTURES
 	if (ready && returning && theme_is_room()) return_ready_log(now - *art_started, expired);
@@ -1262,7 +1102,7 @@ static BB_MENU_CODE bool shelf_first_frame(bool returning, bool allow_partial, b
 
 // The page here that can be drawn on (doodle.h): the Room's game card ("game/<key>") or Collection card, the list looks'
 // shelf ("shelf/<system>", "shelf" for the systems).
-// What shelf_present sets round its frames: the bookcase at 1x, the room's 3D.
+// Use the same bookcase presentation as the shelf.
 static BB_MENU_CODE void shelf_doodle_frame(void *ud, bool on)
 {
 	(void)ud;
@@ -1280,8 +1120,29 @@ static BB_MENU_CODE u32 shelf_doodle_input(u32 k)
 	return doodle_page_input(k, page, &shelf_page);
 }
 
+static BB_MENU_CODE bool shelf_launch_ready(bool *launching,bool *launch_out,bool postcard)
+{
+ /* Keep the case on the top LCD through launch. Lists are ready immediately. */
+ bool ready=view.t-view.play_t0 > (theme_is_room()?shelf_scene_launch_seconds(&view):0);
+ if(postcard || ready)input_poll();
+ if(postcard && ((input_keys_down()|input_keys_held())&KEY_B)) {
+  bb_card_postcards_clear();
+  bb_loading_end();
+  *launching=*launch_out=false;
+  view.play_t0=-10;
+  ui_swap_enter();
+  ui_page_navigate(PAGE_POSTCARDS_BACK);
+  return false;
+ }
+ return ready;
+}
+
 static BB_MENU_CODE void shelf_leave(int result, bool publication_changed, bool raised)
 {
+	if (result != 1) bb_loading_end();
+	bb_card_postcards_drain("Collection", draw_top);
+	if (result != 1) bb_card_postcards_clear();
+	datapack_pause_validation();
 	// A consumed adapter notice must survive leaving before the rebuild gate opens.
 	if (publication_changed) shelf_library_changed();
 	if (!raised) room_pace_priority(false);
@@ -1291,19 +1152,39 @@ static BB_MENU_CODE void shelf_leave(int result, bool publication_changed, bool 
 	else cover_drain_pending=false; // transfer the pause to gameplay / APT; do not wake a job
 	// Returning to the same room keeps its music playing. Avoid clearing and
 	// immediately re-enqueuing the DSP wave buffer at the shelf/home handoff.
-	return_clear(); covers_priming(false); shelf_scene_launch = true; if (result != 1 && view.level != SHELF_ALL && theme_is_room() && aptMainLoop() && gspHasGpuRight() && shelf_scene_settled(&view)) covers_spine_note_shelf(); shelf_scene_launch = result == 1 && theme_is_room();   // a settled open shelf left: kept (game) / written (Home)
+	return_clear();
+ covers_priming(false);
+ bool room = theme_is_room();
+ bool art_final = room && view.level != SHELF_ALL && aptMainLoop() && gspHasGpuRight() && shelf_scene_settled(&view);
+ shelf_scene_launch = result == 1 && room;
+ shelf_scene_launch_settled = shelf_scene_launch && art_final && !publication_changed &&
+                              built && generation == library_key() && bb_index_status() == BB_INDEX_COMPLETE && shelf_adapters_final();
+ shelf_colors_prepare_capture(shelf_scene_launch, shelf_scene_launch_settled);
+ if (result != 1 && art_final) {
+  shelf_scene_launch = true;   // while the cover worker takes a snapshot of this shelf
+  covers_spine_note_shelf();
+  shelf_scene_launch = false;
+ }
 	room_hands_pull(true);   // the Room can use the hands even if the box was still out
 	doodle_release();   // the page closes: its drawing's memory goes with it
 	if (result != 1 && result != 4) music_play(false);
-	log_printf("shelf: return result=%d row=%d wall=%d linear=%luK\n",
-		result, view.row, view.hsel, (unsigned long)(linearSpaceFree() / 1024));
+	shelf_log_leave(&view,result);
 }
 
-BB_MENU_CODE int shelf_run_destination(char *path, size_t cap, const ui_destination *entry)
+static inline void shelf_after_first_frame(bool returning, u64 entered)
 {
-	// The Library is the room's bookcase. No room (its file failed to load after a game, e.g. out of memory):
-	// leave to the main menu (4), which shows the room's error card and closes BreadBox (home_run).
-	if (!shelf_scene_in_room()) return 4;
+	// Music shares the serial queue with the optional folder move.
+	// Keep final saves first, but let the player hear the shelf before the move.
+	music_stream();
+	if (returning) {covers_resume(); bb_after_game_reveal();}   // a deferred drain can outlast the cover
+	shelf_colors_queue_save();
+	log_printf("shelf: first frame %lu ms after opening\n", (unsigned long)((svcGetSystemTick() - entered) / (SYSCLOCK_ARM11 / 1000)));
+}
+
+BB_MENU_CODE int shelf_run_destination(char *path, size_t cap, const ui_destination *entry SHELF_SLOT_OUT)
+{
+	// If restore had to wait for the GPU, let Home finish preparing the look first.
+	if (theme_is_room() && !shelf_scene_in_room()) return 4;
 	shelf_preload_end(false); // the Library takes over the worker pause
 	u64 entered = svcGetSystemTick();
 	bool first_frame = true;
@@ -1313,21 +1194,18 @@ BB_MENU_CODE int shelf_run_destination(char *path, size_t cap, const ui_destinat
 	if (!boxes) return 0;
 	view.pull = view.pfrom = view.pto = 0; view.play_t0 = -10;
 	favorite_pending = false;
-	// Texture preparation below completes the warm-up; reveal on the first ready frame.
 	bool returning = visit_begin();
 	u64 art_started = 0;
 	bool raised = room_pace_priority(true);   // already raised by the room: it puts it back
-	shelf_scene_prepare();   // its textures before the first frame (~100 ms in that frame after a game)
+	if (theme_is_room()) shelf_scene_prepare();   // the Room makes its textures before the first frame
 	ui_wants_3d = theme_is_room() && video_room_3d();   // the room's bookcase in 3D also on the Old (30 fps)
 	music_play(true);
 	if (!returning) covers_resume();
-	// the hands file (1.5 MB) in parts, a part a frame, not on the first frame after a game
-	// (173 ms); a take-out that comes first waits for it (shelf_take_out_state)
 	bool hands_ready = false;
 	u64 last = svcGetSystemTick();
 	float acc = 0;
 	int result = 0;
-	bool launching = false, launch_out = false;
+	bool launching = false, launch_out = false, postcard = false;
 	bool remote_settings = false;
 	bool refresh_requested=false, publication_changed=false;
 	shelf_hold rescan_hold = {0};
@@ -1374,16 +1252,15 @@ BB_MENU_CODE int shelf_run_destination(char *path, size_t cap, const ui_destinat
 			if (steps) turn(steps);
 		}
 		if (launching) {
-			/* Dim over the end of the case opening. Lists dim immediately. */
-			if (view.t - view.play_t0 > (theme_is_room() ? shelf_scene_launch_seconds(&view) - UI_MOTION_DIM_S : 0)) {
-                input_poll();
-                u32 edge=launch_out ? 0 : UI_SWAP_REMOTE;
-                launch_out=true;
-                if(!(ui_swap_keys(edge,UI_SWAP_REMOTE)&UI_SWAP_REMOTE))goto present;
-                launch_out=false;
+			if (shelf_launch_ready(&launching,&launch_out,postcard)) {
+				u32 edge=launch_out ? 0 : UI_SWAP_REMOTE;
+				launch_out=true;
+				if(!(ui_swap_keys(edge,UI_SWAP_MENU)&UI_SWAP_REMOTE))goto present;
+				launch_out=false;
 				ui_swap_launch_cover();
 				result = launch(path, cap) ? 1 : 0;
-				if (result) break;
+				if (result) { SHELF_SLOT_HANDED(slot); if (postcard) bb_card_postcards_handoff(path); break; }
+				bb_loading_end();
 				launching = false;
 				view.play_t0 = -10;
 				ui_confirm_action(SHELF_LAUNCH_TITLE, launch_why, "A  Back", false);
@@ -1394,7 +1271,7 @@ BB_MENU_CODE int shelf_run_destination(char *path, size_t cap, const ui_destinat
 		}
 		input_poll();
 		// Back can cancel the arrival. A or a tap still belongs to the page the player saw.
-		u32 allowed = ui_page_entry_blocked(PAGE_COLLECTION_OPEN, camera_arriving) ? KEY_B : ~0u;
+		u32 allowed = shelf_unseen_keys(list_unseen, ui_page_entry_blocked(PAGE_COLLECTION_OPEN, camera_arriving) ? KEY_B : ~0u, KEY_B);
 		u32 k = shelf_doodle_input(input_keys_down() & allowed), held = input_keys_held() & allowed;
 		frame_keys = k; frame_view = view_place();   // a key that changes the view ends a pending return (present)
 		k = shelf_bar_input(k);
@@ -1402,12 +1279,17 @@ BB_MENU_CODE int shelf_run_destination(char *path, size_t cap, const ui_destinat
 		k = ui_swap_keys(k, UI_SWAP_MENU);
 		if (k & (UI_SWAP_REMOTE | KEY_SELECT)) {
 			follow_off();   // Settings opened: a repeat kept for the box would play it when Settings closes
+            bool was_room = theme_is_room();
             settings_ui_run(false, draw_top);
-            if (!theme_is_room()) view.pull = view.pfrom = view.pto = 0;   // a box the Room had out: a list look shows none
+            if (!theme_is_room()) view.pull = view.pfrom = view.pto = 0;
             if (!aptMainLoop()) break;
             if (settings_ui_take_folders()) {
                 if (!ui_page_turn_pending(PAGE_WELCOME_FOLDERS)) ui_page_navigate(PAGE_SETTINGS_FOLDERS);
                 result = 2; break;
+            }
+            if (was_room != theme_is_room()) {
+                entry = NULL;
+                if (theme_is_room()) shelf_scene_begin(&view, false);
             }
             settle_input(); clock_restart(&last); goto present;
         }
@@ -1430,17 +1312,15 @@ BB_MENU_CODE int shelf_run_destination(char *path, size_t cap, const ui_destinat
             if(action>=0){result=action;break;}
             goto present;
         }
-        if(shelf_game_keys(k,held,&repeat,&rescan_hold,&launching))clock_restart(&last);
+        if(shelf_game_keys(k,held,&repeat,&rescan_hold,&launching,&postcard))clock_restart(&last);
 	present:
 		if (frame_keys && view_place() != frame_view) { return_clear(); } frame_keys = 0;   // the player moved: it stands
 		// every path here may follow a dialog that HOME > Close ended: no covers, scene or present after it
 		if (!aptMainLoop() || !gspHasGpuRight()) break;
-		shelf_present(launching, logic0, entry);
+		shelf_present(launching, logic0, entry); list_unseen = false;
 		if (first_frame) {   // opening the Library must not wait: the first frame right away
 			first_frame = false;
-			if (returning) {covers_resume(); bb_after_game_reveal();}   // a deferred drain can outlast the cover; revealed: the work kept for after the game
-			music_stream();
-			log_printf("shelf: first frame %lu ms after opening\n", (unsigned long)((svcGetSystemTick() - entered) / (SYSCLOCK_ARM11 / 1000)));
+			shelf_after_first_frame(returning, entered);
 		}
 	}
 	aptUnhook(&follow_apt_cookie);
@@ -1448,19 +1328,20 @@ BB_MENU_CODE int shelf_run_destination(char *path, size_t cap, const ui_destinat
 	return result;
 }
 
-BB_MENU_CODE int shelf_run(char *path, size_t cap) { return shelf_run_destination(path, cap, NULL); }
+BB_MENU_CODE int shelf_run(char *path, size_t cap SHELF_SLOT_OUT) { return shelf_run_destination(path, cap, NULL SHELF_SLOT(slot)); }
 
 // Before a game: everything the shelves hold goes to it (heap: the boxes; VRAM and linear:
 // the spine atlases). Which shelves there are and each one's chosen box stay, so they are
 // built again just as they were, in the background at home or when the shelf opens.
 BB_MENU_CODE void shelf_release(void)
 {
- // Index shutdown has drained deferred jobs before the menu releases memory.
- free(restore.data);restore.data=NULL;restore.read=restore.discard=false;
- __atomic_store_n(&restore.done,0,__ATOMIC_RELEASE);restore.failures=0;restore.retry_at=0;
+ shelf_colors_cancel_restore();
+ shelf_scene_release();
+ // Pull from game returns to the live card without re-entering shelf_run.
+ // Drop the GPU resources, but keep the rows and selection its backdrop still borrows.
+ if (shelf_rows_borrowed()) return;
  return_clear();   // the game that starts sets the next return; nothing of the shelf's stays on the heap
-	shelf_scene_release();
-	keep_boxes();
+	shelf_colors_keep(&view, boxes, nboxes, built, generation);
 	for (int r = 0; r < view.nrows; r++) {
 		sel_capture(r);
 		rows[r].box = NULL;
@@ -1468,11 +1349,11 @@ BB_MENU_CODE void shelf_release(void)
 	}
 	free(boxes);
 	boxes = NULL;
+	view.rows = NULL;
 	nboxes = 0;
 	built = false;
-	free(colors.v);colors.v=NULL;colors.n=0;   // made again from the kept boxes after the game
+	shelf_colors_release();   // made again from the kept boxes after the game
 	view.pull = view.pfrom = view.pto = 0;
 	preload_step = 0;preload_pause=false;preload_waiting=0;
 }
-
 #include "components/shelf.inc"

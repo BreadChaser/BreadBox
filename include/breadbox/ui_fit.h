@@ -66,6 +66,41 @@ static inline float ui_fit_bounded(const char *s, float size, float min, float w
 	return min;
 }
 
+/* A path-like text fitted into width keeping its END: "..." in front, then the last whole UTF-8 characters that fit.
+ * Writes the text to draw into out (cap bytes, always terminated); returns whether the start was dropped. */
+static inline bool ui_fit_tail(const char *s, float size, float width, ui_fit_measure measure, void *ud, char *out, size_t cap)
+{
+	if (!cap) return false;
+	out[0] = 0;
+	if (!s) return false;
+	size_t len = strlen(s);
+	if (len > UI_FIT_MAX) {   /* longer than any path: only its end counts */
+		s += len - UI_FIT_MAX;
+		while (((unsigned char)*s & 0xc0) == 0x80) s++;
+		len = strlen(s);
+	}
+	if (len < cap && measure(s, size, ud) <= width) { memcpy(out, s, len + 1); return false; }
+	char tmp[UI_FIT_MAX + sizeof(UI_FIT_ELLIPSIS)];
+	const size_t dots = sizeof(UI_FIT_ELLIPSIS) - 1;
+	size_t lo = 0, hi = len;   /* the smallest start (a character boundary) whose end fits */
+	while (lo < hi) {
+		size_t mid = (lo + hi) / 2, at = mid;
+		while (at < len && ((unsigned char)s[at] & 0xc0) == 0x80) at++;
+		memcpy(tmp, UI_FIT_ELLIPSIS, dots);
+		memcpy(tmp + dots, s + at, len - at + 1);
+		if (dots + len - at < cap && measure(tmp, size, ud) <= width) hi = mid;
+		else lo = mid + 1;
+	}
+	size_t at = lo;
+	while (at < len && ((unsigned char)s[at] & 0xc0) == 0x80) at++;
+	if (at >= len) at = len;   /* nothing fits: only the dots, or nothing */
+	if (dots + len - at >= cap) { out[0] = 0; return true; }
+	memcpy(out, UI_FIT_ELLIPSIS, dots);
+	memcpy(out + dots, s + at, len - at + 1);
+	if (measure(out, size, ud) > width) out[0] = 0;
+	return true;
+}
+
 /* Copies text into out (cap bytes) without cutting a UTF-8 character; *cut tells whether it was shortened. */
 static inline size_t ui_fit_copy(char *out, size_t cap, const char *text, size_t max_bytes)
 {

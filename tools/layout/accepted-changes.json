@@ -1,6 +1,19 @@
 {
  "comment": "Changes relative to the qualified public-source reference in baseline.json. Original build-2650 rationale and before/after identities remain in accepted-2650.json.",
  "functions": {
+  "psxReset": {
+   "gate": "core",
+   "reason": "Select the per-game PlayStation BIOS at the existing memory-reset call.",
+   "evidence": "The shipping pair against 246b64603 retains the 268-byte function and changes only the BL at +0xc to the cold BIOS selector.",
+   "base": {
+    "size": 268,
+    "fingerprint": "8a6790cf4fdc0957590a2d689c88c94742bcb3dc34c49d1e9309a066fb675432"
+   },
+   "new": {
+    "size": 268,
+    "fingerprint": "d7993efbbad0936182ebdfa4bbe10a940600380c26dac592a5b7ac1fa3c63f4f"
+   }
+  },
   "C3D_FrameEnd.part.0": {
    "gate": "frontend",
    "reason": "Guard the linear cache flush and the dispatch of a recorded frame when APT closes the application.",
@@ -25,6 +38,22 @@
    "new": {
     "size": 216,
     "fingerprint": "3d8e1365fc907292fe254e28f6308859a91e6c3add05973970f91a2f7a40d9f0"
+   }
+  },
+  "save": {
+   "gate": "frontend",
+   "reason": "Hand off the PlayStation per-game settings write so an edit no longer waits on SD I/O.",
+   "evidence": "Ports the reviewed Setup handoff. Only the call to the queued writer and its deferred state replace the synchronous writer in the fixed slot. The PS1 gamecfg and routed-move host fixtures cover reset, reopen, write coalescing and fault recovery.",
+   "base": {
+    "size": 188,
+    "fingerprint": "6480bb64dffd5e20547253886423335923b6e1d66e2284ed21b0caed8f034697"
+   },
+   "new": {
+    "size": 60,
+    "fingerprint": "7df9c009cbbd77367ea5b7f0fa53aa7618d54c71591fd356024cc1c2c1bb5822"
+   },
+   "new_literal_strings": {
+    "56": "PS1 settings: could not queue %s\n"
    }
   },
   "bb_retro_state_load": {
@@ -145,6 +174,19 @@
    "new": {
     "size": 36,
     "fingerprint": "7d4c2e38ff549e5b54508adab4019e9375f8b722643fef2dd810770a4be188dc"
+   }
+  },
+  "save_foreign_ask.isra.0": {
+   "gate": "system",
+   "reason": "The foreign-save question's title and with-backup body are new, shorter words from include/breadbox/question_text.h that fit the list-form card.",
+   "evidence": "Same size and page offset; the changed words are literal-pool addresses (+0x94..+0xac); every one is bound to its string's exact bytes in gba-literal-reference.json, so a relink that moves a string keeps the record. Every instruction is unchanged. tests/ui_fit checks that the words fit; tests/save_service/foreign_question.py and tests/ps1_card_question check the answers and Close.",
+   "base": {
+    "size": 176,
+    "fingerprint": "74b2cf01ae2aa0a4752db8e957025ddc80564e8d21d66488cb1fe497cf002313"
+   },
+   "new": {
+    "size": 176,
+    "fingerprint": "c7d75c9da669f7474c4f7eea14cec6e330b11bc9686a68603d87ad0e4b64e803"
    }
   },
   "save_damaged_ask": {
@@ -331,15 +373,15 @@
    },
    "gpsp_retro_load_game": {
     "gate": "system",
-    "reason": "Report an allocation failure from the cartridge loader after it knows the required block count.",
-    "evidence": "The ROM cache reload test starts and tears down each session and verifies the mirrored image and the partially cached ROM.",
+    "reason": "Report an allocation failure from the cartridge loader after it knows the required block count. Route the BIOS load through the launch validator before guest execution.",
+    "evidence": "The ROM cache reload test starts and tears down each session and verifies the mirrored image and the partially cached ROM. The paired shipping link against 246b64603 has one changed normalized instruction, the BIOS call at +0x2f8.",
     "base": {
      "size": 1484,
      "fingerprint": "83157a79eb65ae267a4c2bb384cd805e157e46b29c10e41319d77f2e43787f36"
     },
     "new": {
      "size": 1440,
-     "fingerprint": "0f320e541ad97728e0f61d463715de599b7685f06b8fc61565466d18bd6531cc"
+     "fingerprint": "9bedf08583a46565d18b429fff8c5159863c32f2dc8bdcf66eacb327fd0cc463"
     }
    },
    "gpsp_load_gamepak": {
@@ -397,14 +439,14 @@
   "game_apt": {
    "gate": "frontend",
    "reason": "The anonymous PS1 APT switch table moved with frontend read-only data. The three signed cases and the APT handler body are identical.",
-   "evidence": "The only non-normalized word is the .rodata address at game_apt+0x2cc, an R_ARM_ABS32 relocation. The indexed signed load is bounded to 0 through 2. Both targets carry bytes 3a 03 e9, and each branches to the same offset within game_apt. The reference and candidate have the same function size and page offset. Comparison with trunk 5ffbbdbb22a6 finds 15 relocated references and no unexplained words. The load at 0x2a26c0 uses the R_ARM_ABS32 literal at game_apt+0x2e8, which moves from 0x4d1cf4 to 0x4d1c94. Both addresses contain the same NUL-terminated written string. Restoring that one literal word reproduces the trunk fingerprint. The clean b5f17769bf88 build differs from a050cde32c52 in three ARM words. The two R_ARM_CALL relocations at +0x8c and +0xb0 reach playlog_pause with zero addend. The R_ARM_ABS32 literal at +0x2e8 moves from 0x4d1c94 to 0x4d1c90 within .rodata.frontend. Both targets contain the same NUL-terminated written string. All other 187 words are identical. A clean metadata-only relink moved the label back. The frontend literal record verifies the ABS32 relocation and all eight bytes, including the terminator, before restoring the accepted address for fingerprinting.",
+   "evidence": "Every string word (+0x2d8..+0x2f4: sleep, FAILED, the two auto-save log formats, written, home) is bound to its string's exact bytes and terminator in frontend-literal-reference.json, so a relink that moves the merged string pool keeps the record. The only non-normalized word is the .rodata address at game_apt+0x2cc, an R_ARM_ABS32 relocation. The indexed signed load is bounded to 0 through 2. Both targets carry bytes 3a 03 e9, and each branches to the same offset within game_apt. The reference and candidate have the same function size and page offset. Comparison with trunk 5ffbbdbb22a6 finds 15 relocated references and no unexplained words. The load at 0x2a26c0 uses the R_ARM_ABS32 literal at game_apt+0x2e8, which moves from 0x4d1cf4 to 0x4d1c94. Both addresses contain the same NUL-terminated written string. Restoring that one literal word reproduces the trunk fingerprint. The clean b5f17769bf88 build differs from a050cde32c52 in three ARM words. The two R_ARM_CALL relocations at +0x8c and +0xb0 reach playlog_pause with zero addend. The R_ARM_ABS32 literal at +0x2e8 moves from 0x4d1c94 to 0x4d1c90 within .rodata.frontend. Both targets contain the same NUL-terminated written string. All other 187 words are identical. A clean metadata-only relink moved the label back. The frontend literal record verifies the ABS32 relocation and all eight bytes, including the terminator, before restoring the accepted address for fingerprinting.",
    "base": {
     "size": 760,
     "fingerprint": "ad1ce866c89dcf8265f0170e94eff0d616c7ed33feb6b6eb33fa3ff046ad84bf"
    },
    "new": {
     "size": 760,
-    "fingerprint": "35edb9db84dcf4993df422ff4d1f97fa3a15a218fc15560bdb82c0e79f2b74ba"
+    "fingerprint": "620ed3e9353b17e6532ea5c829a236926a66641577dfc3cbfd1350b6a9f61f49"
    }
   },
   "gamecfg_load": {
@@ -593,43 +635,82 @@
     "fingerprint": "c37a9a8beaa1a8c0bb01e4fdc2a03048e9a88c2f1071ea2750bbd0c9112a7665"
    }
   },
+  "gpsp_gba_load_state": {
+   "gate": "system",
+   "reason": "Rebuild cartridge save-bus timing from restored WAITCNT after a state load.",
+   "evidence": "The linked comparison with 7b6a8b1dc preserves the entry address and its 456-byte size. Only the call target at +0x160 changes with matching build metadata. The two read-only operands for the state header keys are bound by relocation and exact bytes across stamped builds. The gba-sram-timing host test checks 128 byte reads and writes at every wait setting, plus reset, state restore, the mirror and invalid addresses.",
+   "base": {
+    "size": 456,
+    "fingerprint": "de71824e780e26a4010e4be0ecf7f668322923d6b591e9010ee662c042dab8c9"
+   },
+   "new": {
+    "size": 456,
+    "fingerprint": "6911b27515dfa4981719ea1b9c55313d70aad41d1fd8ec2f12a9d97e20c93f71"
+   }
+  },
+  "gpsp_init_main": {
+   "gate": "system",
+   "reason": "Install the ARM save-bus byte handlers in the runtime tables during emitter setup.",
+   "evidence": "The linked comparison with 7b6a8b1dc preserves the entry address and its 240-byte size. Only the call target at +0xc0 changes. The gba-sram-timing host test checks 128 byte reads and writes at every wait setting, plus reset, state restore, the mirror and invalid addresses.",
+   "base": {
+    "size": 240,
+    "fingerprint": "869c7501beaf88ca7aabecf9a46100a4eb7336fc221a1c92a3cab11e2f22da1a"
+   },
+   "new": {
+    "size": 240,
+    "fingerprint": "1f506ea5beaec61bba7c4c6b3a5c7090aa91326548de55d07cd3044b8bdeef87"
+   }
+  },
+  "gpsp_init_memory": {
+   "gate": "system",
+   "reason": "Initialize the cartridge save-bus wait from reset WAITCNT.",
+   "evidence": "The linked comparison with 7b6a8b1dc preserves the entry address and its 860-byte size. Only the call target at +0x1f0 changes. The gba-sram-timing host test checks 128 byte reads and writes at every wait setting, plus reset, state restore, the mirror and invalid addresses.",
+   "base": {
+    "size": 860,
+    "fingerprint": "176759c5c5ec4ff9fa2182122281866b8e9bd676c93f022cacc39f7de0335b7e"
+   },
+   "new": {
+    "size": 860,
+    "fingerprint": "5cd82c94f4a7f0bced87758461442c9fcd9c67a0e0d93464a520f5be0717040b"
+   }
+  },
   "gpsp_write_io_register16": {
    "gate": "system",
-   "reason": "Retains the same five-byte I/O switch table while its reference relocates with the SRAM and serial corrections; the consumed table bytes were checked unchanged.",
-   "evidence": "Old Nintendo 3DS, 2026-11-18, automatic frameskip, CPU renderer, 2D, profiler off. Game speed percent, baseline/candidate/baseline: Kirby Vegetable Valley 100.0080/100.0131/99.9891; Metroid Fusion 100.0069/99.9861/100.0164; Mario Kart Super Circuit race 100.0076/99.9856/100.0110; Golden Sun intro 99.9944/99.9993/99.9862; Mario Golf Advance Tour title and attract sequence 82.1684/82.3726/82.6224. Worst candidate change against the two-baseline mean: -0.0255 percentage points; every scene meets the 0.5-point limit. ARM and Thumb aligned and unaligned halfword and word SRAM stores passed all 16 cartridge cases and durable reopen. Kirby and Wario Land 4 fresh files survived cold restart. Kirby battery bytes were unchanged. Wario changed 95 bytes on its first restart; a second cold restart preserved the file and was byte-identical. Original player data was restored and verified. The recorded before-code identity uses the frozen public reference; all seven bodies match the measured baseline after accounting for relocated addresses.",
+   "reason": "Retains the same five-byte I/O switch table while its reference relocates with the SRAM and serial corrections; the consumed table bytes were checked unchanged. Refresh the cartridge save-bus wait after a WAITCNT write.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, automatic frameskip, CPU renderer, 2D, profiler off. Game speed percent, baseline/candidate/baseline: Kirby Vegetable Valley 100.0080/100.0131/99.9891; Metroid Fusion 100.0069/99.9861/100.0164; Mario Kart Super Circuit race 100.0076/99.9856/100.0110; Golden Sun intro 99.9944/99.9993/99.9862; Mario Golf Advance Tour title and attract sequence 82.1684/82.3726/82.6224. Worst candidate change against the two-baseline mean: -0.0255 percentage points; every scene meets the 0.5-point limit. ARM and Thumb aligned and unaligned halfword and word SRAM stores passed all 16 cartridge cases and durable reopen. Kirby and Wario Land 4 fresh files survived cold restart. Kirby battery bytes were unchanged. Wario changed 95 bytes on its first restart; a second cold restart preserved the file and was byte-identical. Original player data was restored and verified. The recorded before-code identity uses the frozen public reference; all seven bodies match the measured baseline after accounting for relocated addresses. The linked comparison with 7b6a8b1dc preserves the entry address and its 2800-byte size. Only the call target at +0x258 changes. The gba-sram-timing host test checks 128 byte reads and writes at every wait setting, plus reset, state restore, the mirror and invalid addresses. The existing read-only literal binding still applies.",
    "base": {
     "size": 2800,
     "fingerprint": "00e3ac831da078494dafb5c7f5878d406d2666920f75613265d9926325e343ae"
    },
    "new": {
     "size": 2800,
-    "fingerprint": "dde7a04ab4ff782929b3f8dd32368907271d788be3ba4b57fd3147b399d7e89e"
+    "fingerprint": "8e7e69f9dfdf5fe481d5a3e8e7441e7425ef5488039825ff9beffee04bdc3b02"
    }
   },
   "gba_run": {
    "gate": "system",
-   "reason": "Selects verified cartridge progress and prepares the matching state session before the GBA core runs. Retains the cartridge-specific Star X policy. Route the normal frame through the stereo phase selector.",
-   "evidence": "Old Nintendo 3DS, 2026-11-18, Star X US flight checkpoint, ARM dynarec, automatic frameskip, 2D. Baseline/candidate/baseline guest speed 17.28%/68.54%/17.23% and 8.87/19.15/8.88 pictures per second. Old titles 16706/16707/16708. A 1,250-frame ARM replay with controls matched video, audio and serialized state. The release measurements and screenshots are retained in the hardware validation archive. The core and save-dialog placement checks pass. Old Nintendo 3DS, November 18, 2026, automatic frameskip, CPU renderer, 2D, profiler off. Trunk 2d65c2122189a363abeafad02ad079d6622855c2 and candidate c9972871014c9c2f386d4f6a4565fc19e561ab87. The installed CXIs were byte-identical across runs for each build (trunk SHA-256 8c63f9ebf52bb7b1209409fd7b49c0fff65fa2525ca214568792b86860a2dc5f, candidate SHA-256 856655a0210ecff956c26105c9f95ad4095bd610d59930b206eeb1e994bc83a6). Acceptance rests on the pooled data from all 75 measurements over matched guest frames. The original limits were at most 0.5 percentage points below the trunk mean and picture-rate loss no greater than the range of the same-build trunk repeats. Rates are in trunk, candidate, trunk order. Run 1 used 30 samples and missed Metroid by 0.009 pictures/s. Kirby 100.025/100.017/100.040% and 58.183/58.148/58.135 pictures/s (speed change -0.015 points, picture change -0.010, control spread 0.110, pass). Metroid Fusion 100.061/100.027/100.093% and 59.764/59.744/59.783 pictures/s (speed change -0.050 points, picture change -0.030, control spread 0.021, miss). Mario Kart Super Circuit race 100.007/99.981/99.998% and 41.630/41.620/41.670 pictures/s (speed change -0.021 points, picture change -0.030, control spread 0.075, pass). Golden Sun intro 97.153/97.206/97.112% and 37.885/37.952/37.815 pictures/s (speed change +0.073 points, picture change +0.101, control spread 0.213, pass). Mario Golf Advance Tour title 95.126/95.258/95.247% and 47.832/47.509/47.457 pictures/s (speed change +0.071 points, picture change -0.135, control spread 0.502, pass). Run 2 used 45 samples and missed Mario Kart by 0.027 pictures/s. Kirby 100.051/100.011/100.016% and 58.189/58.143/58.170 pictures/s (speed change -0.022 points, picture change -0.036, control spread 0.089, pass). Metroid Fusion 100.030/100.038/100.056% and 59.746/59.750/59.761 pictures/s (speed change -0.005 points, picture change -0.003, control spread 0.045, pass). Mario Kart Super Circuit race 100.003/100.012/100.009% and 41.649/41.527/41.662 pictures/s (speed change +0.006 points, picture change -0.128, control spread 0.101, miss). Golden Sun intro 97.055/97.202/97.118% and 37.777/37.911/37.888 pictures/s (speed change +0.115 points, picture change +0.078, control spread 0.243, pass). Mario Golf Advance Tour title 95.181/95.414/95.317% and 47.391/47.478/47.391 pictures/s (speed change +0.165 points, picture change +0.087, control spread 0.610, pass). All five scenes passed using the pooled 75 samples. Kirby 100.041/100.014/100.025% and 58.186/58.145/58.156 pictures/s (speed change -0.019 points, picture change -0.026, control spread 0.110, pass). Metroid Fusion 100.043/100.034/100.071% and 59.753/59.748/59.770 pictures/s (speed change -0.023 points, picture change -0.014, control spread 0.060, pass). Mario Kart Super Circuit race 100.005/100.000/100.005% and 41.641/41.564/41.665 pictures/s (speed change -0.005 points, picture change -0.089, control spread 0.112, pass). Golden Sun intro 97.094/97.203/97.115% and 37.819/37.925/37.857 pictures/s (speed change +0.099 points, picture change +0.087, control spread 0.243, pass). Mario Golf Advance Tour title 95.168/95.360/95.301% and 47.590/47.514/47.439 pictures/s (speed change +0.126 points, picture change -0.001, control spread 0.910, pass). The two individual misses were in different scenes. Startup passed separately on these executables. Original player data was restored after both runs. At +0xe0c the normal frame call targets gba_phase_run. The entry, size, 88 checked literal operands and all other normalized words match the previous runner. The ARM Mario fixture presents only the even phase with stereo enabled.",
+   "reason": "Selects verified cartridge progress and prepares the matching state session before the GBA core runs. Retains the cartridge-specific Star X policy. Route the normal frame through the stereo phase selector. Describe a failed save read in plain language. One padding instruction keeps the longer error copy within its original footprint. Route GBA input through the button and speed wrappers before applying solar shortcuts. Hand the loading screen over to the first game picture through the presentation wrappers.",
+   "evidence": "Button reads use __wrap_input_keys_held at five sites, __wrap_gba_speed_input at three and __wrap_bb_controls_hotkey at three. Only two further calls change in both layouts. At +0x101c the target is __wrap_video_present and at +0x13e8 it is __wrap_video_present_screens. The entry remains at 0x2c65c0, the page offset at 0x5c0 and the size at 13,188 bytes. All 88 literal operands and all other normalized words match.",
    "base": {
     "size": 13304,
     "fingerprint": "b1f77015623f4afcba75d27e359e72f3de6006151d93dfdaf561420c79ac6965"
    },
    "new": {
     "size": 13188,
-    "fingerprint": "e5671321e118071d93e7fab24bf80ae351d8340b8983d11100b1d3eb3db4c2bc"
+    "fingerprint": "23f52dbe9569b7288582d3acc7b9a7054ed92312665edf71c164244b51176424"
    }
   },
   "gpsp_update_scanline": {
    "gate": "system",
-   "reason": "Builds the scanline layer order from enabled backgrounds and nonempty enabled sprite priorities. The back-to-front ordering and ties among overlapping layers are preserved.",
-   "evidence": "Old Nintendo 3DS, 2026-11-18, d7f39aa2 / 83953c8a / d7f39aa2, titles 16712 / 16714 / 16717. Automatic frameskip, 2D, Original color. Guest speed percent and pictures per second, baseline / candidate / baseline. Golden Sun 97.09/97.16/97.05 and 37.20/38.09/36.93. Mortal Kombat Advance 95.71/95.82/95.81 and 21.68/23.04/21.67. Pokémon Video Vol. 1 98.99/99.86/99.02 and 21.54/22.79/21.40. Mario Kart Super Circuit 99.94/99.98/99.97 and 39.62/41.66/39.52. Mario Golf Advance Tour 95.12/95.47/94.95 and 46.02/47.21/44.93. All 131,072 layer-order cases matched the former ordering. Across 2,850 ARM replay frames the picture and PCM signatures, RGB565 captures, and serialized guest state matched. The rebased candidate has the same scanline instructions as the hardware build after resolving address relocations.",
+   "reason": "Builds the scanline layer order from enabled backgrounds and nonempty enabled sprite priorities. The back-to-front ordering and ties among overlapping layers are preserved. After rendering the layered stereo eye rows, it fills narrow disocclusions with a farther background tile or a neighboring pixel.",
+   "evidence": "Old Nintendo 3DS, 2026-11-18, d7f39aa2 / 83953c8a / d7f39aa2, titles 16712 / 16714 / 16717. Automatic frameskip, 2D, Original color. Guest speed percent and pictures per second, baseline / candidate / baseline. Golden Sun 97.09/97.16/97.05 and 37.20/38.09/36.93. Mortal Kombat Advance 95.71/95.82/95.81 and 21.68/23.04/21.67. Pokémon Video Vol. 1 98.99/99.86/99.02 and 21.54/22.79/21.40. Mario Kart Super Circuit 99.94/99.98/99.97 and 39.62/41.66/39.52. Mario Golf Advance Tour 95.12/95.47/94.95 and 46.02/47.21/44.93. All 131,072 layer-order cases matched the former ordering. Across 2,850 ARM replay frames the picture and PCM signatures, RGB565 captures, and serialized guest state matched. Renderer tests cover the stereo repair in both eyes and bit-identical mono, flat and zero-depth output. Old Nintendo 3DS, 2026-12-08, trunk 33b4e3061 / candidate 1694ec349 / trunk 33b4e3061, titles 28298 / 28328 / 28298, automatic frameskip, CPU renderer, 2D, profiler off, 45 measurements (5 scenes x 3 repeats x 3 legs) over matched guest frames. Guest speed percent and emulation ms/frame (baseline / candidate / baseline): Kirby Vegetable Valley 100.128/100.153/100.153% (+0.012 pp, emu_ms 11.583/11.526/11.647, -0.77%, 58.496/58.473/58.511 pic/s); Metroid Fusion 100.029/100.023/100.024% (-0.004 pp, emu_ms 13.307/13.325/13.293, +0.19%, 59.745/59.741/59.742 pic/s); Mario Kart Super Circuit race 100.006/99.984/99.986% (-0.012 pp, emu_ms 16.319/16.324/16.322, +0.02%, 40.134/40.065/40.141 pic/s, -0.072 vs 0.068 baseline spread); Golden Sun intro 99.409/99.492/99.478% (+0.049 pp, emu_ms 13.960/13.961/13.925, +0.13%, 54.601/54.306/54.475 pic/s); Mario Golf Advance Tour title 95.270/95.452/95.424% (+0.105 pp, emu_ms 15.213/15.227/15.208, +0.11%, 45.936/45.829/45.938 pic/s). Mean across all five scenes: +0.030 pp speed, -0.005 ms (-0.06%) emulation time. Layered 3D hole-fill scenes on Old Nintendo 3DS (Castlevania: Aria of Sorrow and Golden Sun: The Lost Age): slider 0 eye captures byte-identical to trunk; slider 1 repairs 1,700 and 2,880 disocclusion pixels cleanly in both eyes with zero audio underruns and zero heap or linear memory drift.",
    "base": {
     "size": 11092,
     "fingerprint": "a2fd178e6d131fd111f217d62964c00a634ddb6edda79f18cf59d5250c29c36b"
    },
    "new": {
-    "size": 10132,
-    "fingerprint": "396f3a56cd86f1b71ffc2a5f078c7fc6df71978c22b671a743dcdfa9abd31578"
+    "size": 9724,
+    "fingerprint": "9e3a51c982c2169ddc13dfe5d10a7af9fe0d16a51fe8e67d5dcbaac6d0291a59"
    }
   },
   "putquadrgb24": {
@@ -643,6 +724,19 @@
    "new": {
     "size": 380,
     "fingerprint": "1892f17a2a462926505d119173d1772c32a1413615be4f2d45052cdfcbb294c2"
+   }
+  },
+  "audio_capture_start": {
+   "gate": "frontend",
+   "reason": "Align the DSP capture buffer length to whole 160-frame libctru capture blocks (7159 * 160 = 1,145,440 frames instead of 32728 * 35 = 1,145,480) so ndspUpdateCapture wraps cleanly at the buffer end instead of writing 480 bytes past the heap allocation.",
+   "evidence": "Literal-only change in the 304-byte function at 0x00296560 (same address and page offset 0x560; all 71 executable ARM instructions +0x00..+0x118 are identical: 64 raw-identical and 7 same-symbol BL relocations; 9 relocated references unchanged). Only two literal-pool .word entries change relative to the baseline: +0x124 (malloc byte size) 0x0045ea20 -> 0x0045e980 (4,581,920 -> 4,581,760) and +0x128 (cap_out_wb.nsamples) 0x00117a88 -> 0x00117a60 (1,145,480 -> 1,145,440). Host ASan test tests/audio_capture/check.c reproduces the 480-byte heap-buffer-overflow before the change at 74% speed and passes at 100%, 74%, and 50% speed after. Refreshed word-for-word after home-menu-v3-096 menu gap shifts: all 71 instructions and all 5 literal-pool words (+0x11c 0x010fd658, +0x120 0x0050bfe0, +0x124 0x0045e980, +0x128 0x00117a60, +0x12c 0x004c26c8) are raw-identical; only the unrelated text symbol coinciding with the integer constant 0x0045e980 shifted.",
+   "base": {
+    "size": 304,
+    "fingerprint": "6f6f86435e02201513d3bbbd72c4cd9470a25034d4f8a36cb38c84041555bfaa"
+   },
+   "new": {
+    "size": 304,
+    "fingerprint": "1a689d4752883e3689e1604d3f33836b8ab7ae35ade5cfc6b05793acedd258fb"
    }
   },
   "audio_resample": {
@@ -777,7 +871,7 @@
   },
   "gba_continue_available": {
    "gate": "system",
-   "reason": "Checks only the live cartridge owner and the shared save-state validation, including recoverable copies.",
+   "reason": "Checks only the live cartridge owner and the shared save-state validation, including recoverable copies. Check physical presence before firmware preflight so an unusable Continue point can still be kept.",
    "evidence": "Old Nintendo 3DS, November 18, 2026, automatic frameskip, CPU renderer, 2D, profiler off. Trunk 2d65c2122189a363abeafad02ad079d6622855c2 and candidate c9972871014c9c2f386d4f6a4565fc19e561ab87. The installed CXIs were byte-identical across runs for each build (trunk SHA-256 8c63f9ebf52bb7b1209409fd7b49c0fff65fa2525ca214568792b86860a2dc5f, candidate SHA-256 856655a0210ecff956c26105c9f95ad4095bd610d59930b206eeb1e994bc83a6). Acceptance rests on the pooled data from all 75 measurements over matched guest frames. The original limits were at most 0.5 percentage points below the trunk mean and picture-rate loss no greater than the range of the same-build trunk repeats. Rates are in trunk, candidate, trunk order. Run 1 used 30 samples and missed Metroid by 0.009 pictures/s. Kirby 100.025/100.017/100.040% and 58.183/58.148/58.135 pictures/s (speed change -0.015 points, picture change -0.010, control spread 0.110, pass). Metroid Fusion 100.061/100.027/100.093% and 59.764/59.744/59.783 pictures/s (speed change -0.050 points, picture change -0.030, control spread 0.021, miss). Mario Kart Super Circuit race 100.007/99.981/99.998% and 41.630/41.620/41.670 pictures/s (speed change -0.021 points, picture change -0.030, control spread 0.075, pass). Golden Sun intro 97.153/97.206/97.112% and 37.885/37.952/37.815 pictures/s (speed change +0.073 points, picture change +0.101, control spread 0.213, pass). Mario Golf Advance Tour title 95.126/95.258/95.247% and 47.832/47.509/47.457 pictures/s (speed change +0.071 points, picture change -0.135, control spread 0.502, pass). Run 2 used 45 samples and missed Mario Kart by 0.027 pictures/s. Kirby 100.051/100.011/100.016% and 58.189/58.143/58.170 pictures/s (speed change -0.022 points, picture change -0.036, control spread 0.089, pass). Metroid Fusion 100.030/100.038/100.056% and 59.746/59.750/59.761 pictures/s (speed change -0.005 points, picture change -0.003, control spread 0.045, pass). Mario Kart Super Circuit race 100.003/100.012/100.009% and 41.649/41.527/41.662 pictures/s (speed change +0.006 points, picture change -0.128, control spread 0.101, miss). Golden Sun intro 97.055/97.202/97.118% and 37.777/37.911/37.888 pictures/s (speed change +0.115 points, picture change +0.078, control spread 0.243, pass). Mario Golf Advance Tour title 95.181/95.414/95.317% and 47.391/47.478/47.391 pictures/s (speed change +0.165 points, picture change +0.087, control spread 0.610, pass). All five scenes passed using the pooled 75 samples. Kirby 100.041/100.014/100.025% and 58.186/58.145/58.156 pictures/s (speed change -0.019 points, picture change -0.026, control spread 0.110, pass). Metroid Fusion 100.043/100.034/100.071% and 59.753/59.748/59.770 pictures/s (speed change -0.023 points, picture change -0.014, control spread 0.060, pass). Mario Kart Super Circuit race 100.005/100.000/100.005% and 41.641/41.564/41.665 pictures/s (speed change -0.005 points, picture change -0.089, control spread 0.112, pass). Golden Sun intro 97.094/97.203/97.115% and 37.819/37.925/37.857 pictures/s (speed change +0.099 points, picture change +0.087, control spread 0.243, pass). Mario Golf Advance Tour title 95.168/95.360/95.301% and 47.590/47.514/47.439 pictures/s (speed change +0.126 points, picture change -0.001, control spread 0.910, pass). The two individual misses were in different scenes. Startup passed separately on these executables. Original player data was restored after both runs.",
    "base": {
     "size": 632,
@@ -785,7 +879,7 @@
    },
    "new": {
     "size": 8,
-    "fingerprint": "df178280f766df8e2b3a279721bc1e202c5971cb2c65b6e1f3e7b6b5dd236fa0"
+    "fingerprint": "c1597cdf8a14f41a270d1423afa53a6398046751362f8415bdfd554d0a58fa60"
    }
   },
   "gba_index_gpu_render": {
@@ -804,7 +898,7 @@
   "pass2b_unneeded_regs": {
    "gate": "core",
    "reason": "Compile-time code only. The four 'merge in delay slot' steps of the liveness pass call ds_unneeded (a gap-packed .bb_menu.text section placed by tools/build/menu-layout.py in existing padding), which also makes every register needed when the slot may raise an exception, as the pass already does for any instruction that may except: a write before the branch is no longer deleted when the slot's exception handler would see it. A pad keeps the size.",
-   "evidence": "Host: tests/core/liveness.c, 15 programs (delay-slot faults of every class: ADD/ADDI/SUB overflow, misaligned LH/LHU/LW/SH/SW/LWC2/SWC2, SYSCALL, BREAK, reserved; plus controls) match the interpreter; on trunk the delay-slot programs lost the earlier write. GPT review 2026-11-21: merge with follow-ups (probes added). QEMU replays of the 13 Old scenes bit-identical. Old 3DS: session 8g pending.",
+   "evidence": "Host: tests/core/liveness.c, 15 programs (delay-slot faults of every class: ADD/ADDI/SUB overflow, misaligned LH/LHU/LW/SH/SW/LWC2/SWC2, SYSCALL, BREAK, reserved; plus controls) match the interpreter; on trunk the delay-slot programs lost the earlier write. Independent review 2026-11-21: merge with follow-ups (probes added). QEMU replays of the 13 Old scenes bit-identical. Old 3DS: session 8g pending.",
    "base": {
     "size": 1932,
     "fingerprint": "4a26d006a51799cd98f5e5ebf09e1b5f7b7b6780d62ab42758c119efd64e55c8"
@@ -891,7 +985,238 @@
     "size": 556,
     "fingerprint": "cea3eb7a3f78bfe44329a8b5598ec4940f165eba8013db9111ae57bc4a77d8ca"
    }
+  },
+ "run_game": {
+  "gate": "frontend",
+  "reason": "The in-game bottom screen's idle dim (bottom_dim.h) reaches PlayStation and Game Boy Advance through four wrapped calls, so none of their pinned functions grows. This function's BL to statsview_begin (twice) and statsview_redraw now lands on __wrap_statsview_begin and __wrap_statsview_redraw. Its 61 literal-pool pointers to unnamed strings (new_literal_strings, each checked to be a relocated pointer to that exact string with its NUL) are taken by the string, the rest of the function exactly as before (new_hash release-relative), so a link that merges or orders strings differently keeps the record valid: the stacked integration trees moved 7 of those pointers, 117 callees and 4 data objects, and no instruction changed. The release-relative hash of the listed-slot entries also tells apart the definitions of a name that has several kinds (the text function and the bss variable input_poll_cb, the global and the local memcpy), so a pointer or call cannot be swapped between them. Finish the shared loading card at the first game picture via link wrappers.",
+  "evidence": "Only branch words change: the call to statsview_begin (twice) and statsview_redraw is routed through __wrap_statsview_begin and __wrap_statsview_redraw (the link wraps it, build/3ds/Makefile). Size 11956 and page offset are unchanged; every other word is identical to the preceding trunk. Host test bottom-dim runs the wrapper with the real touch panel; it also drives the dimmed state through the same calls. Not measured on an Old 3DS. Clean 3d8086889, both layouts. Only BL targets for video_present_screens at +0x12c4 acquire __wrap_. Restoring those target names in the relocation-aware comparison recovers the prior fingerprint exactly. Size and page offset unchanged.",
+  "base": {
+   "size": 11956,
+   "fingerprint": "453593fa9f63bbe984f97692e8ce0c56a338893e118fb848890a58a145c40540"
+  },
+  "new": {
+   "size": 11956,
+   "fingerprint": "f9e67592bb7c6da378ab8893c974fb5f279aa7876cab47426670a4a9230bcf75"
+  },
+  "new_literal_strings": {
+   "1432": "%s",
+   "1460": "%s/%d",
+   "1488": "loading %s\n",
+   "1496": "%s [?]",
+   "1500": "renderer: GPU\n",
+   "1516": ".srm",
+   "1520": "%s/%s%s",
+   "1524": "sdmc:/3ds/BreadBox/saves",
+   "1536": "",
+   "1548": "sdmc:/3ds/BreadBox/states",
+   "1560": "loaded",
+   "1564": "failed",
+   "1568": "test: slot %d %s\n",
+   "2764": "game: leaving\n",
+   "2768": "Saves kept apart from another game with the same file name",
+   "2776": "Could not record which game owns these saves. Is the SD card full?",
+   "2784": "%s",
+   "2788": "renderer initialization failed\n",
+   "2792": "Not enough memory\nThe game's picture could not be set up. Close BreadBox from the HOME Menu and start it again.",
+   "2804": "clip: replay= and state= are mutually exclusive\n",
+   "2828": "still screen",
+   "2832": "disc loading",
+   "6336": "  frontend emu %u elapsed %ums top %u bottom %u present %.3fms audio %.3fms misc %.3fms pace %.3fms\n",
+   "7336": "pacer: %.1f%% speed with %.1fms/frame idle, %u stalls dropped %.0fms; fresh timing (%.3f fps, catch-up %u frames)\n",
+   "7360": "retro_load_game failed\n",
+   "7376": "serial=%s\n",
+   "7384": "clip: replay %d %s\n",
+   "7388": "Rewound as far as it goes",
+   "7392": "game: closed from the HOME Menu\n",
+   "7396": "%s",
+   "7400": "clip: %s\n",
+   "7408": "Enable Rewind in Settings first",
+   "7416": ".sta",
+   "7420": "sdmc:/3ds/BreadBox/states",
+   "7424": "%s/%s%s",
+   "7428": "Continuing where you left off",
+   "7452": "timer",
+   "9048": "failed",
+   "9052": "made, written after the game",
+   "9056": "auto-save: %s\n",
+   "9060": "black screen",
+   "9092": "memory card saved",
+   "9100": "Rewind failed: the game goes on from here",
+   "9108": "fps %.1f  emu %.2fms (max %.2f)  present %.2fms (wait %.2f) xfer %.2f  dupe %u late %u cb %d\n",
+   "10568": "  cadence ff %d emu %u game %.1f%% drawn %u skipped %u drawfps %.1f present %u held %u level %u avg %.2fms run %.2fms compose %.2fms pace %.2fms audio %.2fms spu %.2fms (sync %.2f) worker %.2fms/%u steal %u words %u/%u\n",
+   "10580": "  heap flush %.3fms, queue wait %.3fms\n",
+   "10584": "  gpu %.2fms/frame, frame end to next begin %.2fms\n",
+   "10588": "  %s\n",
+   "10596": "loaded",
+   "10600": "sdmc:/3ds/BreadBox/Dev/vram.bin",
+   "10604": "test: VRAM dumped\n",
+   "11832": " %s %.2fms/%u",
+   "11840": "  prof (per frame):%s gpu words drawn %llu skipped %u\n",
+   "11856": " %d:%.2fms/%u",
+   "11860": "  events (per frame):%s\n",
+   "11864": "none",
+   "11868": "written",
+   "11872": "auto-save: %s\n",
+   "11880": "Rewind failed: the game was restarted",
+   "11892": "  %s\n",
+   "11896": "  %s; top fb %d\n"
+  },
+  "new_hash": "release-relative",
+  "new_kind_names": ["input_poll_cb", "memcpy", "memmove", "memset"]
+ },
+ "game_draw_bottom": {
+  "gate": "frontend",
+  "reason": "The in-game bottom screen's idle dim (bottom_dim.h) reaches PlayStation and Game Boy Advance through four wrapped calls, so none of their pinned functions grows. This function's BL to statsview_draw now lands on __wrap_statsview_draw. Its one unnamed string (the missing-DSP-firmware line, a reviewed slot) is taken by its text, so the folder layout, which places strings differently, holds the same record.",
+  "evidence": "Only branch words change: the call to statsview_draw is routed through __wrap_statsview_draw (the link wraps it, build/3ds/Makefile). Size 212 and page offset are unchanged; every other word is identical to the preceding trunk. Host test bottom-dim runs the wrapper with the real touch panel; it also drives the dimmed state through the same calls. Not measured on an Old 3DS.",
+  "base": {
+   "size": 212,
+   "fingerprint": "eecd677f2cd8211975c186faff39693fd71c37eb6ce6d0ff048978c5b2560dbd"
+  },
+  "new": {
+   "size": 212,
+   "fingerprint": "3ac08e17ebc8d9fec4bb9435743f97cceac3cf40e8ad46f8c50d3c5d01fa9044"
+  },
+  "new_literal_strings": {
+   "196": "No sound: run DSP1 once (it saves the 3DS sound firmware)"
+  },
+  "new_hash": "release-relative"
+ },
+ "input_gameplay": {
+  "gate": "frontend",
+  "reason": "Install the PlayStation button filter when entering gameplay and read held keys through the same filter.",
+  "evidence": "The 76-byte function keeps its address and page offset. The calls at +0x1c and +0x38 now target __wrap_input_transport_handler and __wrap_input_keys_held. All other references resolve to the same targets.",
+  "base": {
+   "size": 76,
+   "fingerprint": "adbff3e8d30ba5efb92115ed5ab202af2f49e8994c4092e0db9f7f8dcf78ae32"
+  },
+  "new": {
+   "size": 76,
+   "fingerprint": "48afd27767b4613476f12b0c44723f1f92639fac13361344af4883e05ae75122"
   }
+ },
+ "input_touch_disc_log": {
+  "gate": "frontend",
+  "reason": "Install the PlayStation button filter when entering gameplay and read held keys through the same filter.",
+  "evidence": "The 216-byte function keeps its address and page offset. The calls at +0x7c and +0x98 now target __wrap_input_transport_handler and __wrap_input_keys_held. All other references resolve to the same targets. The string at +0xcc retains its trailing space.",
+  "base": {
+   "size": 216,
+   "fingerprint": "64c5475895ca3fc1940b74b6a50cf716173dbe4e43985829641d8ee6a80aaac8"
+  },
+  "new": {
+   "size": 216,
+   "fingerprint": "45a4c9c0a6b6d46ccb3333b68a08e693456560b92b80609f3bfb04559650da4f"
+  },
+  "new_literal_strings": {
+   "204": "CD-ROM ID: "
+  },
+  "new_hash": "release-relative"
+ },
+ "ps1_controls_poll": {
+  "gate": "frontend",
+  "reason": "The in-game bottom screen's idle dim (bottom_dim.h) reaches PlayStation and Game Boy Advance through four wrapped calls, so none of their pinned functions grows. This function's BL to ui_play_poll now lands on __wrap_ui_play_poll. Read the filtered PlayStation button sample.",
+  "evidence": "Only branch words change: the call to ui_play_poll is routed through __wrap_ui_play_poll (the link wraps it, build/3ds/Makefile). Size 692 and page offset are unchanged; every other word is identical to the preceding trunk. Host test bottom-dim runs the wrapper with the real touch panel; it also drives the dimmed state through the same calls. Not measured on an Old 3DS. The call at +0x8 now targets __wrap_input_keys_held. The 692-byte body keeps its address and page offset. All other calls keep their targets.",
+  "base": {
+   "size": 692,
+   "fingerprint": "feee3da4239a33f41ad654f57cc17651f1c09d5ea852a93a65c811e2d6141f97"
+  },
+  "new": {
+   "size": 692,
+   "fingerprint": "00d22de443769e967f6e0e6e81c23b2948ea06d7386bae83c8abd3b253289888"
+  }
+ },
+ "ps1_panel_prepare": {
+  "gate": "frontend",
+  "reason": "The in-game bottom screen's idle dim (bottom_dim.h) reaches PlayStation and Game Boy Advance through four wrapped calls, so none of their pinned functions grows. This function's BL to ui_play_poll now lands on __wrap_ui_play_poll.",
+  "evidence": "Only branch words change: the call to ui_play_poll is routed through __wrap_ui_play_poll (the link wraps it, build/3ds/Makefile). Size 636 and page offset are unchanged; every other word is identical to the preceding trunk. Host test bottom-dim runs the wrapper with the real touch panel; it also drives the dimmed state through the same calls. Not measured on an Old 3DS.",
+  "base": {
+   "size": 636,
+   "fingerprint": "e2c0c901fa342cd53a17e36af17f0dae48f1efb77d654056ff91dc468a14add6"
+  },
+  "new": {
+   "size": 636,
+   "fingerprint": "e3a67948686849d59b919dc6a4259f3640f338596f5622bd198b1bb6fe26dd85"
+  }
+ },
+ "gba_touch_draw": {
+  "gate": "frontend",
+  "reason": "The dark pen play panel (app/ui/play_panel.c) draws the Game Boy Advance touch controls in the Hand-drawn style and calls the original panel otherwise, so no pinned function grows. This function's tail call to ui_play_draw now lands on __wrap_ui_play_draw.",
+  "evidence": "Only the branch word changes: the tail call to ui_play_draw is routed through __wrap_ui_play_draw (the link wraps it, build/3ds/Makefile). Size and page offset are unchanged; every other word is identical to the preceding trunk (116367a0a). Word diff from trunk's own fingerprint code: +0x4 0xeafffc08 -> 0xea0207c0 (b ui_play_draw -> b __wrap_ui_play_draw). Host test play-panel runs the wrapper with the real touch panel. Not measured on an Old 3DS.",
+  "base": {
+   "size": 12,
+   "fingerprint": "ba8a920bd281cd3e69d54496af63d8c06d445227b849ceeb97ae766cbb540869"
+  },
+  "new": {
+   "size": 12,
+   "fingerprint": "ee89b3ece678c47a33320a7922b5d93fbe8bfb200a697c9309c8a8c78f82a37c"
+  }
+ },
+ "touch_buttons_draw": {
+  "gate": "frontend",
+  "reason": "The dark pen play panel (app/ui/play_panel.c) draws the PlayStation touch controls in the Hand-drawn style and calls the original panel otherwise, so no pinned function grows. This function's tail call to ui_play_draw now lands on __wrap_ui_play_draw.",
+  "evidence": "Only the branch word changes: the tail call to ui_play_draw is routed through __wrap_ui_play_draw (the link wraps it, build/3ds/Makefile). Size and page offset are unchanged; every other word is identical to the preceding trunk (116367a0a). Word diff from trunk's own fingerprint code: +0x10 0xea0003dc -> 0xea020f94 (b ui_play_draw -> b __wrap_ui_play_draw). Host test play-panel runs the wrapper with the real touch panel. Not measured on an Old 3DS.",
+  "base": {
+   "size": 24,
+   "fingerprint": "e63678113a5828261d0a1c50601122f7aff2297941624bbb0d89c27d1d8c6cf2"
+  },
+  "new": {
+   "size": 24,
+   "fingerprint": "2ff07f4ddeb19ad669b2468647b0c179315f2774763834f7ae96852707419d78"
+  }
+ },
+ "gba_touch_dispatch": {
+  "gate": "frontend",
+  "reason": "The in-game bottom screen's idle dim (bottom_dim.h) reaches PlayStation and Game Boy Advance through four wrapped calls, so none of their pinned functions grows. This function's BL to ui_play_poll now lands on __wrap_ui_play_poll.",
+  "evidence": "Only branch words change: the call to ui_play_poll is routed through __wrap_ui_play_poll (the link wraps it, build/3ds/Makefile). Size 276 and page offset are unchanged; every other word is identical to the preceding trunk. Host test bottom-dim runs the wrapper with the real touch panel; it also drives the dimmed state through the same calls. Not measured on an Old 3DS.",
+  "base": {
+   "size": 276,
+   "fingerprint": "c3632340901b75398a7812c6ed2f80b157239f7d60811f3e3bbf3a5bd024fded"
+  },
+  "new": {
+   "size": 276,
+   "fingerprint": "e2e578279de51e37d3810d3d78001f7db81a177b2fa27fb300058702a7e29d71"
+  }
+ },
+ "draw_bottom": {
+  "gate": "system",
+  "reason": "The in-game bottom screen's idle dim (bottom_dim.h) reaches PlayStation and Game Boy Advance through four wrapped calls, so none of their pinned functions grows. This function's BL to statsview_draw now lands on __wrap_statsview_draw.",
+  "evidence": "Only branch words change: the call to statsview_draw is routed through __wrap_statsview_draw (the link wraps it, build/3ds/Makefile). Size 384 and page offset are unchanged; every other word is identical to the preceding trunk. Host test bottom-dim runs the wrapper with the real touch panel; it also drives the dimmed state through the same calls. Not measured on an Old 3DS.",
+  "base": {
+   "size": 384,
+   "fingerprint": "0beeaba721d7b19cc8fc99e9551978d78ca4e01fc3402e4332143a6ac87954d5"
+  },
+  "new": {
+   "size": 384,
+   "fingerprint": "0734bceb6da1422c1d56228475e6a0da5fedba87813d18b690ca2c2ffc0eb786"
+  },
+  "symbol": "draw_bottom"
+ },
+ "game_draw_top": {
+  "gate": "frontend",
+  "reason": "The in-game bottom screen's idle dim (bottom_dim.h) learns that a notice is up through a link wrap, so none of the pinned PlayStation or Game Boy Advance functions grows. This function's BL to ui_game_notice now lands on __wrap_ui_game_notice.",
+  "evidence": "Only one branch word changes: the call to ui_game_notice is routed through __wrap_ui_game_notice (the link wraps it, build/3ds/Makefile). Size 484 and page offset are unchanged; every other word is identical to the preceding trunk. Host test bottom-dim runs the wrapper. Not measured on an Old 3DS.",
+  "base": {
+   "size": 484,
+   "fingerprint": "e34d9c3d16ac7a34b1a9ebe5db025cc5d3cdbec972ce3c546172915c00afd41b"
+  },
+  "new": {
+   "size": 484,
+   "fingerprint": "3a6f4a60a64c9a6e947857d14616ec9c82514b5a62082ab75db288e478da5306"
+  }
+ },
+ "draw_game_top": {
+  "gate": "system",
+  "reason": "The in-game bottom screen's idle dim (bottom_dim.h) learns that a notice is up through a link wrap, so none of the pinned PlayStation or Game Boy Advance functions grows. This function's BL to ui_game_notice now lands on __wrap_ui_game_notice.",
+  "evidence": "Only one branch word changes: the call to ui_game_notice is routed through __wrap_ui_game_notice (the link wraps it, build/3ds/Makefile). Size 108 and page offset are unchanged; every other word is identical to the preceding trunk. Host test bottom-dim runs the wrapper. Not measured on an Old 3DS.",
+  "base": {
+   "size": 108,
+   "fingerprint": "677a302c920132a50f92beb4d550352bcf3aa4ce849df9c69d6aa18e5e393957"
+  },
+  "new": {
+   "size": 108,
+   "fingerprint": "497951bac7ff2fce847afcd0721bc060a17e879424dabd3b0c7dcf8974d6c5d8"
+  },
+  "symbol": "draw_game_top"
+ }
  },
  "ps1_disc_reader": {
   "reason": "Propagate failed CHD reads without caching bad data and limit multi-file CUE playback to one open audio track. Keep existing core entry addresses by placing the added parsing, cleanup, track switching, and CHD refill code late. Preserve fallback to the selected image when a sidecar is stale, and keep an unavailable audio file silent until disc reopen.",

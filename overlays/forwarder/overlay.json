@@ -1,0 +1,29 @@
+{
+  "name": "forwarder",
+  "tag": 2,
+  "abi": 5,
+  "import_bytes": 140,
+  "sdk_headers": true,
+  "entry": "bb_forwarder_overlay_entry",
+  "max_bytes": 65536,
+  "defines": ["BB_FORWARDER_OVERLAY_BUILD"],
+  "include_dirs": ["app/services", "app/ui"],
+  "sources": [
+    "forwarder_overlay.c",
+    "forwarder_banner.c",
+    "forwarder_spine.c",
+    "../../modules/resident/mod_libc.c",
+    "../../app/services/bb_forwarder.c",
+    "../../app/services/bb_forwarder_arg.c",
+    "../../app/services/bb_forwarder_icon.c",
+    "../../app/services/bb_forwarder_identity.c",
+    "../../app/services/bb_forwarder_sd.c",
+    "../../app/services/bb_forwarder_search.c",
+    "../../app/services/bb_forwarder_tx.c",
+    "../../app/ui/forwarder_add.c",
+    "../../app/ui/forwarder_launch.c",
+    "../../systems/ps1/ps1_forwarder_disc.c",
+    "../../systems/ps1/ps1_forwarder.c"
+  ],
+  "allowed_app_imports": []
+}

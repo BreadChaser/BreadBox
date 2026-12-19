@@ -1,0 +1,35 @@
+{
+  "name": "shelf_color_cache",
+  "sources": [
+    "shelf_color_cache.c"
+  ],
+  "headers": [
+    "shelf_color_cache_io.h"
+  ],
+  "trampoline_ofiles": [
+    "shelf_color_cache.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_shelf_color_cache_bind",
+    "mod_shelf_color_cache_read",
+    "mod_shelf_color_cache_queue",
+    "mod_shelf_color_cache_capture"
+  ],
+  "api_header": "21_shelf_color_cache.h",
+  "export": {
+    "field": "shelf_color_cache",
+    "type": "bb_shelf_color_cache_api",
+    "table": "shelf_color_cache_api",
+    "methods": [
+      "bind",
+      "box_color_entry",
+      "capture",
+      "seat",
+      "take",
+      "read",
+      "queue"
+    ]
+  },
+  "runtime_inc": "21_shelf_color_cache_runtime.inc",
+  "host_test": "21_shelf_color_cache_test.inc"
+}

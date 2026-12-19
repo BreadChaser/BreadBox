@@ -4,7 +4,6 @@
 
 struct retro_vfs_interface_info;
 void gba_cart_vfs_interface(struct retro_vfs_interface_info *);
-bool gba_cart_vfs_prepare_warm(const char *path, uint32_t verified_bytes);
 bool gba_cart_vfs_prepare(const char *path, unsigned char **buffers, unsigned count, unsigned block,
                           gba_cart_id *cart, void (*resident_done)(void),
                           bool (*progress)(unsigned, unsigned));

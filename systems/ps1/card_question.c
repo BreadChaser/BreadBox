@@ -15,7 +15,7 @@
 
 PSX3D_COLD bool cards_question(void)
 {
-	if (saveid_unreadable) {   /* finding 02: an owner record that cannot be read never becomes "no owner" */
+	if (saveid_unreadable) {   /* An owner record that cannot be read never becomes "no owner" */
 		log_printf("game: refused, the save owner record could not be read\n");
 		ui_confirm_ok(saveid_refusal_title, saveid_refusal_text, true);
 		return false;
@@ -24,6 +24,13 @@ PSX3D_COLD bool cards_question(void)
 	card_trouble_t t;
 	while ((t = cards_trouble(label, sizeof(label))) != CARD_TROUBLE_NONE) {
 		const char *name = strrchr(label, '/') ? strrchr(label, '/') + 1 : label;
+		if (t == CARD_TROUBLE_SLOT) {   /* Save Slots: never the card every game shares, never an empty stand-in */
+			snprintf(msg, sizeof(msg), "%.200s is shared by every game, and this save slot has no copy of its own. "
+				"Choose another memory card type in the game's settings.", name);
+			ui_confirm_ok("Memory card problem", msg, true);
+			log_printf("game: quit, a shared memory card without the save slot's own copy\n");
+			return false;
+		}
 		hist_entry_t copy;
 		if (t == CARD_TROUBLE_DAMAGED && cards_trouble_backup(&copy)) {   // Backups has it
 			char when[40];

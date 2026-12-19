@@ -129,6 +129,11 @@ SECTIONS
 		/* Reuse the existing RC4 alignment hole for cold QR generation.
 		   Fixed end + ASSERT: growth fails instead of inserting another page.
 		   No per-frame entry point or core/data address moves. */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x210);
+		/* A fixed hole starts at its reference page offset + 4. When the code
+		   before it is a little shorter (release builds without the developer
+		   remote), pad up to that offset so its fixed end and every later pin
+		   stay put. */
 		__bb_cold_hole_end = . + ((0x20c - .) & 0xfff);
 		qrcode.o(.text.qr_encode)
 		ASSERT(. <= __bb_cold_hole_end, "cold QR code outgrew existing alignment hole");
@@ -160,6 +165,7 @@ SECTIONS
 		/* The GBA RAM flush's dispatch clear (gba-core/cpu_threaded.c) fills the
 		   existing hole before bottom_backlight, then the cold unpublish of a
 		   failed translation. Fixed end + ASSERT, like the holes below. */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x738);
 		__bb_gba_flush_hole_end = . + ((0x734 - .) & 0xfff);
 		__bb_hot_gba_flush_start = ABSOLUTE(.);
 		*(.gba_flush.text)
@@ -193,6 +199,7 @@ SECTIONS
 		/* GBA native translation reuse (gba-core/arm/native_reuse.h) fills the
 		   existing hole before emu_game_title. Fixed end + ASSERT: growth fails
 		   instead of moving later code, rodata and data by a page. */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x7c0);
 		__bb_gba_reuse_hole_end = . + ((0x7bc - .) & 0xfff);
 		__bb_hot_gba_reuse_start = ABSOLUTE(.);
 		*(.gba_reuse.text)
@@ -350,6 +357,7 @@ SECTIONS
 		statsview.o(.text.statsview_collecting)
 		/* Use existing alignment space for the optional GBA presenter.
 		   Fixed ends fail on growth instead of moving frame code or constants. */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x360);
 		__bb_gba_picture_hole_end = . + ((0x35c - .) & 0xfff);
 		__bb_hot_gba_picture_start = ABSOLUTE(.);
 		gba_picture.o(.text .text.* .psx3d_cold.text .psx3d_cold.text.*)
@@ -359,12 +367,16 @@ SECTIONS
 		statsview.o(.text.statsview_begin)
 		. = . + ((0x430 - .) & 0xfff);
 		statsview.o(.text.statsview_frame)
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x4bc);
 		__bb_gba_color_hole_end = . + ((0x4b8 - .) & 0xfff);
 		__bb_hot_gba_color_start = ABSOLUTE(.);
 		gba_color.o(.text .text.*)
 		__bb_hot_gba_color_end = ABSOLUTE(.);
 		gba_settings.o(.text .text.*)
 		ASSERT(. <= __bb_gba_color_hole_end, "GBA color settings outgrew alignment space");
+		/* Stereo row setup and repair helpers use the remaining GBA color slot. */
+		*gba_core_blob.o(.gba_hole.text.window_rows .gba_hole.text.fill_span .gba_hole.text.cover)
+		ASSERT(. <= __bb_gba_color_hole_end, "GBA stereo rows outgrew the remaining color padding");
 		. = __bb_gba_color_hole_end;
 		statsview.o(.text.statsview_emulated)
 		. = . + ((0x4c8 - .) & 0xfff);
@@ -393,7 +405,10 @@ SECTIONS
 		   none of it. */
 		uploadskip.o(.text .text.*)
 		display.o(.text .text.*)
-		/* Aligned PS1 draw template copy in the existing frontend gap. */
+		/* Aligned PS1 draw template copy in the existing frontend gap.
+		   Keep its page offset even when earlier code is slightly shorter
+		   (release builds without the developer remote). */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x5a0);
 		. = ALIGN(32);
 		__bb_hot_ps1_pica_draw_copy_start = ABSOLUTE(.);
 		*(.bb_hot.text.ps1_pica_draw_copy)
@@ -421,6 +436,7 @@ SECTIONS
 		ui.o(.text.ui_begin)
 		/* Release notes and CD command helpers use this existing padding.
 		   Keep its fixed end so frame code and later constants stay put. */
+		. = MAX(., (ABSOLUTE(.) & ~0xfff) + 0x194);
 		__bb_notes_hole_end = . + ((0x190 - .) & 0xfff);
 		*whatsnew.o(.text .text.* .psx3d_cold.text .psx3d_cold.text.*)
 		*whatsnew_model.o(.text .text.* .psx3d_cold.text .psx3d_cold.text.*)
@@ -430,6 +446,8 @@ SECTIONS
 		*pcsx_rearmed_libretro_ctr.a:(.psx3d_cold.text.cdrom)
 		*pcsx_rearmed_libretro_ctr.a:(.psx3d_cold.text.cdrom.read_error)
 		ASSERT(. <= __bb_notes_hole_end, "release notes and CD helpers outgrew alignment space");
+		*gba_core_blob.o(.gba_hole.text.cover_indexed)
+		ASSERT(. <= __bb_notes_hole_end, "GBA stereo indexed coverage outgrew the remaining alignment padding");
 		. = __bb_notes_hole_end;
 		ui.o(.text.ui_text)
 		. = . + ((0x21c - .) & 0xfff);
@@ -505,7 +523,10 @@ SECTIONS
 
 		/* .fini */
 		KEEP( *(.fini) )
+		/* Use the end of the fixed text window for the cold coverage helpers. */
+		*gba_core_blob.o(.gba_hole.text.text_coverage .gba_hole.text.layer_coverage)
 		. = ALIGN(4);
+		/* End of the fixed text window. */
 	} : code
 
 	/* =========== RODATA section =========== */
@@ -528,7 +549,25 @@ SECTIONS
 		__psx3d_core_tables_start = .;
 		INPUT_SECTION_FLAGS(!SHF_MERGE) *pcsx_rearmed_libretro_ctr.a:(.rodata.*)
 		__psx3d_core_tables_end = .;
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libcitro2d.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libcitro3d.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libcurl.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libmbedtls.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libmbedx509.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libmbedcrypto.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libpng16.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libz.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libctru.a:(.rodata.*)
+		INPUT_SECTION_FLAGS(!SHF_MERGE) *libm.a:(.rodata.*)
+		/* Keep newlib's _ctype_ (in libg.a) at its pinned address for CheckCdrom even
+		   when release builds pull in fewer curl/ctru rodata sections. */
+		. = MAX(., __psx3d_core_rodata_start + 0x22de0);
 		INPUT_SECTION_FLAGS(!SHF_MERGE) *.a:(.rodata.*)
+		/* Keep core strings and frontend rodata pinned at their exact page
+		   even when fewer library rodata sections are pulled in (release builds
+		   without the developer remote). Express relative to __psx3d_core_rodata_start
+		   so menu-layout.py harvests the gap for menu constants. */
+		. = MAX(., __psx3d_core_rodata_start + 0x28608);
 		. = . + ((0x400 - .) & 0xfff);
 	} : rodata
 
@@ -661,7 +700,7 @@ SECTIONS
 	} : data
 
 	__bss_start__ = .;
-	.bss ALIGN(0x1000) :
+	.bss ALIGN(0x1000) (NOLOAD) :
 	{
 		/* Core first, as above: dynarec_local and psxRegs lead. The small
 		   plain .bss of libraries sits between the core's two blocks as in
@@ -708,6 +747,10 @@ SECTIONS
 		*(.gnu.linkonce.b*)
 		*(COMMON)
 
+		/* Cold, process-lifetime menu state fits in the padding before the fixed TLS block.
+		   The fixed BSS window check counts these inputs before padding to TLS. */
+		*(.bb_menu_bss)
+
 		/* Reserve space for the TLS segment of the main thread.
 		   We need (__tls_start - 8) to be aligned the same as .tdata, to account for
 		   the 8-byte ARM TLS header. Since the header is not actually used for
@@ -732,8 +775,13 @@ SECTIONS
 	.theme_game_bss ALIGN(0x1000) (NOLOAD) : { *(.theme_game.bss) } : data
 	.gba_smc_bss (NOLOAD) : { *(.gba_smc.bss) } : data
 	.gba_reuse_bss (NOLOAD) : { *(.gba_reuse.bss) } : data
+	.gba_range_bss ALIGN(4) (NOLOAD) : { *(.gba_range.bss) . = ALIGN(4); } : data
 	/* New variables link last (cold_code.h BB_LATE_BSS): every existing one keeps its address. */
-	.bb_late_bss ALIGN(4) (NOLOAD) : { *(.bb_late.bss) *(.gba_range.bss) . = ALIGN(4); } : data
+	.bb_late_bss ALIGN(4) (NOLOAD) : { *(.bb_late.bss) . = ALIGN(4); } : data
+	__bb_late_bss_used = ABSOLUTE(.);
+	/* Preserve the shipping load extent and startup zeroing bound while leaving
+	   the reclaimed tail available to future .bb_late_bss inputs. */
+	.bb_bss_padding (NOLOAD) : { . = MAX(ABSOLUTE(0x1245ed0), ABSOLUTE(.)); } : data
 	__bss_end__ = .;
 
 	__end__ = ABSOLUTE(.) ;

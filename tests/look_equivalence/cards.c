@@ -30,7 +30,6 @@ static unsigned presentations;
 bool bb_whatsnew_due(void){return true;}
 bool bb_whatsnew_take(void){takes++;return true;}
 bool bb_settings_child_top(void){return false;}
-bool bb_update_startup_ready(void){return true;}
 #define notes release_notes
 #include "../../app/services/app_version.c"
 #include "../../app/ui/whatsnew_ui.c"
@@ -57,20 +56,23 @@ int main(int argc,char **argv)
  assert(!takes);
  bb_whatsnew_room(DEV_UI_NONE,false,NULL);
  bb_whatsnew_prepare();
- /* The heading as drawn follows the version as known now (review of a2784ad3): a failed first lookup draws
+ /* The heading as drawn follows the version as known now: a failed first lookup draws
   * "Coming in", and once the lookup recovers the same card draws "What's new in". */
- setenv("BB_TEST_TITLE_VERSION","fail1:25743",1);
+ setenv("BB_TEST_TITLE_VERSION","fail",1);
  free(release_notes.lines);release_notes.count=12;release_notes.lines=calloc(12,sizeof(*release_notes.lines));for(int i=0;i<12;i++)snprintf(release_notes.lines[i],sizeof(release_notes.lines[i]),"Highlight %d",i+1);
  setup("notes-heading-unknown","..b");bb_whatsnew_open();assert(strstr(last_trace,"Coming in"));
+ unsetenv("BB_TEST_TITLE_VERSION"); /* The host lookup now returns the current release. */
  assert(bb_app_release_state()==1);
  setup("notes-heading-recovered","..b");bb_whatsnew_open();
  assert(strstr(last_trace,"What's new in") && !strstr(last_trace,"Coming in"));
- unsetenv("BB_TEST_TITLE_VERSION");
  takes=0;
  setup("notes-no-frame","");bb_whatsnew_room(DEV_UI_NONE,true,notes_presentation);
  assert(!presentations && !takes);
  setup("notes-shown","..b");bb_whatsnew_room(DEV_UI_NONE,true,notes_presentation);
  assert(presentations && takes==1);
+ /* a press before the card's first frame (a mashed A as Welcome closes) cannot close it unseen: it draws first */
+ takes=presentations=0;setup("notes-early-press","a");bb_whatsnew_room(DEV_UI_NONE,true,notes_presentation);
+ assert(presentations>=1 && takes==1);
  setup("page-notes-after-room","..b...");bb_whatsnew_open();outcome();caller_frames();   /* opened from Settings after the room showed it: a page again, not the room's card */
  bb_whatsnew_room(DEV_UI_NONE,false,NULL);
  setup("updates-preference","..r.l.r.r.r.d.a.b");bb_update_settings();outcome();

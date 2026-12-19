@@ -11,6 +11,9 @@ static void nap(void){svcSleepThread(1000000LL);}
 #include <time.h>
 static void nap(void){struct timespec t={0,1000000};nanosleep(&t,NULL);}
 #endif
+#if defined(__3DS__) || defined(BB_SAVE_CLOSE_TEST)
+#include "bb_platform.h"
+#endif
 /* Three PS1 cards plus Continue; spare slots for future adapters. Each file taken gets the next
  * generation: per path the newest wins. A write of an older one is skipped once a newer one is on
  * the SD card, and an older failed one is let go then (its bytes are kept until that moment). */
@@ -106,7 +109,7 @@ static void newest_written(unsigned i)
  }
  __atomic_store_n(&files[i].state,BB_FINAL_WRITTEN,__ATOMIC_RELEASE);
 }
-bool bb_final_write(int i)
+static bool final_write(int i)
 {
  if(i<0 || i>=BB_FINAL_SLOTS)return false;
  file_begin(NULL,NULL);
@@ -136,6 +139,25 @@ bool bb_final_failed(void)
  return false;
 }
 /* The newest failed file first: once it is written, the older ones of its path are let go unwritten. */
+#if defined(__3DS__) || defined(BB_SAVE_CLOSE_TEST)
+typedef struct { int ticket; bool ok; } final_write_job;
+
+static BB_MENU_CODE void final_write_on_close(void *arg)
+{
+ final_write_job *j=arg;
+ j->ok=final_write(j->ticket);
+}
+#endif
+
+BB_MENU_CODE bool bb_final_write(int ticket)
+{
+#if defined(__3DS__) || defined(BB_SAVE_CLOSE_TEST)
+ final_write_job job={.ticket=ticket};
+ if(bb_platform_try_close_save(final_write_on_close,&job))return job.ok;
+#endif
+ return final_write(ticket);
+}
+
 bool bb_final_retry(void)
 {
  bool tried[BB_FINAL_SLOTS]={0};

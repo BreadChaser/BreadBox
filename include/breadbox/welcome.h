@@ -1,4 +1,4 @@
-// The first-launch welcome, variant A "Tour" (devtools ONBOARDING-CARDS.md): notebook cards on the bottom screen
+// The first-launch welcome, variant A "Tour": notebook cards on the bottom screen
 // while the room's camera visits what each one talks about. welcome.c holds the shown-once flag and the words;
 // the tour itself runs in the room (app/ui/home_welcome.inc).
 #pragma once
@@ -11,6 +11,10 @@
 // with PSX3D's settings). Writes config.ini when the flag changes.
 void bb_welcome_boot(bool had_config, unsigned brought);
 bool bb_welcome_due(void);              // the first start's tour is still to show
+bool bb_welcome_pending(void);          // ... and not given up for this run (first_run.c)
+void bb_first_run_set_fresh(bool fresh); // startup worker proved both the config and PSX3D source absent
+bool bb_first_run_browse(bool room_ready); // the room can take a press while Welcome waits
+bool bb_first_run_hold(bool browse);     // discard presses during the remaining onboarding readiness waits
 void bb_welcome_seen(void);             // finished or skipped: never shown by itself again (saved)
 unsigned bb_welcome_boot_kinds(void);   // what bb_welcome_boot was told came over
 
@@ -38,8 +42,11 @@ int bb_welcome_brought(char *l1, char *l2, size_t cap, unsigned kinds, bb_welcom
 
 // The cards' fixed words (tests/ui_fit/strings.py measures them)
 #define BB_WELCOME_TITLE "Welcome"
-#define BB_WELCOME_SYSTEMS_1 "PlayStation and"
-#define BB_WELCOME_SYSTEMS_2 "Game Boy Advance."
+#define BB_WELCOME_SYSTEMS_1 "Currently on BreadBox:"
+#define BB_WELCOME_SYSTEMS_2 "- PlayStation"
+#define BB_WELCOME_SYSTEMS_3 "- Game Boy Advance"
+#define BB_WELCOME_SYSTEMS_4 "- Game Boy / Color"
+#define BB_WELCOME_SYSTEMS_5 "- NES"
 #define BB_WELCOME_RESCAN "Hold \xee\x80\x83 to look again"
 #define BB_WELCOME_ADD "Add games"
 #define BB_WELCOME_PSX3D "Brought from PSX3D"

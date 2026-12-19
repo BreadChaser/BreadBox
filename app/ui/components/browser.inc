@@ -30,18 +30,33 @@ static void draw_top(void *ud)
 	ui_notice(msg, msg_frames);
 }
 
+#ifdef __3DS__
+static void browser_r15_row(int row,void *ud,r15_row_view *out)
+{
+ *out=(r15_row_view){.label=row_label(row,ud),.value=row_value(row,ud)};
+}
+#else
 static void browser_sheet_row(int row,void *ud,ui_card_row_t *out)
 {
  *out=(ui_card_row_t){.label=row_label(row,ud),.value=row_value(row,ud)};
 }
+#endif
 
 static void draw_bottom(void *ud)
 {
 	(void)ud;
+	const char *name = strrchr(cwd, '/');
+	const char *scope=name && name[1] ? name + 1 : cwd;
+	ui_button_t bar[UI_BAR_MAX];
+#ifdef __3DS__
+	r15_bar_card_draw_cb(&lst,"Folders",scope,nentries?NULL:"No games or folders here",
+	                     nentries+UI_LOOK_ONE,sel,browser_r15_row,NULL,bar,browser_bar(bar));
+	if (msg_frames > UI_LOOK_ZERO)
+		msg_frames--;
+	ui_trace_browser(&lst,nentries,sel,row_label,row_value);
+#else
 	const theme_t *th = theme();
 	u32 muted = th->text_muted;
-	const char *name = strrchr(cwd, '/');
-	const char *scope=ui_fit(name && name[1]?name+1:cwd,UI_FONT_META,170);
 	if(theme_is_room()) {
 	 const ui_card_t card={.title="Folders",.eyebrow_right=scope,.notice=nentries?NULL:"No games or folders here"};
 	 ui_card_draw(&lst,nentries+UI_LOOK_ONE,sel,browser_sheet_row,NULL,&card);
@@ -54,8 +69,8 @@ static void draw_bottom(void *ud)
 	if (msg_frames > 0)
 		msg_frames--;
 	ui_trace_browser(&lst,nentries,sel,row_label,row_value);
-	ui_button_t bar[4];
 	ui_bar_draw(bar, browser_bar(bar));
+#endif
 }
 
 static const char *row_label(int i, void *ud)
@@ -63,5 +78,5 @@ static const char *row_label(int i, void *ud)
 	(void)ud;
 	if (!i)
   return "Use for all systems";
-	return ui_fit(entries[i - 1].name, UI_FONT_BODY, entries[i - 1].dir ? 270 : 250);
+	return entries[i - 1].name;
 }

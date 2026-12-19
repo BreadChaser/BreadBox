@@ -1,7 +1,17 @@
+#if defined(BB_RESIDENT_MODULE_BUILD) && defined(__arm__)
+#define __3DS__ 1
+#endif
+#if !defined(BB_USE_FOLDERS_MODULE) || !BB_NEW_GAME_FOLDERS
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "gba_save_scan.h"
+#include "bb_paths.h"
+#include "bb_progress_files.h"
+#if BB_PROGRESS_PATHS
+#include "bb_progress_owner.h"
+#endif
+#include "gba_system_id.h"
 #include "app_policy.h"
 #include "cold_code.h"
 #include "safefile.h"
@@ -14,12 +24,17 @@
 
 #ifdef __3DS__
 #include <3ds.h>
+#ifndef BB_RESIDENT_MODULE_BUILD
 BB_MENU_OBJECT_TEXT_CONST;
 #endif
+#endif
 
-#define ROOT APP_SD_ROOT
+#ifdef BB_RESIDENT_MODULE_BUILD
+#include "bb_folders_shim.h"
+#endif
+
 static const char *const folders[GBA_SAVE_FOLDERS] = {
-    ROOT "/saves/gba", ROOT "/states/gba", ROOT "/config", ROOT "/games/gba", ROOT "/cheats/gba"
+    BBP_OLD_SAVES(GBA_SYSTEM_ID), BBP_OLD_STATES(GBA_SYSTEM_ID), BBP_CONFIG_DIR, BBP_OLD_GAMES(GBA_SYSTEM_ID), BBP_OLD_CHEATS(GBA_SYSTEM_ID)
 };
 
 #ifdef __3DS__
@@ -94,10 +109,54 @@ void gba_save_scan_begin(void)
 #endif
 }
 
-/* *present: the folder was opened (a complete read of a missing folder is an empty one). */
+#if BB_PROGRESS_PATHS
+typedef struct {
+    gba_save_visit visit;
+    void *context;
+    bool stopped;
+} listing;
+
+static bbp_scan_result visit_listing(const char *name, bbp_scan_type type, uint64_t bytes, void *arg)
+{
+    listing *scan = arg;
+#ifdef __3DS__
+    if (type == BBP_SCAN_DIRECTORY) bytes = UINT64_MAX;
+#else
+    (void)type;
+#endif
+    return scan->visit(name, bytes, scan->context) ? BBP_SCAN_COMPLETE : BBP_SCAN_STOPPED;
+}
+#endif
+
+#if BB_PROGRESS_PATHS
+/* An entry of Setup's batch listing, as visit_listing passes one of a listing made now. */
+static bool from_batch_listing(const char *name, bool is_dir, uint64_t size, void *arg)
+{
+    listing *scan = arg;
+#ifdef __3DS__
+    uint64_t bytes = is_dir ? UINT64_MAX : size;
+#else
+    uint64_t bytes = 0;   /* the host listing gives no size (bbp_scan_directory) */
+    (void)is_dir; (void)size;
+#endif
+    if (!scan->visit(name, bytes, scan->context)) scan->stopped = true;
+    return !scan->stopped;
+}
+#endif
+
+/* *present: the folder was opened (a complete read of a missing folder is an empty one). In Setup's batch the folder's
+ * one listing is the batch's (bb_progress_owner.c): saves/gba is not listed again for GBA's own inventory. */
 static bool read_folder(unsigned folder, gba_save_visit visit, void *arg, bool *present)
 {
-#ifdef __3DS__
+#if BB_PROGRESS_PATHS
+    listing scan = {visit, arg, false};
+    if (bbm_batch_cache_active()) {
+        int exists = bbm_cache_dir_exists(folders[folder]);
+        if (present) *present = exists == 1;
+        return exists >= 0 && bbm_cache_visit(folders[folder], from_batch_listing, &scan) && !scan.stopped;
+    }
+    return bbp_scan_directory(folders[folder], visit_listing, &scan, 32, present) == BBP_SCAN_COMPLETE;
+#elif defined(__3DS__)
     FS_Archive archive;
     if (R_FAILED(FSUSER_OpenArchive(&archive, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, "")))) return false;
     Handle dir;
@@ -322,3 +381,4 @@ bool gba_save_scan_folder_listed(const char *folder)
     }
     return false;
 }
+#endif

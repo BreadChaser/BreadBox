@@ -50,6 +50,7 @@ BOUNDARIES = {name: tuple(m for section, lo, hi in CORE_REGIONS if section == na
               for name, _, _ in CORE_REGIONS}
 # The reviewed opt-in list: the reference lists exactly these functions, with evidence here for each layout change.
 OPTED_IN = {
+    'psxReset': 'The BIOS selector replaces the single memory-reset call before guest execution.',
     'take_rect': 'PlayStation atlas refill (accepted 2026-11-20); its 14 BSS literals moved +0x2000 with frontend '
                  'growth while the code stayed identical. Three calls also follow their atlas helpers when the '
                  'linker repacks them into different text gaps.',
@@ -61,6 +62,7 @@ OPTED_IN = {
 }
 # Only these calls may be restored. The recorder also uses this list to keep other relocations out of call entries.
 REVIEWED_CALLS = {
+    'psxReset': {0xc: '__wrap_psxMemReset'},
     'CheckCdrom': {0x440: '__wrap_Apply_Hacks_Cdrom'},
     'take_rect': {0x2a4: 'ps1_atlas_window_u32', 0x35c: 'ps1_atlas_fill_u64_rect',
                   0x3b4: 'ps1_atlas_window_u64'},
@@ -324,7 +326,7 @@ def record(name, elf_path, fingerprint, constant_bytes=16):
     for slot in slots:
         at = address + slot['offset']
         check_call(name, slot, slot['word'], at, image.relocs.get(at), view)
-    if name == 'CheckCdrom':
+    if name in ('CheckCdrom', 'psxReset'):
         if compare.code_fingerprint(elf, address, size) != fingerprint:
             raise ValueError(f'{name}: recording a call requires the exact accepted fingerprint')
         return dict(fingerprint=fingerprint, sections={}, slots=slots)

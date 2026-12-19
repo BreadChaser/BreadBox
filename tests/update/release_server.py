@@ -30,6 +30,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
    case=self.server.assets;self.server.assets+=1
    return self.redirect(['https://objects.githubusercontent.com/asset-hop','https://foreign.test/asset','http://github.com/insecure'][case])
   if self.path=='/asset-hop':return self.redirect('https://release-assets.githubusercontent.com/asset')
+  if self.path=='/stalled-body':
+   self.send_response(200);self.send_header('Content-Length','200');self.end_headers()
+   self.wfile.write(b'{');self.wfile.flush()
+   self.server.done.wait(10)
+   return
   if self.path=='/update.json':
    body=json.dumps(dict(title_id='000400000B0B0B00',title_version='16401',version='1.0.1',size='9000',
     sha256='d8d28122647767c99b3d1fcbbc76c20caadec40e56f1cc4ad6eff89305258153',
@@ -51,7 +56,7 @@ def server(cert,key):
  srv=Server(('127.0.0.1',0),Handler)
  context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.load_cert_chain(cert,key)
  srv.socket=context.wrap_socket(srv.socket,server_side=True)
- srv.requests=[];srv.discovery=srv.assets=0
+ srv.requests=[];srv.discovery=srv.assets=0;srv.done=threading.Event()
  thread=threading.Thread(target=srv.serve_forever,daemon=True);thread.start()
  return srv,thread
 
@@ -62,17 +67,21 @@ for name in ('trusted','untrusted'):
  subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
   '-subj','/CN=github.com','-addext','subjectAltName=DNS:github.com,DNS:objects.githubusercontent.com,DNS:release-assets.githubusercontent.com,DNS:foreign.test',
   '-keyout',name+'.key','-out',name+'.pem'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-Path('romfs:/certs.pem').write_bytes(Path('trusted.pem').read_bytes())
+# A trusted certificate for another name only: the host-name check must refuse it.
+subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=wrong.test',
+ '-addext','subjectAltName=DNS:wrong.test','-keyout','mismatch.key','-out','mismatch.pem'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+Path('romfs:/certs.pem').write_bytes(Path('trusted.pem').read_bytes()+Path('mismatch.pem').read_bytes())
 trusted,thread=server('trusted.pem','trusted.key')
 untrusted,bad_thread=server('untrusted.pem','untrusted.key')
+mismatch,mismatch_thread=server('mismatch.pem','mismatch.key')
 try:
- subprocess.run([sys.argv[1],str(trusted.server_port),str(untrusted.server_port)],check=True)
+ subprocess.run([sys.argv[1],str(trusted.server_port),str(untrusted.server_port),str(mismatch.server_port)],check=True)
  assert trusted.discovery==6 and trusted.assets==3
- assert ('foreign.test','/update.json') in trusted.requests and ('foreign.test','/asset') in trusted.requests
+ assert not any(host.startswith('foreign.test') for host,_ in trusted.requests)   # refused before a connection
  assert not any(path=='/insecure' for _,path in trusted.requests)
  assert sum(path=='/loop' for _,path in trusted.requests)==5
  assert not any(host=='wrong.test' for host,_ in trusted.requests)
- assert not untrusted.requests
+ assert not untrusted.requests and not mismatch.requests   # both refused in the TLS handshake
 finally:
- for srv,t in ((trusted,thread),(untrusted,bad_thread)):
-  srv.shutdown();srv.server_close();t.join()
+ for srv,t in ((trusted,thread),(untrusted,bad_thread),(mismatch,mismatch_thread)):
+  srv.done.set();srv.shutdown();srv.server_close();t.join()

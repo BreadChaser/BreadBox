@@ -1,6 +1,6 @@
 # Developer controls
 
-Developer remote control is an opt-in developer facility and is off by default.
+`make release` compiles out developer remote control. In builds that include it, the remote is off by default.
 Enable it in `switches.txt` with `remote token=<secret>`; both the `remote`
 switch and a nonempty token are required. For BreadBox, the file belongs at
 `sdmc:/3ds/BreadBox/switches.txt`. BreadBox never reads PSX3D's
@@ -20,7 +20,7 @@ with `record` in `sdmc:/3ds/BreadBox/switches.txt`; `record_seconds=N` sets the 
 length (default 15 seconds). The pause menu then offers **Record test clip**.
 The remote server also accepts `record on`/`record off` in the library and `record start` in game.
 
-Clips live under `sdmc:/3ds/BreadBox/recordings/<Game>/<number>.state` and `.inp`.
+Clips live under `sdmc:/3ds/BreadBox/Dev/recordings/<Game>/<number>.state` and `.inp`.
 Each new recording reserves a fresh number. Fetch them with the tracked client:
 
 ```sh

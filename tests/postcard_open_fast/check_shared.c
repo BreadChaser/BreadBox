@@ -84,7 +84,7 @@ int __wrap_stat(const char *p, struct stat *st)
 	__atomic_add_fetch(&io.stat_calls, 1, __ATOMIC_RELAXED);
 	if (pthread_equal(pthread_self(), pace_main)) __atomic_add_fetch(&main_io, 1, __ATOMIC_RELAXED);
 	pace_main_io();
-	pace_slow_io(p);
+	pace_count_io(p);
 	if (io.fail_stat[0] && ends_with(p, io.fail_stat)) { errno = EIO; return -1; }
 	return __real_stat(p, st);
 }
@@ -93,7 +93,7 @@ FILE *__wrap_fopen(const char *p, const char *m)
 	__atomic_add_fetch(&io.fopen_calls, 1, __ATOMIC_RELAXED);
 	if (pthread_equal(pthread_self(), pace_main)) __atomic_add_fetch(&main_io, 1, __ATOMIC_RELAXED);
 	pace_main_io();
-	pace_slow_io(p);
+	pace_count_io(p);
 	if (__atomic_load_n(&fopen_hook, __ATOMIC_ACQUIRE)) {
 		void (*h)(const char *, const char *) = __atomic_exchange_n(&fopen_hook, NULL, __ATOMIC_ACQ_REL);
 		if (h) h(p, m);
@@ -159,16 +159,16 @@ static u32 next_keys(void)
 	case 'h': held_keys = 0; return 0;
 	case 'P': if (on_put) on_put(); return 0;
 	case 'G':   /* frames go on until the reader is held at the gate (bounded) */
-		if (!pace_held() && ++gate_frames < 20000) { script_pos--; pace_sleep_us(200); }
+		if (!pace_held() && ++gate_frames < 20000) script_pos--;
 		return 0;
 	case 'U': pace_release(false); return 0;
 	case 'W':
-		if (board_view && board_view->notice && ++gate_frames < 20000) { script_pos--; pace_sleep_us(200); }
+		if (board_view && board_view->notice && ++gate_frames < 20000) script_pos--;
 		return 0;
 	case 't': touch_card = -2; return KEY_TOUCH;   /* the selection when the touch is read */
 	case 'm': touch_card = -3; return KEY_TOUCH;   /* the detailed gameplay Menu, while the board owns the touch */
 	case 'S':
-		if (board_view->anim != PC_ANIM_STAMP && ++gate_frames < 20000) { script_pos--; pace_sleep_us(200); }
+		if (board_view->anim != PC_ANIM_STAMP && ++gate_frames < 20000) script_pos--;
 		return 0;
 	case 'T': { char h = script[script_pos++]; touch_card = h <= '9' ? h - '0' : h - 'a' + 10; return KEY_TOUCH; }
 	default: return 0;
@@ -193,6 +193,9 @@ u32 ui_bar_input(const ui_button_t *b, int n, u32 k) { (void)b; (void)n; return 
 u32 ui_header_back(u32 k) { return k; }
 u32 ui_swap_keys(u32 k, u32 plays) { (void)plays; return k; }
 void ui_swap_enter(void) {}
+void ui_question_open(void) { ui_swap_enter(); }
+u32 ui_question_swap_keys(u32 k, u32 m) { return ui_swap_keys(k, m); }
+bool ui_question_aside(void) { return bb_save_continue_aside(); }
 void ui_swap_cover(void) {}
 bool ui_swap_closing(void) { return false; }
 u32 ui_list_input(const flist_t *fl, int n, int *sel, u32 k, bool w) { (void)fl; (void)n; (void)sel; (void)w; return k; }
@@ -217,7 +220,7 @@ void ui_postcard_failure_sync(bool c) { (void)c; }
 void ui_postcard_failure_restore(void) {}
 void ui_game_blank(void *ud) { (void)ud; }
 void bb_continue_present_top(const char *t, C3D_Tex *tex, float w, float h, u32 s) { (void)t; (void)tex; (void)w; (void)h; (void)s; }
-void bb_continue_present_card(const char *t, C3D_Tex *tex, float w, float h, u32 s, const char *sys, bool older, bool fail) { (void)t; (void)tex; (void)w; (void)h; (void)s; (void)sys; (void)older; (void)fail; }
+void bb_continue_present_card(const char *t, C3D_Tex *tex, float w, float h, u32 s, const char *sys, bool older, const char *note) { (void)t; (void)tex; (void)w; (void)h; (void)s; (void)sys; (void)older; (void)note; }
 u32 ui_resume_pending;
 bool sw_framelog;
 #include "bb_feature_ui.h"
@@ -233,7 +236,6 @@ u32 ui_swap_confirm_keys(u32 k, u32 m) { (void)m; return k; }
 u32 ui_swap_confirm_keys_for(u32 k, bool d, u32 m) { (void)d; (void)m; return k; }
 u32 ui_motion_clock(void) { static u32 t; return t += 400; }   /* the guard clock: a destructive confirm passes on the third poll */
 void bb_pause_scene_set(const char *t, void (*b)(float *), void (*g)(void *)) { (void)t; (void)b; (void)g; }
-int bb_setting(const bb_system_t *s, unsigned i) { (void)s; (void)i; return -1; }
 void bb_setting_set(const bb_system_t *s, unsigned i, int v) { (void)s; (void)i; (void)v; }
 void bb_setting_reset(const bb_system_t *s, unsigned i) { (void)s; (void)i; }
 void bb_controls_run(const bb_system_t *s) { (void)s; }
@@ -288,15 +290,16 @@ static unsigned frame_count;
 static struct { int sel; bool replace, toss, used_sel, pic_sel, tossing; } seen[FRAMES];
 static unsigned f0_opendir, f0_stat, f0_fopen;
 static void (*on_present)(pc_view *v, unsigned f);
-static bool saw_tossing_any, tossing_moved, tossing_bar_nonzero;
+static bool saw_tossing_held, saw_tossing_any, tossing_moved, tossing_bar_nonzero;
 static int tossing_sel_first;
 void video_present_vsync(bool keep, void (*top)(void *), void (*bot)(void *), void *ud)
 {
-	(void)keep; (void)top; (void)bot;
+ if(!bot){assert(!keep && top);top(ud);return;}
 	pc_view *v = ud;
 	if (frame_count == 0) { f0_opendir = io.opendir_calls; f0_stat = io.stat_calls; f0_fopen = io.fopen_calls; }
 	bool is_tossing = v->notice && !strcmp(v->notice, "Tossing...");
 	if (is_tossing) {
+		saw_tossing_held |= pace_held();
 		if (!saw_tossing_any) tossing_sel_first = v->sel;
 		else if (v->sel != tossing_sel_first) tossing_moved = true;
 		if (v->nbar != 0) tossing_bar_nonzero = true;
@@ -323,15 +326,22 @@ static uint8_t core_state[512];
 static uint16_t pic_color = 0x1234;
 static uint8_t thumb_mem[BB_THUMB_BYTES];
 static unsigned save_calls, load_calls;
-static const char *refusal_reason;
+static bool reject_quick_load;
+static const char *refusal_reason, *session_refusal;
 const char *bb_state_refusal(const bb_system_t *system, const void *core, size_t len, const char **brief)
 {
 	(void)system; (void)core; (void)len; (void)brief;
 	return refusal_reason;
 }
+const char *bb_state_session_refusal(const bb_system_t *system, const void *core, size_t len, const char **brief)
+{
+	(void)system; (void)core; (void)len; (void)brief;
+	return session_refusal;
+}
+#include "quick_wait.h"
 static size_t core_size_cb(void) { return sizeof(core_state); }
-static bool core_save_cb(void *buf, size_t cap, size_t *out) { (void)cap; memcpy(buf, core_state, sizeof(core_state)); *out = sizeof(core_state); save_calls++; return true; }
-static bb_state_result core_load_cb(const void *buf, size_t len, bool keep) { (void)len; (void)keep; memcpy(core_state, buf, sizeof(core_state)); load_calls++; return BB_STATE_OK; }
+static bool core_save_cb(void *buf, size_t cap, size_t *out) { quick_writing(); (void)cap; memcpy(buf, core_state, sizeof(core_state)); *out = sizeof(core_state); save_calls++; return true; }
+static bb_state_result core_load_cb(const void *buf, size_t len, bool keep) { (void)len; (void)keep; if(reject_quick_load)return BB_STATE_DAMAGED; memcpy(core_state, buf, sizeof(core_state)); load_calls++; return BB_STATE_OK; }
 static bool core_pic_cb(uint16_t *px, unsigned *w, unsigned *h) { *w = 16; *h = 16; for (unsigned i = 0; i < 256; i++) px[i] = pic_color; return true; }
 static void game_pause_cb(bool p) { (void)p; }
 static void game_rebase_cb(void) {}
@@ -539,34 +549,37 @@ static void newest_cases(void)
 }
 
 
-/* a. A slow SD card (each lookup or open of the card's names takes 25 ms, so a card's read takes about 0.2 s)
- *    never holds a frame: the board's own work stays small in every frame while six cards fill, and they all
- *    fill in about the time their reads take one after another. */
-static int budget_cards[] = {1, 3, 5, 7, 9, 11};
-static double budget_filled_at;
+/* Keep the first card reader inside fread through another presented frame. */
+static const int budget_cards[] = {1, 3, 5, 7, 9, 11};
+static bool budget_filled, budget_live_frame;
 static void watch_budget(pc_view *v, unsigned f)
 {
 	(void)f;
-	if (budget_filled_at) return;
-	for (int i = 0; i < 6; i++) if (!v->card[budget_cards[i]].full) return;
-	budget_filled_at = pace_now_ms();
+	if (pace_held()) {
+		assert(!v->card[budget_cards[0]].full);
+		budget_live_frame = true;
+		pace_release(false);
+	}
+	for (unsigned i = 0; i < sizeof(budget_cards) / sizeof(*budget_cards); i++)
+		if (!v->card[budget_cards[i]].full) return;
+	budget_filled = true;
+	script = "b"; script_pos = 0;
 }
 static void budget_shared(void)
 {
 	start_game("slow", 0x7000u);
 	for (int i = 0; i < 6; i++) seed(budget_cards[i], (uint8_t)(0x70 + i));
-	static char keys[1200];
-	memset(keys, '.', 1100); keys[1100] = 'b'; keys[1101] = 0;
-	budget_filled_at = 0; on_present = watch_budget;
-	pace_budget(25, "slow.state", 2);
-	double t0 = pace_now_ms();
+	static char keys[64];
+	memset(keys, '.', sizeof(keys) - 2); keys[sizeof(keys) - 2] = 'b';
+	budget_filled = budget_live_frame = false; on_present = watch_budget;
+	pace_count_begin("slow.state");
+	char gate[64]; snprintf(gate, sizeof(gate), "slow.state%u.thm", bb_slot_file(budget_cards[0]));
+	pace_gate(gate);
 	assert(run_board(false, 1, keys) == SLOTS_BACK);
-	double worst = pace_worst_ms;
 	pace_normal(); on_present = NULL;
-	double fill = budget_filled_at ? budget_filled_at - t0 : -1;
-	fprintf(stderr, "budget: worst frame work %.1f ms, six slow cards filled in %.0f ms\n", worst, fill);
-	assert(worst < 10.0);
-	assert(fill > 0 && fill < 6 * 8 * 25 * 1.5);   /* at most about seven slow lookups a card, one card at a time */
+	assert(budget_filled && budget_live_frame && !pace_overlaps);
+	assert(!pace_main_lookups && pace_worker_lookups > 0 && pace_worker_lookups <= 72);
+	pace_count_begin(NULL); pace_gate(NULL);
 	end_game();
 }
 
@@ -612,7 +625,7 @@ static void suspend_shared(void)
 	static const APT_HookType events[] = { APTHOOK_ONSUSPEND, APTHOOK_ONSLEEP, APTHOOK_ONEXIT };
 	static const char *const names[] = { "Home", "sleep", "exit", "closing", "quit" };
 	for (int e = 0; e < 5; e++) {
-		pace_budget(0, NULL, 0);
+
 		pace_gate(gate);
 		unsigned runs = pace_barrier_runs;
 		if (e < 3) pace_apt_when_held = events[e];
@@ -771,7 +784,7 @@ static void fresh_shared(void)
 	/* In-flight case: card disappears while its reader is held in fread; A must re-read and not load it. */
 	copy_slot(fresh_keep, fresh_cur);
 	char gate[64]; snprintf(gate, sizeof(gate), "fresh.state%u.thm", bb_slot_file(2));
-	pace_budget(0, NULL, 0);
+
 	pace_gate(gate);
 	gate_frames = 0; on_put = fresh_unlink; load_calls = 0;
 	int r_inf = run_board(false, 2, ".GPa...b");
@@ -786,7 +799,7 @@ static void fresh_shared(void)
 	assert(run_board(false, 2, "..a.") == 2 && load_calls == 1 && core_state[0] == 0x22);
 	assert(!a1 && !a2 && !a3 && !a4);
 
-	/* Same-metadata swap (reviewer recipe): two saves from different core states (0x55 vs 0x44)
+	/* Same-metadata swap: two saves from different core states (0x55 vs 0x44)
 	 * with identical thumbnail pixels, play time, saved timestamp and file mtime. */
 	memset(core_state, 0x44, sizeof(core_state)); pic_color = 0x5555;
 	assert(bb_save_state(bb_slot_file(2), true)); bb_save_settle();
@@ -876,7 +889,7 @@ static void fresh_shared(void)
 
 	/* F3: pressing 1st A (Replace?) on a card currently in flight joins and reuses that read (0 extra stat calls). */
 	copy_slot(fresh_keep, fresh_cur);
-	io_reset(); pace_budget(0, NULL, 0); pace_gate(gate); gate_frames = 0;
+	io_reset(); pace_gate(gate); gate_frames = 0;
 	on_put = inflight_mark_shared;
 	assert(run_board(true, 2, ".GPa..bb") == SLOTS_BACK);
 	on_put = NULL; pace_normal(); pace_gate(NULL);
@@ -892,7 +905,7 @@ static void toss_during_read_shared(void)
 	start_game("toss", 0x7400u);
 	seed(2, 0xa2); seed(5, 0xa5);
 	char gate[64]; snprintf(gate, sizeof(gate), "toss.state%u.thm", bb_slot_file(5));
-	pace_budget(0, NULL, 0);
+
 	pace_gate(gate);
 	gate_frames = 0;
 	assert(run_board(false, 2, "..Gx..x.W..b") == SLOTS_BACK);
@@ -946,18 +959,22 @@ static void async_toss_shared(void)
 {
 	start_game("atoss", 0x7600u);
 	seed(2, 0xb2); seed(3, 0xb3); seed(4, 0xb4);
-	/* 1. Slow SD I/O during Toss: menu thread frames stay fast, notice is shown and clears. */
-	saw_tossing_any = tossing_moved = tossing_bar_nonzero = false;
-	pace_budget(60, ".toss", 2);
+	/* 1. Toss starts its file work off-thread and presents the busy notice before completion. */
+	saw_tossing_held = saw_tossing_any = tossing_moved = tossing_bar_nonzero = false;
+	pace_count_begin(".toss");
+	pace_gate(".toss");
 	gate_frames = 0;
-	assert(run_board(false, 2, "......x..x.W..b") == SLOTS_BACK);
+	assert(run_board(false, 2, "......x..xGUW..b") == SLOTS_BACK);
 	pace_normal();
-	assert(saw_tossing_any && !tossing_moved && !tossing_bar_nonzero && pace_worst_ms < 25.0);
+	assert(gate_frames < 20000 && pace_gate_done && !pace_overlaps);
+	assert(!pace_main_lookups && pace_worker_lookups > 0);
+	pace_count_begin(NULL); pace_gate(NULL);
+	assert(saw_tossing_held && saw_tossing_any && !tossing_moved && !tossing_bar_nonzero);
 	assert(!bb_save_exists(bb_slot_file(2)) && undo_delete);
 
 	/* 2. Safe input hold while Toss is gated in flight: r/l/a/x/b are ignored until worker finishes. */
 	saw_tossing_any = tossing_moved = tossing_bar_nonzero = false;
-	pace_budget(0, NULL, 1);
+
 	pace_gate(".toss");
 	gate_frames = 0;
 	assert(run_board(false, 3, "....x..xGrlaxbUW..b") == SLOTS_BACK);
@@ -968,7 +985,7 @@ static void async_toss_shared(void)
 
 	/* 3. Close/exit while Toss is gated in flight: bb_save_settle completes cleanly before returning. */
 	seed(2, 0xc2);
-	pace_budget(0, NULL, 1);
+
 	pace_gate(".toss");
 	gate_frames = 0; quit_when_held = true; undo_delete = false;
 	assert(run_board(false, 2, "....x..xG.....") == SLOTS_QUIT);
@@ -978,7 +995,7 @@ static void async_toss_shared(void)
 	pace_gate(NULL);
 
 	/* The older system hook observes the worker already drained. */
-	pace_budget(0, NULL, 1);
+
 	pace_gate(".toss-journal/");
 	pace_apt_when_held = APTHOOK_ONSUSPEND;
 	gate_frames = 0; barrier_fired_shared = false; pace_on_barrier = assert_toss_settled_shared;
@@ -1018,6 +1035,8 @@ static bool want(int n)
 	return false;
 }
 
+static backup_result restore_test_action=BACKUP_POSTCARDS;
+#include "quick_gba.h"
 int main(int argc, char **argv)
 {
 	only = argc > 1 ? argv[1] : NULL;
@@ -1026,6 +1045,24 @@ int main(int argc, char **argv)
 	assert(test_mkdtemp(dir, sizeof(dir), "bb-pof-shared"));
 	snprintf(hist, sizeof(hist), "%s/history", dir);
 	history_set_root(hist);
+	if (want(1)) {
+  const char *systems[]={"gba","gb","nes"};
+  quick_system=test_sys;
+  for(unsigned s=0;s<3;s++){quick_system.id=systems[s];quick_script();quick_then_pause();end_game();bb_session_end();}
+ }
+
+	/* Overwrite and Toss must each retain the picture of the displaced state. */
+	start_game("oldpic", 0x2222u);
+	seed(2, 0x22);
+	seed(2, 0x33);
+	hist_entry_t oldpic;
+	static uint16_t pixels[256 * 192];
+	assert(history_list("gba-oldpic", false, &oldpic, 1) == 1 && oldpic.kind == HIST_SAVE);
+	assert(history_picture(&oldpic, pixels) && pixels[96 * 256 + 128] == 0x2222);
+	assert(bb_save_delete(bb_slot_file(2)));
+	assert(history_list("gba-oldpic", false, &oldpic, 1) == 1 && oldpic.kind == HIST_DELETE);
+	assert(history_picture(&oldpic, pixels) && pixels[96 * 256 + 128] == 0x3333);
+	end_game();
 
 	start_game("gameA", 0x1111u);
 	seed(2, 0x22);
@@ -1061,6 +1098,15 @@ int main(int argc, char **argv)
 	/* Save on frame 0 on a listed card asks Replace?. */
 	io_reset(); save_calls = 0;
 	assert(run_board(true, 2, "a.bb") == SLOTS_BACK && seen[0].replace && save_calls == 0);
+	/* No Continue point: the strip is not there. Up from the top row and a tap where it would be never reach it. */
+	assert(!bb_save_continue_present(BB_SLOT_CONTINUE));
+	io_reset();
+	assert(run_board(false, 2, "..u.u.uTc..b") == SLOTS_BACK);
+	for (unsigned f = 0; f < frame_count && f < FRAMES; f++) assert(seen[f].sel >= 0 && seen[f].sel < PC_SLOTS);
+	/* The same with a Toss question up: the question never makes the hidden strip a target either. */
+	io_reset();
+	assert(run_board(false, 2, "x.u.u.uTc..bb") == SLOTS_BACK);
+	for (unsigned f = 0; f < frame_count && f < FRAMES; f++) assert(seen[f].sel >= 0 && seen[f].sel < PC_SLOTS);
 
 	}
 	if (want(4)) {
@@ -1161,6 +1207,11 @@ int main(int argc, char **argv)
 		assert(run_board(false, 2, "....a...b") == SLOTS_BACK);
 		assert(bb_save_refusal() == why && undo_ready && !save_calls && !load_calls);
 		refusal_reason = NULL;
+		const char *region = "Postcard uses another NES region.";
+		session_refusal = region;
+		assert(run_board(false, 2, "....a...b") == SLOTS_BACK);
+		assert(bb_save_refusal() == region && bb_save_runnable() && undo_ready && !save_calls && !load_calls);
+		session_refusal = NULL;
 		end_game();
 	}
 	if (want(10)) {
@@ -1183,3 +1234,8 @@ int main(int argc, char **argv)
 	puts("PASS shared postcard-open-fast suite");
 	return 0;
 }
+
+#include "backup_sheet.h"
+backup_result backup_open(const backup_request *r){if(!r)return BACKUP_READY;assert(!r->ps1);if(restore_test_action!=BACKUP_POSTCARDS)strcpy(r->choice->path,"picked");return restore_test_action;}
+bool bb_save_restore_backup(bool game,const hist_entry_t *choice)
+{ assert(choice->path[0]);return restore_test_action==(game?BACKUP_GAME:BACKUP_STATE); }

@@ -72,6 +72,16 @@ namespace gambatte
             return memptrs_.wmem(area);
          }
 
+         const unsigned char *mappedRom(unsigned address) const
+         {
+            return memptrs_.mappedRom(address);
+         }
+
+         const unsigned char *romDataTransform(unsigned address) const
+         {
+            return memptrs_.romDataTransform(address);
+         }
+
          unsigned char * vramdata() const
          {
             return memptrs_.vramdata();

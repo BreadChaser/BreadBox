@@ -66,6 +66,12 @@ static bool restore_progress(size_t ram_bytes, const uint8_t *clock, size_t cloc
  * still available, and let the runner continue only after restoring both. */
 static bb_state_result rh_load(const void *buf, size_t n)
 {
+#ifdef BB_STATE_PREFLIGHT
+	const char *brief;
+	size_t state_bytes = rh_state_bytes();
+	if (n >= state_bytes && bb_retro_state_refusal(rh_host, buf, state_bytes, &brief))
+		return BB_STATE_OTHER;
+#endif
 	uint8_t clock[32];
 	size_t clock_bytes = bb_retro_rtc_size(rh_host);
 	if (clock_bytes > sizeof(clock) || (clock_bytes && !bb_retro_rtc_get(rh_host, clock, clock_bytes)))

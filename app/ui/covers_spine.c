@@ -24,11 +24,57 @@ static void drop_slot(spine_slot_t *entry)
 	memset(entry, 0, sizeof(*entry));
 }
 
+/* A drawing needs linear memory the shelf's spine logos hold (an Old 3DS: ~0.9 MB of them on an open shelf). While
+ * it is open the top screen draws the shelf from its spine atlases and the bottom the drawing: a logo texture is read
+ * only when a spine is painted into a cell. So every finished logo may go, least recently used first, until `want`
+ * bytes are free: all or nothing (nothing goes when even all of them would not be enough). Until the drawing lets the
+ * memory go (want 0) a painted spine does not ask for its logo again; then they come back, and a launch keeps them.
+ * Menu thread, between frames: the last frame may still read one, so the GPU is drained first (only when they go). */
+static bool trimmable(const slot_t *s) { return s->tex_ok && s->state == 3 && !s->upgrading; }
+static size_t spare_bytes(void)   // what every logo that may go holds (the list locked)
+{
+	size_t spare = 0;
+	for (int i = 0; i < SPINE_SLOT_COUNT; i++) {
+		const slot_t *s = &covers_core->spine_slots[i].slot;
+		if (trimmable(s)) spare += (size_t)s->tex.width * s->tex.height * sizeof(u16);
+	}
+	return spare;
+}
+bool covers_spine_trim(size_t want)
+{
+	if (!covers_core) return false;
+	if (!want) return !(covers_core->spine_trimmed = false);
+	if (!covers_core->spine_slots) return false;
+	size_t before = linearSpaceFree();
+	covers_lock();
+	bool enough = before + spare_bytes() >= want;
+	LightLock_Unlock(&covers_list_lock);
+	if (enough && gspHasGpuRight()) video_gpu_idle();
+	covers_lock();
+	enough = enough && linearSpaceFree() + spare_bytes() >= want;   // a lane may have taken one meanwhile: still all or nothing
+	while (enough && linearSpaceFree() < want) {
+		spine_slot_t *victim = NULL;
+		for (int i = 0; i < SPINE_SLOT_COUNT; i++) {
+			spine_slot_t *next = &covers_core->spine_slots[i];
+			if (trimmable(&next->slot) && (!victim || next->slot.last_used < victim->slot.last_used)) victim = next;
+		}
+		if (!victim) break;
+		drop_slot(victim);
+		covers_core->spine_trimmed = true;
+	}
+	LightLock_Unlock(&covers_list_lock);
+	log_printf("covers: trim %uK -> %uK (want %uK)\n", (unsigned)(before >> 10), (unsigned)(linearSpaceFree() >> 10), (unsigned)(want >> 10));
+	return enough;
+}
+
+bool covers_spine_held(void) { return covers_core && covers_core->spine_trimmed; }
+
 void covers_spine_invalidate(void)
 {
-	if (!covers_core->spine_slots) return;
-	for (int i = SLOTS; i < SPINE_SLOT_END; i++) {
-		slot_t *s = cover_slot(i);
+	spine_slot_t *slots = covers_core->spine_slots;
+	if (!slots) return;
+	for (int i = 0, n = SPINE_SLOT_COUNT; i < n; i++) {
+		slot_t *s = &slots[i].slot;
 		free(s->pixels);
 		s->pixels = NULL;
 		s->state = 0;
@@ -40,15 +86,16 @@ void covers_spine_invalidate(void)
 void covers_spine_clear(void)
 {
 	if (!covers_core->spine_slots) return;
-	for (int i = 0; i < SPINE_LOGO_SLOTS; i++) drop_slot(&covers_core->spine_slots[i]);
+	for (int i = 0; i < SPINE_SLOT_COUNT; i++) drop_slot(&covers_core->spine_slots[i]);
 	free(covers_core->spine_slots);
 	covers_core->spine_slots = NULL;
+	covers_core->spine_trimmed = false;   // no logos left to hold back
 }
 
 static spine_slot_t *find_slot(int game, unsigned layout)
 {
 	if (!covers_core->spine_slots) return NULL;
-	for (int i = 0; i < SPINE_LOGO_SLOTS; i++) {
+	for (int i = 0; i < SPINE_SLOT_COUNT; i++) {
 		spine_slot_t *s = &covers_core->spine_slots[i];
 		if (s->slot.state && s->slot.game == game && s->layout == layout) return s;
 	}
@@ -110,7 +157,7 @@ int covers_spine_due(int game, unsigned layout)
  * including an active claim, only when its captured path matches completely. */
 static spine_slot_t *same_release(int game, const cover_record *record)
 {
-	for (int i = 0; i < SPINE_LOGO_SLOTS; i++) {
+	for (int i = 0; i < SPINE_SLOT_COUNT; i++) {
 		spine_slot_t *entry = &covers_core->spine_slots[i];
 		if (entry->slot.state && entry->slot.game == game && covers_spine_matches(entry, record))
 			return entry;
@@ -121,7 +168,7 @@ static spine_slot_t *same_release(int game, const cover_record *record)
 static spine_slot_t *replace_slot(unsigned layout, unsigned frame)
 {
 	spine_slot_t *old = NULL;
-	for (int i = 0; i < SPINE_LOGO_SLOTS; i++) {
+	for (int i = 0; i < SPINE_SLOT_COUNT; i++) {
 		spine_slot_t *entry = &covers_core->spine_slots[i];
 		slot_t *s = &entry->slot;
 		if (s->state == 5 || s->upgrading) continue; // lane still owns its claim
@@ -141,7 +188,7 @@ void covers_spine_offer(int game, const char *path, unsigned layout, unsigned fr
 	covers_lock();
 	covers_core->spine_frame = frame;
 	if (!covers_core->spine_slots)
-		covers_core->spine_slots = calloc(SPINE_LOGO_SLOTS, sizeof(*covers_core->spine_slots));
+		covers_core->spine_slots = calloc((size_t)SPINE_SLOT_COUNT, sizeof(*covers_core->spine_slots));
 	cover_record record;
 	bool matched = covers_core->spine_slots && cover_game(game, &record) && !strcmp(path, record.path) &&
 	               record.system && record.system->spine_art &&
@@ -179,7 +226,7 @@ static bool cover_pending(int game, u64 now)
 	for (int i = 0; i < SLOTS; i++) {
 		const slot_t *s = &covers_slots[i];
 		if (s->game == game && (s->state == 1 || s->state == 5) &&
-		    covers_use_clock - s->last_used <= 40 && now >= s->retry_at)
+		    !covers_slot_stale(s) && now >= s->retry_at)
 			return true;
 	}
 	for (int i = 0; fill && i < COVER_LANES; i++)
@@ -190,10 +237,32 @@ static bool cover_pending(int game, u64 now)
 /* Called with the list lock, alongside the fill's own active claims. */
 int covers_spine_loading(void)
 {
+	const spine_slot_t *slots = covers_core->spine_slots;
+	if (!slots) return 0;
 	int count = 0;
-	for (int i = SLOTS; covers_core->spine_slots && i < SPINE_SLOT_END; i++)
-		count += cover_slot(i)->state == 5 || cover_slot(i)->upgrading;
+	for (int i = 0, n = SPINE_SLOT_COUNT; i < n; i++)
+		count += slots[i].slot.state == 5 || slots[i].slot.upgrading;
 	return count;
+}
+
+BB_MENU_CODE bool covers_spine_progress(bb_cover_totals *out)
+{
+	if (!covers_core) { *out = (bb_cover_totals){0}; return true; }
+	if (LightLock_TryLock(&covers_list_lock)) return false;
+	const spine_slot_t *slots = covers_core->spine_slots;
+	bb_cover_totals totals = {.planned = slots != NULL,
+		.offline = sw_nonet || __atomic_load_n(&covers_core->offline_now, __ATOMIC_RELAXED)};
+	for (int i = 0, n = SPINE_SLOT_COUNT; slots && i < n; i++) {
+		const slot_t *slot = &slots[i].slot;
+		if (slot->game < 0 || !slot->state) continue;
+		totals.total++;
+		if (slot->state == 2 || slot->state == 3) totals.ready++;
+		else if (slot->state == 4 && slot->confirmed_miss) totals.missing++;
+		else if (slot->state == 4 && !totals.offline) totals.unverified++;
+	}
+	*out = totals;
+	LightLock_Unlock(&covers_list_lock);
+	return true;
 }
 
 /* List lock held. Leave one lane available for foreground covers, even when
@@ -235,9 +304,9 @@ int covers_spine_pick(int *game, bool *upgrade, bool cache_only, bool after_cove
  * the selection, and never reclaim a texture pinned by this shelf frame. */
 static int make_room(size_t bytes)
 {
-	for (int step = 0; covers_core->spine_bytes + bytes > SPINE_LOGO_CACHE_BYTES; step++) {
+	for (int step = 0; covers_core->spine_bytes + bytes > SPINE_SLOT_CACHE_BYTES; step++) {
 		spine_slot_t *victim = NULL;
-		for (int i = 0; i < SPINE_LOGO_SLOTS; i++) {
+		for (int i = 0; i < SPINE_SLOT_COUNT; i++) {
 			spine_slot_t *next = &covers_core->spine_slots[i];
 			const slot_t *s = &next->slot;
 			if (s->state != 3 || s->upgrading || s->last_used == covers_core->spine_frame) continue;
@@ -258,8 +327,9 @@ void covers_spine_upload(void)
 	covers_core->gpu_released = false;   // a menu frame: the next game's release keeps its shelf again
 	spine_kept_settle();
 	slot_t *s = NULL;
-	for (int i = SLOTS; covers_core->spine_slots && i < SPINE_SLOT_END; i++) {
-		slot_t *next = cover_slot(i);
+	spine_slot_t *slots = covers_core->spine_slots;
+	for (int i = 0, n = SPINE_SLOT_COUNT; slots && i < n; i++) {
+		slot_t *next = &slots[i].slot;
 		if (!next->state) drop_texture(next);
 		if (next->state != 2) continue;
 		if (covers_core->spine_frame - next->last_used > SPINE_KEEP_FRAMES) {

@@ -33,7 +33,7 @@ BASE = 16
 STEP = 64
 # What the tree declares as published (append a version only after it is public). Test builds number
 # strictly between the last one and the next release, so a test install can never block an update.
-PUBLISHED = ('0.9.0', '0.9.1', '0.9.2', '0.9.3', '0.9.4')
+PUBLISHED = ('0.9.0', '0.9.1', '0.9.2', '0.9.3', '0.9.4', '0.9.5')
 LEGACY_STEP = 16
 LAST_LEGACY = (0, 9, 4)
 
@@ -275,7 +275,7 @@ def next_test(current):
 def first_test_from(value):
     """The first test number at or after `value` that is still usable: never below the last published
     release's first test number, never a release number. A shared counter left behind by a new release (or
-    sitting on a release number) moves up instead of stranding (review of 0f612cfa)."""
+    sitting on a release number) moves up instead of stranding."""
     value = max(value, test_floor())
     if decode(value)[3] == 0:
         value += 1

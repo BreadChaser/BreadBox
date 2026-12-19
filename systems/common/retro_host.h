@@ -50,15 +50,27 @@ typedef struct {
  unsigned max_width,max_height;
  unsigned screen_size; /* 0 Original, 1 Fit, 2 Stretch */
  bool filter;
- bool common_settings; /* schema rows: screen size, filter, audio */
+ bool common_settings; /* schema rows: screen size, filter */
  bool defer_skipped;   /* the device runner keeps a picture it will not show and uploads it only when asked */
  bool big_content_rules;   /* systems with large cartridges (Game Boy): a large file is read into linear memory so the heap's one big block stays for the core's own copy of it, and a state saved without its picture says so and keeps the older picture file. One byte: a fifth flag would move the fields behind it and the pinned bb_retro_bind */
  /* Externally paced adapters own upload/NULL/watchdog policy. Installing the
   * callback directly avoids dispatch and a second tick read per picture.
   * Such adapters use bind/run_frame, never step/pace. */
  retro_video_refresh_t video_refresh;
+#if defined(BB_CHEAT_EXTENDED_KEY) || defined(BB_RETRO_CONTENT_BUFFER)
+ /* Uses the 4-byte alignment hole before fps_num so sizeof(bb_retro_desc) stays 136 B on 3DS. */
+ const struct bb_retro_cart_cheats *cart_cheats;
+#endif
  uint64_t fps_num,fps_den; /* optional exact clock ratio, AV fps otherwise */
 } bb_retro_desc;
+#if defined(BB_CHEAT_EXTENDED_KEY) || defined(BB_RETRO_CONTENT_BUFFER)
+typedef struct bb_retro_cart_cheats {
+ const char *db_path;
+ uint8_t db_key[16];
+ unsigned max_active;
+ bool (*valid)(const char *);
+} bb_retro_cart_cheats;
+#endif
 typedef struct {
  /* Device services; platform adapter uses audio.c and the texture presenter. */
  uint64_t (*ticks)(void);
@@ -81,6 +93,10 @@ typedef struct {
  /* PCM auditing is diagnostic work, independent of delivery to the device. */
  bool audit_audio;
 } bb_retro_host;
+#ifdef BB_STATE_PREFLIGHT
+/* The optional adapter preflight runs before the shared runner changes live progress. */
+const char *bb_retro_state_refusal(const bb_retro_host *,const void *,size_t,const char **);
+#endif
 bool bb_retro_open(bb_retro_host *,const bb_retro_desc *,const bb_retro_services *,const struct retro_game_info *);
 void bb_retro_close(bb_retro_host *);
 /* Migration entry: install shared callbacks, then let the adapter own init/load

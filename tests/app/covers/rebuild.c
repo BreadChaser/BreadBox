@@ -8,7 +8,8 @@ void breadbox_import_resume(void){}
 // two games with the same cover key are fetched one at a time, so the second queue entry has a key of its own
 static bool cart_cover(int index,bb_cover_item *out) {assert(index==0 || index==1);
  if(index==1){*out=(bb_cover_item){.title="Second",.key="second-key",.code=NULL,.path=NULL};return true;}
- *out=(bb_cover_item){.title=game.title,.key=game.cover_key,.code=game.group,.path=game.ndiscs?game.discs[0]:NULL};return true;}
+ *out=(bb_cover_item){.title=game.title,.code=game.group,.path=game.ndiscs?game.discs[0]:NULL};
+ snprintf(out->made,sizeof(out->made),"%s",game.cover_key);out->key=out->made;return true;}   /* as gba_cover_item */
 static const bb_system_t cart={.id="gba",.cover_item=cart_cover};
 const bb_system_t *const bb_systems[]={&cart};
 const unsigned bb_system_count=1;
@@ -50,7 +51,7 @@ int main(void)
  game.cover_key=strdup("key0");game.title=strdup("Title 0");
  game.ndiscs=1;game.discs[0]=strdup("disc0.cue");
  cover_t c={.data=calloc(1,COVER_PACK_BYTES),.w=32,.h=32};assert(c.data);
- write_cv2("covers/key0.cv2",&c);write_cv2("covers/key1.cv2",&c);write_cv2("covers/second-key.cv2",&c);free(c.data);
+ write_cv2("Cache/covers/key0.cv2",&c);write_cv2("Cache/covers/key1.cv2",&c);write_cv2("Cache/covers/second-key.cv2",&c);free(c.data);
  pthread_t threads[WORKERS];
  for(int i=0;i<WORKERS;i++) assert(!pthread_create(&threads[i],NULL,run_worker,(void *)(intptr_t)i));
  for(int i=0;i<200;i++) {

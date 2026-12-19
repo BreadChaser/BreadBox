@@ -1,0 +1,70 @@
+{
+  "name": "cover_worker",
+  "headers": [
+    "spine_logo_types.h"
+  ],
+  "include_dirs": [
+    "app/services"
+  ],
+  "dependencies": [
+    "covers_worker_ports.h",
+    "../../app/services/covers_worker_io.h",
+    "../../app/services/covers_worker_io.inc",
+    "../../app/services/covers_fetch.c",
+    "covers_storage_migrate.c"
+  ],
+  "forbid_app_symbols": [
+    "mod_cover_lane_close",
+    "mod_cover_lane_free",
+    "mod_cover_state_flush",
+    "mod_cover_spine_download",
+    "mod_cover_recipe_download",
+    "mod_covers_worker_main",
+    "mod_covers_forwarder_icon",
+    "covers_worker_load_cover"
+  ],
+  "api_header": "15_cover_worker.h",
+  "runtime_inc": "15_cover_worker_runtime.inc",
+  "host_test": "15_cover_worker_test.inc",
+  "export": {
+    "field": "cover_worker",
+    "type": "bb_cover_worker_api",
+    "table": "cover_worker_api",
+    "methods": [
+      "bind",
+      "close_lane",
+      "free_lane",
+      "flush",
+      "spine",
+      "recipe",
+      "run",
+      "icon"
+    ]
+  },
+  "feature_sources": {
+    "covers_worker_bind": {
+      "define": "BB_RESIDENT_COVER_WORKER=1",
+      "sdk_headers": true,
+      "sources": [
+        "covers_worker.c",
+        "cover_forwarder.c"
+      ]
+    },
+    "covers_database_count": {
+      "define": "BB_COVER_MULTIDB=1",
+      "sources": []
+    },
+    "covers_studio_spine_load": {
+      "define": "BB_NES_STUDIO=1",
+      "sources": []
+    },
+    "datapack_fixture_enabled": {
+      "define": "BB_DATAPACK_FIXTURE=1",
+      "sources": []
+    },
+    "ht_mark": {
+      "define": "HT_TRACE=1",
+      "sources": []
+    }
+  }
+}

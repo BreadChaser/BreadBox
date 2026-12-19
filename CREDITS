@@ -79,5 +79,10 @@ Archivo Black: Archivo Black Project Authors / Omnibus-Type, SIL OFL 1.1
 PlayStation spine capitals (app/ui/spine_caps_font.h, assets/romfs/font/spine_caps.cov): rasterized from Libre Franklin,
 Copyright 2020 The Libre Franklin Project Authors, SIL OFL 1.1 (see tools/art/LibreFranklin-OFL.txt).
 Raster glyphs only; no runtime font file.
+Customize > Font (assets/romfs/font/*.bcfnt, bitmap fonts built by tools/fonts/build-bcfnt.sh): Kalam Bold (Handwritten,
+Copyright 2014 Indian Type Foundry), JetBrains Mono SemiBold (Mono, Copyright 2020 The JetBrains Mono Project Authors),
+Pixelify Sans SemiBold (Pixel, Copyright 2021 The Pixelify Sans Project Authors), Nunito Bold (Rounded, Copyright 2014 The
+Nunito Project Authors), and Michroma (Classic, Copyright 2011 The Michroma Project Authors); all SIL OFL 1.1, with the
+licences beside them (Kalam-OFL.txt, JetBrainsMono-OFL.txt, PixelifySans-OFL.txt, Nunito-OFL.txt, OFL.txt for Michroma).
 
 PCSX-ReARMed vendored commit c8816799b50388e61cfe237fe2cdbb7d8175f20a; maintained directly, no upstream sync.

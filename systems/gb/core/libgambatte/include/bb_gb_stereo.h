@@ -12,22 +12,17 @@ enum { BB_GB_WINDOW = 1, BB_GB_BG_BLOCKS = 2, BB_GB_BG_PRIORITY = 4,
 typedef struct {
  uint16_t base[BB_GB_STEREO_WIDTH], object[BB_GB_STEREO_WIDTH];
  uint8_t flags[BB_GB_STEREO_WIDTH];
- uint16_t edge[BB_GB_STEREO_EDGE];
+ uint16_t edge[BB_GB_STEREO_EDGE];           /* background just left of column 0 */
  uint8_t edge_flags[BB_GB_STEREO_EDGE];
+ uint16_t edge_right[BB_GB_STEREO_EDGE];     /* background just right of column 159 */
+ uint8_t edge_right_flags[BB_GB_STEREO_EDGE];
 } bb_gb_stereo_row;
 
-/* Linear GPU input. GX converts each padded plane to tiled texture order. */
+/* The two finished 160x144 eye pictures (the core's own picture stays the flat one) and the one row of scratch. */
 typedef struct {
- uint16_t base[BB_GB_STEREO_TEXTURE][BB_GB_STEREO_TEXTURE];
- uint16_t object[BB_GB_STEREO_TEXTURE][BB_GB_STEREO_TEXTURE];
- uint16_t flags[BB_GB_STEREO_TEXTURE][BB_GB_STEREO_TEXTURE];
-} bb_gb_stereo_planes;
-
-typedef struct {
- uint16_t *right;
+ uint16_t *left, *right;
  bb_gb_stereo_row *row;
  unsigned strength;
- bb_gb_stereo_planes *planes;
 } bb_gb_stereo_request;
 
 #ifdef __cplusplus

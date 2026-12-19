@@ -64,6 +64,12 @@ u32 ui_swap_pause_keys(u32 keys);
 u32 ui_swap_confirm_keys(u32 keys, u32 swap_mask); /* an ordinary dialog's confirm: not during a hand-over dim */
 u32 ui_swap_confirm_keys_for(u32 keys, bool destructive, u32 swap_mask); /* destructive: A waits UI_GUARD_DESTRUCTIVE_TICKS; B passes at once */
 void ui_swap_rearm(void); /* a destructive question turned a page: the page that commits is visible 560 ms before A counts */
+/* The Continue question's guard (question_press.c): a press counts only if the player could see the card. The entry points
+ * replace ui_swap_enter, ui_swap_keys and bb_save_continue_aside in the card's loop with the same signatures. */
+void ui_question_open(void);
+u32 ui_question_swap_keys(u32 keys, u32 swap_mask);
+bool ui_question_aside(void);
+bool ui_question_turn_pending(unsigned route);   /* the PlayStation card: replaces ui_page_turn_pending(PAGE_OLDER_BACK) */
 u32 ui_motion_clock(void); /* the menus' millisecond clock (24 bits), for ui_guard_keys ages */
 /* A screen moved its selection this poll (a step, a held key's repeat, L/R, a tap elsewhere): the keys without A,
  * and an A hand-over still closing is called off. Every menu, list, sheet and dialog applies it where it moves. */
@@ -99,6 +105,7 @@ void ui_card_update(flist_t *f, int sel, int n);
 void ui_card_snap(flist_t *f, int sel, int n);   /* a new list under the cursor: the sheet at its place for sel, no motion */
 void ui_card_readonly_scroll(flist_t *f, float top, int rows, bool dragging);
 void ui_card_draw(const flist_t *f, int n, int sel, void (*row)(int, void *, ui_card_row_t *), void *ud, const ui_card_t *card);
+void ui_card_mark_drawn(const flist_t *f, int n, int focus);
 /* Room paper with a prose body or media in sheet coordinates. The caller
  * draws any action bar after the paper. */
 int ui_room_card_text_lines(const char *text);
@@ -118,5 +125,6 @@ void ui_card_touch(touchPosition *touch);   /* a touch turned back onto a tilted
 void ui_card_turn(float cx, float cy);   /* turn the next drawing about (cx, cy) by ui_card_tilt() */
 u32 ui_card_input(const flist_t *f, int n, int *sel, u32 keys);   /* the list's keys, touch on the card's own rows */
 u32 ui_card_input_ends(const flist_t *f, int n, int *sel, u32 keys);   /* the same, the first and last rows stop */
+u32 ui_card_input_from(const flist_t *f, int n, int first, int *sel, u32 keys);   /* the same; rows before first are read, never chosen */
 bool ui_card_title_hit(const flist_t *f);                         /* the touch is on the current paper header */
 bool ui_card_row_cut(const ui_card_row_t *r);                    /* the card cuts this focused row ("...") */

@@ -28,6 +28,7 @@ typedef struct {
 	float sx, sy;                      // the smoothed stylus
 	bool full;                         // the page has no room left for the stroke being drawn
 	bool changed;                      // something changed since the last save
+	bool loaded, blocked;              // verified page, or a read failure that forbids editing
 } doodle_t;
 
 typedef struct { float x0, y0, x1, y1; int tool; } doodle_seg;
@@ -47,7 +48,7 @@ bool doodle_valid(const uint8_t *file, size_t size);
 bool doodle_head_ok(const void *head);  // the first DOODLE_HEAD bytes look like a drawing
 
 // ---------------------------------------------------------------- drawing mode's input (portable)
-typedef struct { uint32_t touch, b, y, l, r; } doodle_keys;   // the platform's key bits
+typedef struct { uint32_t touch, b, y, l, r, x; } doodle_keys;   // the platform's key bits
 typedef struct { int tool; bool armed, pen, lift, resume; } doodle_editor;   // armed: lifted since drawing opened;
                                                                          // resume: a button ended the stroke, the stylus is still down
 enum { DOODLE_DO_NOTHING, DOODLE_DO_DRAW, DOODLE_DO_UNDO, DOODLE_DO_TOOL, DOODLE_DO_ERASE_PAGE, DOODLE_DO_DONE };
@@ -87,13 +88,14 @@ int doodle_index_count(void);               // pages with a drawing, -1 unknown
 void doodle_index_note(const char *key, bool present);
 int doodle_clear_all(void);                 // removes every page's drawing; returns how many were removed
 void doodle_index_free(void);               // the listing's memory (the menu closes); the next look lists again
-// Where every block the drawings hold comes from (NULL: malloc / free). The app gives linear memory, so nothing of
-// theirs ever sits in the middle of the heap the menus and games share.
+// Where doodle_store's index blocks come from (NULL: malloc / free). On 3DS, doodle.c allocates its state and
+// drawing in linear memory directly while doodle_store keeps thread-safe heap memory for background scans.
 void doodle_set_memory(void *(*alloc)(size_t), void (*release)(void *));
 void *doodle_alloc(size_t size);
 void doodle_release_block(void *p);
 // Memory: a drawing is shown and edited only with this much to spare (largest heap block, free linear memory).
 bool doodle_memory_ok(uint32_t heap_largest, uint32_t linear_free);
+#define DOODLE_LINEAR_WANT ((1024u + 96u) * 1024u)   // linear memory a drawing needs free (doodle_model.c: the keep, then the layer)
 
 // ---------------------------------------------------------------- the app (3DS)
 #ifdef __3DS__
@@ -107,9 +109,13 @@ u32 doodle_page_input(u32 keys, const char *key, const doodle_page_draw *page);
 // Its draw then says so right before the shared paper: that one draw shows the page's drawing and the pencil.
 // Questions, warnings and the keyboard never say it, so they never get either.
 void doodle_page_next(void);
-void doodle_release(void);   // a page's loop ends, or the menu closes: every block the drawings hold goes
+void doodle_release(void);   // a page's loop ends: its drawing's memory goes, index_hash stays across shelf visits
+void doodle_release_menu(void);   // the menu closes before a game starts: releases both drawing memory and index_hash
 // The shared paper (ui_card.c, the list look): this draw's page's drawing and the pencil, if it named a ready page.
-void doodle_layer(void);
+// ink_z is the layer's depth: UI_CARD_Z_DOODLE on the card sheets, UI_CARD_Z_DOODLE_R15 on the Round 15 screens.
+void doodle_layer(float ink_z);
+// 1 while the shown page's pencil draws (the Round 15 screens keep their headers and pills clear of it).
+int doodle_pencil_shown(void);
 // Settings > Customize: "Clear all drawings" (asks first)
 void doodle_clear_all_ask(bool show_game);
 const char *doodle_clear_all_label(void);
@@ -123,8 +129,10 @@ typedef struct { void (*top)(void *), (*bottom)(void *); void (*frame)(void *, b
 static inline uint32_t doodle_page_input(uint32_t keys, const char *key, const doodle_page_draw *page)
 { (void)key; (void)page; return keys; }
 static inline void doodle_page_next(void) {}
-static inline void doodle_layer(void) {}
+static inline void doodle_layer(float ink_z) { (void)ink_z; }
+static inline int doodle_pencil_shown(void) { return 0; }
 static inline void doodle_release(void) {}
+static inline void doodle_release_menu(void) {}
 static inline void doodle_clear_all_ask(bool show_game) { (void)show_game; }
 static inline const char *doodle_clear_all_label(void) { return "Clear all drawings"; }
 static inline const char *doodle_clear_all_desc_key(void) { return "app.clear_drawings"; }

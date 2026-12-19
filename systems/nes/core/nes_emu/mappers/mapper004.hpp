@@ -22,9 +22,12 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA */
 
 // 264 or less breaks Gargoyle's Quest II
 // 267 or less breaks Magician
-int const irq_fine_tune = 268;
+// PPU clock (since the frame began) of the counter's first clock when the sprites fetch from $1000.
+// 265 is what Blargg's mmc3_test 4-scanline_timing needs with the CPU time taken from the exact PPU clock
+// (the older fixed 268 ignored the PPU phase); Gargoyle's Quest II and Magician needed it no earlier
+// than the old value, so those two games are to be checked against the reference.
+int const irq_fine_tune = 265;
 nes_time_t const first_scanline = 20 * Nes_Ppu::scanline_len + irq_fine_tune;
-nes_time_t const last_scanline = first_scanline + 240 * Nes_Ppu::scanline_len;
 
 // MMC3
 
@@ -41,7 +44,7 @@ public:
 		memcpy( banks, "\0\2\4\5\6\7\0\1", sizeof banks );
 		
 		counter_just_clocked = 0;
-		next_time = 0;
+		next_line = 0;
 		mirror = 1;
 
 		/* Cart specified vertical mirroring */
@@ -49,7 +52,7 @@ public:
 			mirror = 0;
 	}
 	
-	void start_frame() { next_time = first_scanline; }
+	void start_frame() { next_line = 0; }
 	
 	virtual void apply_mapping()
 	{
@@ -60,6 +63,26 @@ public:
 		start_frame();
 	}
 	
+	// PPU clock (since the frame began) of the counter's clock number `line`: line 0 is the pre-render line.
+	// Sprites at $1000 (background at $0000): the rise comes once per line at the sprite fetch.
+	// Background at $1000 (sprites at $0000): one rise as rendering starts on the pre-render line, then
+	// one per line at the background prefetch, 64 clocks after the sprite fetch would have been.
+	long clock_time( int line, bool background_high )
+	{
+		long a = first_scanline + emu().ppu.pal_line_offset();
+		if ( !background_high )
+			return a + (long) line * Nes_Ppu::scanline_len;
+		if ( line == 0 )
+			return a - 256;
+		return a + 64 + (long) (line - 1) * Nes_Ppu::scanline_len;
+	}
+	static int last_line( bool background_high ) { return background_high ? 241 : 240; }
+	bool background_high() const
+	{
+		int ctrl = emu().ppu.w2000;
+		return (ctrl & 0x18) == 0x10 && !(ctrl & 0x20);
+	}
+
 	void clock_counter()
 	{
 		if ( counter_just_clocked )
@@ -96,31 +119,34 @@ public:
 		if ( irq_flag )
 			return 0;
 		
-		if ( !ppu_enabled() )
+		if ( !(emu().ppu.w2001 & 0x18) )
 			return no_irq;
 		
 		int remain = irq_ctr - 1;
 		if ( remain < 0 )
 			remain = irq_latch;
 		
-		long time = remain * 341L + next_time;
-		if ( time > last_scanline )
+		bool high = background_high();
+		int line = next_line + remain;
+		if ( line > last_line( high ) )
 			return no_irq;
 		
-		return time / ppu_overclock + 1;
+		return emu().ppu.frame_cpu_time_at( clock_time( line, high ) );
 	}
 
 	void run_until( nes_time_t end_time )
 	{
-		bool bg_enabled = ppu_enabled();
+		int mask = emu().ppu.w2001;
+		bool bg_enabled = (mask & 0x08) != 0;
+		bool sprites_enabled = (mask & 0x10) != 0;
+		bool rendering_enabled = bg_enabled || sprites_enabled;
 
 		// The MMC3 IRQ counter is clocked by rising edges on PPU A12.
-		// During normal rendering, A12 transitions once per scanline IFF
-		// the background and sprite pattern tables are in different
-		// halves of CHR (different A12 values, controlled by PPUCTRL
-		// bits 3-4). If both BG and sprites use the same pattern table
-		// half, A12 doesn't transition during visible rendering and the
-		// IRQ counter doesn't clock.
+		// During normal rendering, A12 transitions once per scanline when
+		// background and sprite fetches select different CHR halves (PPUCTRL
+		// bits 4 and 3). Sprite-only rendering with the sprite table at $1000
+		// also produces a qualified rise at each sprite-fetch window. If both
+		// enabled sources use the same table, there is no visible A12 rise.
 		//
 		// Mega Man 3's pause menu (issue #76) configures both BG and
 		// sprites at $1000 expecting no IRQ counter clocking during
@@ -138,16 +164,19 @@ public:
 		int ctrl                  = emu().ppu.w2000;
 		bool sprite_8x16          = (ctrl & 0x20) != 0;
 		bool same_pattern_table   = ((ctrl & 0x18) == 0x00) || ((ctrl & 0x18) == 0x18);
-		bool clock_per_scanline   = bg_enabled && (!same_pattern_table || sprite_8x16);
+		// With either layer enabled the PPU makes both the background and the
+		// sprite fetches of every line, so A12 follows the two table bits.
+		bool clock_per_scanline   = rendering_enabled && (!same_pattern_table || sprite_8x16);
 
-		if (next_time < 0) next_time = 0;
+		if ( next_line < 0 ) next_line = 0;
 
-		end_time *= ppu_overclock;
-		while ( next_time < end_time && next_time <= last_scanline )
+		bool high = background_high();
+		long end = emu().ppu.frame_ppu_clock( end_time );
+		while ( next_line <= last_line( high ) && clock_time( next_line, high ) < end )
 		{
 			if ( clock_per_scanline )
 				clock_counter();
-			next_time += Nes_Ppu::scanline_len;
+			next_line++;
 		}
 	}
 
@@ -251,7 +280,7 @@ public:
 		}
 	}
 
-	nes_time_t next_time;
+	int next_line; // number of the next counter clock of this frame
 	int counter_just_clocked; // used only for debugging
 };
 

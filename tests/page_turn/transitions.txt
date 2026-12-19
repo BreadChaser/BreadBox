@@ -10,7 +10,6 @@ ps1_pause   page-save-board        1  1
 ps1_pause   page-load-board        1  1
 ps1_slots   backup-ends            2  2
 features    cheats                 1  1
-features    bindings               1  1
 share       share-local            1  1
 cards       page-notes-close       1  1
 cards       page-updates-notes     2  2

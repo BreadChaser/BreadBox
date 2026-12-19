@@ -1,0 +1,38 @@
+{
+  "name": "nes_cart",
+  "api_header": "12_nes_cart.h",
+  "runtime_inc": "12_nes_cart_runtime.inc",
+  "host_test": "12_nes_cart_test.inc",
+  "trampoline_ofiles": [
+    "nes_cart.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_nes_cart_probe",
+    "mod_nes_cart_read"
+  ],
+  "dependencies": [
+    "../../systems/nes/nes_cart.c",
+    "../../systems/nes/nes_cart_io.h",
+    "../../systems/nes/nes_header.h",
+    "../../systems/nes/nes_list_key.h"
+  ],
+  "feature_sources": {
+    "bb_nes_probe": {
+      "define": "BB_NES_RESIDENT_CART=1",
+      "sources": [
+        "nes_cart.c"
+      ],
+      "sdk_headers": true
+    }
+  },
+  "export": {
+    "field": "nes_cart",
+    "type": "bb_nes_cart_api",
+    "table": "nes_cart_api",
+    "methods": [
+      "probe",
+      "read"
+    ],
+    "when": "BB_NES_RESIDENT_CART"
+  }
+}

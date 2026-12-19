@@ -58,7 +58,7 @@ void dynarec_microtest(void)
 		{ "ORI t2,t3; J; ADDI ovf in slot; ORI t2,t3", { ORI(10, 0x6666), ORI(11, 0x1234), 0x08000000 | ((START + 16) >> 2 & 0x3ffffff), ADDI(9, 8, 1), ORI(10, 0x7777), ORI(11, 0x4321), 0x03e00008, 0 }, 8 },
 		{ "control: ORI t2; ADDI ovf; ORI t2", { ORI(10, 0x6666), ADDI(9, 8, 1), ORI(10, 0x7777), 0x03e00008, 0 }, 5 },
 #define SLOT(name, op) { "ORI t2; BEQ; " name " in slot; ORI t2", { ORI(10, 0x6666), 0x10000001, op, ORI(10, 0x7777), 0x03e00008, 0 }, 6 }
-		/* the other faults a slot can raise (the review's fault classes). Without
+		/* the other faults a slot can raise (injected faults). Without
 		 * precise exceptions the recompiler checks alignment only for a misaligned
 		 * offset, so the probes use one. */
 		SLOT("SUB ovf", 0x01ac4822),          /* sub t1,t5,t4 */

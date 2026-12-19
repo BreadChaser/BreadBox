@@ -28,6 +28,8 @@ struct bb_system;
 bool bb_exec_claim(const struct bb_system *system);
 void bb_exec_release(void);
 bool bb_exec_held(void);
+size_t bb_exec_capacity(void);
 void *bb_exec_buffer(size_t bytes);
 bool bb_exec_ready(uintptr_t begin, size_t bytes);
+bool bb_ps1_exec_held(void);   /* systems/ps1/exec.c: bb_exec_held() plus the PlayStation launch check (menu tail) */
 #endif

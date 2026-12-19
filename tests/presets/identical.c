@@ -64,6 +64,13 @@ typedef struct {
 	int ff, rw, tc, l2r2, l3r3, stick, binds[6], frameskip, curated, ws_ok, ws_note;
 } view_t;
 
+static const legacy_preset_t *legacy_preset_for(const char *serial)
+{
+	for (size_t i = 0; i < sizeof(legacy_presets) / sizeof(legacy_presets[0]); i++)
+		if (!strcmp(legacy_presets[i].serial, serial)) return &legacy_presets[i];
+	return NULL;
+}
+
 static view_t legacy_view(const char *serial, int new3ds)
 {
 	const legacy_preset_t *p = NULL;
@@ -270,6 +277,11 @@ int main(int argc, char **argv)
 			view_t a = legacy_view(serials[i], model), b = new_view(argv[2], serials[i], model);
 			// Approved Tier 1 snapshot: FFVII now recommends Off on Old only.
 			if (!model && !strcmp(serials[i], "SCUS94163")) a.frameskip = 0;
+			// Approved Phase 1B: rewind is off by default on New 3DS. A preset or
+			// the player's own setting turns it on, so only the inherited default
+			// differs from the frozen v0.4.1 reference.
+			const legacy_preset_t *lp = legacy_preset_for(serials[i]);
+			if (model && (!lp || lp->new3ds.rewind < 0)) a.rw = 0;
 			if (memcmp(&a, &b, sizeof(a))) {
 				quiet = false;
 				fprintf(stderr, "MISMATCH %s %s\n", serials[i], model ? "new" : "old");

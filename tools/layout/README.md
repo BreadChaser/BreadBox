@@ -14,8 +14,8 @@ Its `windows` table gives the fixed end of each freely growing frontend block
 (`tools/build/system-linker.py`); `check-data-pins.py` also checks that each
 block fits its window.
 `baseline-check.sh` enforces those pins independently of function exceptions.
-Builds with Game Boy or NES on are skipped with a message; `gb-report.sh` builds
-the Game Boy-on configuration and `config-report.py` reports what it moves (never fails).
+`gb-report.sh` compares Game Boy-on and Game Boy-off layouts. `nes-report.sh` checks the
+optional NES build against the shipping layout with `config-report.py --require`.
 `check.sh` fills 75 % of the free gap room of the build under test with extra
 marked code, constants, data and late zeroed state, and requires the same
 addresses and load extents in both builds; an over-full fixture must be refused.
@@ -28,8 +28,9 @@ contents, including the terminator, and require an ABS32 relocation into the
 merged string section. A different build stamp can move the string without
 changing either accepted fingerprint. The baseline test moves the string and
 checks both lookups, then corrupts the string and checks that both reject it.
-The frontend literal reference binds the `game_apt` operand at `+0x2e8` to the
-exact bytes and terminator of `written`, with the same relocation and mutation checks.
+The frontend literal reference binds each of the six string operands of `game_apt`
+(`+0x2d8` to `+0x2f4`, `written` among them) to its exact bytes and terminator, with
+the same relocation and mutation checks.
 
 Between the historical reference and the shipping image, a core record's
 absolute data addresses can differ by whole pages. For a function in `core_literals.py` `OPTED_IN`

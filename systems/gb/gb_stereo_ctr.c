@@ -1,4 +1,4 @@
-/* The optional right eye for Game Boy and Game Boy Color. GPL-2.0-or-later. */
+/* The optional two eyes for Game Boy and Game Boy Color. GPL-2.0-or-later. */
 #include <3ds.h>
 #include <citro3d.h>
 #include <stdio.h>
@@ -8,20 +8,15 @@
 #include "platform_video.h"
 #include "video_close.h"
 #include "retro_ctr.h"
-#include "gb_stereo_gpu.h"
+#include "gb_stereo_cpu.h"
 #include "stereo_cadence.h"
 #include "app_log.h"
+#include "gb_paths.h"
 
 BB_MENU_OBJECT;
 
-bool video_stereo_targets(bool native);   /* video.c: native top targets leave VRAM for the right eye */
-#ifdef BB_GB_LAYER3D_GPU
-#define COMPOSITOR "GPU"
-#else
-#define COMPOSITOR "CPU"
-#endif
 
-/* Test builds: after the frame boundary no frame may be open where render targets are made or deleted (deleting one
+/* Test builds: after the frame boundary no frame may be open where textures are made or deleted (deleting one
  * inside a frame panics in renderqueue.c). A violation is logged and the change skipped, so a session plan can stop on
  * the line instead of the console halting. Release builds rely on the boundary alone. */
 #ifdef BB_UI_FIXTURES
@@ -38,15 +33,12 @@ static bool frame_closed(const char *what)
 #endif
 
 #ifdef BB_UI_FIXTURES
-/* Test builds: a watchdog for hangs on hardware. Every right-eye step stamps its stage (gb_stereo_gpu.h); when no
+/* Test builds: a watchdog for hangs on hardware. Every right-eye step stamps its stage (gb_stereo_cpu.h); when no
  * picture is shown for 3 s the watchdog thread logs the last stage and whether the GPU still has the previous frame
  * queued (the log is flushed per line by its own thread), so a frozen console leaves the step in log.txt. The first
- * number in sdmc:/3ds/BreadBox/gb3d-skip.txt stops the GPU work before that stage (3D then refuses, flat picture). */
+ * number in Dev/gb3d-skip.txt stops the GPU work before that stage (3D then refuses, flat picture). */
 static const char *const stage_names[GB3D_STAGES] = {
- "none", "prepare", "3D request", "waiting for the previous GPU frame", "previous GPU frame done", "upload", "frame split",
- "transfer base", "transfer sprites", "transfer flags", "GPU state", "base target", "base draw", "window draw",
- "right clear", "right target", "right base draw", "stencil scenery", "stencil actors", "scenery sprites draw",
- "actor sprites draw", "restore UI state", "right eye drawn", "right eye drawn on the screen", "picture shown"
+ "none", "prepare", "3D request", "upload", "eye upload", "eyes drawn", "eyes on the screen", "picture shown"
 };
 static volatile unsigned watch_stage, watch_frames, skip_from;
 static bool watch_run, watch_paused;
@@ -79,9 +71,17 @@ static void watch_main(void *unused)
  }
 }
 
+static const char skip_file[] __attribute__((section(".bb_menu.rodata.gb_skip_file"))) = BBP_GB_SKIP_FILE;
+static __attribute__((noinline, section(".bb_menu.text.open_skip_file")))
+FILE *open_skip_file(void)
+{
+ FILE *f = fopen(skip_file, "r");
+ return f ? f : fopen(BBP_LEGACY_GB_SKIP_FILE, "r");
+}
+
 static void watch_start(void)
 {
- FILE *f = fopen("sdmc:/3ds/BreadBox/gb3d-skip.txt", "r");
+ FILE *f = open_skip_file();
  unsigned from = 0;
  if(f){
   if(fscanf(f, "%u", &from) != 1)
@@ -126,32 +126,30 @@ static void watch_pause(bool paused)
 #define watch_pause(paused) ((void)(paused))
 #endif
 
-/* Two compositors behind BB_GB_LAYER3D: the CPU one (default: the core composes the finished right eye, gb_stereo_cpu.c
- * uploads it like the left eye) and the PICA one (BB_GB_LAYER3D_GPU=1: the core writes planes, gb_stereo_gpu.c composes
- * them in VRAM render targets; it hangs on hardware as of 2026-11-28). */
+/* The CPU compositor behind BB_GB_LAYER3D: the core composes both finished eyes (the left one too, so the core's own
+ * picture, the one postcards, Continue, rewind and the pause card use, stays the flat one); gb_stereo_cpu.c uploads
+ * each into its own texture like the flat picture. */
 typedef struct {
-#ifdef BB_GB_LAYER3D_GPU
- bb_gb_stereo_planes planes;
-#else
+ uint16_t left[BB_GB_STEREO_WIDTH * BB_GB_STEREO_HEIGHT];
  uint16_t right[BB_GB_STEREO_WIDTH * BB_GB_STEREO_HEIGHT];
-#endif
  bb_gb_stereo_row row;
 } retro_stereo_buffer;
 
 static struct {
- C3D_Tex *texture;
+ C3D_Tex *texture[2];   /* left, right */
  retro_stereo_buffer *buffer;
  gba_costs mono, pair, skipped;
  uint64_t mono_cost, extra_cost, learn_from, mono_skipped;
  unsigned strength, mode, phase, review;
  bb_stereo_tally tally;
  bool requested;
- bool complete, failed, submitted, memory_reported;
- bool gpu_ready, native_targets;
- bool eye_known;  /* extra_cost is the right eye's learned cost */
- bool too_slow;   /* the game has no time for a right eye here: flat, retried after a calm stretch */
+ bool complete, failed, memory_reported;
+ bool gpu_ready;
+ bool eye_known;  /* extra_cost is the two eyes' learned cost */
+ bool too_slow;   /* the game has no time for two eyes here: flat, retried after a calm stretch */
  bool normal;     /* this frame is normal play (not fast forward or rewind): only then it is measured */
  unsigned retry_in, backoff;   /* flat: frames until the next look for room; doubles each time 3D falls flat again */
+ unsigned hold_up;   /* frames after a measured step down to 30 before a step back up to 60 is looked at */
  unsigned settle, quiet, calm, learn_left; /* first pairs, frames after an interruption, and steady recovery frames */
  uint64_t last_measure;
 } stereo BB_SESSION_BSS;
@@ -165,30 +163,19 @@ enum {
  GB3D_CALM = 2 * BB_STEREO_REVIEW,
 };
 
-/* The GPU objects (VRAM textures, two render targets) are made and freed only between frames, in prepare and at
- * the session's end: renderqueue.c panics on a render target deleted inside a frame, and upload runs inside one.
- * The supersampled top targets fill most of VRAM, so the native ones come first, as for GBA and PS1 3D. */
+/* The eye textures are made and freed only between frames, in prepare and at the session's end: upload runs inside a
+ * frame, and a texture still read by queued GPU work must not be freed. */
 static bool stereo_gpu_setup(void)
 {
  if(stereo.gpu_ready)
   return true;
- video_hold();   /* a frame boundary first: never make or delete a render target inside an open frame */
+ video_hold();   /* a frame boundary first: never make or delete a texture inside an open frame */
  if(!frame_closed("setup") || !video_gpu_accepting())
   return false;
-#ifdef BB_GB_LAYER3D_GPU
- if(!stereo.native_targets){
-  /* Recorded even when it fails: the switch may be half done, and the session's end must switch back. */
-  stereo.native_targets = true;
-  if(!video_stereo_targets(true))
-   return false;
- }
- stereo.gpu_ready = bb_gb_stereo_gpu_init();
-#else
- stereo.gpu_ready = bb_gb_stereo_cpu_init();   /* one linear texture: the right-eye screen target exists already */
-#endif
+ stereo.gpu_ready = bb_gb_stereo_cpu_init();   /* two linear textures, no render target */
  if(stereo.gpu_ready)
   watch_start();
- log_printf("gb: layer3d %s setup %s, VRAM %uK linear %uK free\n", COMPOSITOR, stereo.gpu_ready ? "ok" : "failed",
+ log_printf("gb: layer3d CPU setup %s, VRAM %uK linear %uK free\n", stereo.gpu_ready ? "ok" : "failed",
      (unsigned)(vramSpaceFree() / 1024), (unsigned)(linearSpaceFree() / 1024));
  return stereo.gpu_ready;
 }
@@ -201,26 +188,16 @@ static bool stereo_drop_gpu(void)
   video_hold();
  if(!frame_closed("release") || !video_gpu_retire())
   return false;
-#ifdef BB_GB_LAYER3D_GPU
- if(video_gpu_accepting())
-  bb_gb_stereo_gpu_release();
-#else
  bb_gb_stereo_cpu_release();
-#endif
  stereo.gpu_ready = false;
  return true;
 }
 
 static void stereo_drop_picture(void)
 {
- if(stereo.submitted && !video_gpu_wait_readers()){
-  bb_exit_abandon();   /* the experimental PICA path may still read its source planes */
-  return;
- }
- stereo.submitted = false;
  if(stereo.buffer)linearFree(stereo.buffer);
  stereo.buffer = NULL;
- stereo.texture = NULL;
+ stereo.texture[0] = stereo.texture[1] = NULL;
 }
 
 static void stereo_release(void)
@@ -229,8 +206,6 @@ static void stereo_release(void)
  watch_pause(false);
  if(!stereo_drop_gpu())bb_exit_abandon();
  stereo_drop_picture();
- if(stereo.native_targets && video_gpu_accepting() && !bb_exit_abandoned() && frame_closed("target restore"))
-  video_stereo_targets(false);
  memset(&stereo,0,sizeof(stereo));
 }
 
@@ -263,7 +238,7 @@ static void stereo_retry_later(bool failed)
  stereo.failed = failed;
  stereo.too_slow = !failed;
  stereo.requested = stereo.complete = false;
- stereo.mode = stereo.phase = stereo.review = stereo.calm = 0;
+ stereo.mode = stereo.phase = stereo.review = stereo.calm = stereo.hold_up = 0;
  stereo.learn_from = 0;
  clear_costs(&stereo.mono);
  clear_costs(&stereo.skipped);
@@ -277,7 +252,7 @@ static void stereo_retry_later(bool failed)
 static void stereo_refuse(void)
 {
  stereo_retry_later(true);
- log_printf("gb: layer3d right eye unavailable: flat picture, next look in %u s\n", stereo.backoff / 60);
+ log_printf("gb: layer3d eyes unavailable: flat picture, next look in %u s\n", stereo.backoff / 60);
 }
 
 /* Called immediately before a core run, after the clock decided if the frame is due. */
@@ -291,24 +266,9 @@ bool bb_gb_stereo_environment(unsigned cmd, void *data)
     !stereo.buffer)
   return false;
  bb_gb_stereo_stage(GB3D_REQUEST);
- /* GPU compositor: the previous transfer may still read the planes when emulation starts. (The CPU compositor's
-  * buffer is the CPU's alone; its texture is written after the left eye's upload waited for the GPU.) */
- if(stereo.submitted){
-  bb_gb_stereo_stage(GB3D_WAIT_PREVIOUS);
-  if(!video_gpu_wait_readers()){
-   bb_exit_abandon();
-   return false;
-  }
-  bb_gb_stereo_stage(GB3D_WAITED);
-  stereo.submitted = false;
- }
  *(bb_gb_stereo_request *)data = (bb_gb_stereo_request){
   .row = &stereo.buffer->row, .strength = stereo.strength,
-#ifdef BB_GB_LAYER3D_GPU
-  .planes = &stereo.buffer->planes};
-#else
-  .right = stereo.buffer->right};
-#endif
+  .left = stereo.buffer->left, .right = stereo.buffer->right};
  return true;
 }
 
@@ -346,8 +306,11 @@ static void stereo_review_flat(uint64_t frame, uint64_t ms)
   return;
  uint64_t mono = gba_cost_median(&stereo.mono);
  uint64_t skipped = gba_cost_median(&stereo.skipped);
- /* First estimate: New 3DS 2.65 ms and Old 8-20 ms per right eye. */
- uint64_t extra = stereo.eye_known ? stereo.extra_cost : SYSCLOCK_ARM11 / (g_new3ds ? 350 : 125);
+ /* First estimate of what both eyes add to the game's own frame: New 3DS 2.5 ms, Old 6 ms. Measured on the White (New
+  * mode and Old mode, three games, pairs of both eyes): New 1.8-2.3 ms, Old mode 5.1 ms (one game; the others were too
+  * heavy to enter 3D). Rounded up. The measured pair replaces it after the first pairs, and a pair that fits brings 30
+  * back to 60, so the guess only has to avoid starting too bold. */
+ uint64_t extra = stereo.eye_known ? stereo.extra_cost : SYSCLOCK_ARM11 / (g_new3ds ? 400 : 166);
  bool retrying = stereo.failed || stereo.too_slow;
  unsigned mode = gba_stereo_mode(mono, extra, 0, skipped, frame, (retrying ? 3 : 1) * ms);
  stereo.mono_cost = mono;
@@ -357,7 +320,7 @@ static void stereo_review_flat(uint64_t frame, uint64_t ms)
    return;
   }
   stereo_retry_later(false);
-  log_printf("gb: layer3d too slow here (game %.1f ms, right eye %.1f ms): flat picture, next look in %u s\n",
+  log_printf("gb: layer3d too slow here (game %.1f ms, eyes %.1f ms): flat picture, next look in %u s\n",
              mono * (1000.0 / SYSCLOCK_ARM11), extra * (1000.0 / SYSCLOCK_ARM11), stereo.backoff / 60);
   return;
  }
@@ -396,9 +359,18 @@ static void stereo_review_pairs(uint64_t frame, uint64_t ms)
  } else if(stereo.mode == 60 && mode == 30){
   stereo.mode = 30;
   stereo.calm = 0;
+  stereo.hold_up = GB3D_CALM;
   stereo.settle = GB3D_SETTLE;
   clear_costs(&stereo.pair);
   clear_costs(&stereo.skipped);
+ } else if(stereo.mode == 30 && !stereo.hold_up && gba_stereo_mode(pair, 0, 0, skipped, frame, 3 * ms) == 60){
+  /* The measured pair fits a whole frame with twice the margin that steps down: back to 60 (a cautious first
+   * estimate, or a scene that has become lighter). The band between the two margins keeps it from flickering. */
+  stereo.mode = 60;
+  stereo.settle = GB3D_SETTLE;
+  clear_costs(&stereo.pair);
+  clear_costs(&stereo.skipped);
+  log_printf("gb: layer3d measured pair %.1f ms fits: 60 pictures a second\n", pair * (1000.0 / SYSCLOCK_ARM11));
  } else {
   stereo.review = BB_STEREO_REVIEW;
   if(stereo.calm >= GB3D_CALM)
@@ -452,10 +424,11 @@ static void stereo_disarm(void)
  stereo.requested = stereo.complete = false;
 }
 
-static void *stereo_texture(void)
+static void *stereo_texture(bool right)
 {
- bb_gb_stereo_stage(GB3D_ON_SCREEN);   /* the runner draws the right eye on the top screen's right target */
- return stereo.texture;
+ if(right)
+  bb_gb_stereo_stage(GB3D_ON_SCREEN);   /* the runner draws each eye from its texture */
+ return stereo.texture[right];
 }
 
 static void stereo_measure(uint64_t cost, uint64_t unshown_cost, bool shown, bool layered)
@@ -491,7 +464,9 @@ static void stereo_measure(uint64_t cost, uint64_t unshown_cost, bool shown, boo
   else
    gba_cost_add(&stereo.pair, cost);
  }
- BB_STEREO_ADVANCE_REVIEW(stereo.review);
+  BB_STEREO_ADVANCE_REVIEW(stereo.review);
+ if(stereo.hold_up)
+  --stereo.hold_up;
  if(shown && !layered && stereo.requested)
   stereo.calm = 0;
  else if((skip || layered) && stereo.pair.count >= GB3D_PAIR_WINDOW && stereo.calm < GB3D_CALM)
@@ -515,17 +490,13 @@ static bool stereo_upload(unsigned w,unsigned h,unsigned tw,unsigned th,bool fil
  if(!stereo.gpu_ready || !video_gpu_accepting())
   return false;
  bb_gb_stereo_stage(GB3D_UPLOAD);
-#ifdef BB_GB_LAYER3D_GPU
- stereo.texture = bb_gb_stereo_gpu_draw(&stereo.buffer->planes,stereo.strength,filter);
- stereo.submitted = stereo.texture != NULL;
-#else
- stereo.texture = bb_gb_stereo_cpu_draw(stereo.buffer->right,filter);
-#endif
+ stereo.texture[0] = bb_gb_stereo_cpu_draw(stereo.buffer->left,false,filter);
+ stereo.texture[1] = stereo.texture[0] ? bb_gb_stereo_cpu_draw(stereo.buffer->right,true,filter) : NULL;
  if(!video_gpu_accepting())
   return false;
- if(!stereo.texture)
+ if(!stereo.texture[1])
   stereo_refuse();   /* prepare frees the GPU objects, between frames */
- return stereo.texture != NULL;
+ return stereo.texture[1] != NULL;
 }
 
 const bb_retro_stereo_ops bb_gb_stereo_ops = {

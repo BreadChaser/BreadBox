@@ -24,8 +24,6 @@ EXCEPTIONS = {
 
 # Game hand-overs: the keys in these masks start, resume or leave a game. Everything else is a menu.
 HANDOVERS = {
-    ('app/ui/home.c', 'UI_SWAP_REMOTE'): 'Continue from the room launches its game.',
-    ('app/ui/shelf.c', 'UI_SWAP_REMOTE'): 'The shelf launch, after its pull-out motion.',
     ('app/ui/browser.c', 'UI_SWAP_REMOTE | (launches_on_a ? KEY_A : 0)'): 'A on a game file launches it.',
     ('app/ui/bb_pause.c', 'KEY_A'): 'The Continue question: A plays on.',
     ('app/ui/bb_pause.c', 'KEY_START'): 'The postcard board closes into the game after a save or load.',
@@ -33,6 +31,7 @@ HANDOVERS = {
     ('systems/ps1/emu.c', 'swaps'): 'PS1 pause: B resumes; A on Resume, Undo, Disc, Fast forward, Exit; remote leave.',
     ('systems/ps1/savestates.c', 'pick_plays(&b)?KEY_A:UI_SWAP_MENU'): 'PS1 board: A loads/saves into the game.',
     ('systems/ps1/savestates.c', 'KEY_A'): 'PS1 Continue question: A plays on.',
+    ('systems/ps1/older_picker.inc', 'KEY_A'): 'Older on every system: A starts play from the selected point. B returns to the question undimmed.',
 }
 # Kept as they were on purpose (not menus a player reaches).
 UNREACHABLE = {
@@ -40,7 +39,7 @@ UNREACHABLE = {
                                           'returns before config.settings); kept byte-identical so the GBA frame functions after '
                                           'it keep their page offsets (system layout gate).',
 }
-MASK = re.compile(r'\b(?:ui_swap_(?:keys|confirm_keys(?:_for)?)|bb_pause_(?:card_)?swap_keys)\s*\(')
+MASK = re.compile(r'\b(?:ui_(?:question_)?swap_(?:keys|confirm_keys(?:_for)?)|bb_pause_(?:card_)?swap_keys)\s*\(')
 
 
 def mask_audit():
@@ -57,7 +56,7 @@ def mask_audit():
                 if s[at] == ',' and not depth:
                     comma = at
             mask = re.sub(r'\s+', ' ', s[comma + 1:end - 1]).strip()
-            if mask == 'UI_SWAP_MENU' or (rel == 'app/ui/ui.c' and mask in ('swap_mask', 'u32 swap_mask')) or \
+            if mask == 'UI_SWAP_MENU' or (rel in ('app/ui/ui.c', 'app/ui/question_press.c') and mask in ('swap_mask', 'u32 swap_mask')) or \
                     (rel == 'app/ui/bb_pause.c' and mask == 'u32 swaps'):   # the row pin's definitions
                 continue
             if (rel, mask) in HANDOVERS or (rel, mask) in UNREACHABLE:
@@ -121,7 +120,7 @@ def functions(s):
 
 INPUT = re.compile(r'\b(?:input_poll|input_keys_down|input_keys_held|hidScanInput|hidKeysDown|hidKeysHeld)\s*\(')
 PRESENT = re.compile(r'\b(?:video_present_\w+|ui_page_present)\s*\(')   # ui_page_present: a frame with the page turn
-GATE = re.compile(r'\b(?:ui_swap_(?:keys|confirm_keys(?:_for)?)|bb_pause_(?:card_)?swap_keys)\s*\(')
+GATE = re.compile(r'\b(?:ui_(?:question_)?swap_(?:keys|confirm_keys(?:_for)?)|bb_pause_(?:card_)?swap_keys)\s*\(')
 
 
 def blank(s):
@@ -277,7 +276,8 @@ def negative_controls(rows):
     for file in ['app/services/share.c', 'app/ui/shelf.c', 'app/ui/bb_feature_ui.c']:
         source = (ROOT/file).read_text()
         for start, end, comma in gate_calls(scrub(source)):
-            stmt_start = max(source.rfind(';', 0, start), source.rfind('{', 0, start), source.rfind('}', 0, start)) + 1
+            stmt_start = max([source.rfind(';', 0, start) + 1, source.rfind('{', 0, start) + 1, source.rfind('}', 0, start) + 1,
+                              *(m.end() for m in re.finditer(r'(?m)^[ \t]*#[^\n]*(?:\n|$)', source[:start]))])
             stmt_end = statement_end(source, stmt_start)
             mutations = [source[:start] + 'removed_' + source[start:],
                          source[:comma + 1] + '0' + source[end - 1:],

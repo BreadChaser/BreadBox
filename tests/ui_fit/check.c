@@ -64,8 +64,36 @@ static void lines_check(const char *s,float size,float min,float width,int max)
 		if(n>1 && widest-1>=width/2)assert(ui_fit_wrap(t,got,widest-1,0,measure,NULL,NULL)>n);
 	}
 }
+/* ui_fit_tail: a path keeps its END: "..." in front, whole characters, never wider than the room */
+static void tail_check(const char *s,float size,float width,size_t cap)
+{
+	char out[600];bool cut=ui_fit_tail(s,size,width,measure,NULL,out,cap);
+	assert(strlen(out)<cap && valid_utf8(out));
+	assert(measure(out,size,NULL)<=width+1e-3f);
+	size_t n=strlen(out),e=strlen(UI_FIT_ELLIPSIS);
+	if(!cut)assert(!strcmp(out,s));
+	else if(n){assert(n>=e && !strncmp(out,UI_FIT_ELLIPSIS,e));assert(strlen(s)>=n-e && !strcmp(s+strlen(s)-(n-e),out+e));}   /* the end of s, nothing from its middle */
+}
+static void tail_checks(void)
+{
+	const char *accents="sdmc:/roms/J\xc3\xa9r\xc3\xb4me/\xc3\x89t\xc3\xa9/PlayStation/Pok\xc3\xa9mon Colosseum - Les Jeux Pr\xc3\xa9" "f\xc3\xa9r\xc3\xa9s de l'\xc3\x89t\xc3\xa9";
+	const char *japanese="sdmc:/roms/\xe3\x82\xb2\xe3\x83\xbc\xe3\x83\xa0/\xe3\x83\x97\xe3\x83\xac\xe3\x82\xa4\xe3\x82\xb9\xe3\x83\x86\xe3\x83\xbc\xe3\x82\xb7\xe3\x83\xa7\xe3\x83\xb3/\xe5\x86\x92\xe9\x99\xba\xe3\x81\xa8\xe9\x9f\xb3\xe6\xa5\xbd\xe3\x82\xb2\xe3\x83\xbc\xe3\x83\xa0\xe3\x81\xae\xe6\x9c\xac\xe6\xa3\x9a";
+	const float widths[]={0,10,40,60,100,150,214,300,4000};
+	const size_t caps[]={1,4,8,16,40,128,600};
+	for(unsigned w=0;w<sizeof(widths)/sizeof(*widths);w++)
+		for(unsigned c=0;c<sizeof(caps)/sizeof(*caps);c++){
+			tail_check(accents,.8f,widths[w],caps[c]);tail_check(japanese,.8f,widths[w],caps[c]);tail_check("",.8f,widths[w],caps[c]);
+		}
+	char out[600];
+	assert(!ui_fit_tail("/roms/psx",.8f,4000,measure,NULL,out,sizeof(out)) && !strcmp(out,"/roms/psx"));   /* fits: untouched */
+	/* a long Japanese path at the card's width: its last folder survives whole, with the dots in front */
+	assert(ui_fit_tail(japanese,.8f,214,measure,NULL,out,sizeof(out)) && !strncmp(out,"...",3) && strstr(out,"\xe6\x9c\xac\xe6\xa3\x9a") && valid_utf8(out));
+	assert(ui_fit_tail(accents,.8f,214,measure,NULL,out,sizeof(out)) && !strncmp(out,"...",3) && strstr(out,"\xc3\x89t\xc3\xa9") && valid_utf8(out));
+}
+
 int main(void)
 {
+	tail_checks();
 	/* fits as is; shrinks within the floor; cut at the floor */
 	char out[64];bool cut;
 	assert(ui_fit_bounded("Games folder",.7f,.7f,200,measure,NULL,out,sizeof(out),&cut)==.7f && !cut && !strcmp(out,"Games folder"));
@@ -94,7 +122,7 @@ int main(void)
 	char small[8];
 	for(size_t m=0;m<20;m++){ui_fit_copy(small,sizeof(small),texts[2],m);assert(valid_utf8(small) && strlen(small)<=m);}
 	puts("ui_fit PASS: floor kept, width kept, whole UTF-8 characters, '...' exactly when cut; 255-byte ASCII, accents, CJK without spaces, emoji, long basenames");
-	/* the Continue postcard's names (devtools continue-card NOTES.md), a one-word and an empty name: at the
+	/* the Continue postcard's names, a one-word and an empty name: at the
 	 * postcard's .8 / floor .7 sizes over a width that wraps them, and the shipped 284 px */
 	const char *names[]={"Crash Bandicoot","Kirby - Nightmare in Dream Land",
 		"The Legend of Zelda - A Link to the Past & Four Swords","Tom Clancy's Splinter Cell - Pandora Tomorrow & Chaos Theory",

@@ -644,7 +644,5 @@ BB_MENU_CODE bool video_gpu_retire(void)
  return !inFrame && video_gpu_wait_readers();
 }
 
-#ifdef BB_UI_FIXTURES
-/* Test builds only: whether a frame is open (a system checks it before every render-target change). */
-bool video_gpu_frame_open(void) { return inFrame; }
-#endif
+/* Foreground loading must never present inside an existing GPU frame. */
+BB_MENU_CODE bool video_gpu_frame_open(void) { return inFrame; }

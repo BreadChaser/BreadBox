@@ -1,0 +1,31 @@
+{
+  "name": "cover_alias",
+  "sources": [
+    "cover_alias.c"
+  ],
+  "trampoline_ofiles": [
+    "gb_boxart.o",
+    "gba_boxart.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_cover_alias_lookup",
+    "gb_aliases",
+    "gbc_aliases",
+    "official_aliases"
+  ],
+  "api_header": "13_cover_alias.h",
+  "export": {
+    "field": "cover_alias",
+    "type": "bb_cover_alias_api",
+    "table": "cover_alias_api",
+    "methods": [
+      "lookup"
+    ]
+  },
+  "runtime_inc": "13_cover_alias_runtime.inc",
+  "host_test": "13_cover_alias_test.inc",
+  "dependencies": [
+    "../../systems/gb/gb_boxart_aliases.inc",
+    "../../systems/gba/gba_boxart_aliases.inc"
+  ]
+}

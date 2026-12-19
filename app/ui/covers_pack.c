@@ -2,6 +2,11 @@
 // the SD card holds the result, so showing a cover costs the UI only copies.
 #include "covers_pack.h"
 #include <math.h>
+#ifdef __3DS__
+#include "cold_code.h"
+#else
+#define BB_MENU_CODE
+#endif
 
 uint16_t covers_lin[256];
 uint8_t covers_srgb[4096];
@@ -89,11 +94,25 @@ void covers_pack(const uint32_t *rgba, int w, int h, uint8_t *out)
 }
 
 // the texel at (x, y) of a packed COVER_TEX cover
-static inline uint16_t packed_texel(const uint16_t *p, int x, int y)
+static inline __attribute__((always_inline)) uint16_t packed_texel(const uint16_t *p, int x, int y)
 {
 	unsigned tx = x & 7, ty = y & 7;
 	unsigned z = (tx & 1) | (ty & 1) << 1 | (tx & 2) << 1 | (ty & 2) << 2 | (tx & 4) << 2 | (ty & 4) << 3;
 	return p[((y >> 3) * (COVER_TEX / 8) + (x >> 3)) * 64 + z];
+}
+
+BB_MENU_CODE void covers_unpack(const uint8_t *packed, int w, int h, uint32_t *rgba)
+{
+	const uint16_t *pixels = (const uint16_t *)packed;
+	for (int y = 0; y < h; y++) {
+		for (int x = 0; x < w; x++) {
+			uint16_t texel = packed_texel(pixels, x, y);
+			uint32_t r = ((texel >> 11) * 255u + 15) / 31;
+			uint32_t g = (((texel >> 5) & 63) * 255u + 31) / 63;
+			uint32_t b = ((texel & 31) * 255u + 15) / 31;
+			rgba[y * w + x] = r << 24 | g << 16 | b << 8 | 255;
+		}
+	}
 }
 
 void covers_thumb(const uint8_t *packed, int w, int h, uint8_t *out, int *tw, int *th)

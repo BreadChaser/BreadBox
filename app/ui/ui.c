@@ -22,6 +22,7 @@
 #include "look_style.h"
 #include "ui_terms.h"
 #include "ui.h"
+#include "r15_screens.h"
 #include "ui_guard.h"
 #include "libui.h"
 #include "ui_actions.h"
@@ -76,32 +77,24 @@ void ui_text(float x, float y, float size, u32 color, const char *fmt, ...)
 
 // The shared fit policy (ui_fit.h) with the system font's measure. Results are cached by text, size, floor,
 // width and font: menus ask for the same rows every frame.
+static float measure_text(C2D_Font font, float size, const char *s);
 static float fit_measure(const char *s, float size, void *font)
 {
-#ifdef __3DS__
-	/* Keep the measuring buffer out of the pinned drawing buffer's anchor. */
-	static C2D_TextBuf measure_buf __attribute__((section(".bss.ui_measure_buf")));
-#else
-	static C2D_TextBuf measure_buf;
+#if defined(PSX3D_TEST_PRESETS) && !defined(__3DS__)
+	/* The host can disable fitting before its FreeType faces exist. Unlike
+	 * direct width probes, fitting must then leave the supplied line alone. */
+	if (!C2D_TextBufNew(UI_FIT_MAX)) return UI_LOOK_ZERO;
 #endif
-	if (!measure_buf && !(measure_buf = C2D_TextBufNew(128)))
-		return 0;
-	C2D_Text t;
-	float w = 0;
-	C2D_TextBufClear(measure_buf);
-	if (font ? !C2D_TextFontParse(&t, font, measure_buf, s) : !C2D_TextParse(&t, measure_buf, s))
-		return 0;
-	C2D_TextGetDimensions(&t, size, size, &w, NULL);
-	return w;
+	return measure_text(font, size, s);
 }
 // s fitted into width: at size, or shrunk down to min, or cut with "..." at min; *out_size the size to draw.
 const char *ui_fit_ex(C2D_Font font, const char *s, float size, float min, float width, float *out_size)
 {
-	static struct { char src[256]; float size, min, width, got; C2D_Font font; char out[256]; } cache[32];
-	static unsigned next;
+	static struct { char src[256]; float size, min, width, got; C2D_Font font; uint32_t gen; char out[256]; } cache[32];
+	static unsigned next; uint32_t g = ui_face_font_gen(font);
 	if (!s) s = "";
 	for (unsigned i = 0; i < 32; i++)
-		if (cache[i].size == size && cache[i].min == min && cache[i].width == width && cache[i].font == font && !strcmp(cache[i].src, s)) {
+		if (cache[i].size == size && cache[i].min == min && cache[i].width == width && cache[i].font == font && cache[i].gen == g && !strcmp(cache[i].src, s)) {
 			if (out_size) *out_size = cache[i].got;
 			return cache[i].out;
 		}
@@ -110,7 +103,7 @@ const char *ui_fit_ex(C2D_Font font, const char *s, float size, float min, float
 	cache[slot].size = size;
 	cache[slot].min = min;
 	cache[slot].width = width;
-	cache[slot].font = font;
+	cache[slot].font = font; cache[slot].gen = g;
 	cache[slot].got = ui_fit_bounded(cache[slot].src, size, min, width, fit_measure, font, cache[slot].out, sizeof(cache[slot].out), NULL);
 	if (out_size) *out_size = cache[slot].got;
 	return cache[slot].out;
@@ -118,13 +111,13 @@ const char *ui_fit_ex(C2D_Font font, const char *s, float size, float min, float
 // Several lines on the shared policy (ui_fit.h ui_fit_lines_bounded), cached like ui_fit_ex: a card asks every frame.
 int ui_fit_lines(C2D_Font font, const char *s, float size, float min, float width, int max, ui_fit_line *out, float *out_size)
 {
-	static struct { char src[256]; float size, min, width, got; int max, n; C2D_Font font; ui_fit_line line[UI_FIT_LINES_MAX]; } cache[4];
-	static unsigned next;
+	static struct { char src[256]; float size, min, width, got; int max, n; C2D_Font font; uint32_t gen; ui_fit_line line[UI_FIT_LINES_MAX]; } cache[4];
+	static unsigned next; uint32_t g = ui_face_font_gen(font);
 	if (!s) s = "";
 	if (max > UI_FIT_LINES_MAX) max = UI_FIT_LINES_MAX;
 	unsigned slot = 4;
 	for (unsigned i = 0; i < 4; i++)
-		if (cache[i].size == size && cache[i].min == min && cache[i].width == width && cache[i].max == max && cache[i].font == font && !strcmp(cache[i].src, s))
+		if (cache[i].size == size && cache[i].min == min && cache[i].width == width && cache[i].max == max && cache[i].font == font && cache[i].gen == g && !strcmp(cache[i].src, s))
 			slot = i;
 	if (slot == 4) {
 		slot = next++ % 4;
@@ -133,7 +126,7 @@ int ui_fit_lines(C2D_Font font, const char *s, float size, float min, float widt
 		cache[slot].min = min;
 		cache[slot].width = width;
 		cache[slot].max = max;
-		cache[slot].font = font;
+		cache[slot].font = font; cache[slot].gen = g;
 		cache[slot].n = ui_fit_lines_bounded(cache[slot].src, size, min, width, max, fit_measure, font, cache[slot].line, &cache[slot].got);
 	}
 	if (out_size) *out_size = cache[slot].got;
@@ -156,6 +149,12 @@ void ui_text_ex(C2D_Font font, float x, float y, float size, u32 color, u32 flag
 	C2D_TextOptimize(&text);
 	C2D_DrawText(&text, C2D_WithColor | flags, x, y, UI_Z_TEXT, size, size, color);
 }
+
+// ld --wrap affects external calls only. Route this file's own calls too.
+#ifdef __3DS__
+#include "ui_line.h"
+#define ui_text_ex __wrap_ui_text_ex
+#endif
 
 // Word-wrapped text in the system font, width in pixels.
 void ui_text_wrap(float x, float y, float size, u32 color, float width, const char *s)
@@ -524,18 +523,18 @@ void ui_pause_title(const char *title)
 {
  const theme_t *th=theme();float dx=ui_depth(-.8f);
  C2D_DrawRectSolid(0,0,.6f,UI_TOP_SCREEN_WIDTH,UI_SCREEN_HEIGHT,th->veil);
- ui_text_ex(libui_font(),201+dx,87,UI_FONT_PAUSED,theme_alpha(THEME_TITLE_SHADOW(th),150),C2D_AlignCenter,"PAUSED");
- ui_text_ex(libui_font(),200+dx,86,UI_FONT_PAUSED,th->game_title,C2D_AlignCenter,"PAUSED");
- ui_text_ex(NULL,200+dx,136,UI_FONT_SUBTITLE,th->game_sub,C2D_AlignCenter,ui_fit(title,UI_FONT_SUBTITLE,380));
+ ui_text_body(201+dx,87,UI_FONT_PAUSED,theme_alpha(THEME_TITLE_SHADOW(th),150),C2D_AlignCenter,"PAUSED");
+ ui_text_body(200+dx,86,UI_FONT_PAUSED,th->game_title,C2D_AlignCenter,"PAUSED");
+ ui_text_body(200+dx,136,UI_FONT_SUBTITLE,th->game_sub,C2D_AlignCenter,ui_fit_body(title,UI_FONT_SUBTITLE,380));
  for(int i=0;i<4;i++)C2D_DrawRectSolid(140+i*30+dx,128,.65f,28,2,th->accent[i]);
 }
 void ui_companion_title_at(const char *title,const char *subtitle,float y,u8 alpha)
 {
- float size=.9f,w=ui_text_width(libui_font(),size,title),x=200+ui_depth(-.8f);
+ float size=.9f,w=ui_body_width(size,title),x=200+ui_depth(-.8f);
  if(w>380)size*=380/w;
- ui_text_ex(libui_font(),x+1,y+1,size,theme_alpha(THEME_TITLE_SHADOW(theme()),alpha*5/8),C2D_AlignCenter,title);
- ui_text_ex(libui_font(),x,y,size,theme_alpha(theme()->game_title,alpha),C2D_AlignCenter,title);
- if(subtitle && *subtitle)ui_text_ex(NULL,x,y+36,UI_FONT_VALUE,theme_alpha(theme()->game_sub,alpha),C2D_AlignCenter,subtitle);
+ ui_text_body(x+1,y+1,size,theme_alpha(THEME_TITLE_SHADOW(theme()),alpha*5/8),C2D_AlignCenter,title);
+ ui_text_body(x,y,size,theme_alpha(theme()->game_title,alpha),C2D_AlignCenter,title);
+ if(subtitle && *subtitle)ui_text_body(x,y+36,UI_FONT_VALUE,theme_alpha(theme()->game_sub,alpha),C2D_AlignCenter,subtitle);
 }
 void ui_companion_title(const char *title,const char *subtitle)
 {
@@ -603,14 +602,14 @@ int ui_wrap_raw(const char *s, float size, float width, float x, float y, float 
 			while (next < len && ((unsigned char)s[next] & 0xc0) == 0x80) next++;
 			if (next >= sizeof(line)) break;
 			memcpy(line, s, next); line[next] = 0;
-			if (ui_text_width(NULL, size, line) > width) break;
+			if (ui_body_width(size, line) > width) break;
 			used = next;
 			if (used < len && (s[used] == ' ' || strchr("/_-", s[used - 1]))) at_break = used;
 		}
 		fit = used >= len ? len : at_break ? at_break : used ? used : len;
 		if (lines >= first && lines < first + count) {
 			ui_fit_copy(line, sizeof(line), s, fit);
-			ui_text_ex(NULL, x, y + (lines - first) * step, size, color, 0, line);
+			ui_text_body(x, y + (lines - first) * step, size, color, 0, line);
 		}
 		if (rec && lines < WRAP_KEPT_LINES) { rec->at[lines] = (unsigned short)(s - base); rec->len[lines] = (unsigned short)fit; }
 		lines++;
@@ -638,8 +637,9 @@ static void ui_progress_body(const char *title,const char *message,int percent)
 }
 void ui_progress_draw(const char *title,const char *message,int percent)
 {
- if(theme_is_room())ui_room_card_progress(title,message,percent);
- else {ui_menu_backdrop();ui_progress_body(title,message,percent);}
+ /* The pinned GBA caller also passes the bar value as text. */
+ (void)message;
+ r15_draw_progress_screen(title,NULL,percent,false);
 }
 void ui_progress_card_draw(const char *title,const char *message,int percent)
 {
@@ -654,7 +654,7 @@ void ui_game_blank(void *unused)
 void ui_game_notice(const char *text,bool alert)
 {
  C2D_DrawRectSolid(UI_GAME_NOTICE_LEFT,178,UI_Z_NOTICE,UI_GAME_NOTICE_WIDTH,22,g_game_palette.osd_bg);   // centered on the top game screen, below the text depth
- ui_text_ex(NULL,UI_GAME_NOTICE_LEFT+4,178+4,UI_FONT_VALUE,alert?g_game_palette.notice:g_game_palette.text,0,ui_fit(text,UI_FONT_VALUE,UI_GAME_NOTICE_WIDTH-2*4));
+ ui_text_body(UI_GAME_NOTICE_LEFT+4,178+4,UI_FONT_VALUE,alert?g_game_palette.notice:g_game_palette.text,0,ui_fit_body(text,UI_FONT_VALUE,UI_GAME_NOTICE_WIDTH-2*4));
 }
 
 // ---------------------------------------------------------------- help panel
@@ -670,11 +670,11 @@ void ui_help_panel(float y0, const char *title, const char *impact, const char *
 	C2D_DrawRectSolid(12 + dx, y0, 0.67f, 3, 236 - y0, th->help_bar);
 	float y = y0 + 6;
 	if (title) {
-		ui_text_ex(NULL, 24 + dx, y, UI_FONT_BODY, th->help_title, 0, title);
+		ui_text_body(24 + dx, y, UI_FONT_BODY, th->help_title, 0, title);
 		y += 18;
 	}
 	if (impact) {
-		ui_text_ex(NULL, 24 + dx, y, UI_FONT_META, th->help_impact, 0, impact);
+		ui_text_body(24 + dx, y, UI_FONT_META, th->help_impact, 0, impact);
 		y += 15;
 	}
 	if (text && text[0]) {
@@ -704,8 +704,8 @@ void ui_help_panel(float y0, const char *title, const char *impact, const char *
 
 static float text_width(float size, const char *s) { return ui_text_width(NULL, size, s); }
 
-/* Measured widths, kept: a card asks for the same few (its title, its rows) every frame. Short texts only; the
- * fonts never change while the app runs. */
+/* Measured widths, kept: a card asks for the same few (its title, its rows) every frame. A font
+ * handle can be reused after a theme change or a move at launch. */
 #define WIDTH_CACHE 24
 #define WIDTH_TEXT 128   /* a game title (BB_TITLE_LEN) with room to spare */
 #ifdef __3DS__
@@ -713,20 +713,20 @@ static float text_width(float size, const char *s) { return ui_text_width(NULL, 
 #else
 #define WIDTH_STORE
 #endif
-static struct { C2D_Font font; float size, w; char s[WIDTH_TEXT]; } widths[WIDTH_CACHE] WIDTH_STORE;
+static struct { C2D_Font font; float size, w; uint32_t gen; char s[WIDTH_TEXT]; } widths[WIDTH_CACHE] WIDTH_STORE;
 static unsigned widths_next WIDTH_STORE;
-static float measure_text(C2D_Font font, float size, const char *s);
 float ui_text_width(C2D_Font font, float size, const char *s)
 {
 	if (!s) return UI_LOOK_ZERO;
 	const size_t n = strlen(s);
 	if (n >= WIDTH_TEXT) return measure_text(font, size, s);
+	const uint32_t gen = ui_face_font_gen(font);
 	for (unsigned i = UI_LOOK_ZERO; i < WIDTH_CACHE; i++)
-		if (*widths[i].s && widths[i].font == font && widths[i].size == size && !strcmp(widths[i].s, s)) return widths[i].w;
+		if (*widths[i].s && widths[i].font == font && widths[i].gen == gen && widths[i].size == size && !strcmp(widths[i].s, s)) return widths[i].w;
 	const float w = measure_text(font, size, s);
 	if (n) {
 		unsigned i = widths_next++ % WIDTH_CACHE;
-		widths[i].font = font; widths[i].size = size; widths[i].w = w;
+		widths[i].font = font; widths[i].gen = gen; widths[i].size = size; widths[i].w = w;
 		memcpy(widths[i].s, s, n + UI_LOOK_ONE);
 	}
 	return w;
@@ -744,6 +744,10 @@ static float measure_text(C2D_Font font, float size, const char *s)
 	float w = 0;
 	if (wbuf)
 		C2D_TextBufClear(wbuf);
+#ifdef __3DS__
+	char line[UI_LINE_BYTES];
+	font = ui_line_face(font, &s, &size, NULL, line);
+#endif
 	if (C2D_TextFontParse(&t, font, wbuf, s))
 		C2D_TextGetDimensions(&t, size, size, &w, NULL);
 	return w;
@@ -1391,13 +1395,13 @@ static BB_MENU_CODE void draw_cover(void *unused)
  (void)unused;
  ui_motion_shade(1,UI_TOP_SCREEN_WIDTH);
 }
-BB_MENU_CODE static void swap_cover(bool keep_page)
+BB_MENU_CODE void ui_swap_cover(void)
 {
  if(!aptMainLoop() || !gspHasGpuRight())return;
  swap_keys=swap_buffer=0;
  __atomic_store_n(&ui_resume_pending,0,__ATOMIC_RELEASE);
  ui_trace_begin("Covered",0,0,0);
- video_present_vsync(false,draw_cover,keep_page ? NULL : draw_cover,NULL);
+ video_present_vsync(false,draw_cover,draw_cover,NULL);
 #ifdef BB_UI_FIXTURES
  ui_trace_begin("Transition",0,0,0);   // only this present records the opaque cover
 #endif
@@ -1406,8 +1410,6 @@ BB_MENU_CODE static void swap_cover(bool keep_page)
  if(gspHasGpuRight())gspWaitForVBlank();
  ui_swap_release();
 }
-BB_MENU_CODE void ui_swap_cover(void) { swap_cover(false); }
-BB_MENU_CODE void ui_swap_launch_cover(void) { swap_cover(ui_page_turns()); }
 // Called only during transitions. video.c loads the packed state once per present
 // and uses this one clock sample/alpha for both eyes and the notebook.
 PSX3D_COLD float ui_resume_sample(u32 state)
@@ -1441,6 +1443,9 @@ void ui_motion_shade(float alpha, int width)
   C2D_DrawRectSolid(0, 0, 1.0f, width, UI_SCREEN_HEIGHT,
    theme_alpha(0, (int)(255 * fminf(alpha, 1.0f))));
 }
+#ifdef BB_MENU_OVERLAY_TEST
+extern void bb_menu_overlay_test_paused(void);
+#endif
 PSX3D_COLD bool ui_pause_open(void)
 {
  if(!aptMainLoop() || !gspHasGpuRight())return false;
@@ -1450,6 +1455,9 @@ PSX3D_COLD bool ui_pause_open(void)
  __atomic_store_n(&ui_resume_pending,0,__ATOMIC_RELEASE);
  pause_open_tick=svcGetSystemTick();
  ui_pause_motion(0);
+#ifdef BB_MENU_OVERLAY_TEST
+ bb_menu_overlay_test_paused();
+#endif
  return true;
 }
 PSX3D_COLD bool ui_pause_close(void)
@@ -1471,13 +1479,11 @@ PSX3D_COLD static void paper_get(paper_t *p)
 {
 	const theme_t *th = theme();
 	const theme_room_t *r = theme_room(th);
-	if (r) {
-		*p = (paper_t){ r->paper, r->paper_edge, r->ink, r->ink_soft, r->rule, r->rule_soft, r->stamp, r->pin[2], r->leaf[0],
+	if (r) *p = (paper_t){ r->paper, r->paper_edge, r->ink, r->ink_soft, r->rule, r->rule_soft, r->stamp, r->pin[2], r->leaf[0],
 			r->card_focus_icon, r->back, r->card_dim_opacity, r->wall, r->light };
-		return;
-	}
-	*p = (paper_t){ th->card_top, th->card_bottom, th->text_bright, th->text_muted, th->accent[0], th->section_line, th->danger,
+	else *p = (paper_t){ th->card_top, th->card_bottom, th->text_bright, th->text_muted, th->accent[0], th->section_line, th->danger,
 		th->accent[2], th->accent[1], th->accent[0], th->card_bottom, UI_CARD_DIM_ALPHA / (float)UI_ALPHA_OPAQUE, th->surface, th->light };
+	ui_card_paper_chosen(p);   // Customize > Paper
 }
 
 PSX3D_COLD static void rrect(float x, float y, float w, float h, float r, u32 c, float z)
@@ -1547,10 +1553,10 @@ PSX3D_COLD bool ui_tag_body_fits(const char *body, float w)
 // one small line: shrunk to UI_FONT_CONTEXT before anything is cut
 PSX3D_COLD static void tag_line(float x, float y, float tw, u32 c, const char *s)
 {
-	float size = UI_TAG_LINE_SIZE, lw = text_width(size, s);
+	float size = UI_TAG_LINE_SIZE, lw = ui_body_width(size, s);
 	if (lw > tw)
 		size = fmaxf(UI_FONT_CONTEXT, size * tw / lw);
-	ui_text_ex(NULL, x, y, size, c, 0, ui_fit(s, size, tw));
+	ui_text_body(x, y, size, c, 0, ui_fit_body(s, size, tw));
 }
 PSX3D_COLD void ui_tag(const ui_tag_t *t, float x, float y)
 {
@@ -1591,7 +1597,7 @@ PSX3D_COLD void ui_tag(const ui_tag_t *t, float x, float y)
 	if (!flat) { C2D_DrawCircleSolid(hx, hy, UI_TAG_Z + 0.001f, UI_TAG_HOLE_R + 1, p.soft); C2D_DrawCircleSolid(hx, hy, UI_TAG_Z + 0.002f, UI_TAG_HOLE_R, p.dark); }
 	float ty = y + UI_TAG_TOP;
 	for (int i = 0; i < nt; i++, ty += UI_TAG_TITLE_LINE)
-		ui_text_ex(NULL, x + UI_TAG_PAD, ty, UI_TAG_TITLE_SIZE, p.ink, 0, ui_fit(lines[i], UI_TAG_TITLE_SIZE, tw));
+		ui_text_body(x + UI_TAG_PAD, ty, UI_TAG_TITLE_SIZE, p.ink, 0, ui_fit_body(lines[i], UI_TAG_TITLE_SIZE, tw));
 	if (ns + nb) {
 		ty += UI_TAG_GAP - 2;
 		C2D_DrawRectSolid(x + UI_TAG_PAD, ty, UI_TAG_Z + 0.001f, tw, 1, theme_alpha(p.soft, 120));
@@ -1630,10 +1636,10 @@ static void pause_stamp_draw(const paper_t *p, float x, float y)
 			float rr = UI_CARD_STAMP_R - k * 3, a0 = i * UI_PC_TAU / UI_CARD_STAMP_SEGS, a1 = (i + 1) * UI_PC_TAU / UI_CARD_STAMP_SEGS;
 			C2D_DrawLine(cosf(a0) * rr, sinf(a0) * rr, c, cosf(a1) * rr, sinf(a1) * rr, c, 1.5f, UI_CRT_Z_MARK + 0.01f);
 		}
-	ui_text_ex(NULL, 0, -9, UI_FONT_VALUE, c, C2D_AlignCenter, "SAVED");
+	ui_text_body(0, -9, UI_FONT_VALUE, c, C2D_AlignCenter, "SAVED");
 	if (pause_stamp_when[0]) {
 		caps(up, sizeof(up), pause_stamp_when);
-		ui_text_ex(NULL, 0, 2, UI_FONT_CONTEXT, c, C2D_AlignCenter, up);
+		ui_text_body(0, 2, UI_FONT_CONTEXT, c, C2D_AlignCenter, up);
 	}
 	C2D_ViewRestore(&saved);
 }
@@ -1810,3 +1816,8 @@ PSX3D_COLD void ui_source_mark(bb_setting_source source,float x,float y,u32 ink,
 
 UI_CARD_ENTRY void ui_card_draw(const flist_t *f, int n, int sel, void (*row)(int, void *, ui_card_row_t *), void *ud, const ui_card_t *card)
 { UI_CARD_FORWARD(ui_card_draw_body, 3032, ui_card_draw_body(f, n, sel, row, ud, card)); }
+
+BB_MENU_CODE void ui_begin_text(void)
+{
+	C2D_TextBufClear(textbuf);
+}

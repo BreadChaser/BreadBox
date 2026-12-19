@@ -14,9 +14,8 @@ time_t time(time_t *out) {time_t v=1700000000;if(out)*out=v;return v;}
 
 enum { W = BB_GB_STEREO_WIDTH, H = BB_GB_STEREO_HEIGHT, FRAMES = 32 };
 static bb_gb_stereo_row row;
-static bb_gb_stereo_planes planes;
-static uint16_t right[H][W], left[H][W];
-static uint64_t hashes[FRAMES], right_hashes[FRAMES], hash;
+static uint16_t right[H][W], left[H][W], core[H][W], flat[FRAMES][H][W];   /* core: the picture the core hands the host (what postcards store); flat: the mono one of the same frame */
+static uint64_t hashes[FRAMES], right_hashes[FRAMES], left_hashes[FRAMES], hash;
 static unsigned strength, pairs;
 static bool ready;
 
@@ -30,7 +29,7 @@ static bool environment(unsigned cmd, void *data)
   return true;
  case BB_GB_STEREO_REQUEST:
   if(!strength)return false;
-  *(bb_gb_stereo_request *)data = (bb_gb_stereo_request){.right=&right[0][0],.row=&row,.strength=strength,.planes=&planes};
+  *(bb_gb_stereo_request *)data = (bb_gb_stereo_request){.left=&left[0][0],.right=&right[0][0],.row=&row,.strength=strength};
   return true;
  case BB_GB_STEREO_COMPLETE:
   ready = true;
@@ -46,11 +45,11 @@ static void video(const void *data,unsigned w,unsigned h,size_t pitch)
  if(!data)return;
  assert(w==W && h==H && pitch>=W*sizeof(uint16_t));
  for(unsigned y=0;y<H;++y)
-  memcpy(left[y],(const char *)data+y*pitch,sizeof(left[y]));
+  memcpy(core[y],(const char *)data+y*pitch,sizeof(core[y]));
  hash=UINT64_C(14695981039346656037);
  for(unsigned y=0;y<H;++y)
   for(unsigned x=0;x<W;++x)
-   hash=(hash^left[y][x])*UINT64_C(1099511628211);
+   hash=(hash^core[y][x])*UINT64_C(1099511628211);
 }
 
 static size_t audio(const int16_t *data,size_t n){(void)data;return n;}
@@ -58,65 +57,55 @@ static void poll(void){}
 static int16_t input(unsigned a,unsigned b,unsigned c,unsigned d)
 {(void)a;(void)b;(void)c;(void)d;return 0;}
 
-static void check_flat(void)
+/* Full strength, no layers: the background moves 4 px right in the right eye and 4 px left in the left eye. */
+static void check_flat(unsigned i)
 {
  for(unsigned y=0;y<H;++y)
-  for(unsigned x=8;x<W;++x)
-   assert(right[y][x]==left[y][x-8]);
-}
-
-/* Model the fixed-function texture gates and stencil modes separately from
- * the PPU's software oracle. Both consume data captured from the real PPU. */
-static void check_gpu_planes(void)
-{
- int background=(BB_GB_STEREO_EDGE*strength+128)/256;
- int object=(2*strength+128)/256;
- for(int y=0;y<H;++y)
-  for(int x=0;x<W;++x){
-   int bx=(x-background+BB_GB_STEREO_TEXTURE)%BB_GB_STEREO_TEXTURE;
-   int base=(planes.flags[y][x] | planes.flags[y][bx]) & 0xf000 ? x : bx;
-   uint16_t mask=planes.flags[y][base]&0x0f00;
-   uint16_t expected=planes.base[y][base];
-   if(!mask && x>=object && (planes.flags[y][x-object]&0xf0))
-    expected=planes.object[y][x-object];
-   if(mask!=0x0a00 && x+object<W && (planes.flags[y][x+object]&0x0f))
-    expected=planes.object[y][x+object];
-   assert(right[y][x]==expected);
+  for(unsigned x=0;x<W;++x){
+   if(x>=4)assert(right[y][x]==flat[i][y][x-4]);
+   if(x+4<W)assert(left[y][x]==flat[i][y][x+4]);
   }
 }
 
-static void check_layers(const char *name)
+static void check_layers(const char *name,unsigned i)
 {
  bool master = !strcmp(name,"master.gbc");
  bool color = strcmp(name,"layers.gb") != 0;
- /* The window stays on the screen plane, including the last column. */
- assert(right[32][80]==left[32][80]);
- assert(right[32][159]==left[32][159]);
- /* Behind-background sprite stays hidden at a nonzero index and shows at
-  * color zero. CGB with master priority off does not hide it. */
+ const uint16_t (*f)[W] = flat[i];
+ /* The window stays on the screen plane in both eyes, including the last column. */
+ assert(right[32][80]==f[32][80] && left[32][80]==f[32][80]);
+ assert(right[32][159]==f[32][159] && left[32][159]==f[32][159]);
+ /* The first sprite (screen x 24..31) is behind the background. In the flat picture it shows at x28..31 only; it
+  * stays hidden under background pixels and shows where the shifted background is color zero. CGB with master
+  * priority off does not hide it: it is then a near sprite. The background pattern repeats every 8 px, so a 4 px
+  * shift swaps its light and dark columns. */
  if(!master){
-  assert(left[32][24]==left[32][16]);
-  assert(right[32][26]==left[32][18]);
+  assert(f[32][24]==f[32][16] && f[32][28]!=f[32][24]);
+  assert(right[32][26]==f[32][28] && left[32][25]==f[32][28]);   /* far sprite: 1 px right in the right eye, 1 left in the left */
+  assert(right[32][29]==f[32][25] && right[32][29]!=f[32][28]);  /* hidden under an opaque background pixel */
+ } else {
+  assert(right[32][23]==f[32][28] && right[32][30]==f[32][28]);  /* near sprite: 1 px left / 1 px right */
+  assert(left[32][25]==f[32][28] && left[32][32]==f[32][28]);
  }
- assert(right[32][master?26:30]==left[32][28]);
- /* This actor is in front over a color-zero BG pixel. */
- assert(right[32][42]==left[32][44]);
- /* The lower half of the 8x16 actor uses the next tile. */
- assert(right[40][42]==left[40][44] && left[40][44]!=left[32][44]);
+ /* The second sprite (x 42..49) is in front over color zero: 1 px left in the right eye, 1 px right in the left. */
+ assert(right[32][41]==f[32][44] && right[32][48]==f[32][44] && right[32][49]!=f[32][44]);
+ assert(left[32][43]==f[32][44] && left[32][50]==f[32][44] && left[32][42]!=f[32][44]);
+ /* The lower half of the 8x16 sprite uses the next tile. */
+ assert(right[40][41]==f[40][44] && left[40][50]==f[40][44] && f[40][44]!=f[32][44]);
  if(color){
   /* The priority tile hides the actor at x42 unless master priority is off. */
-  assert((left[32][42]==left[32][58])==!master);
+  assert((f[32][42]==f[32][58])==!master);
  }
 }
 
 static void run_frame(void){ready=false;hash=0;retro_run();}
 
-static uint64_t right_hash(void)
+static uint64_t eye_hash(uint16_t (*eye)[W])
 {
  uint64_t v=UINT64_C(14695981039346656037);
  for(unsigned y=0;y<H;++y)
   for(unsigned x=0;x<W;++x)
-   v=(v^right[y][x])*UINT64_C(1099511628211);
+   v=(v^eye[y][x])*UINT64_C(1099511628211);
  return v;
 }
 
@@ -158,29 +147,34 @@ int main(int argc,char **argv)
    bool tested=false;
    for(unsigned i=0;i<FRAMES;++i){
     run_frame();
-    if(!pass)hashes[i]=hash;
-    else assert(hash==hashes[i]);
+    if(!pass){hashes[i]=hash;memcpy(flat[i],core,sizeof(core));}
+    /* What a postcard, the Continue picture, rewind and the pause card store is the core's own picture: the flat one
+     * at every slider position, finished pair or not (the eyes are composed elsewhere). */
+    else assert(hash==hashes[i] && !memcmp(core,flat[i],sizeof(core)));
     if(!pass || lcd_off)assert(!ready);
     if(ready && pass==3){
-     assert(right_hash()==right_hashes[i]);
+     assert(eye_hash(right)==right_hashes[i] && eye_hash(left)==left_hashes[i]);
      tested=true;
     } else if(ready && i>4){
-     check_gpu_planes();
-     if(pass==1)assert(!memcmp(left,right,sizeof(left)));
+     if(pass==1)assert(!memcmp(left,right,sizeof(left)) && !memcmp(left,flat[i],sizeof(left)));
      else if(!strcmp(name,"edge.gb")){
-      check_flat();
-      for(unsigned x=0;x<BB_GB_STEREO_EDGE;++x)
-       assert(right[32][x]==left[32][8+x] && right[32][x]!=left[32][0]);
+      check_flat(i);
+      /* Tile 1 sits at columns 8..15 and -8..-1 (period 16): the right eye's first 4 columns come from the strip
+       * left of the picture, the left eye's last 4 from the strip right of it (tile 0, as at the left end). */
+      for(unsigned x=0;x<4;++x){
+       assert(right[32][x]==flat[i][32][x+12] && right[32][x]!=flat[i][32][0]);
+       assert(left[32][W-4+x]==flat[i][32][x]);
+      }
      } else if(!strcmp(name,"hud.gb")){
       for(unsigned x=152;x<W;++x)
-       assert(right[32][x]==left[32][x] && (planes.flags[32][x]&0xf000));
+       assert(right[32][x]==flat[i][32][x] && left[32][x]==flat[i][32][x]);
      } else if(named_case){
-      if(!strcmp(name,"flat.gb") || !strcmp(name,"raster.gb"))check_flat();
-      else check_layers(name);
+      if(!strcmp(name,"flat.gb") || !strcmp(name,"raster.gb"))check_flat(i);
+      else check_layers(name,i);
      }
      tested=true;
     }
-    if(ready && pass==2)right_hashes[i]=right_hash();
+    if(ready && pass==2){right_hashes[i]=eye_hash(right);left_hashes[i]=eye_hash(left);}
    }
    assert(tested==(pass && !lcd_off));
    if(pass || check_state){

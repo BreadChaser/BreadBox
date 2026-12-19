@@ -16,6 +16,7 @@
 //   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 //
 
+#include "bb_gb_state_format.h"
 #include "gambatte-memory.h"
 #include "inputgetter.h"
 #include "savestate.h"
@@ -71,6 +72,9 @@ unsigned long Memory::saveState(SaveState &state, unsigned long cc) {
 	state.mem.dmaSource = dmaSource_;
 	state.mem.dmaDestination = dmaDestination_;
 	state.mem.oamDmaPos = oamDmaPos_;
+	const unsigned long blitTime = intreq_.eventTime(intevent_blit);
+	if ((!(ioamhram_[0x140] & lcdc_en) || blanklcd_) && blitTime < BB_GB_STATE_LCD_TIME)
+		state.mem.lcdPhase = (blitTime + 1) | (blanklcd_ ? BB_GB_STATE_LCD_BLANK : 0);
 #ifdef HAVE_NETWORK
 	state.mem.serialize_value = serialize_value_;
 	state.mem.serialize_is_fastcgb = serialize_is_fastcgb_;
@@ -131,10 +135,11 @@ void Memory::loadState(SaveState const &state) {
 			lastOamDmaUpdate_ + (oamEventPos - oamDmaPos_) * 4);
 	}
 
-	intreq_.setEventTime<intevent_blit>((ioamhram_[0x140] & lcdc_en)
-	                                 ? lcd_.nextMode1IrqTime()
+	const unsigned blitTime = state.mem.lcdPhase & BB_GB_STATE_LCD_TIME;
+	blanklcd_ = (state.mem.lcdPhase & BB_GB_STATE_LCD_BLANK) != 0;
+	intreq_.setEventTime<intevent_blit>(blitTime ? blitTime - 1
+	                                 : (ioamhram_[0x140] & lcdc_en) ? lcd_.nextMode1IrqTime()
 	                                 : state.cpu.cycleCounter);
-	blanklcd_ = false;
 
 	if (!isCgb())
 		std::memset(cart_.vramdata() + 0x2000, 0, 0x2000);
@@ -456,6 +461,8 @@ void Memory::updateInput() {
 
 void Memory::updateOamDma(unsigned long const cc) {
 	unsigned char const *const oamDmaSrc = oamDmaSrcPtr();
+	const unsigned char *const transform = cart_.oamDmaSrc() == oam_dma_src_rom
+	     ? cart_.romDataTransform(ioamhram_[0x146] << 8) : 0;
 	const unsigned sramHighBits = cart_.oamDmaSrc() == oam_dma_src_sram && cart_.mbc2Ram() ? 0xF0 : 0;
 	unsigned cycles = (cc - lastOamDmaUpdate_) >> 2;
 
@@ -467,7 +474,10 @@ void Memory::updateOamDma(unsigned long const cc) {
 			if (oamDmaPos_ == 0)
 				startOamDma(lastOamDmaUpdate_ - 1);
 
-			if (oamDmaSrc) ioamhram_[oamDmaPos_] = oamDmaSrc[oamDmaPos_] | sramHighBits;
+			if (oamDmaSrc) {
+				const unsigned value = oamDmaSrc[oamDmaPos_];
+				ioamhram_[oamDmaPos_] = transform ? transform[value] : value | sramHighBits;
+			}
 			else if (cart_.isHuC3()) ioamhram_[oamDmaPos_] = cart_.HuC3Read(oamDmaPos_, cc);
 			else ioamhram_[oamDmaPos_] = cart_.rtcRead();
 
@@ -492,7 +502,7 @@ void Memory::oamDmaInitSetup() {
 unsigned char const * Memory::oamDmaSrcPtr() const {
 	switch (cart_.oamDmaSrc()) {
 	case oam_dma_src_rom:
-		return cart_.romdata(ioamhram_[0x146] >> 6) + (ioamhram_[0x146] << 8);
+		return cart_.mappedRom(ioamhram_[0x146] << 8);
 	case oam_dma_src_sram:
 		return cart_.rsrambankptr() ? cart_.rsrambankptr() + cart_.ramAddress(ioamhram_[0x146] << 8) : 0;
 	case oam_dma_src_vram:
@@ -629,8 +639,11 @@ unsigned Memory::nontrivial_read(unsigned const p, unsigned long const cc) {
 		}
 
 		if (p < 0xC000) {
-			if (p < 0x8000)
-				return cart_.romdata(p >> 14)[p];
+			if (p < 0x8000) {
+				const unsigned value = *cart_.mappedRom(p);
+				const unsigned char *const transform = cart_.romDataTransform(p);
+				return transform ? transform[value] : value;
+			}
 
 			if (p < 0xA000) {
 				if (!lcd_.vramAccessible(cc))

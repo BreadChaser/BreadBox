@@ -2,9 +2,10 @@
 // (romfs:/cheats, CC BY-SA 4.0, see tools/art/CREDITS.md) or from the user's
 // own sdmc:/3ds/PSX3D/cheats/<game>.cht, which wins. Files use the RetroArch
 // .cht format. The cheats switched on are remembered per game in
-// sdmc:/3ds/PSX3D/cheats/<game>.on (one description per line).
+// the game's .codes file. Legacy .on descriptions are still read.
 #define _GNU_SOURCE   // strcasestr
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,12 +24,17 @@
 #include "cheat_undo.h"
 #include "bb_cheatdb.h"
 #include "cold_code.h"
+#include "settings_turn.h"
 BB_MENU_OBJECT;   /* the whole file is menu code: its strings and tables go to the linker gaps */
+BB_MENU_TEXT_STRINGS;   /* its string literals go to the code gaps: constant room is the scarce kind */
 #include "presets.h"
 #include "safefile.h"
 #include "widescreen.h"
 #include "bb_system.h"
 #include "bb_pause.h"
+#if BB_PS1_FOLDERS
+#include "ps1_progress_paths.h"
+#endif
 extern char CdromId[10];
 extern uint32_t CdromExeHash;
 extern void (*psx3d_widescreen_hook)(void);
@@ -37,16 +43,16 @@ extern void psx3d_patch_clear(uint32_t address, unsigned bytes);
 void *ws_memory(void) { return retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM); }
 void ws_invalidate(uint32_t a, unsigned n) { psx3d_patch_clear(a, n); }
 
-#define USER_DIR PSX3D_DIR "/cheats"
 #define DB_FILE  "romfs:/cheats/ps1.bbc"
 enum { LINE_MAX_BYTES = 1 << 16, USER_INDEX_MAX = 1 << 14, WANT_MAX = 4096, SOURCES_MAX = 255 };
 #define ON_BYTES_MAX (64u << 10)   // the text of bundled cheats that are on, kept while a game runs
 #define NO_ROW (~0u)
+#define SWITCH_LINE_MAX (LINE_MAX_BYTES + 32)
 
 // the player's own cheats (<game>.txt and <game>.cht); desc and code are ours
 typedef struct { char *desc, *code; bool on; } cheat_t;
 // a bundled cheat that is on: its text stays in memory; row: its row of the open list (NO_ROW: not shown)
-typedef struct { char *desc, *code; uint64_t hash; unsigned row; } on_t;
+typedef struct { char *desc, *code; uint64_t hash; unsigned row; bool downloaded; } on_t;
 
 /* Memory: the game's own cheats and the bundled cheats that are on are all a running game holds. The cheats screen
  * opens the bundled lists (bb_cheatdb.h), which are read row by row from the packed file: block tables, a row
@@ -57,11 +63,14 @@ typedef struct {
 	int ncheats, ncap;
 	on_t *act;
 	int nact, actcap;
+	char **missing;
+	unsigned nmissing;
 	unsigned act_bytes;
 	bb_cheatlist *list;
 	uint32_t *sources;     // the packed lists that fit this game, best first
 	int nsources;
 	bool sources_known;
+	uint8_t sources_file;  // which file the record numbers belong to (bb_cheatdb source)
 	bool load_failed;
 	bool unwritable;       // a switches file that could not be read is never written over
 	bool user_loaded;      // the player's own list is in memory (only while a cheats screen is open: a running game keeps the codes in the core)
@@ -113,21 +122,48 @@ static int act_index(unsigned row)
 	return -1;
 }
 
-// With the screen closed the rows after the player's own are the bundled cheats that are on (what a running game holds).
-// While the player's list is not in memory (a running game) one more row stands for all of it that is on: the recorder asks for rows that are on.
-int cheats_count(void) { return !S ? 0 : ncheats + (list ? (int)bb_cheatlist_count(list) : nact + (!user_loaded && S->user_on > 0)); }
-const char *cheats_desc(int i)
+/* Downloaded codes that disappeared from the current list remain visible and can be turned off. */
+static BB_MENU_CODE int saved_row(int row)
 {
-	if (!S)
-		return "";
-	if (i >= 0 && i < ncheats)
-		return cheats[i].desc;
-	if (!list)
-		return i >= ncheats && i - ncheats < nact ? act[i - ncheats].desc : "";
-	const char *row = i >= ncheats ? bb_cheatlist_row(list, (unsigned)(i - ncheats), NULL) : NULL;
-	return row ? row : "";
+	if (row < 0) return -1;
+	if (!list) return row < nact ? row : -1;
+	unsigned bundled = bb_cheatlist_count(list);
+	if ((unsigned)row < bundled) return act_index((unsigned)row);
+	row -= (int)bundled;
+	for (int i = 0; i < nact; i++)
+		if (act[i].row == NO_ROW && !row--) return i;
+	return -1;
 }
-bool cheats_on(int i) { return S && i >= 0 && (i < ncheats ? cheats[i].on : list ? act_index((unsigned)(i - ncheats)) >= 0 : i - ncheats < nact + (!user_loaded && S->user_on > 0)); }
+
+BB_MENU_CODE int cheats_count(void)
+{
+	if (!S) return 0;
+	if (!list) return ncheats + nact + (!user_loaded && S->user_on > 0);
+	int count = ncheats + (int)bb_cheatlist_count(list);
+	for (int i = 0; i < nact; i++) count += act[i].row == NO_ROW;
+	return count;
+}
+
+BB_MENU_CODE const char *cheats_desc(int i)
+{
+	if (!S || i < 0) return "";
+	if (i < ncheats) return cheats[i].desc;
+	unsigned row = (unsigned)(i - ncheats);
+	if (list && row < bb_cheatlist_count(list)) {
+		const char *desc = bb_cheatlist_row(list, row, NULL);
+		return desc ? desc : "";
+	}
+	int saved = saved_row((int)row);
+	return saved < 0 ? "" : act[saved].desc;
+}
+
+BB_MENU_CODE bool cheats_on(int i)
+{
+	if (!S || i < 0) return false;
+	if (i < ncheats) return cheats[i].on;
+	return saved_row(i - ncheats) >= 0 ||
+	       (!list && !user_loaded && S->user_on && i == ncheats + nact);
+}
 bool cheats_forced(int i) { (void)i; return false; }
 
 // "Tekken 3 (World) (GameShark).cht" -> "Tekken 3"
@@ -391,13 +427,35 @@ static void apply(void)
 		log_printf("cheats: %d on\n", k);
 }
 
+#if BB_PS1_FOLDERS
+/* The game's cheat file: in its folder once moved (the running game's route, or
+ * Settings before launch bound to the folder), else the 0.9.5 file. true: in the
+ * folder (no loose cheats folder to make). */
+static bool cheat_path(char *out, size_t cap, const char *ext)
+{
+	const char *folder = settings_preview ? ps1_settings_folder(game_name()) : NULL;
+	if (folder) {
+		if (!ps1_progress_cheat_in_folder(out, cap, folder, ext)) out[0] = 0;
+		return true;
+	}
+	if (!settings_preview && ps1_progress_cheat_path(out, cap, game_name(), ext))
+		return true;
+	bbp_path(out, cap, BBP_CHEATS, BBP_LOOSE(game_name()), 0, ext);
+	return false;
+}
+#endif
+
 static void on_path(char *out, size_t len)
 {
+#if BB_PS1_FOLDERS
+	cheat_path(out, len, ".on");
+#else
 /* Bounded truncation is intentional; preserve the validated release code layout. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-truncation"
-	snprintf(out, len, USER_DIR "/%s.on", game_name());
+	bbp_path(out, len, BBP_CHEATS, BBP_LOOSE(game_name()), 0, ".on");
 #pragma GCC diagnostic pop
+#endif
 }
 
 // A cheat is remembered by its code, not its description: the lists are refreshed from upstream, which rewords
@@ -405,7 +463,11 @@ static void on_path(char *out, size_t len)
 // this build reads it first); <game>.on keeps the descriptions as before, so an older build still finds its switches.
 static BB_MENU_CODE void codes_path(char *out, size_t len)
 {
-	snprintf(out, len, USER_DIR "/%s.codes", game_name());
+#if BB_PS1_FOLDERS
+	cheat_path(out, len, ".codes");
+#else
+	bbp_path(out, len, BBP_CHEATS, BBP_LOOSE(game_name()), 0, ".codes");
+#endif
 }
 
 static BB_MENU_CODE bool write_codes(void)
@@ -418,8 +480,12 @@ static BB_MENU_CODE bool write_codes(void)
 	for (int i = 0; i < ncheats; i++)
 		if (cheats[i].on)
 			fprintf(f, "%016llx\n", (unsigned long long)bb_cheat_hash(cheats[i].code));
-	for (int i = 0; i < nact; i++)
-		fprintf(f, "%016llx\n", (unsigned long long)act[i].hash);
+	for (int i = 0; i < nact; i++) {
+		fprintf(f, "%016llx", (unsigned long long)act[i].hash);
+		if (act[i].downloaded) fprintf(f, "\t%s\t%s", act[i].desc, act[i].code);
+		fputc('\n', f);
+	}
+	for (unsigned i = 0; i < S->nmissing; i++) fprintf(f, "%s\n", S->missing[i]);
 	return safe_finish(f, path, true);
 }
 
@@ -435,6 +501,8 @@ static BB_MENU_CODE bool write_names(void)
 			fprintf(f, "%s\n", cheats[i].desc);
 	for (int i = 0; i < nact; i++)
 		fprintf(f, "%s\n", act[i].desc);
+	for (unsigned i = 0; i < S->nmissing; i++)
+		if (!strncmp(S->missing[i], "legacy\t", 7)) fprintf(f, "%s\n", S->missing[i] + 7);
 	return safe_finish(f, path, true);
 }
 
@@ -442,46 +510,101 @@ static bool save_on(void)
 {
 	if (S->unwritable)
 		return false;
-	mkdir(USER_DIR, 0777);
-	return write_codes() && write_names();
+#if BB_PS1_FOLDERS
+	char routed[PATH_LEN];
+	if (!cheat_path(routed, sizeof(routed), ".codes"))
+#endif
+		bbp_make_folders(BBP_FOLDER_CHEATS, BBP_LOOSE(NULL), false);
+	if (!write_codes()) return false;
+	/* .codes is authoritative. Keep the downgrade file in step when the card allows it. */
+	if (!write_names()) log_printf("cheats: could not update the legacy switch file\n");
+	return true;
 }
 
 // The switches the player had on, as read from <game>.codes (hashes) or, when there is none yet, from the
 // descriptions in <game>.on (written by an earlier build; converted once).
-typedef struct { uint64_t *hash; char **desc; bool *taken; int n, left; bool legacy; } want_t;
+typedef struct { uint64_t hash; char *desc, *code; bool taken; } want_item;
+typedef struct { want_item *items; unsigned n, cap, left; bool legacy; } want_t;
 
 static BB_MENU_CODE void want_free(want_t *w)
 {
-	for (int i = 0; w->desc && i < w->n; i++)
-		free(w->desc[i]);
-	free(w->hash);
-	free(w->desc);
-	free(w->taken);
-	memset(w, 0, sizeof(*w));
+	for (unsigned i = 0; i < w->n; i++) {
+		free(w->items[i].desc);
+		free(w->items[i].code);
+	}
+	free(w->items);
 }
 
-static BB_MENU_CODE bool want_add(want_t *w, const char *line)
+static BB_MENU_CODE bool want_add(want_t *w, char *line)
 {
-	if (w->n >= WANT_MAX)
-		return true;
-	if (w->legacy) {
-		char *d = strdup(line);
-		if (!d)
-			return false;
-		w->desc[w->n++] = d;
-	} else
-		w->hash[w->n++] = strtoull(line, NULL, 16);
-	return true;
+	if (w->n == WANT_MAX) return false;
+	if (w->n == w->cap) {
+		unsigned cap = w->cap ? w->cap * 2 : 8;
+		want_item *grown = realloc(w->items, cap * sizeof(*grown));
+		if (!grown) return false;
+		w->items = grown;
+		w->cap = cap;
+	}
+	want_item *item = &w->items[w->n++];
+	*item = (want_item){0};
+	if (w->legacy || !strncmp(line, "legacy\t", 7)) {
+		item->desc = strdup(line + (w->legacy ? 0 : 7));
+		return item->desc != NULL;
+	}
+	size_t digits = strspn(line, "0123456789abcdefABCDEF");
+	if (digits != 16 || (line[16] && line[16] != '\t')) return false;
+	item->hash = strtoull(line, NULL, 16);
+	if (!line[16]) return true;
+	char *desc = line + 17, *code = strchr(desc, '\t');
+	if (!code || code == desc || !code[1] || strchr(code + 1, '\t') || bb_cheat_hash(code + 1) != item->hash)
+		return false;
+	*code++ = 0;
+	item->desc = strdup(desc);
+	item->code = strdup(code);
+	return item->desc && item->code;
 }
 
-static BB_MENU_CODE bool want_read(want_t *w)
+#if BB_PS1_FOLDERS
+/* In a game folder's Slot directory (~5-15 entries), one listing avoids 8 missing
+ * stat/fopen probes when neither Cheats on.ini nor Cheats on.legacy exists. Any
+ * listing error falls back to the ordinary per-file probes. */
+static BB_MENU_CODE __attribute__((optimize("Os"))) bool folder_switches_absent(const char *codes_file)
 {
-	char path[PATH_LEN], line[512];
+	const char *slash = strrchr(codes_file, '/');
+	if (!slash || slash == codes_file || strcasecmp(slash + 1, "Cheats on.ini")) return false;
+	char dir[PATH_LEN];
+	size_t n = (size_t)(slash - codes_file);
+	if (n >= sizeof(dir)) return false;
+	memcpy(dir, codes_file, n);
+	dir[n] = 0;
+	DIR *d = opendir(dir);
+	if (!d) return false;
+	bool found = false, ok = true;
+	struct dirent *e;
+	while ((errno = 0, (e = readdir(d)))) {
+		if (!strncasecmp(e->d_name, "Cheats on.", 10)) {
+			found = true;
+			break;
+		}
+	}
+	if (!found && errno) ok = false;
+	if (closedir(d)) ok = false;
+	return ok && !found;
+}
+#endif
+
+static BB_MENU_CODE __attribute__((optimize("Os"))) bool want_read(want_t *w)
+{
+	char path[PATH_LEN];
 	codes_path(path, sizeof(path));
+#if BB_PS1_FOLDERS
+	if (folder_switches_absent(path))
+		return true;
+#endif
 	safe_recover(path);
 	FILE *f = safe_text_open(path, CHEATS_FILE_MAX);
 	/* a switches file that could not be read (too big, or an SD error) is never written over */
-	S->unwritable = !f && (errno != ENOENT || safe_name(path, NULL) != SAFE_NAME_ABSENT);
+	S->unwritable |= !f && (errno != ENOENT || safe_name(path, NULL) != SAFE_NAME_ABSENT);
 	if (!f) {
 		on_path(path, sizeof(path));
 		safe_recover(path);
@@ -499,18 +622,19 @@ static BB_MENU_CODE bool want_read(want_t *w)
 	}
 	if (!f)
 		return true;
-	w->hash = calloc(WANT_MAX, sizeof(*w->hash));
-	w->desc = calloc(WANT_MAX, sizeof(*w->desc));
-	w->taken = calloc(WANT_MAX, sizeof(*w->taken));
-	bool ok = w->hash && w->desc && w->taken;
-	while (ok && fgets(line, sizeof(line), f)) {
+	char *line = NULL;
+	size_t room = 0;
+	long got = 0;
+	bool ok = true;
+	while (ok && (got = bb_read_line(f, &line, &room, SWITCH_LINE_MAX)) >= 0) {
+		if (got > SWITCH_LINE_MAX) { ok = false; break; }
 		line[strcspn(line, "\r\n")] = 0;
-		if (line[0])
-			ok = want_add(w, line);
+		if (line[0]) ok = want_add(w, line);
 	}
-	if (ferror(f))
-		S->unwritable = true;   // a read error is not the end of the file
-	fclose(f);
+	free(line);
+	if (got == -2 || ferror(f)) ok = false;
+	if (fclose(f) || !ok) S->unwritable = true;
+
 	w->left = w->n;
 	return ok;
 }
@@ -518,13 +642,21 @@ static BB_MENU_CODE bool want_read(want_t *w)
 // the wanted line this cheat satisfies (not yet satisfied by another cheat), or -1
 static BB_MENU_CODE int want_find(const want_t *w, uint64_t hash, const char *desc)
 {
-	for (int i = 0; i < w->n; i++)
-		if (!w->taken[i] && (w->legacy ? !strcmp(w->desc[i], desc) : w->hash[i] == hash))
-			return i;
+	for (unsigned i = 0; i < w->n; i++) {
+		const want_item *v = &w->items[i];
+		bool matches = v->desc && !v->code ? !strcmp(v->desc, desc) : v->hash == hash;
+		if (!v->taken && matches) return (int)i;
+	}
 	return -1;
 }
 
-static BB_MENU_CODE bool act_push(const char *desc, const char *code, uint64_t hash, unsigned row)
+static BB_MENU_CODE void want_take(want_t *w, unsigned i)
+{
+	w->items[i].taken = true;
+	w->left--;
+}
+
+static BB_MENU_CODE bool act_push(const char *desc, const char *code, uint64_t hash, unsigned row, bool downloaded)
 {
 	unsigned bytes = (unsigned)(strlen(desc) + strlen(code) + 2);
 	if (act_bytes + bytes > ON_BYTES_MAX) {
@@ -549,7 +681,7 @@ static BB_MENU_CODE bool act_push(const char *desc, const char *code, uint64_t h
 		load_failed = true;
 		return false;
 	}
-	act[nact++] = (on_t){ d, c, hash, row };
+	act[nact++] = (on_t){ d, c, hash, row, downloaded };
 	act_bytes += bytes;
 	return true;
 }
@@ -570,70 +702,66 @@ static BB_MENU_CODE bool scan_sources(bb_cheatdb *db)
 {
 	found_t *found = NULL;
 	int n = 0, cap = 0;
-	found_t best = { 0, 0 };
+	found_t best = {0};
 	uint8_t name[BB_CHEATDB_MAX_KEY + 1];
 	for (uint32_t r = 0; r < db->count; r++) {
-		if (!bb_cheatdb_record(db, r, name))
-			continue;
+		if (!bb_cheatdb_record(db, r, name)) { free(found); return false; }
 		name[db->key_len] = 0;
 		int sc = score((const char *)name, game_name());
-		if (sc > best.score)
-			best = (found_t){ r, sc };   // the loose match used when nothing fits well
-		if (sc < 40)
-			continue;
-		if (n == cap) {
-			found_t *grown = realloc(found, (size_t)(cap = cap ? cap * 2 : 8) * sizeof(*found));
-			if (!grown) {
-				free(found);
-				return false;
-			}
+		if (sc > best.score) best = (found_t){r, sc};
+		if (sc < 40 || (n == SOURCES_MAX && sc <= found[n - 1].score)) continue;
+		if (n < SOURCES_MAX && n == cap) {
+			cap = cap < SOURCES_MAX / 2 ? (cap ? cap * 2 : 8) : SOURCES_MAX;
+			found_t *grown = realloc(found, (size_t)cap * sizeof(*found));
+			if (!grown) { free(found); return false; }
 			found = grown;
 		}
-		found[n++] = (found_t){ r, sc };
+		int i = n == SOURCES_MAX ? n - 1 : n++;
+		while (i && found[i - 1].score < sc) { found[i] = found[i - 1]; i--; }
+		found[i] = (found_t){r, sc};
 	}
 	if (!n && best.score) {
 		found = malloc(sizeof(*found));
-		if (!found)
-			return false;
+		if (!found) return false;
 		*found = best;
 		n = 1;
 	}
-	for (int a = 1; a < n; a++)
-		for (int b = a; b > 0 && found[b].score > found[b - 1].score; b--) {
-			found_t tmp = found[b]; found[b] = found[b - 1]; found[b - 1] = tmp;
-		}
-	if (n > SOURCES_MAX)
-		n = SOURCES_MAX;
 	sources = n ? malloc((size_t)n * sizeof(*sources)) : NULL;
-	if (n && !sources) {
-		free(found);
-		return false;
-	}
-	for (int i = 0; i < n; i++)
-		sources[i] = found[i].record;
+	if (n && !sources) { free(found); return false; }
+	for (int i = 0; i < n; i++) sources[i] = found[i].record;
 	nsources = n;
 	free(found);
 	sources_known = true;
 	return true;
 }
 
-// The bundled lists of this game, open; NULL when there are none (or on failure: load_failed).
-static BB_MENU_CODE bb_cheatlist *open_list(bool index, const uint64_t *hide, unsigned nhide)
+/* The ROMFS index can be kept for this game. Every SD open reads its own index. */
+static BB_MENU_CODE bb_cheatlist *open_list(bool index, const uint64_t *hide, unsigned nhide, bool builtin_only)
 {
 	bb_cheatdb db;
-	if (!bb_cheatdb_open(&db, DB_FILE))
-		return NULL;
-	if (!sources_known && !scan_sources(&db)) {
-		load_failed = true;
+	unsigned next = builtin_only ? BB_CHEATDB_BUILTIN : BB_CHEATDB_PACK;
+	bool damaged = false;
+	while (bb_cheatdb_open_next(&db, DB_FILE, &next)) {
+		if (sources_known && (db.source != BB_CHEATDB_BUILTIN || S->sources_file != db.source)) {
+			free(sources);
+			sources = NULL;
+			nsources = 0;
+			sources_known = false;
+		}
+		if (!sources_known && !scan_sources(&db)) {
+			damaged = true;
+			bb_cheatdb_close(&db);
+			continue;
+		}
+		S->sources_file = db.source;
+		bb_cheatlist *l = nsources ? bb_cheatlist_open(&db, sources, (unsigned)nsources, hide, nhide, index) : NULL;
+		if (l) return l;
 		bb_cheatdb_close(&db);
-		return NULL;
+		if (!nsources) return NULL;
+		damaged = true;
 	}
-	bb_cheatlist *l = nsources ? bb_cheatlist_open(&db, sources, (unsigned)nsources, hide, nhide, index) : NULL;
-	if (!l) {
-		load_failed = load_failed || nsources;
-		bb_cheatdb_close(&db);
-	}
-	return l;
+	load_failed |= damaged;
+	return NULL;
 }
 
 // Bundled cheats the player had on: found by their code's hash in the game's lists, streamed block by block.
@@ -643,38 +771,63 @@ static BB_MENU_CODE bool resolve_visit(void *user, unsigned row, uint64_t hash, 
 	(void)row; (void)type;
 	int i = want_find(w, hash, desc);
 	if (i >= 0) {
-		w->taken[i] = true;
-		w->left--;
-		if (!act_push(desc, code, hash, NO_ROW))
+		if (!act_push(desc, code, hash, NO_ROW, false))
 			return false;
+		want_take(w, (unsigned)i);
 	}
 	return w->left > 0;
 }
 
+static BB_MENU_CODE bool remember_missing(const want_t *w)
+{
+	if (!w->left) return true;
+	S->missing = calloc(w->left, sizeof(*S->missing));
+	if (!S->missing) return false;
+	for (unsigned i = 0; i < w->n; i++) {
+		const want_item *v = &w->items[i];
+		if (v->taken) continue;
+		char line[529];
+		if (v->code) return false;  /* keep the exact saved code if it could not be loaded */
+		int n = v->desc ? snprintf(line, sizeof(line), "legacy\t%s", v->desc) :
+		          snprintf(line, sizeof(line), "%016llx", (unsigned long long)v->hash);
+		if (n < 0 || (size_t)n >= sizeof(line)) return false;
+		char *entry = strdup(line);
+		if (!entry) return false;
+		S->missing[S->nmissing++] = entry;
+	}
+	return true;
+}
+
 static BB_MENU_CODE void load_on(bool bundled)
 {
-	want_t w = { 0 };
+	want_t w = {0};
 	if (!want_read(&w)) {
 		load_failed = true;
 		want_free(&w);
 		return;
 	}
-	for (int u = 0; u < ncheats; u++) {
-		int i = w.n ? want_find(&w, bb_cheat_hash(cheats[u].code), cheats[u].desc) : -1;
+	for (int u = 0; u < ncheats && w.left; u++) {
+		int i = want_find(&w, bb_cheat_hash(cheats[u].code), cheats[u].desc);
 		if (i >= 0) {
 			cheats[u].on = true;
-			w.taken[i] = true;
-			w.left--;
+			want_take(&w, (unsigned)i);
 		}
 	}
-	if (bundled && w.left > 0) {
-		bb_cheatlist *l = open_list(false, NULL, 0);
-		if (l)
-			bb_cheatlist_each(l, resolve_visit, &w);
-		bb_cheatlist_close(l);
+	if (bundled) {
+		for (unsigned i = 0; i < w.n; i++) {
+			const want_item *v = &w.items[i];
+			if (!v->taken && v->code && act_push(v->desc, v->code, v->hash, NO_ROW, true))
+				want_take(&w, i);
+		}
+		/* Old descriptions and hash-only switches were written against ROMFS or the player's files. */
+		if (w.left && !load_failed) {
+			bb_cheatlist *l = open_list(false, NULL, 0, true);
+			if (l && !bb_cheatlist_each(l, resolve_visit, &w)) load_failed = true;
+			bb_cheatlist_close(l);
+		}
+		if (!remember_missing(&w) || load_failed) S->unwritable = true;
+		if (w.legacy && w.n && !w.left && !load_failed) save_on();
 	}
-	if (bundled && w.legacy && w.n && !load_failed)
-		save_on();   // an older build's file, converted once
 	want_free(&w);
 }
 
@@ -711,6 +864,8 @@ void cheats_unload(void)
 	if (S) {
 		cheat_undo_forget(&S->undo);   // the game ends: nothing to put back
 		free_list();
+		for (unsigned i = 0; i < S->nmissing; i++) free(S->missing[i]);
+		free(S->missing);
 		free(game);
 		free(S);
 		S = NULL;
@@ -761,18 +916,25 @@ static void user_release(void)
 static void user_read(void)
 {
 	char path[PATH_LEN];
+#if BB_PS1_FOLDERS
+	cheat_path(path, sizeof(path), ".txt");
+	parse_plain(path);
+	cheat_path(path, sizeof(path), ".cht");
+	parse(path);
+#else
 /* Bounded truncation is intentional; preserve the validated release code layout. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-truncation"
-	snprintf(path, sizeof(path), USER_DIR "/%s.txt", game_name());   // added on the 3DS or pasted in
+	bbp_path(path, sizeof(path), BBP_CHEATS, BBP_LOOSE(game_name()), 0, ".txt");   // added on the 3DS or pasted in
 #pragma GCC diagnostic pop
 	parse_plain(path);
 /* Bounded truncation is intentional; preserve the validated release code layout. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-truncation"
-	snprintf(path, sizeof(path), USER_DIR "/%s.cht", game_name());
+	bbp_path(path, sizeof(path), BBP_CHEATS, BBP_LOOSE(game_name()), 0, ".cht");
 #pragma GCC diagnostic pop
 	parse(path);
+#endif
 }
 
 // false: the list could not be read (memory); nothing is saved over the player's files then
@@ -806,7 +968,7 @@ void cheats_enter(void)
 	for (int i = 0; i < ncheats; i++)
 		hide[i] = bb_cheat_hash(cheats[i].code);
 	qsort(hide, (size_t)ncheats, sizeof(*hide), cmp64);
-	list = open_list(true, hide, (unsigned)ncheats);
+	list = open_list(true, hide, (unsigned)ncheats, false);
 	free(hide);
 	if (list && nact)
 		bb_cheatlist_each(list, row_visit, NULL);   // which row each cheat that is on has
@@ -889,6 +1051,11 @@ bool cheats_widescreen(bool on)
 	return sw_wsbundle && found;
 }
 
+static __attribute__((noinline)) bool cheat_input(SwkbdState *kb,char *out,size_t capacity)
+{
+ return swkbdInputText(kb,out,capacity)==SWKBD_BUTTON_CONFIRM && bb_settings_visible();
+}
+
 // "Add code": ask for a name and the codes with the system keyboard, append
 // them to the game's .txt and switch the new cheat on. Returns a message.
 const char *cheats_add_dialog(void)
@@ -901,24 +1068,29 @@ const char *cheats_add_dialog(void)
 	SwkbdState kb;
 	swkbdInit(&kb, SWKBD_TYPE_QWERTY, 2, 60);
 	swkbdSetHintText(&kb, "Cheat name, e.g. Infinite Health");
-	if (swkbdInputText(&kb, name, sizeof(name)) != SWKBD_BUTTON_CONFIRM || !name[0])
+	if (!cheat_input(&kb,name,sizeof(name)) || !name[0])
 		return NULL;
 	swkbdInit(&kb, SWKBD_TYPE_QWERTY, 2, 500);
 	swkbdSetFeatures(&kb, SWKBD_MULTILINE);
 	swkbdSetHintText(&kb, "GameShark codes: 8001EDDE 241B");
-	if (swkbdInputText(&kb, codes, sizeof(codes)) != SWKBD_BUTTON_CONFIRM)
+	if (!cheat_input(&kb,codes,sizeof(codes)))
 		return NULL;
 	if (!normalize_codes(codes, norm, sizeof(norm))) {
 		snprintf(msg, msg_size, "Not a GameShark code (8 + 4 hex digits)");
 		return msg;
 	}
 	char path[PATH_LEN];
-	mkdir(USER_DIR, 0777);
+#if BB_PS1_FOLDERS
+	if (!cheat_path(path, sizeof(path), ".txt"))
+#endif
+	{
+		bbp_make_folders(BBP_FOLDER_CHEATS, BBP_LOOSE(NULL), false);
 /* Bounded truncation is intentional; preserve the validated release code layout. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-truncation"
-	snprintf(path, sizeof(path), USER_DIR "/%s.txt", game_name());
+		bbp_path(path, sizeof(path), BBP_CHEATS, BBP_LOOSE(game_name()), 0, ".txt");
 #pragma GCC diagnostic pop
+	}
 	struct stat added;
 	FILE *f = !lstat(path, &added) && S_ISREG(added.st_mode) && (unsigned long)added.st_size > CHEATS_FILE_MAX ? NULL : fopen(path, "a");   /* a list too big to read is not added to */
 	if (!f) {
@@ -956,7 +1128,7 @@ const char *cheats_add_dialog(void)
 // A bundled cheat goes on (its text is read from the list and kept) or off; false: nothing changed.
 static BB_MENU_CODE bool toggle_bundled(unsigned row)
 {
-	int k = act_index(row);
+	int k = saved_row((int)row);
 	if (k >= 0) {
 		on_t gone = act_unlink(k);
 		if (!save_on()) {
@@ -969,7 +1141,8 @@ static BB_MENU_CODE bool toggle_bundled(unsigned row)
 		return true;
 	}
 	char *desc = NULL, *code = bb_cheatlist_code(list, row, &desc);
-	bool ok = code && desc && act_push(desc, code, bb_cheat_hash(code), row);
+	bool downloaded = S->sources_file != BB_CHEATDB_BUILTIN;
+	bool ok = code && desc && act_push(desc, code, bb_cheat_hash(code), row, downloaded);
 	if (!code || !desc)
 		refusal = "Could not read the cheat list.";
 	free(desc);
@@ -1005,4 +1178,8 @@ BB_MENU_CONST const bb_cheat_ops bb_legacy_cheats={cheats_count,cheats_desc,mana
 
 // Settings before launch edits the existing files without touching a core.
 void ps1_settings_cheats_begin(const char *key){settings_preview=true;cheats_load(key);}
-void ps1_settings_cheats_end(void){cheats_unload();settings_preview=false;}
+void ps1_settings_cheats_end(void)
+{
+	cheats_unload();
+	settings_preview=false;
+}

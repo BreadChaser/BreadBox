@@ -1,8 +1,10 @@
+#include "ui_format.h"
 // BreadBox room walls, 3DS side (room_walls.h): the poster's texture, the board's
 // atlas and mesh, the board's file read in the background, tickets from the covers,
 // and the job after every game that pins its new postcards and its ticket.
 // Nothing here reads the SD card on the menu thread. GPL-2.0-or-later.
 #include <3ds.h>
+#include <citro2d.h>
 #include <citro3d.h>
 #include <malloc.h>
 #include <stdio.h>
@@ -17,14 +19,18 @@
 #include "app_log.h"
 #include "app_config.h"
 #include "covers.h"
+#include "bb_after_game.h"
 #include "bb_index.h"
 #include "bb_registry.h"
 #include "bb_save.h"
 #include "bb_slots.h"
 #include "room_walls.h"
-#include "safefile.h"
+#include "theme_assets.h"
+#include "cold_code.h"
 
-#define BOARD_FILE APP_SD_ROOT "/board.dat"
+extern bool theme_assets_image(bb_theme_tex_slot slot, C2D_Image *out) __attribute__((weak));
+
+#define BOARD_FILE bbp_board_file()
 #define POSTER_FILE "romfs:/gfx/room_poster.t3x"   // assets/gfx/room_poster.png: swap the picture there
 #define VERTS (6 + ROOM_BOARD_VERTS)
 
@@ -50,6 +56,8 @@ static struct {
 } W;
 
 static volatile unsigned board_gen = 1;   // bumped by the job after it wrote the board's file
+static void *deferred_scan BB_LATE_BSS;
+static void requeue_deferred_scan(void);
 
 // one 64x64 cell into the tiled atlas (rows top first, t = 1 at the top as tile16 in room_scene.c)
 static void cell_upload(int cell, const uint16_t *px)
@@ -108,13 +116,14 @@ void room_walls_open(const room_file *f)
 		cell_upload(ROOM_BOARD_MAX, util);
 		flush_atlas();
 		W.board_rd = (bb_later_file){ BOARD_FILE, NULL, 0, 0, NULL };
-		bb_later_read(&W.board_rd);
+		bb_later_read(BB_JOB_ROOM_READ, &W.board_rd);
 		W.board_reading = true;
 		W.loaded_gen = board_gen;
+		requeue_deferred_scan();
 	}
 	if (W.poster_w.ok) {
 		W.poster_rd = (bb_later_file){ POSTER_FILE, NULL, 0, 0, NULL };
-		bb_later_read(&W.poster_rd);
+		bb_later_read(BB_JOB_ROOM_READ, &W.poster_rd);
 		W.poster_reading = true;
 	}
 	W.open = true;
@@ -222,6 +231,7 @@ static void board_loaded(const uint8_t *data, size_t size)
 void room_walls_frame(void)
 {
 	if (!W.open) return;
+	if (__atomic_load_n(&deferred_scan, __ATOMIC_ACQUIRE)) requeue_deferred_scan();
 	W.frame++;
 	if (W.poster_reading) {
 		int st = bb_later_state(&W.poster_rd);
@@ -254,7 +264,7 @@ void room_walls_frame(void)
 	if (W.loaded_gen != board_gen) {   // a game's job wrote the board since: read it again
 		W.loaded_gen = board_gen;
 		W.board_rd = (bb_later_file){ BOARD_FILE, NULL, 0, 0, NULL };
-		bb_later_read(&W.board_rd);
+		bb_later_read(BB_JOB_ROOM_READ, &W.board_rd);
 		W.board_reading = true;
 		return;
 	}
@@ -267,13 +277,29 @@ void room_walls_frame(void)
 	}
 }
 
+static BB_MENU_CODE bool draw_custom_poster(int u_texscale, int nposter)
+{
+	C2D_Image custom;
+	if (!theme_assets_image || !theme_assets_image(BB_THEME_TEX_POSTER, &custom) ||
+	    !custom.tex || !custom.subtex || !custom.tex->width || !custom.tex->height)
+		return false;
+	float pu1 = custom.subtex->right * custom.tex->width;
+	float pv1 = (1.0f - custom.subtex->bottom) * custom.tex->height;
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, u_texscale,
+		pu1 / (16 * 256.0f * custom.tex->width),
+		-pv1 / (16 * 256.0f * custom.tex->height), 0, 1);
+	C3D_TexBind(0, custom.tex);
+	C3D_DrawArrays(GPU_TRIANGLES, 0, nposter);
+	return true;
+}
+
 void room_walls_draw(int u_texscale)
 {
 	if (!W.open || !(W.nposter + W.nboard)) return;
 	C3D_SetBufInfo(&W.buf[W.cur]);
 	C3D_CullFace(GPU_CULL_NONE);
 	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);   // painted back to front over the cork and the backing
-	if (W.nposter && W.poster_t3x) {
+	if (W.nposter && !draw_custom_poster(u_texscale, W.nposter) && W.poster_t3x) {
 		C3D_FVUnifSet(GPU_VERTEX_SHADER, u_texscale, W.pu1 / (16 * 256.0f * W.poster.width), -W.pv1 / (16 * 256.0f * W.poster.height), 0, 1);
 		C3D_TexBind(0, &W.poster);
 		C3D_DrawArrays(GPU_TRIANGLES, 0, W.nposter);
@@ -289,11 +315,20 @@ void room_walls_draw(int u_texscale)
 // ---------------------------------------------------------------- after a game (the later thread)
 
 typedef struct {
+#if BB_PS1_FOLDERS
+	const bb_legacy_continue_ops *moved;   // PS1: its moved folder replaces base (looked up on the later thread)
+#endif
 	bool ps1;                        // savestates.c's names (<prefix>.stN.thm, .sta.thm), else the save service's
 	char base[512];                  // <base>.stateN.thm (bb_slots.h: Continue is .state10)
 	char game[ROOM_BOARD_PATH_LEN], title[ROOM_BOARD_TITLE_LEN];
 	uint32_t ended;
+	unsigned launch_epoch;           // bb_launch_requests() when queued; a newer launch stops the scan early
 } scan_job;
+
+static BB_MENU_CODE bool board_stopped(const scan_job *j)
+{
+	return bb_launch_requests() != j->launch_epoch;
+}
 
 #define PIC_MAX (256 * 240)
 
@@ -302,10 +337,25 @@ typedef struct {
 static bool thm_read(const scan_job *j, int slot, uint32_t *saved, uint16_t *px, int *w, int *h, bool want)
 {
 	char path[600];
+#if BB_PS1_FOLDERS
+	if (j->ps1 && bbp_new_state_base(j->base)) {   // a moved game's Slot 1: the folder names of every system
+		unsigned file = slot == BB_SLOTS ? BB_SLOT_CONTINUE : (unsigned)bb_slot_file(slot);
+		int length = bbp_shared_state_path(path, sizeof path, j->base, file, ".thm");
+		if (length < 0 || length >= (int)sizeof path) return false;
+	} else
+#endif
 	if (j->ps1) {
-		if (slot == BB_SLOTS) snprintf(path, sizeof(path), "%s.sta.thm", j->base);
-		else snprintf(path, sizeof(path), "%s.st%d.thm", j->base, bb_ps1_slot_file(slot));
-	} else snprintf(path, sizeof(path), "%s.state%d.thm", j->base, slot == BB_SLOTS ? BB_SLOT_CONTINUE : bb_slot_file(slot));
+		if (slot == BB_SLOTS) snprintf(path, sizeof(path), "%s" BBP_LOOSE_AUTO_EXT ".thm", j->base);
+		else snprintf(path, sizeof(path), "%s" BBP_LOOSE_STATE_EXT_FMT ".thm", j->base, bb_ps1_slot_file(slot));
+#if BB_PROGRESS_PATHS
+	} else {
+		unsigned file = slot == BB_SLOTS ? BB_SLOT_CONTINUE : (unsigned)bb_slot_file(slot);
+		int length = bbp_shared_state_path(path, sizeof path, j->base, file, ".thm");
+		if (length < 0 || length >= (int)sizeof path) return false;
+	}
+#else
+	} else snprintf(path, sizeof(path), "%s" BBP_STATE_FILE_STEM "%d.thm", j->base, slot == BB_SLOTS ? BB_SLOT_CONTINUE : bb_slot_file(slot));
+#endif
 	FILE *f = fopen(path, "rb");
 	if (!f) return false;
 	bool ok;
@@ -331,35 +381,52 @@ static bool thm_read(const scan_job *j, int slot, uint32_t *saved, uint16_t *px,
 static void scan(void *arg)
 {
 	scan_job *j = arg;
+	if (board_stopped(j)) {
+		free(__atomic_exchange_n(&deferred_scan, j, __ATOMIC_ACQ_REL));
+		return;
+	}
 	u64 t0 = svcGetSystemTick();
+	bool stopped = false;
 	room_board *b = malloc(sizeof(room_board));
 	room_card *c = malloc(sizeof(room_card));
 	if (!b || !c) goto out;
 	b->n = 0;
 	safe_recover(BOARD_FILE);
-	FILE *f = fopen(BOARD_FILE, "rb");
-	if (f) {
-		fseek(f, 0, SEEK_END);
-		long n = ftell(f);
-		fseek(f, 0, SEEK_SET);
-		uint8_t *d = n > 0 ? malloc((size_t)n) : NULL;
-		if (d && fread(d, 1, (size_t)n, f) == (size_t)n) room_board_read(b, d, (size_t)n);
-		free(d);
-		fclose(f);
+	long bytes;
+	safe_name_t at = safe_name(BOARD_FILE, &bytes);
+	if (at == SAFE_NAME_PRESENT) {
+		uint8_t *data = bytes > 0 ? malloc((size_t)bytes) : NULL;
+		bool read_ok = data && safe_read_exact(BOARD_FILE, data, bytes) == SAFE_NAME_PRESENT &&
+			room_board_read(b, data, bytes);
+		// The decoder skips individual damaged cards. Keep the others and allow new tickets.
+		if (read_ok && room_board_size(b) != (size_t)bytes) log_printf("room: skipped damaged board data\n");
+		free(data);
+		if (!read_ok) goto unreadable;
+	} else {
+		unsigned present;
+		if (at != SAFE_NAME_ABSENT || safe_candidates(BOARD_FILE, &present) != SAFE_NAME_ABSENT) goto unreadable;
 	}
+	if (board_stopped(j)) { stopped = true; goto out; }
 	int added = 0;
 	memset(c, 0, offsetof(room_card, cell));
 	c->kind = ROOM_CARD_PLAYED;
 	c->time = j->ended;
 	snprintf(c->game, sizeof(c->game), "%s", j->game);
-	snprintf(c->title, sizeof(c->title), "%s", j->title);
+	ui_copy_text(c->title, sizeof(c->title), j->title);
 	added += room_board_put(b, c);
+#if BB_PS1_FOLDERS
+	char moved[sizeof j->base];
+	if (j->moved && j->moved->state_base && j->moved->state_base(moved, sizeof moved))
+		snprintf(j->base, sizeof j->base, "%s", moved);
+#endif
 	if (j->base[0]) {
 		uint16_t *px = malloc(PIC_MAX * 2);
 		for (int slot = 0; slot <= BB_SLOTS && px; slot++) {
+			if (board_stopped(j)) { stopped = true; break; }
 			int kind = slot == BB_SLOTS ? ROOM_CARD_CONTINUE : ROOM_CARD_STATE, w, h;
 			uint32_t saved;
 			if (!thm_read(j, slot, &saved, px, &w, &h, false) || saved <= room_board_time(b, kind, slot, j->game)) continue;
+			if (board_stopped(j)) { stopped = true; break; }
 			if (!thm_read(j, slot, &saved, px, &w, &h, true)) continue;
 			memset(c, 0, offsetof(room_card, cell));
 			c->kind = (uint8_t)kind;
@@ -367,13 +434,15 @@ static void scan(void *arg)
 			c->has_cell = true;
 			c->time = saved;
 			snprintf(c->game, sizeof(c->game), "%s", j->game);
-			snprintf(c->title, sizeof(c->title), "%s", j->title);
+			ui_copy_text(c->title, sizeof(c->title), j->title);
 			room_picture pic = { px, w, h, w, false };
 			room_board_postcard(c->cell, &pic, c->title, kind, c->slot, saved);
 			added += room_board_put(b, c);
 		}
 		free(px);
 	}
+	if (stopped || board_stopped(j)) { stopped = true; goto out; }
+	if (bbp_family_blocked(false)) goto out;
 	size_t n = room_board_size(b);
 	uint8_t *d = malloc(n);
 	FILE *o = d ? safe_begin(BOARD_FILE) : NULL;
@@ -383,17 +452,30 @@ static void scan(void *arg)
 	if (ok) __atomic_add_fetch(&board_gen, 1, __ATOMIC_RELEASE);
 	log_printf("room: board +%d cards, %d in all, %s (%u ms)\n", added, b->n, ok ? "written" : "NOT written",
 		(unsigned)((svcGetSystemTick() - t0) / (SYSCLOCK_ARM11 / 1000)));
+	goto out;
+unreadable:
+	log_printf("room: board read failed\n");
 out:
 	free(c);
 	free(b);
-	free(j);
+	if (stopped) free(__atomic_exchange_n(&deferred_scan, j, __ATOMIC_ACQ_REL));
+	else free(j);
+}
+
+static BB_MENU_CODE void requeue_deferred_scan(void)
+{
+	if (!__atomic_load_n(&deferred_scan, __ATOMIC_ACQUIRE)) return;
+	scan_job *j = __atomic_exchange_n(&deferred_scan, NULL, __ATOMIC_ACQ_REL);
+	if (!j) return;
+	j->launch_epoch = bb_launch_requests();
+	bb_later(BB_JOB_ROOM_BOARD, scan, j);
 }
 
 // "Crash Bandicoot (USA)" -> "Crash Bandicoot"; no title: the file's name
 static void clean_title(char *out, size_t cap, const char *title, const char *path)
 {
 	const char *s = title && title[0] ? title : (strrchr(path, '/') ? strrchr(path, '/') + 1 : path);
-	snprintf(out, cap, "%s", s);
+	ui_copy_text(out, cap, s);
 	if (!(title && title[0])) { char *dot = strrchr(out, '.'); if (dot) *dot = 0; }
 	char *p = strstr(out, " (");
 	if (!p) p = strstr(out, " [");
@@ -413,7 +495,12 @@ void room_walls_game_ended(const bb_system_t *system, const char *path, const ch
 		if (base && base[0]) snprintf(j->base, sizeof(j->base), "%s", base);
 	} else if (!strcmp(g_cfg.last_game_path, path) && g_cfg.last_game_state[0]) {   // PS1
 		j->ps1 = true;
-		snprintf(j->base, sizeof(j->base), "%s/%s", PSX3D_STATE_DIR, g_cfg.last_game_state);
+		bbp_path(j->base, sizeof(j->base), BBP_STATE_BASE, BBP_LOOSE(g_cfg.last_game_state), 0, NULL);
+#if BB_PS1_FOLDERS
+		if (system->shell) j->moved = system->shell->legacy_continue;
+#endif
 	}
-	bb_later(scan, j);   // after the game's own saves (one thread, in order)
+	free(__atomic_exchange_n(&deferred_scan, NULL, __ATOMIC_ACQ_REL));
+	j->launch_epoch = bb_launch_requests();
+	bb_later(BB_JOB_ROOM_BOARD, scan, j);   // after the game's own saves (one thread, in order)
 }

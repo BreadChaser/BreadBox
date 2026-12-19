@@ -19,9 +19,13 @@ suites=("$@")
 if (( ${#suites[@]} == 0 )); then suites=(memory gte gte_sequences liveness determinism multipage state_restore); fi
 for suite in "${suites[@]}"; do
  case $suite in memory|gte|gte_sequences|liveness|determinism|multipage|state_restore) ;; *) echo "unknown core suite: $suite" >&2; exit 2;; esac
- app=(); exe=synthetic.exe
+ app=(); exe=synthetic.exe; archive="$work/core/pcsx_rearmed_libretro_ctrsim.a"
  if [[ $suite == state_restore ]]; then   # the app's state path, wrapped as in the app
+  arm-linux-gnueabihf-objcopy --globalize-symbol=reset_pending "$archive" "$work/wrapped-core.a"
+  archive="$work/wrapped-core.a"
   app=(-I"$repo/include/breadbox" -I"$repo/systems/ps1" -Wl,--wrap=retro_serialize,--wrap=retro_unserialize
+       -Wl,--wrap=retro_init,--wrap=retro_deinit,--wrap=retro_unload_game,--wrap=video_game_end
+       "$repo/app/ui/breadbox_handoff.c"
        "$repo/systems/ps1/statefile.c" "$repo/systems/ps1/state_ext.c" "$repo/systems/ps1/state_ext_gpu.c"); exe=timer.exe
  elif [[ $suite == determinism ]]; then
   app=(-I"$repo/include/breadbox" -Wl,--wrap=Apply_Hacks_Cdrom "$repo/systems/ps1/ps1_timing.c")
@@ -29,6 +33,6 @@ for suite in "${suites[@]}"; do
  arm-linux-gnueabihf-gcc -O2 -g -march=armv6k -mfloat-abi=hard -mfpu=vfp -marm -DPICA -DDYNAREC_MICROTEST \
   -I"$fakes" -I"$work/core" -I"$work/core/include" -I"$work/core/deps/libretro-common/include" \
   -o "$work/$suite" "$repo/tools/dynarec-speed/runner.c" "$repo/tests/core/$suite.c" "${app[@]}" \
-  "$work/core/pcsx_rearmed_libretro_ctrsim.a" -static -lpthread -lm
+  "$archive" -static -lpthread -lm
  (cd "$work" && "$qemu" "./$suite" "$exe" 1 - "$repo/tests/core/options.ini")
 done

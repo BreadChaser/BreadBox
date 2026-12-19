@@ -14,7 +14,7 @@
     "build_root": "/work/artifacts/layout-reference/ref",
     "elf": "build/3ds/BreadBox.elf",
     "identity_sha256": "c120e090b35d13e0c6fdb4b303abeb2dd3c36df2dd96e2d97976f9631008e886",
-    "qualification_sha256": "f131665111b8f93bf06a903d1d693685b0cd5c6506d21f439d385f8a1defc5ff",
+    "qualification_sha256": "fc72bbad3b61d9070d8a599882318d358fab915b4e3c139d7ba47daf79a768f4",
     "note": "Public 0.9.0 source qualified through the unchanged exact target of every accepted-2650.json entry (qualification_target_elf_sha256), then all three gates with no allowances against the public reconstruction. Same size/page offsets and zero changed instruction words; literal references can move. This is a source-reproducible layout reference, not a new hardware or speed acceptance. Original build/commit/ELF SHA and limitations above are retained. Only the old build driver nested -j4 is replaced with the requested job limit; no compiler input changes. The original-to-release link is a recorded maintainer-side check of private artifacts, outside public CI; public source-to-pinned-identity reconstruction is independently reproducible. The pin is the v0.9.0 tag commit; its build differs from the first qualified reconstruction only in the embedded commit text (.rodata.frontend), and tools/layout/function-diff.py finds all 7378 functions unchanged.",
     "frozen_names": {
       "pinned-names.json": "4b3bf8e8535a66a3b2b80ac80cb92cf09824098684918614737babb6e9b41412",

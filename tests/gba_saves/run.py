@@ -11,12 +11,12 @@ with tempfile.TemporaryDirectory() as d:
  subprocess.run([exe],check=True)
 with tempfile.TemporaryDirectory() as d:
  exe=str(Path(d)/'playlog')
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'tests/app/host'),'-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-I'+str(root/'core/deps/libretro-common/include'),'-include',str(root/'tests/gba_saves/host.h'),str(root/'tests/gba_saves/playlog.c'),str(root/'app/ui/playlog.c'),str(root/'app/ui/safefile.c'),'-o',exe],check=True)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'tests/app/host'),'-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-I'+str(root/'core/deps/libretro-common/include'),'-include',str(root/'tests/gba_saves/host.h'),str(root/'tests/gba_saves/playlog.c'),str(root/'app/ui/playlog.c'),str(root/'tests/common/bottom_dim_stub.c'),str(root/'app/services/bb_paths.c'),str(root/'app/ui/safefile.c'),'-o',exe],check=True)
  subprocess.run([exe],check=True)
 
 with tempfile.TemporaryDirectory() as d:
  exe=str(Path(d)/'damaged-text')
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'tests/app/host'),'-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-I'+str(root/'core/deps/libretro-common/include'),'-include',str(root/'tests/gba_saves/host.h'),str(root/'tests/gba_saves/damaged_text.c'),str(root/'app/ui/playlog.c'),str(root/'app/ui/safefile.c'),'-o',exe],check=True)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'tests/app/host'),'-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-I'+str(root/'core/deps/libretro-common/include'),'-include',str(root/'tests/gba_saves/host.h'),str(root/'tests/gba_saves/damaged_text.c'),str(root/'app/ui/playlog.c'),str(root/'tests/common/bottom_dim_stub.c'),str(root/'app/services/bb_paths.c'),str(root/'app/ui/safefile.c'),'-o',exe],check=True)
  for file in ('playlog','favourites'):
   for damage in ('directory','large','boundary','directory-with-backup','directory-prebad'):
    with tempfile.TemporaryDirectory() as card:

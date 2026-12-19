@@ -55,7 +55,7 @@ def make_handler(role):
     self.send_header('Location', f'http://127.0.0.1:{refused.getsockname()[1]}/')
     self.end_headers()
     return
-   if name=='pause-fill':
+   if name=='pause-fill' or (name=='Chrono Cross (USA)' and not Path(TMP,'retry').exists()):
     self.send_response(200)
     self.send_header('Content-Length', '65536')
     self.end_headers()
@@ -107,7 +107,7 @@ with socket.socket() as refused,http.server.ThreadingHTTPServer(('127.0.0.1',0),
  # Exercise the production shelf drain owner with the real cover cache below.
  shelf=(root/'app/ui/shelf.c').read_text()
  start=shelf.index('static bool cover_drain_pending;')
- end=shelf.index('// The shelves',start)
+ end=shelf.index('bool shelf_scene_launch_settled BB_LATE_BSS;',start)
  Path(tmp,'shelf-drain.inc').write_text(shelf[start:end])
  thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
  thread2=threading.Thread(target=server2.serve_forever,daemon=True);thread2.start()
@@ -120,7 +120,7 @@ with socket.socket() as refused,http.server.ThreadingHTTPServer(('127.0.0.1',0),
  import shutil
  shutil.copyfile(Path(tmp,'user.png'),Path(tmp,'own.png'))
  # Build the driver; local HTTP is the only network used.
- sources = ['app/ui/covers_png.c', 'app/ui/covers_pack.c', 'app/ui/boxart.c', 'app/ui/safefile.c']
+ sources = ['app/services/bb_dns.c', 'app/ui/covers_png.c', 'app/ui/covers_pack.c', 'app/ui/boxart.c', 'app/ui/bb_names.c', 'app/ui/safefile.c']
  wrappers = ['curl_multi_poll']
  sanitizer = 'address,undefined'
  flags = []
@@ -134,13 +134,14 @@ with socket.socket() as refused,http.server.ThreadingHTTPServer(('127.0.0.1',0),
   Path(tmp,'transparent-logo.png').write_bytes(rgba_png(2,2,lambda x,y: b'\xff\0\0\x0f'))
   Path(tmp,'large-logo.png').write_bytes(rgba_png(360,84,logo_pixel))
   Path(tmp,'adam7-logo.png').write_bytes(rgba_png(360,84,logo_pixel,adam=True))
+  shutil.copyfile(root / 'assets/romfs/font/box_caps.cov', Path(tmp, 'generated-font.cov'))
   sources += ['tests/app/covers/worker.c', 'systems/gba/gba_boxart.c']
   wrappers += ['curl_easy_init', 'curl_easy_cleanup', 'curl_easy_getinfo',
-               'boxart_user_get', 'boxart_misses_save', 'rename', 'strdup', 'mkdir', 'png_read_end']
+               'boxart_user_get', 'boxart_misses_save', 'rename', 'bb_names_copy', 'mkdir', 'png_read_end']
  binary = Path(tmp, 'covers-check')
  cmd = ['cc', '-std=gnu11', '-I'+tmp, '-I'+str(root/'tests/app/host/skip'), '-I'+str(root/'app/ui'),
         '-I'+str(root/'include/breadbox'), '-I'+str(root/'platform/3ds'),
-        '-Wall', '-Wextra', '-Wno-deprecated-declarations', '-g', '-fsanitize='+sanitizer, *flags,
+        '-Wall', '-Wextra', '-Wno-deprecated-declarations', '-g', '-fsanitize='+sanitizer, *(['-fsanitize-address-use-after-scope'] if 'address' in sanitizer else []), *flags,
         f'-DBOXART_DIR="{tmp}/table"', f'-DGBA_BOXART_TABLE="{tmp}/table/gba-codes.txt"', f'-DTHUMB_URL="http://127.0.0.1:{server.server_port}/"',
         f'-DBB_THUMB_ROOT="http://127.0.0.1:{server.server_port}/"',
         f'-DBB_THUMB_ROOT2="http://127.0.0.1:{server2.server_port}/"',

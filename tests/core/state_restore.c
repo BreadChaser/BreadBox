@@ -15,6 +15,7 @@
 #include "libpcsxcore/sio.h"
 #include "state_ext.h"
 #include "statefile.h"
+#include "../common/ps1_init_reports.h"
 int padToggleAnalog(unsigned int index);
 bool pica_init(const void *, unsigned);
 bool pica_game_begin(bool);
@@ -23,6 +24,10 @@ void pica_frame_ended(void);
 void renderer_flush_queues(void);
 void state_stream_install(void);
 void log_printf(const char *fmt, ...) { (void)fmt; }
+void log_soon(void) {}
+bool gspHasGpuRight(void) { return true; }
+void video_game_end(void) {}
+extern bool reset_pending;
 extern char Mcd1Data[];
 #define FRAMES 60
 #define COUNTER_AT (32 + 4 + sizeof(boolean) + 128 * 96 * 3 + 0x200000 + 0x80000 + 0xf024)
@@ -167,10 +172,51 @@ static void test_near_timer_target(char *saved, char *again, size_t size)
 	same_save_after_load(saved, again, size, "timer 1 target ahead of VBlank");
 }
 
+static void (*close_stream)(void *);
+static void fail_stream_close(void *file)
+{
+	/* Inject an out-of-range stream operation after the real core applied
+	 * the state. The public wrapper must report a partial restore. */
+	assert(SaveFuncs.seek(file, 0x7fffffff, SEEK_CUR) < 0);
+	close_stream(file);
+}
+
+static void test_partial_restart(char *saved, size_t size)
+{
+	assert(retro_serialize(saved, size));
+	close_stream = SaveFuncs.close;
+	SaveFuncs.close = fail_stream_close;
+	assert(!retro_unserialize(saved, size) && state_last_result == STATE_PARTLY);
+	SaveFuncs.close = close_stream;
+	assert(!reset_pending);
+
+	/* Reproduce the old queued reset independently. The app's teardown
+	 * must discard it even if the core never enters retro_run. */
+	retro_reset();
+	assert(reset_pending);
+	retro_unload_game();
+	retro_deinit();
+	assert(!reset_pending);
+	assert(init_reports == 2);
+	retro_init();
+	assert(init_reports == 4);
+	struct retro_game_info next = { .path = "timer.exe" };
+	assert(retro_load_game(&next));
+	state_stream_install();
+	assert(retro_unserialize(saved, size));
+	/* The timer program never writes register 20. A reset clears it. */
+	u32 *untouched = &psxRegs.GPR.r[20];
+	*untouched = 0x1234abcd;
+	frame();
+	assert(*untouched == 0x1234abcd && !reset_pending);
+	puts("PASS: partial PlayStation restore refused, next restored session runs without a reset");
+}
+
 void dynarec_microtest(void)
 {
 	static const unsigned shader = 0;
 	static uint64_t live[FRAMES][4], loaded[FRAMES][4];
+	assert(init_reports == 2); /* runner.c started the first session */
 	test_card_hash_compatibility();
 	assert(pica_init(&shader, sizeof(shader)));
 	assert(pica_game_begin(true));
@@ -223,6 +269,7 @@ void dynarec_microtest(void)
 	test_gpu_irq_and_subcycle(saved, size);
 	test_mdec_capture(saved, size);
 	test_near_timer_target(saved, again, size);
+	test_partial_restart(saved, size);
 	free(saved);
 	free(again);
 	puts("PASS: timer program state round trip through the app's state path: 60 frames identical, card flag kept");

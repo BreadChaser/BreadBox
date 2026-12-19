@@ -18,16 +18,17 @@ bool bb_update_installing(void) { return false; }
 bool bb_update_committed(void) { return false; }
 bool bb_update_net_busy(void) { return false; }
 bool bb_update_net_stop(void) { return true; }
-#define N 60
+#define N 200
 #define BASE 65536
-static char key[N][64], title[N][64];
+static char key[N][64], title[N][64], path_buf[N][64];
 static bool cart_cover(int index, bb_cover_item *out)
 {
  if (index < 0 || index >= N) return false;
- *out = (bb_cover_item){ .title = title[index], .key = key[index] };
+ *out = (bb_cover_item){ .title = title[index], .key = key[index], .path = path_buf[index] };
  return true;
 }
-static const bb_system_t cart = { .id = "gba", .cover_item = cart_cover };
+static const bb_spine_art cart_spine = { .raw_first = false };
+static const bb_system_t cart = { .id = "gba", .cover_item = cart_cover, .spine_art = &cart_spine };
 const bb_system_t *const bb_systems[] = { &cart };
 const unsigned bb_system_count = 1;
 bool bb_index_get(const bb_system_t *s, int i, char *p, size_t cap, bb_entry *e) { (void)s; (void)i; (void)p; (void)cap; (void)e; return false; }
@@ -46,9 +47,148 @@ static int pick_fill(int lane)
  return covers_fill_pick(lane, &record);
 }
 
+static void test_tier_budgets(void)
+{
+ // Re-init across Old Extended (80 MiB, Old 3DS) and New 3DS (124 MiB) to verify dynamic sizing,
+ // scaled staleness window, Old 3DS 2-lane cap, and 100% linear release on covers_release_gpu().
+ assert(covers_exit());
+
+ // 1. Old 3DS 80 MiB extended memory: 64 covers, 160 thumbs, 12 pool buffers, 68 spines, +/-8 shelf reach, 2 lanes.
+ g_new3ds = false;
+ test_mem_limits = bb_mem_limits_make(3, 80u * 1024u * 1024u, 19u * 1024u * 1024u, 30376u * 1024u, 2112, 4096);
+ covers_init();
+ covers_paused = false;
+ covers_thumbs_loaded = covers_own_pngs_ok = true;
+ assert(SLOTS == 64 && TSLOTS == 160 && COVER_POOL_N == 12 && SPINE_SLOT_COUNT == 68);
+ assert(SPINE_SLOT_CACHE_BYTES == 68u * 32u * 1024u);
+ assert(covers_core->stale_clock == 136u);
+ assert(covers_shelf_preload_reach() == 8 && covers_list_preload_reach() == 6);
+ assert(covers_lane_count == 2); // Old 3DS stays on 2 lanes even in 80 MiB mode
+
+ // Fill all 64 cover slots (1 selected + 63 preloaded) and upload textures; none of the first 64 evict.
+ for (int i = 0; i < 64; i++) {
+  if (i == 0) covers_get(BASE + i, NULL);
+  else covers_preload(BASE + i);
+  slot_t *s = NULL;
+  for (int j = 0; j < SLOTS; j++) if (covers_slots[j].game == BASE + i) s = &covers_slots[j];
+  assert(s && s->state == 1);
+  s->pixels = covers_buf_alloc();
+  assert(s->pixels);
+  s->w = 64; s->h = 64; s->state = 2;
+  covers_pump_in_frame();
+  assert(s->state == 3 && s->tex_ok && s->shown);
+ }
+ for (int i = 0; i < 64; i++) assert(covers_full(BASE + i));
+ // 65th cover evicts the LRU slot (game 0) cleanly.
+ covers_get(BASE + 64, NULL);
+ assert(!covers_full(BASE + 0));
+ int present = 0;
+ for (int i = 1; i <= 64; i++) {
+  for (int j = 0; j < SLOTS; j++) if (covers_slots[j].game == BASE + i) { present++; break; }
+ }
+ assert(present == 64);
+
+ // Scaled staleness window (136 ticks): 85 ticks (> legacy 40, <= 136) does NOT abandon an in-flight cover,
+ // while >136 ticks DOES abandon it.
+ covers_lock();
+ covers_slots[0].game = BASE + 150; covers_slots[0].state = 5; covers_slots[0].last_used = covers_use_clock;
+ covers_core->slot_lane[0] = 1;
+ __atomic_store_n(&covers_core->fg_jobs, 1, __ATOMIC_SEQ_CST);
+ __atomic_store_n(&covers_lanes[1].abandon, false, __ATOMIC_RELAXED);
+ LightLock_Unlock(&covers_list_lock);
+ covers_use_clock += 85;
+ covers_pump_in_frame();
+ assert(!__atomic_load_n(&covers_lanes[1].abandon, __ATOMIC_RELAXED));
+ covers_use_clock += 60; // total 145 > 136
+ covers_pump_in_frame();
+ assert(__atomic_load_n(&covers_lanes[1].abandon, __ATOMIC_RELAXED));
+ covers_lock();
+ covers_slots[0].state = 0; covers_slots[0].game = -1;
+ __atomic_store_n(&covers_core->fg_jobs, 0, __ATOMIC_SEQ_CST);
+ __atomic_store_n(&covers_lanes[1].abandon, false, __ATOMIC_RELAXED);
+ LightLock_Unlock(&covers_list_lock);
+
+ // Pool holds 12 buffers in linear memory before falling back to heap.
+ u8 *pb[14];
+ for (int i = 0; i < 14; i++) { pb[i] = covers_buf_alloc(); assert(pb[i]); }
+ u8 *pbase = covers_core->pool;
+ int from_pool = 0;
+ for (int i = 0; i < 14; i++) from_pool += pb[i] >= pbase && pb[i] < pbase + 12u * COVER_PACK_BYTES;
+ assert(from_pool == 12);
+ // Leave one pool buffer in a slot to verify covers_release_gpu() frees it and trims covers_core->pool.
+ covers_slots[0].game = BASE + 160; covers_slots[0].state = 2; covers_slots[0].pixels = pb[0];
+ for (int i = 1; i < 14; i++) covers_buf_free(pb[i]);
+ covers_pool_trim();
+ assert(covers_core->pool != NULL); // still held by slot 0
+
+ // Fill all 160 small cover textures (tslots) across frames without evicting earlier ones.
+ covers_lock();
+ for (int i = 0; i < 160; i++) {
+  thumb_t *t = calloc(1, sizeof(*t));
+  assert(t);
+  t->key = covers_name_hash(key[i]); t->w = 64; t->h = 64;
+  assert(covers_thumb_insert(t));
+ }
+ LightLock_Unlock(&covers_list_lock);
+ for (int i = 0; i < 160; i++) {
+  if (i % 10 == 0) covers_pump_in_frame(); // replenish thumb_uploads_left (12/frame)
+  Tex3DS_SubTexture sub;
+  assert(covers_small(BASE + i, &sub) != NULL);
+ }
+ int live_tslots = 0;
+ for (int i = 0; i < 160; i++) live_tslots += covers_tslots[i].tex_ok && covers_tslots[i].game == BASE + i;
+ assert(live_tslots == 160);
+
+ // Fill all 68 spine logo slots and upload textures up to the expanded 68 * 32 KiB ceiling.
+ for (int i = 0; i < 68; i++) {
+  covers_spine_offer(BASE + i, path_buf[i], 1, 100, (unsigned)i);
+  spine_slot_t *sp = &covers_core->spine_slots[i];
+  assert(sp->slot.game == BASE + i);
+  size_t sb = spine_logo_bytes(16, 16);
+  sp->slot.pixels = calloc(1, sb);
+  assert(sp->slot.pixels);
+  sp->slot.w = 16; sp->slot.h = 16; sp->slot.state = 2;
+  covers_spine_upload();
+  assert(sp->slot.state == 3 && sp->slot.tex_ok);
+ }
+ assert(covers_core->spine_bytes == 68u * spine_logo_bytes(16, 16));
+ assert(live_tex_bytes > 0);
+
+ // Game launch release: 100% of linear textures, pool buffers, and spine slots must be freed!
+ covers_paused = true;
+ covers_release_gpu();
+ assert(live_tex_bytes == 0);
+ assert(covers_core->pool == NULL);
+ assert(covers_core->spine_slots == NULL);
+ assert(covers_core->spine_bytes == 0);
+ assert(covers_nthumbs == 0 && covers_core->fill_p == NULL && covers_core->hint_list == NULL);
+ assert(covers_exit());
+
+ // 2. New 3DS (124 MiB, 24 MiB linear): 40 covers, 96 thumbs, 8 pool buffers, 48 spines, +/-5 shelf reach, 3 lanes.
+ g_new3ds = true;
+ test_mem_limits = bb_mem_limits_make(6, 124u * 1024u * 1024u, 64u * 1024u * 1024u, 24u * 1024u * 1024u, 2112, 4096);
+ covers_init();
+ assert(SLOTS == 40 && TSLOTS == 96 && COVER_POOL_N == 8 && SPINE_SLOT_COUNT == 48);
+ assert(covers_core->stale_clock == 88u);
+ assert(covers_shelf_preload_reach() == 5 && covers_list_preload_reach() == 4);
+ assert(covers_lane_count == COVER_LANES);
+ // Even on New 3DS, a decoded buffer from the linear pool is released on game launch so covers_core->pool trims cleanly.
+ covers_slots[0].game = BASE + 1; covers_slots[0].state = 2; covers_slots[0].pixels = covers_buf_alloc();
+ assert(covers_core->pool != NULL);
+ covers_paused = true;
+ covers_release_gpu();
+ assert(covers_slots[0].pixels == NULL && covers_slots[0].state == 1);
+ assert(covers_core->pool == NULL && live_tex_bytes == 0);
+ assert(covers_exit());
+}
+
 int main(void)
 {
- for (int i = 0; i < N; i++) { snprintf(key[i], sizeof key[i], "gba/Game %02d", i); snprintf(title[i], sizeof title[i], "Game %02d", i); }
+ for (int i = 0; i < N; i++) {
+  snprintf(key[i], sizeof key[i], "gba/Game %03d", i);
+  snprintf(title[i], sizeof title[i], "Game %03d", i);
+  snprintf(path_buf[i], sizeof path_buf[i], "/roms/gba/game%03d.gba", i);
+ }
  covers_init();
  covers_core->spine_card_state.listed = true;   // (the card listing is the main lane's first job otherwise)
  covers_lane_count = 3;
@@ -122,7 +262,7 @@ int main(void)
   assert(n.pick >= 0 && n.cache_only && n.game == BASE + 41 && !n.upgrade);
   cover_t nc = { 0 };
   bool retry = true, fresh = false;
-  assert(!load_cover(&covers_lanes[2], cover_game(BASE + 41, &scratch), &retry, false, true, &nc, &fresh) && !retry);
+  assert(!covers_worker_load_cover(&covers_lanes[2], cover_game(BASE + 41, &scratch), &retry, false, true, &nc, &fresh) && !retry);
   assert(covers_attempts == attempts0);                   // no request was made
   covers_lock(); slot_done(&n, covers_core->slot_lane[n.pick], false, false, &nc); __atomic_sub_fetch(&covers_core->fg_jobs, 1, __ATOMIC_SEQ_CST); LightLock_Unlock(&covers_list_lock);
   assert(covers_slots[n.pick].state == 4 && covers_slots[n.pick].cache_only && covers_slots[n.pick].retry_at > osGetTime());   // looked at again in 10 s, not now
@@ -170,7 +310,7 @@ int main(void)
   covers_lock(); lane_claim(&covers_lanes[2], &n); LightLock_Unlock(&covers_list_lock);
   assert(n.pick >= 0 && n.cache_only && n.game == BASE + 42);
   retry = true; fresh = false;
-  assert(load_cover(&covers_lanes[2], cover_game(BASE + 42, &scratch), &retry, false, true, &nc, &fresh));
+  assert(covers_worker_load_cover(&covers_lanes[2], cover_game(BASE + 42, &scratch), &retry, false, true, &nc, &fresh));
   covers_lock(); slot_done(&n, covers_core->slot_lane[n.pick], true, false, &nc); __atomic_sub_fetch(&covers_core->fg_jobs, 1, __ATOMIC_SEQ_CST); LightLock_Unlock(&covers_list_lock);
   assert(covers_slots[n.pick].state == 2 && covers_slots[n.pick].pixels);   // ready for its upload: taking it out is instant
   assert(covers_attempts == attempts0);
@@ -189,6 +329,7 @@ int main(void)
  covers_pool_trim(); assert(covers_core->pool);          // in use: stays
  for (int i = 0; i < COVER_POOL_N + 2; i++) covers_buf_free(b[i]);
  covers_pool_trim(); assert(!covers_core->pool);         // none in use: given back
- printf("PASS cover priority: the player's cover is served next with 58 fill jobs queued; the fill gives way, scrolled-past transfers end, buffers pooled\n");
+ test_tier_budgets();
+ printf("PASS cover priority: the player's cover is served next with 58 fill jobs queued; the fill gives way, scrolled-past transfers end, buffers pooled, tier budgets verified\n");
  return 0;
 }

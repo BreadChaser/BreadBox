@@ -1,13 +1,15 @@
 // The room styles as data (Day, Night): the menus' semantic roles (the rustic room's) on the
 // Original artwork defaults; the room itself takes its style from the room file (room_scene_style).
+#include <stdlib.h>
 #include <string.h>
 #include <3ds.h>
 #include <math.h>
 #include "libretro.h"
+#include "cold_code.h"
 #include "theme.h"
+#include "theme_pack.h"
 #include "app_config.h"
 #include "ui.h"
-#include "theme.h"
 
 #define C TH_RGB
 #define CA TH_RGBA
@@ -166,16 +168,159 @@ static const theme_t themes[] = {
 };
 #define NTHEMES ((int)(sizeof(themes) / sizeof(themes[0])))
 
-int theme_count(void) { return NTHEMES; }
-const theme_t *theme_get(int i) { return &themes[i >= 0 && i < NTHEMES ? i : 0]; }
+extern int theme_pack_sd_count(void) __attribute__((weak));
+extern uint32_t theme_pack_sd_generation(void) __attribute__((weak));
+extern const bb_theme_pack *theme_pack_sd_get(int sd_index) __attribute__((weak));
+extern int theme_pack_sd_find(const char *saved_or_raw_id) __attribute__((weak));
+
+typedef struct {
+	uint32_t gen;
+	int count;
+	theme_t entries[BB_THEME_MAX_SD];
+	theme_room_t rooms[BB_THEME_MAX_SD];
+} sd_theme_mirrors;
+
+static sd_theme_mirrors *sd_mirrors BB_MENU_BSS;
+
+BB_MENU_CODE int theme_pack_active_index_hook(void)
+{
+	return g_cfg.theme;
+}
+
+BB_COLD_SIZE static BB_MENU_CODE void sync_room_from_pack(const bb_theme_pack *pack, theme_room_t *out)
+{
+	const theme_room_t *base = themes[pack->base < NTHEMES ? pack->base : 0].room;
+	*out = *base;
+	const bb_theme_colors *c = &pack->colors;
+	out->desk = c->frame_outer;
+	out->wood = c->frame_inner;
+	out->paper = c->surface;
+	out->paper_edge = c->surface_alt;
+	out->ink = c->ink;
+	out->ink_soft = c->ink_muted;
+	out->rule = c->margin_line;
+	out->rule_soft = c->rule_line;
+	out->stamp = c->danger;
+	out->light = c->room_light;
+	out->shade = c->room_shade;
+	out->cork = c->cork_bg;
+	out->card_focus_icon = c->accent;
+}
+
+BB_COLD_SIZE BB_MENU_CODE void theme_pack_sync_legacy(const bb_theme_pack *pack, theme_t *out)
+{
+	if (!pack || !out) return;
+	int base_idx = (unsigned)pack->base < (unsigned)NTHEMES ? (int)pack->base : 0;
+	*out = themes[base_idx];
+	out->id = pack->saved_id[0] ? pack->saved_id : themes[base_idx].id;
+	out->name = pack->name[0] ? pack->name : themes[base_idx].name;
+	if (pack->top_mode == BB_THEME_TOP_ROOM) out->look = BB_LOOK_ROOM;
+	else if (pack->top_mode == BB_THEME_TOP_PSX3D_GRID) out->look = BB_LOOK_PSX3D;
+	else out->look = BB_LOOK_SIMPLE;
+
+	const bb_theme_colors *c = &pack->colors;
+	if (out->look != BB_LOOK_ROOM) out->surface = c->surface;
+	else out->surface = c->frame_outer;
+	out->heading = c->heading;
+	out->heading_scope = c->heading_meta;
+	out->accent[0] = c->accent;
+	out->accent[1] = c->accent_2;
+	out->accent[2] = c->accent_3;
+	out->accent[3] = c->accent_4;
+	out->select_top = c->select_fill;
+	out->select_bottom = c->select_fill;
+	out->select_glow = theme_alpha(c->select_bar, 48);
+	out->row_dim[0] = (int)(c->ink_muted & 255u);
+	out->row_dim[1] = (int)((c->ink_muted >> 8) & 255u);
+	out->row_dim[2] = (int)((c->ink_muted >> 16) & 255u);
+	out->row_lit[0] = (int)(c->select_text & 255u);
+	out->row_lit[1] = (int)((c->select_text >> 8) & 255u);
+	out->row_lit[2] = (int)((c->select_text >> 16) & 255u);
+	out->value = c->value;
+	out->section = c->heading_meta;
+	out->section_line = c->rule_line;
+	out->text_muted = c->ink_muted;
+	out->text_bright = c->ink;
+	out->hint_lib = c->ink_muted;
+	out->hint_menu = c->ink_muted;
+	out->message = c->accent;
+	out->danger = c->danger;
+	out->scrollbar = c->ink_muted;
+	out->game_title = c->heading;
+	out->game_sub = c->ink_muted;
+	out->veil = c->veil;
+	out->touch_face = c->pad_fill;
+	out->touch_border = c->pad_border;
+	out->card_top = c->surface_alt;
+	out->card_bottom = c->surface;
+	out->fx[0] = c->accent;
+	out->fx[1] = c->accent_2;
+	out->bar = c->rail_bg;
+	out->game.bg = c->surface;
+	out->game.title = c->heading;
+	out->game.ink = c->pad_ink;
+	out->game.border = c->pad_border;
+	out->game.face = c->pad_fill;
+	out->game.stick_rim = c->stick_ring;
+	out->game.stick_thumb = c->stick_knob;
+}
+
+static BB_MENU_CODE const theme_t *sd_theme_get_mirror(int sd_idx)
+{
+	if (!theme_pack_sd_count || !theme_pack_sd_get) return &themes[0];
+	int n = theme_pack_sd_count();
+	if (sd_idx < 0 || sd_idx >= n || n > BB_THEME_MAX_SD) return &themes[0];
+	uint32_t gen = theme_pack_sd_generation ? theme_pack_sd_generation() : 0;
+	if (!sd_mirrors) {
+		sd_mirrors = calloc(1, sizeof(*sd_mirrors));
+		if (!sd_mirrors) return &themes[0];
+		sd_mirrors->gen = gen - 1u;
+	}
+	if (sd_mirrors->gen != gen || sd_mirrors->count != n) {
+		for (int i = 0; i < n; i++) {
+			const bb_theme_pack *p = theme_pack_sd_get(i);
+			if (!p) continue;
+			sync_room_from_pack(p, &sd_mirrors->rooms[i]);
+			theme_pack_sync_legacy(p, &sd_mirrors->entries[i]);
+			sd_mirrors->entries[i].room = &sd_mirrors->rooms[i];
+		}
+		sd_mirrors->count = n;
+		sd_mirrors->gen = gen;
+	}
+	return &sd_mirrors->entries[sd_idx];
+}
+
+int theme_count(void)
+{
+	int sd = theme_pack_sd_count ? theme_pack_sd_count() : 0;
+	if (sd == 0 && sd_mirrors) { free(sd_mirrors); sd_mirrors = NULL; }
+	return NTHEMES + sd;
+}
+
+const theme_t *theme_get(int i)
+{
+	if (i >= 0 && i < NTHEMES) return &themes[i];
+	int sd = theme_pack_sd_count ? theme_pack_sd_count() : 0;
+	if (i >= NTHEMES && i < NTHEMES + sd) return sd_theme_get_mirror(i - NTHEMES);
+	return &themes[0];
+}
 // Refreshed only on config load, theme selection or game launch. ui_input_color itself
 // has no config/theme lookup, including when called by the touch controller.
 u32 g_input_palette[20] __attribute__((section(".theme_game.bss")));
 const theme_t *theme(void) { return theme_get(g_cfg.theme); }
+extern const bb_theme_pack *theme_pack_active(void) __attribute__((weak));
+extern int config_paper_style(void) __attribute__((weak));
+const bb_theme_colors *theme_paper_chosen(void)
+{
+	if (!config_paper_style || !theme_pack_active || config_paper_style() < 0) return NULL;
+	return &theme_pack_active()->colors;
+}
 void libui_look_changed(void) __attribute__((weak));
-void theme_menu_refresh(void)
+void theme_assets_notify_theme_change(void) __attribute__((weak));
+BB_COLD_SIZE void theme_menu_refresh(void)
 {
  if(libui_look_changed)libui_look_changed();
+ if(theme_assets_notify_theme_change)theme_assets_notify_theme_change();
  const theme_t *t = theme_get(g_cfg.theme);
  g_input_palette[0] = t->input.hide;
  for (int i = 1; i < 20; i++) g_input_palette[i] = t->input.other;
@@ -191,11 +336,18 @@ void theme_menu_refresh(void)
  g_input_palette[RETRO_DEVICE_ID_JOYPAD_R3+1] = t->input.stick;
 }
 
-int theme_from_id(const char *id)
+BB_COLD_SIZE int theme_from_id(const char *id)
 {
+	if (!id || !id[0]) return -1;
 	for (int i = 0; i < NTHEMES; i++)
 		if (!strcmp(themes[i].id, id))
 			return i;
+	if (!strcmp(id, "room-day")) return 0;
+	if (!strcmp(id, "room-night")) return 1;
+	if (!strncmp(id, "sd:", 3) && theme_pack_sd_find) {
+		int sd_idx = theme_pack_sd_find(id);
+		if (sd_idx >= 0) return NTHEMES + sd_idx;
+	}
 	return -1;
 }
 
@@ -228,7 +380,7 @@ int theme_default(void)
 	return i < 0 ? 0 : i;
 }
 
-int theme_from_saved_id(const char *id)
+BB_COLD_SIZE int theme_from_saved_id(const char *id)
 {
 	int i = id ? theme_from_id(id) : -1;
 	return i < 0 ? theme_default() : i;   // a retired theme (rustic-room, light, dark, original, ...): Day

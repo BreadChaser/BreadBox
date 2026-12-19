@@ -24,22 +24,26 @@ typedef uint64_t u64;
 #include "gba_timing.h"
 static u64 tick=1000,paused_ticks,report,emu_ticks,present_ticks,max_emu,last_video,latch_ticks,frame_previous;
 static unsigned latch_waits,report_frames,rendered,held=255,dev_drawn;
-static bool clock_reset,audio_paused,undo_ready;static gba_clock clock;
+static struct {unsigned file_plus_one;} undo_card;
+static const char quick_missing[]="",quick_saved[]="",quick_loaded[]="",quick_failed[]="";
+static bool clock_reset,audio_paused,undo_ready,undo_checked,undo_delete=true;static gba_clock clock;
 static unsigned slots[8],writes,actions;static bool fail_undo;
 static bool bb_save_exists(unsigned n){return n==12;}
 static const char *bb_save_refusal(void){return 0;}   /* no load refused for a reason here */
 static bool bb_save_state(unsigned n,bool save){slots[writes++]=n;if(n==11 && fail_undo)return false;tick+=250;if(!save)audio_paused=true;return true;}
 static bool save_state(unsigned n){return bb_save_state(n,true);}
 static bool load_state(unsigned n){return bb_save_state(n,false);}
+static void bb_quick_wait(bool save,bool game){(void)save;assert(!game && !writes);}
+static void bb_undo_mark(void){}
 static void pause_audio(bool b){audio_paused=b;}
-static void message(const char *s){(void)s;}
+static void bb_save_notice(const char *s){(void)s;}
 static void rebase(void){clock_reset=true;}
 static struct {void(*pause)(bool);void(*rebase)(void);} config={pause_audio,rebase};
 static u64 svcGetSystemTick(void){return tick;}
 static u64 ticks(void){return tick;}
 '''+quick
 check('Quick-load refuses without Undo; audio always resumes',prefix+r'''
-int main(void){assert(bb_pause_quick(true));assert(writes==1 && slots[0]==12 && !audio_paused);writes=0;assert(bb_pause_quick(false));assert(undo_ready && slots[0]==11 && slots[1]==12 && !audio_paused);writes=0;fail_undo=true;assert(!bb_pause_quick(false));assert(writes==1 && slots[0]==11 && !audio_paused);}
+int main(void){assert(bb_pause_quick(true));assert(writes==1 && slots[0]==12 && !audio_paused);writes=0;assert(bb_pause_quick(false));assert(undo_ready && undo_checked && !undo_delete && slots[0]==11 && slots[1]==12 && !audio_paused);writes=0;fail_undo=true;assert(!bb_pause_quick(false));assert(writes==1 && slots[0]==11 && !audio_paused);}
 ''')
 s=(r/'systems/gba/gba.c').read_text();a=s.index('        if(actions&');b=s.index('        if((actions&1)',a)
 check('GBA quick-load restores audio, clock, and input',prefix+'\nstatic void run(void){'+s[a:b]+r'''}
@@ -51,33 +55,11 @@ static struct {uint64_t frames;} host={90};
 static unsigned report_drawn,report_shown,drawn,shown,injected_frames,flushes;
 static void flush_picture(void){flushes++;}   /* the newest skipped picture is uploaded before the pause card */
 #define speed_menu_enter() ((void)0)   /* Game Boy builds' fast-forward helper: a no-op macro elsewhere */
+#define stereo_menu_enter() ((void)0)   /* layered-picture builds' flat pause picture: a no-op macro elsewhere */
 #define speed_menu_leave() ((void)0)
+#define retro_dim_stop() ((void)0)
+#define retro_dim_reset() ((void)0)
 static void run(void){'''+s[a:b]+r'''}
 int main(void){actions=2;run();assert(writes==1 && slots[0]==12 && flushes==1);assert(clock_reset && !held && report==tick && report_frames==90);}
-''')
-s=(r/'systems/nes/core/libretro/libretro.cpp').read_text()
-# C-shaped RAM helper uses the same two memory devices as the real core.
-ram=s[s.index('static void bb_apply_ram_cheats()'):s.index('// Cached result')]
-ram=ram.replace('emu->low_mem()', 'low').replace('emu->high_mem()', 'high')
-check('NES freeze cannot mutate battery SRAM',r'''
-#include <stdint.h>
-#include <stdbool.h>
-#include <assert.h>
-static int *emu=(int*)1;static uint8_t low[2048],high[8192];
-static struct {bool enabled;unsigned address,value;} bb_cheats[20][64];
-static unsigned bb_cheat_lengths[20];
-'''+ram+r'''
-int main(void){high[32]=17;bb_cheat_lengths[0]=1;bb_cheats[0][0].enabled=true;bb_cheats[0][0].address=0x6020;bb_cheats[0][0].value=255;bb_apply_ram_cheats();assert(high[32]==17);}
-''')
-a=s.index('   bb_original_prg=',s.index('bool retro_load_game')) if '   bb_original_prg=' in s[s.index('bool retro_load_game'):] else -1
-allocation=s[a:s.index('   struct retro_memory_descriptor',a)] if a>=0 else ''
-allocation=allocation.replace('emu->cart()->prg_size()', 'sizeof(prg)').replace('emu->cart()->prg()', 'prg')
-check('NES load keeps PRG backup unallocated',r'''
-#include <assert.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-static uint8_t *bb_original_prg,prg[524288];
-int main(void){'''+allocation+r'''assert(!bb_original_prg);}
 ''')
 if failed:sys.exit(1)

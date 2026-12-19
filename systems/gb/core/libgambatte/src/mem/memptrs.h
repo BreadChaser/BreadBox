@@ -126,6 +126,17 @@ namespace gambatte
 
          void setRombank0(unsigned bank);
          void setRombank(unsigned bank);
+         void setRomHalf(unsigned half, unsigned bank);
+         const unsigned char *mappedRom(unsigned address) const
+         {
+            return romdata_[address < 0x4000 ? 0 : 1 + (address >> 13 & 1)] + address;
+         }
+
+         void setRomDataTransform(const unsigned char *table);
+         const unsigned char *romDataTransform(unsigned address) const
+         {
+            return address >= 0x4000 ? romDataTransform_ : 0;
+         }
          void setRambank(unsigned ramFlags, unsigned rambank);
          bool mbc2Ram() const { return mbc2Ram_; }
          unsigned ramAddress(unsigned p) const { return mbc2Ram_ ? 0xA000 | (p & 0x1FF) : p; }
@@ -134,7 +145,7 @@ namespace gambatte
          void setOamDmaSrc(OamDmaSrc oamDmaSrc);
 
       private:
-         unsigned char *romdata_[2];
+         unsigned char *romdata_[3];
          unsigned char *wramdata_[2];
          const unsigned char *rmem_[0x10];
          unsigned char *wmem_[0x10];
@@ -146,6 +157,8 @@ namespace gambatte
          unsigned char *wramdataend_;
          OamDmaSrc oamDmaSrc_;
          bool mbc2Ram_;
+         const unsigned char *romDataTransform_;
+         void mapSwitchableRom();
          void freeChunk();
       public:
          bool allocated() const { return memchunk_ != 0; }

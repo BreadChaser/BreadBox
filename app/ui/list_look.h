@@ -17,7 +17,9 @@ typedef struct {
 void list_look_release(void);
 void list_look_backdrop(bool bottom);
 void list_look_home_top(const bb_home_picture *home);
+#ifndef __3DS__
 void list_look_home_bottom(const bb_home_picture *home);
+#endif
 int list_look_home_hit(const bb_home_picture *home, int x, int y);
 enum { LIST_UP, LIST_DOWN, LIST_LEFT, LIST_RIGHT };
 int list_look_home_move(const bb_home_picture *home, int direction);

@@ -136,6 +136,8 @@ def main():
     ap.add_argument("--weight", type=float, default=500)
     ap.add_argument("--condense", type=float, default=.7)
     ap.add_argument("--caps", default="10,9,8,7", help="capital heights in px, largest first")
+    ap.add_argument("--packed-front", action="store_true",
+                    help="write width-only metrics for the sequential box-front bitmap")
     ap.add_argument("--preview", help="write a specimen (every glyph and two titles per size, 4x) to this PNG")
     ap.add_argument("--report", help="write the gap after every letter of three titles, per size, to this file")
     a = ap.parse_args()
@@ -198,22 +200,28 @@ def main():
                % (a.weight, a.condense, a.caps, ",".join("%g" % w for w in weights)))
     out.append(" * Glyphs rasterized from Libre Franklin, Copyright 2020 The Libre Franklin Project Authors\n")
     out.append(" * (https://github.com/googlefonts/Libre-Franklin), SIL Open Font License 1.1: tools/art/LibreFranklin-OFL.txt.\n")
-    out.append(" * Packed 4-bit coverage bytes (%d bytes) live in assets/romfs/font/spine_caps.cov. */\n" % len(data))
+    asset = "box_caps.cov" if a.packed_front else "spine_caps.cov"
+    out.append(" * Packed 4-bit coverage bytes (%d bytes) live in assets/romfs/font/%s. */\n" % (len(data), asset))
     out.append("#define SPINE_CAPS_SIZES %d\n#define SPINE_CAPS_TEX_W %d\n#define SPINE_CAPS_TEX_H %d\n" % (len(sizes), TEX_W, tex_h))
     out.append("#define SPINE_CAPS_ABOVE %d\n#define SPINE_CAPS_CHARS %d\n#define SPINE_CAPS_LETTER_GAP %d\n" % (ABOVE, len(CHARS), LETTER_GAP))
     out.append("#define SPINE_CAPS_COVER_LEN %d\n" % len(data))
-    out.append("typedef struct { unsigned char x, y, w; } spine_caps_cell;   /* where a glyph sits in the texture, its ink width */\n")
+    if a.packed_front:
+        out.append("typedef struct { unsigned char w; } spine_caps_cell;   /* ink width in the sequential bitmap */\n")
+    else:
+        out.append("typedef struct { unsigned char x, y, w; } spine_caps_cell;   /* where a glyph sits in the texture, its ink width */\n")
     out.append("/* capital height, rows, texels between words */\n")
     out.append("typedef struct { unsigned char cap, h, space; spine_caps_cell cell[SPINE_CAPS_CHARS]; } spine_caps_size;\n")
     out.append("static const char spine_caps_chars[] BB_MENU_TEXT_CONST = \"%s\";   /* the last is \\u00c9 */\n"
                % CHARS[:-1].replace("\\", "\\\\").replace("\"", "\\\""))
     out.append("static const spine_caps_size spine_caps_size_table[SPINE_CAPS_SIZES] BB_MENU_TEXT_CONST = {\n")
     for cap, h, space, entries in sizes:
-        cells = ", ".join("{ %d, %d, %d }" % e[:3] for e in entries)
+        cells = (", ".join("{ %d }" % e[2] for e in entries) if a.packed_front
+                 else ", ".join("{ %d, %d, %d }" % e[:3] for e in entries))
         out.append("\t{ %d, %d, %d, { %s } },\n" % (cap, h, space, cells))
     out.append("};\n")
     with open(a.out, "w") as fh:
-        fh.write("".join(out))
+        header = "".join(out)
+        fh.write(header.replace("BB_MENU_TEXT_CONST", "BB_MENU_CONST") if a.packed_front else header)
     with open(a.bin_out, "wb") as fh:
         fh.write(data)
     if a.report:   # the gap after every letter of the three titles, per size

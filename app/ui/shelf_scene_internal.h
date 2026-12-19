@@ -42,7 +42,7 @@
 
 #define GRAIN_W 512
 #define GRAIN_H 512
-#define GRAIN_FILE PSX3D_DIR "/cache/shelf-grain-1.l8"
+#define GRAIN_FILE BBP_SHELF_GRAIN_FILE
 // Grain atlas regions (x, y, w, h): grey wood, plaster and brass, tinted by the room.
 enum { G_BOARD, G_LIP, G_CROWN, G_BACK, G_UPRIGHT, G_FLOOR, G_WALL, G_DESK, G_PLATE, G_COUNT };
 extern const short shelf_scene_grain_region[G_COUNT][4];

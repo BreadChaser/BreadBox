@@ -37,6 +37,9 @@
 #include "app_paths.h"
 #include "app_log.h"
 #include "saveid.h"
+#include "bb_loading.h"
+#include "ps1_playlist.h"
+#include "ps1_playlist_path.h"
 #include "library.h"
 #include "safefile.h"
 
@@ -203,6 +206,10 @@ static bool list_each(const char *list, bool (*each)(const char *path, void *ud)
 	return false;
 }
 
+// Expose the same parser to menu startup while keeping the save owner's
+// local implementation and address in the pinned resident text.
+__asm__(".global ps1_list_each\n.set ps1_list_each, list_each");
+
 static bool take_first(const char *path, void *ud)
 {
 	snprintf(ud, PATH_LEN, "%s", path);
@@ -218,7 +225,7 @@ static void data_file(const char *path, char *out)
 		const char *e = ext_of(out);
 		char next[PATH_LEN];
 		if (!strcasecmp(e, ".m3u") || !strcasecmp(e, ".cue")) {
-			if (!list_each(out, take_first, next))
+			if (safe_read_cancelled(NULL) || !list_each(out, take_first, next))
 				return;
 		} else if (!strcasecmp(e, ".ccd")) {
 			snprintf(next, sizeof(next), "%.*s.img", (int)(e - out), out);
@@ -231,7 +238,7 @@ static void data_file(const char *path, char *out)
 static long long size_of(const char *path)
 {
 	struct stat st;
-	return stat(path, &st) == 0 ? (long long)st.st_size : 0;
+	return !safe_read_cancelled(NULL) && stat(path, &st) == 0 ? (long long)st.st_size : 0;
 }
 
 // ---------------------------------------------------------------- library
@@ -261,6 +268,7 @@ static const game_t *library_game_of(const char *path)
 		for (int d = 0; d < g->ndiscs; d++) {
 			const char *e = ext_of(g->discs[d]);
 			bool here = (size_t)(base_of(g->discs[d]) - g->discs[d]) == dir && !strncasecmp(g->discs[d], path, dir);
+			if (safe_read_cancelled(NULL)) return NULL;
 			if ((!strcasecmp(e, ".m3u") || (here && !strcasecmp(e, ".cue"))) && list_each(g->discs[d], names_want, &f))
 				return g;
 		}
@@ -279,7 +287,7 @@ static int disc_no(const char *name)
 
 static void id_path(const char *name, char *out, size_t len)
 {
-	snprintf(out, len, PSX3D_SAVE_DIR "/%s.id", name);
+	bbp_path(out, len, BBP_IDENTITY, BBP_LOOSE(name), 0, ".id");
 }
 
 static bool rec_has(const rec_t *r, const char *serial)
@@ -300,7 +308,7 @@ static void rec_add(rec_t *r, const char *serial)
  * "# BreadBox: the game these saves belong to" (or PSX3D's), "version=1", "size=<digits>", at most one "first=" and
  * up to ID_SERIALS "serial=" (serials of letters and digits), then "disc=<path>" as the last line, ended by a newline.
  * Anything else (empty, the first line only, cut anywhere, another stamp or version, an unknown line, a stream or
- * close error) is unreadable: never a partial owner, never "no owner", never rewritten (finding 02). */
+ * close error) is unreadable: never a partial owner, never "no owner", never rewritten. */
 typedef enum { REC_ABSENT, REC_VALID, REC_BAD, REC_ERROR } rec_copy_t;   // REC_ERROR: the SD card could not read it
 #define REC_TEXT (2 * PATH_LEN + 512)
 #define REC_FILE_MAX (2 * REC_TEXT)   /* no writer makes a record this long: a bigger file is bad, and never read */
@@ -350,7 +358,7 @@ static rec_copy_t rec_parse(const char *path, rec_t *r)
 	bool good = true, first = false, psx3d = false;
 	static char raw[REC_TEXT], canon[REC_TEXT];   // main thread only (launch, settings menu)
 	size_t got = 0;
-	while (good && fgets(line, sizeof(line), f)) {
+	while (good && !safe_read_cancelled(NULL) && fgets(line, sizeof(line), f)) {
 		size_t n = strlen(line);
 		if (got + n >= sizeof(raw)) { good = false; break; }
 		memcpy(raw + got, line, n);
@@ -395,8 +403,11 @@ static rec_copy_t rec_parse(const char *path, rec_t *r)
 /* Set by every record read that finds one there but not complete and valid, and by a listing of the saves folder
  * that failed part way: the decision it was part of is not made (the start is refused, nothing written). */
 static bool seen_bad;
+/* Like cur, scoped to the serialized owner lookup. A preview reads a complete
+ * backup in place. Only the actual launch may finish its interrupted write. */
+static bool card_read;
 
-/* trunk 1b975a54's own reading of a record file (its rec_read after recovery): what trunk decides from when the
+/* Compatibility reader for the legacy record format. Used when the
  * record is not complete and valid. false: it could not be opened. */
 static bool rec_loose(const char *path, rec_t *r)
 {
@@ -406,7 +417,7 @@ static bool rec_loose(const char *path, rec_t *r)
 	if (!f)
 		return false;
 	r->ok = true;
-	while (fgets(line, sizeof(line), f)) {
+	while (!safe_read_cancelled(NULL) && fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\r\n")] = 0;
 		char *eq = strchr(line, '=');
 		if (!eq || line[0] == '#')
@@ -441,7 +452,8 @@ static void rec_read(const char *name, rec_t *r)
 	if (at == REC_ABSENT) {
 		rec_copy_t b = rec_parse(bak, r);
 		if (b == REC_VALID) {
-			if (!rename(bak, path)) {   // trunk's safe_recover, exactly
+			if (card_read) at = b;
+			else if (!rename(bak, path)) {   // trunk's safe_recover, exactly
 				remove(tmp);
 				at = rec_parse(path, r);
 			}
@@ -486,7 +498,7 @@ static void rec_passed(const rec_t *r, const char *name)
 static bool rec_write(const char *name, const rec_t *r)
 {
 	char path[PATH_LEN];
-	mkdir(PSX3D_SAVE_DIR, 0777);
+	bbp_make_folders(BBP_FOLDER_SAVES, BBP_LOOSE(NULL), false);
 	id_path(name, path, sizeof(path));
 	static char text[REC_TEXT];
 	int n = rec_text(r, APP_NAME, text, sizeof(text));
@@ -565,17 +577,18 @@ static void rec_claim(const char *name, rec_t *r, const char *serial)
 static int aliases(bool (*each)(const char *name, void *ud), void *ud)
 {
 	errno = 0;
-	DIR *d = opendir(PSX3D_SAVE_DIR);
+	if (safe_read_cancelled(NULL)) return -1;
+	DIR *d = opendir(BBP_SAVES_DIR);
 	if (!d) {   // no saves folder: no names; any other error: not every name was looked at
-		if (errno == ENOENT && safe_name(PSX3D_SAVE_DIR, NULL) == SAFE_NAME_ABSENT)
+		if (errno == ENOENT && safe_name(BBP_SAVES_DIR, NULL) == SAFE_NAME_ABSENT)
 			return 0;
 		seen_bad = true;
 		return -1;
 	}
 	size_t bl = strlen(cur.base);
 	int n = 0;
-	struct dirent *de;
-	while ((errno = 0, de = readdir(d))) {
+	struct dirent *de = NULL;
+	while (!safe_read_cancelled(NULL) && (errno = 0, de = readdir(d))) {
 		size_t l = strlen(de->d_name);
 		if (l < bl + 6 || strncasecmp(de->d_name, cur.base, bl) || strncmp(de->d_name + bl, " [", 2) ||
 		    strcasecmp(de->d_name + l - 3, ".id") || !strchr(de->d_name + bl, ']'))
@@ -614,7 +627,7 @@ static bool alias_by_size(const char *name, void *ud)
 static bool card_of_others(const char *serial)
 {
 	char path[PATH_LEN];
-	snprintf(path, sizeof(path), PSX3D_SAVE_DIR "/%s.srm", cur.base);
+	bbp_path(path, sizeof(path), BBP_BATTERY, BBP_LOOSE(cur.base), 0, NULL);
 	FILE *f = fopen(path, "rb");
 	if (!f)
 		return false;
@@ -656,7 +669,7 @@ static bool prepared_for(const char *path, const char *base)
 	return same;
 }
 
-void saveid_begin(const char *path, const char *base, char *name, size_t len)
+static void begin_name(const char *path, const char *base, char *name, size_t len, bool (*absent)(const char *))
 {
 	if (prepared_for(path, base)) {   /* saveid_preflight just read these records: nothing on the SD card changed */
 		snprintf(name, len, "%s", cur.name);
@@ -688,7 +701,7 @@ void saveid_begin(const char *path, const char *base, char *name, size_t len)
 				char one[PATH_LEN];
 				snprintf(one, sizeof(one), "%.*s(Disc 1%s", (int)(tag - path), path, close ? close : ")");
 				struct stat st;
-				if (!stat(one, &st)) {
+				if (!safe_read_cancelled(NULL) && !stat(one, &st)) {
 					snprintf(disc1, sizeof(disc1), "%s", one);
 					stem(one, cur.base, sizeof(cur.base));
 					cur.first = false;
@@ -703,6 +716,7 @@ void saveid_begin(const char *path, const char *base, char *name, size_t len)
 	for (int i = 0; i < library_count(); i++) {
 		const game_t *g = library_get(i);
 		char other[PATH_LEN];
+		if (safe_read_cancelled(NULL)) break;
 		if (strcasecmp(g->cover_key, cur.base) || !g->ndiscs)
 			continue;
 		data_file(g->discs[0], other);
@@ -711,7 +725,8 @@ void saveid_begin(const char *path, const char *base, char *name, size_t len)
 
 	// before loading: the owner's size matches, or another name of ours does
 	rec_t r;
-	rec_read(cur.base, &r);
+	if (absent && absent(cur.base)) memset(&r, 0, sizeof r);
+	else rec_read(cur.base, &r);
 	rec_used(&r, cur.base);   // the base record decides whose the base name is
 	snprintf(cur.name, sizeof(cur.name), "%s", cur.base);
 	size_name_incomplete = false;
@@ -729,6 +744,41 @@ void saveid_begin(const char *path, const char *base, char *name, size_t len)
 	log_printf("saves: %s (disc 1 %s, %lld bytes%s)\n", cur.name, cur.disc, cur.size,
 		cur.twins ? ", same file name as another library game" : "");
 }
+
+/* The catalog holds disc 1. Play will write a playlist, but ownership is
+ * proved against the real disc even before that cache file exists. */
+bool saveid_card_begin(const char *path, char *name, size_t len)
+{
+	for (int i = 0; i < library_count(); i++) {
+		const game_t *g = library_get(i);
+		if (g->ndiscs > 1) {
+			for (int d = 0; d < g->ndiscs; d++) {
+				if (!strcmp(path, g->discs[d])) {
+					char playlist[PATH_LEN], base[PATH_LEN];
+					ps1_playlist_path(g->cover_key, playlist, sizeof playlist);
+					stem(playlist, base, sizeof base);
+					card_read = true;
+					saveid_begin(g->discs[0], base, name, len);
+					card_read = false;
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+void saveid_begin(const char *path, const char *base, char *name, size_t len)
+{
+	begin_name(path, base, name, len, NULL);
+}
+
+#if BB_PS1_FOLDERS
+void saveid_plan_begin(const char *path, char *name, size_t len, bool (*absent)(const char *))
+{
+	begin_name(path, NULL, name, len, absent);
+}
+#endif
 
 bool saveid_preflight(const char *path, const char *base)
 {
@@ -836,8 +886,27 @@ static bool decide(const char *serial, char *final, rec_t *chosen, bool *created
 	return true;
 }
 
+#if BB_PS1_FOLDERS
+/* Refused: a name no file can have ('?' is not allowed on the SD card), so nothing of any game's is read or
+ * written while the start ends (the card question, or the remote load's refusal) */
+void saveid_refuse(char *name, size_t len)
+{
+	saveid_unreadable = true;
+	snprintf(cur.name, sizeof(cur.name), "%s [?]", cur.base);
+	snprintf(name, len, "%s", cur.name);
+	clip_close();                            // a replay (replay= in switches.txt) is refused like a launch
+	dev_game_refused(saveid_refusal_text);   // a remote load ends before its first frame
+	bb_continue_went_back();                 // nothing was played: the menus record nothing of it
+}
+#endif
+
 bool saveid_confirm(const char *core_serial, char *name, size_t len, bool *created)
 {
+#ifdef __3DS__
+ /* retro_load_game has returned. Card publication and all owner decisions
+  * remain on this thread and in their original order. */
+ bb_loading_report(470,800,3550,false);
+#endif
 	char serial[10], final[PATH_LEN] = "";
 	rec_t r, empty_rec;
 	bool empty_mine = false;
@@ -845,6 +914,13 @@ bool saveid_confirm(const char *core_serial, char *name, size_t len, bool *creat
 	*created = false;
 	seen_bad = false;
 	if (saveid_unreadable || !decide(serial, final, &r, created, &empty_mine, &empty_rec)) {
+#if BB_PS1_FOLDERS
+		log_printf("game: refused, a save owner record could not be read\n");
+		saveid_refuse(name, len);
+		*created = false;
+		return true;
+	}
+#else
 		/* Refused: a name no file can have ('?' is not allowed on the SD card), so nothing of any game's is
 		 * read or written while the start ends (the card question, or the remote load's refusal) */
 		saveid_unreadable = true;
@@ -857,6 +933,7 @@ bool saveid_confirm(const char *core_serial, char *name, size_t len, bool *creat
 		bb_continue_went_back();                 // nothing was played: the menus record nothing of it
 		return true;
 	}
+#endif
 	if (empty_mine)
 		rec_claim(cur.base, &empty_rec, serial);   // before the own name, in trunk's order
 	rec_claim(final, &r, serial);

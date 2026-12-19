@@ -47,6 +47,9 @@ static bb_home_picture home_list_picture(void)
  return (bb_home_picture){.have_continue=have_games && cont_ok,.action=room_quit_on?E_QUIT:p->action};
 }
 #include "page_turn.h"
+#ifndef HOME_SLOT_SWITCH   /* home.c: Home's slot switch (off; a pick needs Save Slots anyway) */
+#define HOME_SLOT_SWITCH 0
+#endif
 #include "home-controller.inc"
 
 /* Draw the real Room component with the GPU, assets and card data stubbed. */
@@ -59,7 +62,6 @@ static u32 cont_saved;
 static const char *cont_stamp;
 static const char *cont_title(void) { return ""; }
 static void place_rows(shelf_card *card, int place) { (void)card; (void)place; }
-void shelf_scene_dawn(bool top) { (void)top; assert(false); }
 void pc_continue_card(const pc_continue *card) { (void)card; assert(false); }
 void ui_tabs_icons(const ui_button_t *buttons, int count, int lit)
 { (void)buttons; (void)count; (void)lit; assert(false); }
@@ -189,6 +191,8 @@ int main(int argc,char **argv)
   FRESH(tabs[n-1],true);
   room_input(KEY_CPAD_UP);room_input(KEY_CPAD_DOWN);assert(room_quit_on);TURNS(0,0);
   assert(room_input(KEY_X)==E_SETTINGS && !room_quit_on && room.focus==ROOM_SETTINGS);TURNS(0,0);
+  FRESH(tabs[0],false);
+  assert(room_input(KEY_Y)==E_SHARE && !room_quit_on && room.focus==ROOM_SHARE);TURNS(0,0);
   FRESH(ROOM_LIBRARY,false);
   assert(room_input(KEY_A)==E_LIBRARY && room.mode==ROOM_GO);
   FRESH(ROOM_CONTINUE,false);

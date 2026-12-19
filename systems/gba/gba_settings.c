@@ -3,7 +3,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "app_policy.h"
-#include "gba_settings.h"
+#include "gba_settings_snapshot.h"
 #include "gba_color.h"
 #include "gba_touch.h"
 #include "safefile.h"
@@ -11,11 +11,22 @@
 #include "config_scope.h"
 #include "cold_code.h"
 #include "ui_words.h"
+#include "bb_paths.h"
+
+BB_MENU_CODE int control_cartridge_fps(void) {return gba_touch_settings.fps;}
 
 GbaSettings gba_settings = { 1, 0, 0, 0, 1, 5, 1, 0, 0 };
 void (*gba_settings_changed)(void);
 bool gba_settings_solar_game;
-static const char *system_path = APP_SD_ROOT "/config/gba.ini";
+#if BB_PROGRESS_PATHS
+static PSX3D_COLD bool gba_system_path(char *out, size_t cap)
+{
+ int length=bbp_path(out,cap,BBP_CONFIG_SYSTEM,BBP_GAME(GBA_SYSTEM_ID,NULL),0,NULL);
+ return length>0 && length<(int)cap;
+}
+#else
+static const char *system_path = BBP_SYSTEM_CONFIG(GBA_SYSTEM_ID);
+#endif
 static char game_path[512];
 static unsigned overrides;
 gba_touch_config gba_touch_settings = {{GBA_TOUCH_BUTTONS?8:-1,GBA_TOUCH_BUTTONS?0:-1,GBA_TOUCH_BUTTONS?18:-1,GBA_TOUCH_BUTTONS?20:-1},0,0};
@@ -26,16 +37,15 @@ static gba_touch_config touch_default(void)
  if(!GBA_TOUCH_BUTTONS)for(unsigned i=0;i<4;i++)d.binding[i]=GBA_TOUCH_HIDE;
  return d;
 }
-static bool touch_stored(unsigned i) {return i<6 && (GBA_TOUCH_BUTTONS || i>=4);}
+static bool touch_stored(unsigned i) {return i<6 && i!=4 && (GBA_TOUCH_BUTTONS || i==5);}
 static gba_touch_config touch_inherited;
 static unsigned touch_overrides;
-static const char *const touch_keys[]={"touch_a","touch_b","touch_ff","touch_rewind","touch_side","show_fps"};
-static int *touch_field(gba_touch_config *c,unsigned i) {return i<4?&c->binding[i]:i==4?&c->left:&c->fps;}
-BB_MENU_CODE bool gba_touch_overridden(unsigned i) {gba_touch_config defaults=touch_default();return i<6 && (game_path[0]?((touch_overrides&(1u<<i)) && *touch_field(&gba_touch_settings,i)!=*touch_field(&touch_inherited,i)):(*touch_field(&gba_touch_settings,i)!=*touch_field(&defaults,i)));}   /* an exception only while it differs from the system's value */
-bool gba_touch_inherited(unsigned i,int *value) {if(i>=6)return false;*value=*touch_field(&touch_inherited,i);return true;}
+static const char *const touch_keys[]={"touch_a","touch_b","touch_ff","touch_rewind",NULL,"show_fps"};
+static int *touch_field(gba_touch_config *c,unsigned i) {return i<4?&c->binding[i]:&c->fps;}
+BB_MENU_CODE bool gba_touch_overridden(unsigned i) {gba_touch_config defaults=touch_default();return touch_stored(i) && (game_path[0]?((touch_overrides&(1u<<i)) && *touch_field(&gba_touch_settings,i)!=*touch_field(&touch_inherited,i)):(*touch_field(&gba_touch_settings,i)!=*touch_field(&defaults,i)));}   /* an exception only while it differs from the system's value */
+bool gba_touch_inherited(unsigned i,int *value) {if(!touch_stored(i))return false;*value=*touch_field(&touch_inherited,i);return true;}
 BB_MENU_CODE void gba_touch_setting_set(unsigned i,int value) {
  if(!touch_stored(i))return;
- if(i==4){control_side_set(value);return;}
  *touch_field(&gba_touch_settings,i)=gba_touch_validate(i,value);
  if(game_path[0]) {   /* back at the system's value: no exception kept */
   if(*touch_field(&gba_touch_settings,i)==*touch_field(&touch_inherited,i))touch_overrides&=~(1u<<i);else touch_overrides|=1u<<i;
@@ -44,7 +54,6 @@ BB_MENU_CODE void gba_touch_setting_set(unsigned i,int value) {
 }
 void gba_touch_setting_clear(unsigned i) {
  if(!touch_stored(i))return;
- if(i==4){control_side_set(0);return;}
  gba_touch_config defaults=touch_default();
  *touch_field(&gba_touch_settings,i)=*touch_field(game_path[0]?&touch_inherited:&defaults,i);
  touch_overrides&=~(1u<<i);gba_settings_save();
@@ -54,11 +63,7 @@ static int *field(GbaSettings *s,int row) {
 	return row==0?&s->screen_size:row==1?&s->smoothing:row==2?&s->color_correction:row==3?&s->frame_blend:row==4?&s->stereo:row==5?&s->solar:&s->rewind;
 }
 static const char *keys[]={"screen_size","smoothing","color_correction","frame_blend","stereo","solar","rewind"};
-typedef struct {
- GbaSettings picture;
- gba_touch_config touch;
- unsigned picture_mask,touch_mask;
-} settings_values;
+typedef gba_settings_values settings_values;
 static settings_values committed;
 static bb_scope_read system_read=BB_SCOPE_UNREADABLE,game_read;
 static bool save_failed;
@@ -78,7 +83,7 @@ const char *gba_settings_problem(void)
  return save_failed?UI_CHECK_SD_RETRY:NULL;
 }
 
-static bool parse_settings(FILE *f, void *data)
+static BB_MENU_CODE bool parse_settings(FILE *f, void *data)
 {
  settings_values *v=data;
  char line[96],key[48];int value;
@@ -98,6 +103,49 @@ static bool parse_settings(FILE *f, void *data)
  return true;
 }
 
+__attribute__((noinline,section(".bb_menu.text.gba_settings_snapshot_read"))) void gba_settings_snapshot_read(gba_settings_snapshot *s, const char *identity, const char *folder)
+{
+ s->system=(settings_values){.picture=GBA_SETTINGS_DEFAULT,.touch=touch_default()};
+ settings_values values=s->system;
+#if BB_PROGRESS_PATHS
+ char system[512];
+ s->system_read=gba_system_path(system,sizeof system)?bb_scope_load(system,parse_settings,&values):BB_SCOPE_UNREADABLE;
+#else
+ (void)folder;
+ s->system_read=bb_scope_load(system_path,parse_settings,&values);
+#endif
+ if(s->system_read==BB_SCOPE_READ){
+  values.picture_mask=values.touch_mask=0;
+  s->system=values;
+ }
+ s->game=s->system;
+ s->game_read=BB_SCOPE_MISSING;
+ s->path[0]=0;
+ if(!identity)return;
+ bbp_game game={.system=GBA_SYSTEM_ID,.key=identity
+#if BB_PROGRESS_PATHS
+  ,.progress_dir=folder
+#endif
+ };
+ int length=bbp_path(s->path,sizeof(s->path),BBP_CONFIG_GAME,&game,0,NULL);
+ if(length<=0 || length>=(int)sizeof(s->path)){s->path[0]=0;s->game_read=BB_SCOPE_UNREADABLE;return;}
+ values=s->system;
+ s->game_read=bb_scope_load(s->path,parse_settings,&values);
+ if(s->game_read==BB_SCOPE_READ)s->game=values;
+}
+
+__attribute__((noinline,section(".bb_menu.text.gba_settings_snapshot_apply"))) void gba_settings_snapshot_apply(const gba_settings_snapshot *s, bool game)
+{
+ strcpy(game_path,game?s->path:"");
+ system_read=s->system_read;
+ game_read=game?s->game_read:BB_SCOPE_MISSING;
+ inherited=s->system.picture;
+ touch_inherited=s->system.touch;
+ committed=game?s->game:s->system;
+ save_failed=false;
+ publish(&committed);
+}
+
 static PSX3D_COLD bb_scope_read read_settings(const char *path,bool game)
 {
  settings_values v=current_values();
@@ -115,12 +163,22 @@ PSX3D_COLD void gba_settings_load(void)
  game_path[0]=0;overrides=touch_overrides=0;
  gba_touch_settings=touch_default();
  gba_settings=GBA_SETTINGS_DEFAULT;
- system_read=read_settings(system_path,false);game_read=BB_SCOPE_MISSING;
+#if BB_PROGRESS_PATHS
+ char path[512];
+ system_read=gba_system_path(path,sizeof path)?read_settings(path,false):BB_SCOPE_UNREADABLE;
+#else
+ system_read=read_settings(system_path,false);
+#endif
+ game_read=BB_SCOPE_MISSING;
  inherited=gba_settings;touch_inherited=gba_touch_settings;
  committed=current_values();save_failed=false;
 }
 
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+PSX3D_COLD void gba_settings_for_progress(const char *path,const char *identity,const char *folder)
+#else
 PSX3D_COLD void gba_settings_for_identity(const char *path, const char *identity)
+#endif
 {
  gba_settings_load();
  /* The verified owner decides the scope (gba_saveid_open); legacy copies are
@@ -128,27 +186,49 @@ PSX3D_COLD void gba_settings_for_identity(const char *path, const char *identity
  char id[GBA_ID_LEN];
  if(!identity && !gba_saveid_open(path,id))game_read=BB_SCOPE_UNREADABLE;
  else {
-  snprintf(game_path,sizeof(game_path),APP_SD_ROOT "/config/%s.ini",identity?identity:id);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+  const bbp_game game={.system=GBA_SYSTEM_ID,.key=identity?identity:id,.progress_dir=folder};
+  int length=bbp_path(game_path,sizeof(game_path),BBP_CONFIG_GAME,&game,0,NULL);
+  if(length<0 || length>=(int)sizeof(game_path)){game_path[0]=0;game_read=BB_SCOPE_UNREADABLE;}
+  else game_read=read_settings(game_path,true);
+#else
+  bbp_path(game_path,sizeof(game_path),BBP_CONFIG_GAME,BBP_GAME(GBA_SYSTEM_ID,identity?identity:id),0,NULL);
   game_read=read_settings(game_path,true);
+#endif
  }
  committed=current_values();
  if(gba_settings_changed)gba_settings_changed();
 }
 
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+PSX3D_COLD void gba_settings_for_identity(const char *path,const char *identity)
+{
+ gba_settings_for_progress(path,identity,gba_saveid_progress_folder(identity));
+}
+#endif
 void gba_settings_for_game(const char *path)
 {
 	gba_settings_for_identity(path,NULL);
 }
 static PSX3D_COLD bool write_settings(void)
 {
+ if(!game_path[0] && bbp_family_blocked(true))return false;
  if(!bb_scope_can_write(system_read) || !bb_scope_can_write(game_read))return false;
- mkdir(APP_SD_ROOT "/config",0777);
+#if BB_PROGRESS_PATHS
+ char sys_buf[512];
+ const char *path=game_path[0]?game_path:(gba_system_path(sys_buf,sizeof sys_buf)?sys_buf:NULL);
+ if(!path)return false;
+ if(!game_path[0])mkdir(bbp_settings_dir(),0777);
+ else if(!bbp_new_state_base(game_path))mkdir(BBP_CONFIG_DIR,0777);
+#else
+ mkdir(BBP_CONFIG_DIR,0777);
  const char *path=game_path[0]?game_path:system_path;
+#endif
  FILE *f=safe_begin(path);if(!f)return false;
  for(int i=0;i<GBA_SETTING_FIELDS;i++) if(i!=GBA_SET_STEREO && (!game_path[0] || (overrides&(1u<<i))))
   fprintf(f,"%s=%d\n",keys[i],*field(&gba_settings,i));
  gba_touch_config defaults=touch_default();
- for(unsigned i=0;i<6;i++)if(i!=4 && touch_stored(i) && (game_path[0]?(touch_overrides&(1u<<i)):(*touch_field(&gba_touch_settings,i)!=*touch_field(&defaults,i))))
+ for(unsigned i=0;i<6;i++)if(touch_stored(i) && (game_path[0]?(touch_overrides&(1u<<i)):(*touch_field(&gba_touch_settings,i)!=*touch_field(&defaults,i))))
   fprintf(f,"%s=%d\n",touch_keys[i],*touch_field(&gba_touch_settings,i));
  return safe_finish(f,path,!ferror(f));
 }
@@ -203,14 +283,21 @@ void gba_touch_fps_save_global(void)
  overrides=saved_overrides;touch_overrides=saved_touch_overrides;
  committed=saved_committed;game_read=saved_read;gba_settings_changed=changed;
 }
-static const char *intro_path=APP_SD_ROOT "/config/touch-controls-seen-v2";
+#if BB_PROGRESS_PATHS
+#define intro_path bbp_touch_intro_marker()
+#else
+static const char *intro_path=BBP_TOUCH_INTRO_MARKER;
+#endif
 bool gba_touch_intro(void)
 {
  if(!GBA_TOUCH_BUTTONS)return false;   /* no buttons to introduce */
  FILE *f=fopen(intro_path,"r");if(f){fclose(f);return false;}return true;
 }
+/* Its plain text keeps its trunk size in every build: it shares the fixed GBA color hole with pinned GBA 3D helpers. */
 void gba_touch_intro_shown(void)
 {
- mkdir(APP_SD_ROOT "/config",0777);FILE *f=safe_begin(intro_path);
- if(f){fputs("1\n",f);safe_finish(f,intro_path,true);}
+ const char *path=intro_path;
+ if(!bbp_family_ready(true))return;
+ FILE *f=safe_begin(path);
+ if(f){fputs("1\n",f);safe_finish(f,path,true);}
 }

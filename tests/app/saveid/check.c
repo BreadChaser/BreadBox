@@ -596,7 +596,7 @@ static void multi_disc(void)
 	CHECK(!strcmp(launch("sdmc:/ed/A/Twin (Disc 2).cue", NULL, "SLUS01002").name, "Twin (Disc 1)"));
 }
 
-// Finding 02 (harsh review round 3): an owner record that is there but cannot be read whole (an SD error, a
+// An owner record that is there but cannot be read whole (an SD error, a
 // written record cut off) is unreadable, never "absent": nothing is claimed or written, and the start is refused.
 static char *file_bytes(const char *path)
 {
@@ -621,7 +621,7 @@ static void short_reads(void)
 	snprintf(whole, sizeof(whole), "%s", file_bytes(SAVES "/Short.id"));
 	size_t n_whole = strlen(whole);
 	CHECK(n_whole > 60);
-	// Astra's repro (owner-repro.c): every cut of the record our writer made, from 0 bytes (empty) through the
+	// Every cut of the record our writer made, from 0 bytes (empty) through the
 	// first line only up to one byte short, is unreadable: another serial never rewrites it or gets a name, the
 	// start is refused (before loading and after), and nothing is renamed, promoted or removed
 	for (size_t n = 0; n < n_whole; n++) {
@@ -934,9 +934,9 @@ static void decision_table(void)
 	row(10, "sdmc:/t/10/TA.bin", NULL, "SLUS00101", STARTS, "TA", 0);
 }
 
-/* B2 ownership stage, first items (B1B-OWNER-TABLE.md): trunk 1b975a54 behaves this way too. Each sequence below is
- * the reviewer's and is EXPECTED TO FAIL its rule until B2: the test passes while the trunk behaviour is still there,
- * and fails (asks to move the case into the table) once it is fixed. */
+/* B2 ownership checks. Each sequence records behavior that still needs to change.
+ * The test passes while the old behavior remains.
+ * Once the behavior is fixed, the test asks to move the case into the ownership table. */
 static int b2_open;
 static void b2_expect(const char *rule, bool still_trunk)
 {
@@ -990,7 +990,7 @@ static void b2_expected(void)
 	put_text(SAVES "/Size [AAAA00001].id", rec(1, 61, NULL, NULL, "y"));   // another game of the same size, no serial
 	l = launch("sdmc:/b2/s/Size.bin", NULL, "SLUS00061");
 	b2_expect("a same-sized record without serials is taken as this game's", !strcmp(l.name, "Size [AAAA00001]"));
-	// fixes made in round 4 and taken back to trunk's selection (ps1-owner-5): B2 items
+	// selection behavior retained after the ownership fixes: B2 items
 	reset();
 	disc("sdmc:/b2/m/Many.bin", 90);
 	put_text(SAVES "/Many.id", rec(0, 80, "SLUS00090", "SLUS00090", "x"));

@@ -52,6 +52,17 @@ ship code to every console that updates, so protect it with 2FA or a passkey.
 
 ## Download and retry
 
+Host names are looked up by the app itself (`app/services/bb_dns.c`: one UDP
+question to the console's DNS server on a non-blocking socket), never by the
+system resolver or curl: a 3DS `getaddrinfo` cannot be stopped and holds the
+socket service, so a dead network could hold a game launch, HOME, sleep or
+exit. A check without an address for every host it may meet is not started.
+The cover downloader uses the same lookup. The updater gives each name up to
+four seconds, limits the connection and TLS handshake to ten seconds, and
+limits a manifest or ranged request to 45 seconds. A host that ignores Range
+gets one full-file request with a ten-minute cap and a low-speed timeout.
+Sleep and exit signal the worker to stop between polls.
+
 Downloads are staged in `sdmc:/3ds/BreadBox/updates/` and resume after a
 dropped connection. Accepting Update persists the manifest and consent before
 staging. Accepted downloads continue on every menu outside a game. Settings stops after verification and says "Ready. Reopen to install".
@@ -102,7 +113,7 @@ cancelled before the old executable exits. Keep power on during installation.
 4. Run host/layout gates, exact-CIA emulator checks and hardware acceptance
    against the frozen artifacts.
 5. Attach **BreadBox.cia** and **update.json** to the same GitHub release.
-   Never rewrite a released CIA URL. The tools do not upload, tag or push.
+   Never rewrite a released CIA URL. The build and manifest tools in this repository do not upload, tag or push.
 
 Before a release, test the exact CIA on an Old and a New 3DS, including an update
 from the previous release.

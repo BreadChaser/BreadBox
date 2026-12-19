@@ -4,8 +4,39 @@
 #undef main
 #include "bb_final.h"
 #include "bb_save.h"
+#include "bb_platform.h"
+#include <pthread.h>
 bool breadbox_import_busy(void){return false;}
+static bool close_worker_allowed;
+static unsigned close_attempts, close_writes;
+typedef struct { void (*run)(void *); void *arg; } close_job;
+
+static void *close_write(void *arg)
+{
+ close_job *job=arg;
+ close_writes++;
+ job->run(job->arg);
+ return NULL;
+}
+
+bool bb_platform_try_close_save(void (*run)(void *),void *arg)
+{
+ close_attempts++;
+ if(!close_worker_allowed)return false;
+ close_job job={run,arg};
+ pthread_t worker;
+ assert(!pthread_create(&worker,NULL,close_write,&job));
+ assert(!pthread_join(worker,NULL));
+ return true;
+}
 static bool allocation_fail;   /* open_fail and the fopen wrapper: cards.c */
+static const char *unreadable_group;
+DIR *__real_opendir(const char *);
+DIR *__wrap_opendir(const char *path)
+{
+ if (unreadable_group && !strcmp(path, unreadable_group)) { errno = EIO; return NULL; }
+ return __real_opendir(path);
+}
 void *__real_malloc(size_t);void *__real_calloc(size_t,size_t);
 void *__wrap_malloc(size_t n){return allocation_fail?NULL:__real_malloc(n);}
 void *__wrap_calloc(size_t n,size_t z){return allocation_fail?NULL:__real_calloc(n,z);}
@@ -15,9 +46,55 @@ static void verify(const char *path,int seed,size_t prefix)
  for(size_t i=0;i<prefix;i++)assert(fgetc(f)==(int)(i%251));
  assert(fread(actual,1,CARD,f)==CARD && !memcmp(actual,expected,CARD) && fgetc(f)==EOF);fclose(f);
 }
+static void copies_inventory(void)
+{
+ assert(!mkdir("copies",0700) && !chdir("copies"));
+ history_set_root("hist");
+ unsigned char *image = card_file(3904, 1);
+ blank(image + 3904);
+ for (int i = 1; i <= 3; i++) image[3904 + i * 128] = 0x51;
+ sum(image + 3904);
+ put("card2.mcd", image, CARD + 3904);
+ put_card("game.srm", 0, 2);
+ char path[] = "card2.mcd";
+ core_names(2, path);
+
+ card_copy_t *rows;
+ int n;
+ assert(cards_list(&rows, &n) == CARD_LIST_READY && n == 4);
+ assert(rows[2].card == 1 && cards_copy_saves(&rows[2]) == 3);
+ weaken(image + 3904);
+ put(rows[2].e.path, image, CARD + 3904);
+ assert(cards_copy_saves(&rows[2]) == 3);  // revisiting this row uses its cached result
+ free(rows);
+ assert(cards_list(&rows, &n) == CARD_LIST_READY && n == 4);
+ assert(cards_copy_saves(&rows[2]) == -1);
+ weaken(image + 3904);
+ put(rows[2].e.path, image, CARD + 3904);
+ assert(cards_copy_saves(&rows[2]) == -1);  // an unreadable copy is also read once
+ free(rows);
+ free(image);
+
+ const char *groups[] = { "hist/game", "hist/card2" };
+ for (int fail = 0; fail < 2; fail++) {
+  unreadable_group = groups[fail];
+  assert(cards_list(&rows, &n) == CARD_LIST_PARTIAL && n == 2);
+  assert(rows[0].card == 1 - fail && rows[1].card == 1 - fail);
+  free(rows);
+ }
+ unreadable_group = NULL;
+ allocation_fail = true;
+ assert(cards_list(&rows, &n) == CARD_LIST_UNAVAILABLE && !rows && !n);
+ allocation_fail = false;
+ assert(cards_list(&rows, &n) == CARD_LIST_READY && n == 4);
+ free(rows);
+ cards_end();
+ assert(!chdir(".."));
+}
 int main(void)
 {
  char dir[1024];snprintf(dir,sizeof(dir),"%s/cards-final-XXXXXX",getenv("TMPDIR")?getenv("TMPDIR"):"/tmp");assert(mkdtemp(dir));assert(!chdir(dir));
+ copies_inventory();
  for(int kind=0;kind<3;kind++)for(int cut=1;cut<=4;cut++){
   char sub[64];snprintf(sub,sizeof(sub),"kind%d-fault%d",kind,cut);assert(!mkdir(sub,0700) && !chdir(sub));history_set_root("hist");
   size_t prefix=kind==1?64:kind==2?3904:0;
@@ -30,7 +107,10 @@ int main(void)
   char label[600];assert(cards_trouble(label,sizeof(label))==CARD_TROUBLE_NONE);
   pattern(ram,3);pattern(Mcd1Data,5);pattern(Mcd2Data,7);
   open_fail=cut==1;write_fail=cut==2;close_fail=cut==3;rename_fail_all=cut==4;
+  close_attempts=close_writes=0;
+  close_worker_allowed=cut!=1;
   assert(cards_finalize()==CARD_WRITE_FAILED);cards_end();
+  assert(close_attempts==1 && close_writes==(unsigned)close_worker_allowed);
   memset(ram,0,CARD);memset(Mcd1Data,0,CARD);memset(Mcd2Data,0,CARD);
   assert(bb_final_failed() && !bb_final_retry());
   bb_save_config blocked={0};char error[256];assert(!bb_save_begin(&blocked,error,sizeof(error)) && strstr(error,"not on the SD card"));open_fail=false;write_fail=close_fail=rename_fail_all=0;
@@ -42,7 +122,14 @@ int main(void)
  unsigned char *image=malloc(CARD+64);assert(image);for(unsigned i=0;i<64;i++)image[i]=i%251;
  pattern(image+64,1);put("card2.mcd",image,CARD+64);pattern(image+64,2);put("card2-restore.mcd",image,CARD+64);free(image);
  char header_path[]="card2.mcd";__wrap_LoadMcd(2,header_path);cards_begin("game.srm");pattern(Mcd2Data,3);   /* read once the owner is decided */
- hist_entry_t entry={0};strcpy(entry.ext,".mcd");strcpy(entry.path,"card2-restore.mcd");assert(cards_put_back(&entry));
+ hist_entry_t entry={0};strcpy(entry.ext,".mcd");strcpy(entry.path,"card2-restore.mcd");
+ open_fail=true;
+ assert(cards_put_back(&entry)==CARD_RESTORE_REFUSED);
+ open_fail=false;
+ verify("card2.mcd",1,64);assert(count_kind("card2",HIST_CARD_PIN)==0);
+ unsigned char before[CARD];pattern(before,3);assert(!memcmp(Mcd2Data,before,CARD));
+ assert(!strcmp(last_osd,"Could not keep a copy of the memory card as it is now"));
+ assert(cards_put_back(&entry)==CARD_RESTORE_DONE);
  verify("card2.mcd",2,64);hist_entry_t pinned[8];int count=history_list("card2",true,pinned,8);bool found=false;
  for(int i=0;i<count;i++)if(pinned[i].kind==HIST_CARD_PIN){verify(pinned[i].path,3,64);found=true;}
  assert(found);cards_end();assert(!chdir(".."));

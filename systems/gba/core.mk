@@ -17,6 +17,8 @@ gba_CORE_PREPARE := python3 systems/gba/lighting-pins.py
 gba_CORE_LIBDIRS := build/systems/gba/sdk
 # Preserve the measured incremental archive's member order on clean builds.
 gba_CORE_OBJECT_ORDER := systems/gba/core-objects.txt
+# Validate the bytes the original core asks to load, without editing gpSP.
+gba_CORE_WRAP_SYMS := load_bios
 # Legacy cartridge loader already supplies content and AV geometry.
 gba_CORE_HOST_OMIT := get_system_info
 # Redirect calls to the Mode 4 helper while preserving the pinned caller bodies.

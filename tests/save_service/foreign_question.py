@@ -27,7 +27,7 @@ def between(text, start, end_function):
 
 ui = (root / 'app/ui/ui.c').read_text() + (root / 'app/ui/ui_questions.c').read_text()
 gba = (root / 'systems/gba/gba.c').read_text()
-picker = between(ui, 'typedef struct { const char *title, *message; ui_button_t tab[UI_BAR_MAX]; int n, lit; } pick_n_t;', 'ui_confirm_pick_n')
+picker = between(ui, 'enum { PICK_LINES = 6, PICK_LINE = 64 };', 'ui_confirm_pick_n')
 question = between(gba, '#define FOREIGN_TITLE', 'save_damaged_ask')
 
 
@@ -68,10 +68,12 @@ typedef uint32_t u32;typedef uint8_t u8;typedef uint64_t u64;
 #define UI_CONFIRM_SINGLE 1
 #define UI_SWAP_MENU 0u
 #define SYSCLOCK_ARM11 1000000ULL
-enum {KEY_A=1,KEY_B=2,KEY_L=4,KEY_R=8,KEY_LEFT=16,KEY_RIGHT=32,KEY_CPAD_LEFT=64,KEY_CPAD_RIGHT=128,KEY_TOUCH=256,KEY_X=512,KEY_Y=1024};
+enum {KEY_A=1,KEY_B=2,KEY_L=4,KEY_R=8,KEY_LEFT=16,KEY_RIGHT=32,KEY_CPAD_LEFT=64,KEY_CPAD_RIGHT=128,KEY_TOUCH=256,KEY_X=512,KEY_Y=1024,
+ KEY_DOWN=2048,KEY_UP=4096,KEY_CPAD_DOWN=8192,KEY_CPAD_UP=16384};
 enum {UI_ICON_RIGHT=1,UI_ICON_BACK,UI_ICON_CHECK,UI_ICON_CROSS,UI_ICON_EXIT,UI_ICON_RESCAN,UI_ICON_TOGGLE,UI_ICON_PLAY,
- UI_ICON_PLUS,UI_ICON_RESET,UI_ICON_LOAD,UI_ICON_START};
+ UI_ICON_PLUS,UI_ICON_RESET,UI_ICON_LOAD,UI_ICON_START,UI_ICON_TRASH};
 #include "ui_actions.h"
+#include "question_text.h"
 typedef struct {u32 key;const char *label;u8 icon;bool on;} ui_button_t;
 /* the script: one letter a frame. A/B a press; a: A pressed and still held from the screen before; L/R left/right;
  * S sleep and wake (the loop goes on); C HOME > Close; P power-off; . nothing */
@@ -92,7 +94,7 @@ static bool aptMainLoop(void){char c=script[frame];if(c=='C' || c=='P'){gpu_righ
 static void input_poll(void){}
 static void dev_tick_keys(void){}
 static u32 input_keys_held(void){return script[frame]=='a'?KEY_A:0;}
-static u32 input_keys_down(void){char c=script[frame++];return c=='A' || c=='a'?KEY_A:c=='B'?KEY_B:c=='L'?KEY_LEFT:c=='R'?KEY_RIGHT:0;}
+static u32 input_keys_down(void){char c=script[frame++];return c=='A' || c=='a'?KEY_A:c=='B'?KEY_B:c=='L'?KEY_UP:c=='R'?KEY_DOWN:0;}   /* L/R: the row above / below (the answers are a list) */
 static int ui_tabs_hit(int n,u32 k){(void)n;(void)k;return -1;}
 static void ui_begin(void){}
 static void ui_menu_backdrop(void){}
@@ -100,8 +102,23 @@ static void ui_menu_header(const char *t,const char *r){(void)t;(void)r;}
 static void ui_dialog_body(const char *title,const char *scope,const char *m,int page){(void)title;(void)scope;(void)m;(void)page;}
 static void ui_trace_choices(const char *title,const ui_button_t *bar,int count,int focus)
 {(void)title;(void)bar;(void)count;(void)focus;}
-static void ui_tabs_draw(const ui_button_t *b,int n,int lit){drawn_n=n;if(!draws)drawn_lit=lit;   /* the choice when it first shows */
- for(int i=0;i<n;i++)drawn_icons[i]=b[i].icon;}
+/* the shared card: the answers are the rows with an icon (the body's have none) */
+typedef struct {float scroll;bool init;} flist_t;
+typedef struct {const char *label,*value;u8 icon,tone;bool dim,arrows,heading;} ui_card_row_t;
+typedef struct {const char *eyebrow,*eyebrow_right,*title,*notice;} ui_card_t;
+static void ui_card_snap(flist_t *f,int sel,int n){(void)f;(void)sel;(void)n;}
+static void ui_card_update(flist_t *f,int sel,int n){(void)f;(void)sel;(void)n;}
+static u32 ui_moved(u32 k);
+static u32 ui_card_input_ends(const flist_t *f,int n,int *sel,u32 k)
+{(void)f;int was=*sel;if((k&KEY_UP) && *sel>0)--*sel;if((k&KEY_DOWN) && *sel<n-1)++*sel;if(*sel!=was){sfx_now(SFX_MOVE);k=ui_moved(k);}return k;}
+static u32 ui_card_input_from(const flist_t *f,int n,int first,int *sel,u32 k){return ui_card_input_ends(f,n,sel,*sel<=first?k&~KEY_UP:k);}
+static void ui_card_draw(const flist_t *f,int n,int sel,void (*row)(int,void *,ui_card_row_t *),void *ud,const ui_card_t *c)
+{(void)f;(void)c;int answers=0,first=-1;for(int i=0;i<n;i++){ui_card_row_t r;row(i,ud,&r);if(r.icon){if(first<0)first=i;drawn_icons[answers++]=r.icon;}}
+ drawn_n=answers;if(!draws)drawn_lit=sel-first;}   /* the choice when it first shows */
+static void ui_bar_draw(const ui_button_t *b,int n){(void)b;(void)n;}
+void ui_dialog_card(const flist_t *f,int n,int sel,void (*row)(int,void *,ui_card_row_t *),void *ud,const char *title,const ui_button_t *bar,int nbar)
+{ui_card_t c={.title=title};ui_card_draw(f,n,sel,row,ud,&c);ui_bar_draw(bar,nbar);}
+static float ui_text_width(void *font,float size,const char *s){(void)font;return strlen(s)*size*.5f;}
 static void ui_menu_top(void *p){(void)p;}
 static void video_present_vsync(bool g,void (*t)(void *),void (*d)(void *),void *p)
 {(void)g;(void)t;assert(gpu_right);d(p);draws++;clock_us+=1000000/60;dims+=ui_resume_pending!=0;}
@@ -113,12 +130,11 @@ static bool ui_room_card_text_settled(void){return true;}
 static bool settings_ui_active(void){return false;}
 static bool dev_tick(bool g){(void)g;return false;}
 static bool dev_ui_pending(void){return false;}
-static u32 ui_bar_input(ui_button_t *b,int n,u32 k){(void)b;(void)n;return k;}
+static u32 ui_bar_input(const ui_button_t *b,int n,u32 k){(void)b;(void)n;return k;}
 static void ui_pause_frame(void){}
 static void sfx_cancel(void){}
 static void confirm_draw(void *p){(void)p;}
 static void ui_dialog_scene_tick(float dt){(void)dt;}
-enum {KEY_DOWN=2048,KEY_UP=4096,KEY_CPAD_DOWN=8192,KEY_CPAD_UP=16384};
 static void ui_format_when(char *o,size_t n,time_t t){(void)t;snprintf(o,n,"then");}
 ''' + gate + '\n' + confirm + '\n' + picker + '\n' + question + r'''
 #define BIG (128u*1024u)
@@ -242,7 +258,7 @@ with tempfile.TemporaryDirectory() as t:
                     '-Wno-unused-parameter', '-DSAVE_WRITER_TEST', '-fsanitize=address,undefined', '-pthread',
                     '-I' + str(root / 'tests/save_service'), '-I' + str(root / 'app/ui'), '-I' + str(root / 'include/breadbox'),
                     '-I' + str(root / 'platform/3ds'), '-I' + str(root / 'systems/gba'), '-I' + str(root / 'tests/gba_saves'),
-                    str(t / 'question.c')] + [str(root / 'app/ui' / f) for f in ('bb_save.c', 'postcard_files.c', 'bb_final.c', 'save_writer.c', 'safefile.c', 'history.c')]
+                    str(t / 'question.c'), str(root / 'app/services/bb_paths.c')] + [str(root / 'app/ui' / f) for f in ('bb_save.c', 'bb_later.c', 'older_points.c', 'battery_seal.c', 'bb_continue_read.c', 'postcard_files.c', 'bb_final.c', 'save_writer.c', 'safefile.c', 'history.c')]
                    + ['-lz', '-o', str(exe)], check=True)
     sd = t / 'sd'
     sd.mkdir()

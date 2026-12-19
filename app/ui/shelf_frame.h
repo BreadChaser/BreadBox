@@ -4,7 +4,7 @@
 #ifndef SHELF_FRAME_H
 #define SHELF_FRAME_H
 #include <stddef.h>
-#include "bb_system.h"
+#include "shelf_frame_types.h"
 
 /* A game's name as its box prints it. The library's name is a file name: its type is taken off when it is one of
  * the system's own (`types`: ".gb", ...; NULL none), then the dump sets' tags from its end, one bracket group at
@@ -39,9 +39,6 @@ int shelf_frame_cells(int boxes, float thinnest, float cubby, int most);
  * print takes; `mid`, `y0`, `len`: the middle and the span along the spine the title may use. Each line: its
  * text, letter size, squeeze (1 = none), where it starts along the spine and its offset across it from the
  * spine's middle (toward the back cover positive), its width as set. Returns the lines (0: no title). */
-typedef float (*shelf_frame_measure)(void *ctx, const char *text, float px);   /* the text's width at px */
-typedef struct { char text[BB_TITLE_LEN]; float px, squeeze, start, across, width; } shelf_frame_line;
-typedef struct { int lines; shelf_frame_line line[2]; } shelf_frame_set;
 int shelf_frame_title_set(const char *title, float mid, float y0, float len, float across, float most,
                           shelf_frame_measure measure, void *ctx, shelf_frame_set *out);
 
@@ -57,7 +54,6 @@ int shelf_frame_jewel_title_set(const char *title, float mid, float y0, float le
  * largest size that fits `len`; else its name before " - " at the largest size that fits; else the shorter of the two
  * at the smallest size, narrowed along the spine as far as it needs. Never an ellipsis, never part of a word. The
  * line's px is the size's index. Returns 1 (0: no title). */
-typedef float (*shelf_frame_step_measure)(void *ctx, const char *text, int size);   /* the text's width at a size */
 int shelf_frame_jewel_steps_set(const char *title, float mid, float y0, float len, int sizes,
                                 shelf_frame_step_measure measure, void *ctx, shelf_frame_set *out);
 

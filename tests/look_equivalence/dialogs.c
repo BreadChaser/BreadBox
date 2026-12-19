@@ -19,12 +19,18 @@ bool sfx_close_said(void){return false;}
 static const char *script;
 static char scenario[128];
 static unsigned frame;
+static void (*script_event)(void);   /* an event of a fixture, run where the script has an S (a lid closing, a writer finishing) */
 static void (*script_touch)(void);   /* a fixture's own tap point, taken when the script taps */
 static char last_trace[8192];   /* the last drawn frame, for checks of what the screen showed */
 static u64 script_step=SYSCLOCK_ARM11/4;   /* one poll: a quarter second, or 1/60 s for the true-frame and fade cases */
-static bool host_script_poll(void){return script[frame]!=0;}
+static bool take_gpu_on_poll;
+static bool host_script_poll(void)
+{
+ if(take_gpu_on_poll){host_gpu_lost=true;take_gpu_on_poll=false;}
+ return script[frame]!=0;
+}
 static u32 host_script_key(char c)
-{return c=='a'?KEY_A:c=='b'?KEY_B:c=='x'?KEY_X:c=='d'?KEY_DOWN:c=='u'?KEY_UP:c=='l'?KEY_LEFT:c=='r'?KEY_RIGHT:c=='t'?KEY_TOUCH:
+{return c=='a'?KEY_A:c=='b'?KEY_B:c=='x'?KEY_X:c=='y'?KEY_Y:c=='d'?KEY_DOWN:c=='u'?KEY_UP:c=='l'?KEY_LEFT:c=='r'?KEY_RIGHT:c=='t'?KEY_TOUCH:
   c=='R'?KEY_R:c=='L'?KEY_L:c=='q'?KEY_DOWN|KEY_A:c=='w'?KEY_DOWN|KEY_X:
   c=='Q'?KEY_LEFT|KEY_A:c=='P'?KEY_R|KEY_A:c=='T'?KEY_TOUCH|KEY_A:c=='Z'?KEY_A|KEY_Y:0;}
 /* q, w: a move and a button in one frame; Q, P, T: Left, R and a tap with A (the move wins, app_input.h); Z: A with Y */
@@ -33,6 +39,7 @@ static void host_script_input(void)
 {
  char c=script[frame];assert(c);frame++;host_script_tick+=script_step;ui_resume_sample(ui_resume_pending);
  fake_down=host_script_key(c);
+ if(c=='S' && script_event)script_event();
  if(c=='(')while(script[frame] && script[frame++]!=')')fake_down|=host_script_key(script[frame-1]);
  if((fake_down&KEY_TOUCH) && script_touch)script_touch();
  fake_held=fake_down;host_menu_key=0;
@@ -65,6 +72,7 @@ static void result(int answer){printf("%u %s result=%d sound=%u\n",step++,scenar
 static bool gba_save_declined;
 bool dev_remote_game(void){return false;}
 static void gba_saveid_finish_launch(void){}
+#include "question_text.h"
 #include "gba-ownership-dialog.inc"
 int main(int argc,char **argv)
 {
@@ -99,24 +107,35 @@ int main(int argc,char **argv)
  /* HOME takes the GPU while the question is up: the safe answer, and no frame is drawn without the GPU */
  {setup("Erase while HOME","..l.a");script_quiet=true;host_gpu_lost_after=2;bool erase=ui_confirm_pick("Erase?","","Erase","Keep");
   assert(!erase);host_gpu_lost=false;host_gpu_lost_after=-1;script_quiet=false;}
- /* Both drawing questions start on Keep and require a fresh A after the destructive delay. */
+ /* The same picker handles every system. A repeated press cannot publish a slot. */
+ {static const char *const files[]={"Adventure.sav","Island.mcr"}, *const slots[]={"Slot 1\tIn use","Slot 2\tEmpty","Slot 3\tEmpty"};
+  static const char *const answers[]={"Import","Back"};
+  setup("Import list","..b");result(ui_confirm_pick_n("Import save","Choose a file from Saves/Import.",files,2,0));
+  setup("Import slot","..d...a");result(ui_confirm_pick_n("Choose a save slot","Adventure.sav",slots,3,0));
+  setup("Import Back","..a");result(ui_confirm_pick_n("Import into Slot 2?","Adventure.sav",answers,2,1));
+  const u64 slow=script_step;script_step=SYSCLOCK_ARM11/60;script_quiet=true;
+  setup("Import quick A","..u.a.b");assert(ui_confirm_pick_n("Import into Slot 2?","",answers,2,1)==-1);
+  setup("Import after wait","..u.a......................................a");
+  assert(ui_confirm_pick_n("Import into Slot 2?","",answers,2,1)==0);
+  script_quiet=false;script_step=slow;}
+ /* Both drawing questions (a list: Up moves to Erase) start on Keep and require a fresh A after the destructive delay. */
  {static const char *const erase[]={"Erase","Keep"}, *const erase_all[]={"Erase all","Keep"};
   const u64 slow=script_step;script_step=SYSCLOCK_ARM11/60;script_quiet=true;
-  setup("Erase page quick A","..l.a.b");assert(ui_confirm_pick_n("Erase this page's drawing?","",erase,2,1)==-1);
-  setup("Erase all quick A","..l.a.b");assert(ui_confirm_pick_n("Erase every drawing?","",erase_all,2,1)==-1);
-  setup("Erase all after wait","..l.a......................................a");
-  assert(ui_confirm_pick_n("Erase every drawing?","",erase_all,2,1)==0);
+  setup("Erase page quick A","..u.a.b");assert(ui_confirm_pick_n(Q_ERASE_PAGE_TITLE,"",erase,2,1)==-1);
+  setup("Erase all quick A","..u.a.b");assert(ui_confirm_pick_n(Q_ERASE_ALL_TITLE,"",erase_all,2,1)==-1);
+  setup("Erase all after wait","..u.a......................................a");
+  assert(ui_confirm_pick_n(Q_ERASE_ALL_TITLE,"",erase_all,2,1)==0);
   setup("Keep after wait","..........................................a");
-  assert(ui_confirm_pick_n("Erase this page's drawing?","",erase,2,1)==1);
-  setup("Guarded erase while HOME","..l.a");host_gpu_lost_after=2;
-  assert(ui_confirm_pick_n("Erase this page's drawing?","",erase,2,1)==-1 && host_gpu_lost);
+  assert(ui_confirm_pick_n(Q_ERASE_PAGE_TITLE,"",erase,2,1)==1);
+  setup("Guarded erase while HOME","..u.a");host_gpu_lost_after=2;
+  assert(ui_confirm_pick_n(Q_ERASE_PAGE_TITLE,"",erase,2,1)==-1 && host_gpu_lost);
   host_gpu_lost=false;host_gpu_lost_after=-1;script_quiet=false;script_step=slow;}
  /* Left and A in one poll: Quit is only lit, Stay was what the drawn frame showed; then Back: stays */
  setup("Quit left with A","..Q..b");{bool quit=ui_confirm_pick("Quit?","Leave BreadBox?","Quit","Stay");assert(!quit);result(quit);}
  char text[3000]={0};for(int i=0;i<30;i++)strcat(text,"One line of help.\n");
  setup("Long text paging","..d..u..a..b");result(ui_confirm_choice("Notes",text,"A  Done","B  Back",false));
  setup("Dialog touch","..t");fake_touch=(touchPosition){240,220};result(ui_confirm_choice("Update available","Saved games stay.","A  Update","B  Later",false));
- setup("Shared GBA save: use","..l.a");assert(gba_legacy_choose("River Quest","River Quest Plus",false)==1);result(1);
+ setup("Shared GBA save: use","..u.a");assert(gba_legacy_choose("River Quest","River Quest Plus",false)==1);result(1);
  setup("Shared GBA save: start empty","....a");assert(gba_legacy_choose("River Quest","River Quest Plus",false)==0);result(0);
  setup("Shared GBA save: decide later","..b");
  if(getenv("PSX3D_MOCKUPS")){char path[64];snprintf(path,sizeof(path),"legacy-dialog-%s",argv[1]);shot(path);}

@@ -7,12 +7,23 @@
 #include "whatsnew_text.h"
 #include "app_policy.h"
 #include "app_version.h"
+#include "bb_save.h"
 
 /* The seen value keeps two halves, "<release>|<build>": the release CIA reads and writes only the first, a
  * test CIA or a .3dsx built from the same version only the second (its build), so neither marks the other's
  * notice as seen. While the installed number is unknown (a failed lookup) nothing is decided or written:
  * the decision waits for the next due check or presentation. */
-static bool pending, had_data, undecided;
+static bool pending, had_data, undecided, deferred;
+/* The seen value is written behind the menu (a write that waited here took seconds on a slow card while the library
+ * scan ran): once the writer has ended, a write that failed puts the value back, so the notice comes again. */
+static bool confirming BB_LATE_BSS;
+static char confirm_before[BB_SEEN_VERSION_CAP] BB_LATE_BSS;
+static BB_MENU_CODE void confirm(void)   /* menu gaps: the late cold window is full */
+{
+ if(!confirming || !bb_save_settle_timeout(0))return;
+ confirming=false;
+ if(!config_last_save_ok())memcpy(config_seen_version,confirm_before,sizeof(confirm_before));
+}
 static PSX3D_COLD void seen_half(char out[BB_SEEN_VERSION_CAP], bool release)
 {
  const char *bar=strchr(config_seen_version,'|');
@@ -31,14 +42,15 @@ static PSX3D_COLD void decide(bool shown)
  pending=bb_whatsnew_changed(had_data,seen,key,BB_CHANGELOG_HAS_HIGHLIGHTS);
  if(pending && !shown)return;
  if(!strcmp(seen,key))return;
- char before[BB_SEEN_VERSION_CAP];memcpy(before,config_seen_version,sizeof(before));
+ memcpy(confirm_before,config_seen_version,sizeof(confirm_before));
  char next[2*BB_SEEN_VERSION_CAP+2];
  if(release)snprintf(next,sizeof(next),other[0]?"%s|%s":"%s",key,other);
  else snprintf(next,sizeof(next),"%s|%s",other,key);
  if(strlen(next)>=sizeof(config_seen_version))   /* never cut a half: keep this build's own */
   snprintf(next,sizeof(next),release?"%s":"|%s",key);
  snprintf(config_seen_version,sizeof(config_seen_version),"%.*s",(int)sizeof(config_seen_version)-1,next);
- if(!config_save_sync()){memcpy(config_seen_version,before,sizeof(before));pending=false;}
+ confirming=true;
+ config_save();
 }
 PSX3D_COLD void bb_whatsnew_seen_boot(bool had)
 {
@@ -46,11 +58,13 @@ PSX3D_COLD void bb_whatsnew_seen_boot(bool had)
  decide(false);
 }
 
+PSX3D_COLD void bb_whatsnew_seen_defer(void){deferred=true;}   /* the automatic card is cancelled for this run; the seen value is untouched */
 PSX3D_COLD bool bb_whatsnew_seen_take(bool presented)
 {
+ confirm();
  if(undecided)decide(false);
  bool due=pending;
- if(!presented)return due;
+ if(!presented)return due && !deferred;
  if(due)decide(true);
  pending=false;
  return due;

@@ -1,4 +1,4 @@
-"""Session memory for a core (core.mk: <id>_CORE_SESSION_MEMORY := 1; systems/gb/gb_mem.h).
+"""Session memory for a core (core.mk: <id>_CORE_SESSION_MEMORY := 1; systems/common/gb_mem.h).
 
 The core's relocatable object is linked from its own archive only, so its undefined symbols are exactly the calls it
 makes outside itself. Every allocation and file call among them is renamed to the frontend's session functions
@@ -102,13 +102,14 @@ def problems(names, system='gb'):
     return bad
 
 
-def apply(system, obj, nm, objcopy):
+def apply(system, obj, nm, objcopy, provider=None):
     """Rename in place and check; exits with the list of what is wrong."""
     names = undefined(nm, obj)
-    bad = problems(names, system)
+    provider = provider or system
+    bad = problems(names, provider)
     if bad:
         sys.exit('core %s: calls outside its session memory:\n  ' % system + '\n  '.join(bad))
-    pairs = redirects(system, names)
+    pairs = redirects(provider, names)
     if pairs:
         subprocess.run([objcopy, *('--redefine-sym=%s=%s' % p for p in pairs), str(obj)], check=True)
     left = [n for n in undefined(nm, obj) if n in _CALLS or _THROW.match(n)]

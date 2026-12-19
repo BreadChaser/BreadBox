@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <sched.h>
 #include <pthread.h>
+#include <zlib.h>
 #include "bb_final.h"
 static pthread_t main_thread;
 static bool on_main(void){return pthread_equal(pthread_self(),main_thread);}
@@ -42,18 +43,34 @@ void linearFree(void *data)
  free(data);
  linear_block=NULL;
 }
-/* the next write of the Continue point off the main thread waits at its start until released; fails if fail_held */
-static int hold_next,held,released,fail_held;
+/* The next write at hold_path waits until released. */
+static int hold_next,held,released,fail_held,fail_next_write;
+static const char *hold_path;
+static bool fail_battery;
+static unsigned battery_checks,battery_writes;
+uint32_t battery_pin_crc(uint32_t seed,const void *data,size_t size)
+{
+ assert(on_main());
+ battery_checks++;
+ return crc32(seed,data,size);
+}
 /* SD errors for Start over: stat (EIO), the read of a point's date, a rename */
 static const char *stat_fails,*read_fails,*rename_fails;
 FILE *__real_fopen(const char *,const char *);
 FILE *__wrap_fopen(const char *p,const char *m)
 {
- if(!on_main() && !strcmp(p,"game.state10.tmp") && m[0]=='w' && __atomic_exchange_n(&hold_next,0,__ATOMIC_ACQ_REL)){
-  __atomic_store_n(&held,1,__ATOMIC_RELEASE);
-  while(!__atomic_load_n(&released,__ATOMIC_ACQUIRE))usleep(1000);
-  if(fail_held){errno=ENOSPC;return NULL;}
+ if(!on_main() && m[0]=='w' && !strcmp(p,"battery.sav.tmp"))
+  __atomic_add_fetch(&battery_writes,1,__ATOMIC_RELAXED);
+ if(!on_main() && !strcmp(p,hold_path) && m[0]=='w'){
+  if(__atomic_exchange_n(&hold_next,0,__ATOMIC_ACQ_REL)){
+   __atomic_store_n(&held,1,__ATOMIC_RELEASE);
+   while(!__atomic_load_n(&released,__ATOMIC_ACQUIRE))usleep(1000);
+   if(fail_held){errno=ENOSPC;return NULL;}
+  }else if(__atomic_exchange_n(&fail_next_write,0,__ATOMIC_ACQ_REL)){
+   errno=EIO;return NULL;
+  }
  }
+ if(fail_battery && m[0]=='w' && !strcmp(p,"battery.sav.tmp")){errno=EIO;return NULL;}
  if(read_fails && on_main() && !strcmp(p,read_fails) && m[0]=='r'){errno=EIO;return NULL;}
  return __real_fopen(p,m);
 }
@@ -72,6 +89,7 @@ static char top[512];
 static void fresh_dir(const char *name)
 {
  fail_alloc=0;hold_next=held=released=fail_held=0;stat_fails=read_fails=rename_fails=NULL;
+ hold_path="game.state10.tmp";fail_battery=false;
  assert(!chdir(top) && !mkdir(name,0700) && !chdir(name));history_set_root("history");
  begin();position=98;assert(bb_save_checkpoint(true));assert(bb_save_end(false));
  begin();position=99;assert(bb_save_checkpoint(true));assert(bb_save_end(false));bb_save_settle();
@@ -103,18 +121,118 @@ static bool in_history(int value)
  return false;
 }
 static int aside_done,aside_ok,aside_joining;
-static __thread int in_aside;
+static __thread int in_aside, in_continue_load;
 /* The event that orders the case: the Start over thread is waiting for the later thread (the join the settle makes) */
-void save_join_probe(void){if(in_aside)__atomic_store_n(&aside_joining,1,__ATOMIC_RELEASE);}
+void save_join_probe(void)
+{
+ if(in_aside)__atomic_store_n(&aside_joining,1,__ATOMIC_RELEASE);
+ if(in_continue_load)release();
+}
 static void *aside_thread(void *unused){(void)unused;in_aside=1;aside_ok=bb_save_continue_aside();__atomic_store_n(&aside_done,1,__ATOMIC_RELEASE);return NULL;}
+/* The closing main thread uses the shared resolver, while this test
+ * controls when the background battery writer can complete. */
+static bb_save_lifecycle terminating(void){return BB_SAVE_TERMINATING;}
+static int reject_question(void *unused){(void)unused;assert(!"Close must not ask a save question");return BB_SAVE_LATER;}
+static void *resolve_exit(void *unused)
+{
+ (void)unused;in_aside=1;
+ assert(bb_save_resolve(true,terminating,reject_question,NULL,bb_save_final_retry)==BB_SAVE_TERMINATING);
+ return NULL;
+}
+
+static void quit_exit_inflight(const char *name,bool first_fails,bool retry_fails)
+{
+ fresh_dir(name);begin();
+ memset(ram,0x31,128);assert(bb_save_flush());
+ hold_path="battery.sav.tmp";fail_held=first_fails;fail_battery=retry_fails;hold_next=1;
+ memset(ram,0x42,128);position=71;assert(bb_save_queue());
+ wait_held();
+ assert(bb_save_state_end(BB_SLOT_CONTINUE,true));
+ assert(bb_save_flush() && bb_save_end(false));
+ aside_joining=0;
+ pthread_t t;assert(!pthread_create(&t,NULL,resolve_exit,NULL));
+ while(!__atomic_load_n(&aside_joining,__ATOMIC_ACQUIRE))sched_yield();
+ assert(point()==99);disk(0x31);
+ release();assert(!pthread_join(t,NULL));
+ if(retry_fails){assert(bb_save_final_failed() && point()==99 && backup()==98);disk(0x31);bb_save_final_discard();}
+ else {assert(!bb_save_final_failed() && point()==71 && backup()==99);disk(0x42);}
+}
+
+static void load_queued_pause(const char *name,bool write_error)
+{
+ fresh_dir(name);begin();
+ hold_next=1;position=20;assert(bb_save_pause_take());bb_save_pause_put();bb_save_pause_over();wait_held();
+ position=30;assert(bb_save_pause_take());bb_save_pause_put();
+ assert(point()==99 && backup()==98);
+ if(write_error)__atomic_store_n(&fail_next_write,1,__ATOMIC_RELEASE);
+ refuse=!write_error;position=40;in_continue_load=1;
+ assert(bb_save_state(BB_SLOT_CONTINUE,false)==write_error);
+ in_continue_load=0;refuse=false;
+ if(write_error){
+  assert(!fail_next_write && position==20 && point()==20 && backup()==99 && bb_save_final_failed());
+  quit(21);
+  assert(point()==21 && backup()==20);
+ }else{
+  assert(position==40 && point()==30 && backup()==20 && !bb_save_final_failed());
+  assert(bb_save_refusal() && !strcmp(bb_save_refusal(),"made with a BIOS file that is not here"));
+  assert(bb_save_end(false));bb_save_settle();
+ }
+ printf("Continue %s settles pending writes before load PASS\n",name);
+}
+
+static void timer_battery(void)
+{
+ fresh_dir("timer-battery");
+ begin();assert(bb_save_runnable());
+ const unsigned checks=battery_checks;
+ assert(!bb_save_timer_tick(0,false));
+ for(int frame=1;frame<180;frame++){
+  memset(ram,frame,128);
+  assert(!bb_save_timer_tick(300000+frame,false) && battery_checks==checks);
+ }
+ hold_path="battery.sav.tmp";hold_next=1;
+ unsigned writes=__atomic_load_n(&battery_writes,__ATOMIC_RELAXED);
+ memset(ram,180,128);
+ assert(bb_save_queue());
+ assert(!bb_save_timer_tick(300180,false) && battery_checks==checks);
+ wait_held();
+ for(int frame=181;frame<=190;frame++){
+  memset(ram,frame,128);
+  assert(!bb_save_timer_tick(300000+frame,false) && battery_checks==checks && point()==99);
+ }
+ position=71;release();
+ for(int attempts=0;!bb_save_timer_tick(300191,false);attempts++){
+  assert(attempts<2000);
+  usleep(1000);
+ }
+ bb_save_settle();disk(180);assert(point()==71 && battery_checks==checks);
+ assert(__atomic_load_n(&battery_writes,__ATOMIC_RELAXED)==writes+1);
+
+ /* The second point is due on schedule with RAM still changing. A blocked
+  * write misses its deadline and cannot publish even after it succeeds. */
+ for(int frame=1;frame<180;frame++){
+  memset(ram,frame,128);
+  assert(!bb_save_timer_tick(600191+frame,false) && battery_checks==checks);
+ }
+ memset(ram,180+1,128);hold_next=1;held=released=0;
+ assert(bb_save_queue() && !bb_save_timer_tick(600371,false));
+ wait_held();
+ assert(!bb_save_timer_tick(606000,false));
+ release();
+ assert(bb_save_flush());
+ assert(!bb_save_timer_tick(606001,false) && point()==71 && battery_checks==checks);
+ assert(bb_save_end(false));
+}
 int main(int argc,char **argv)
 {
  assert(argc==2 && !chdir(argv[1]) && getcwd(top,sizeof(top)));main_thread=pthread_self();
 
+ if(want("timer-battery"))timer_battery();
+
  /* 1a: no memory at the pause, an older pause's point waiting behind other work: none is made (nothing
   * written before the card), the older one lands, the end makes the newest */
  if(want("oom-queued")){fresh_dir("oom-queued");
- begin();gate=0;held=0;bb_later(gate_job,NULL);wait_held();
+ begin();gate=0;held=0;bb_later(BB_JOB_STATE,gate_job,NULL);wait_held();
  position=42;assert(bb_save_pause_take());bb_save_pause_put();bb_save_pause_over();
  position=60;fail_alloc=1;assert(!bb_save_pause_take());fail_alloc=0;
  assert(point()==99);
@@ -125,7 +243,7 @@ int main(int argc,char **argv)
   * waiting older one is replaced, the newest is on the card */
  }
  if(want("calloc-queued")){fresh_dir("calloc-queued");
- begin();gate=0;held=0;bb_later(gate_job,NULL);wait_held();
+ begin();gate=0;held=0;bb_later(BB_JOB_STATE,gate_job,NULL);wait_held();
  position=42;assert(bb_save_pause_take());bb_save_pause_put();bb_save_pause_over();
  position=60;fail_alloc=2;assert(bb_save_pause_take());fail_alloc=0;
  assert(point()==99);
@@ -163,6 +281,47 @@ int main(int argc,char **argv)
  release();void *ok;assert(!pthread_join(t,&ok) && ok);bb_save_settle();
  assert(point()==60 && backup()==42 && !bb_save_final_failed());
  assert(bb_save_end(false));bb_save_settle();
+ }
+
+ if(want("quit-latest-pause")){
+  fresh_dir("quit-latest-pause");begin();
+  gate=0;bb_later(BB_JOB_STATE,gate_job,NULL);wait_held();
+  position=20;assert(bb_save_pause_take());bb_save_pause_put();bb_save_pause_over();
+  position=30;assert(bb_save_pause_take());
+  assert(bb_save_state_end(BB_SLOT_CONTINUE,true) && bb_save_end(false));
+  __atomic_store_n(&gate,1,__ATOMIC_RELEASE);bb_save_settle();
+  assert(point()==30 && backup()==99 && !bb_save_final_failed());
+ }
+ if(want("load-queued-refusal"))load_queued_pause("load-queued-refusal",false);
+ if(want("load-queued-write-error"))load_queued_pause("load-queued-write-error",true);
+ if(want("load-after-checkpoint")){
+  fresh_dir("load-after-checkpoint");begin();
+  position=20;assert(bb_save_pause_take());bb_save_pause_over();
+  position=30;assert(bb_save_checkpoint(true));
+  assert(point()==30 && backup()==99);
+  position=40;
+  assert(bb_save_state(BB_SLOT_CONTINUE,false));
+  assert(position==30 && point()==30 && backup()==99 && !bb_save_final_failed());
+  assert(bb_save_end(false));bb_save_settle();
+  puts("Continue load restores the checkpoint after an older held snapshot PASS");
+ }
+ if(want("quit-exit-inflight")){
+  quit_exit_inflight("quit-exit-success",false,false);
+  quit_exit_inflight("quit-exit-retry",true,false);
+  quit_exit_inflight("quit-exit-failure",true,true);
+  puts("Close settles an in-flight battery write before publishing Continue on success or retry PASS");
+ }
+ if(want("quit-linear-discard")){
+  fresh_dir("quit-linear-discard");begin();
+  memset(ram,0x31,128);assert(bb_save_flush());
+  memset(ram,0x42,128);position=72;block_tmp(true);
+  allow_linear=true;fail_alloc=3;
+  assert(bb_save_state_end(BB_SLOT_CONTINUE,true) && bb_save_end(false));bb_save_settle();
+  assert(linear_block && bb_save_final_failed() && point()==99);
+  bb_save_final_discard();
+  assert(!linear_block && !bb_save_final_failed() && point()==99);
+  block_tmp(false);allow_linear=false;disk(0x31);
+ }
 
  /* A heap allocation can fail even though a separate linear block is free.
   * A failed write retains that block. Retry publishes it and the main thread
@@ -171,8 +330,9 @@ int main(int argc,char **argv)
   fresh_dir("linear-snapshot");begin();
   hold_next=1;fail_held=1;position=71;allow_linear=true;fail_alloc=3;
   assert(bb_save_state_end(BB_SLOT_CONTINUE,true));
+  assert(bb_save_end(false));
   wait_held();assert(linear_block && point()==99);
-  release();assert(bb_save_end(false));bb_save_settle();
+  release();bb_save_settle();
   bb_save_collect();assert(linear_block && bb_save_final_failed() && !bb_save_final_uncaptured());
   assert(bb_save_final_retry() && point()==71 && backup()==99);
   bb_save_collect();assert(!linear_block);
@@ -188,7 +348,6 @@ int main(int argc,char **argv)
 
  /* 2a: the older write fails after the newer point was taken: the newer one lands, the older is let go;
   * Retry and the ordinary end never put it back */
- }
  if(want("late-failure-retry")){fresh_dir("late-failure-retry");
  begin();hold_next=1;fail_held=1;position=42;assert(bb_save_pause_take());bb_save_pause_put();bb_save_pause_over();wait_held();
  position=60;assert(bb_save_pause_take());bb_save_pause_put();
@@ -226,7 +385,7 @@ int main(int argc,char **argv)
   fresh_dir(lost_end[i]);begin();
   bool older=i&1,end=i<2;
   if(older){hold_next=1;position=20;assert(bb_save_pause_take());bb_save_pause_put();bb_save_pause_over();wait_held();}
-  else {gate=0;held=0;bb_later(gate_job,NULL);wait_held();}
+  else {gate=0;held=0;bb_later(BB_JOB_STATE,gate_job,NULL);wait_held();}
   position=42;assert(bb_save_pause_take());bb_save_pause_put();bb_save_pause_over();
   assert(bb_save_writing("game.state10",NULL));
   position=60;fail_alloc=1;

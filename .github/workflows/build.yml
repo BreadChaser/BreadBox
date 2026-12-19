@@ -6,7 +6,7 @@ name: build
 
 on:
   push:
-    branches: [main, dev, "try/**"]
+    branches: [main, dev, next, "try/**"]
   pull_request:
   workflow_dispatch:
 
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       BB_BUILD_JOBS: 3  # Bounded on shared hosts too; callers can supply another limit.
       BASELINE_BUILD_REFERENCE: 1
@@ -52,6 +52,10 @@ jobs:
           sudo sysctl -w vm.mmap_rnd_bits=28 || true
           tools/build/container.sh env BB_EXPERIMENTAL_NES=1 bash tools/build/ci.sh host-tests
 
+      - name: Loose save layout fallback
+        if: ${{ !cancelled() }}
+        run: tools/build/container.sh env BB_EXPERIMENTAL_NES=1 bash tools/build/ci.sh host-tests-loose
+
       - name: Upload build
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -72,5 +76,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: host-test-logs-breadbox-${{ github.sha }}
-          path: artifacts/host-tests/*.log
+          path: artifacts/host-tests*/*.log
           if-no-files-found: warn

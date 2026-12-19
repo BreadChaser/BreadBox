@@ -1,4 +1,6 @@
 #include "clip.h"
+#include "bb_paths.h"
+#include "cold_code.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -155,12 +157,23 @@ static bool save_inputs(void)
     }
     return ok;
 }
+static BB_MENU_CODE FILE *open_input(const char *base)
+{
+    FILE *f=open_ext(".inp","rb");
+    if (!f && !strncmp(base, BBP_RECORDINGS_DIR "/", sizeof(BBP_RECORDINGS_DIR))) {
+        int length=snprintf(base_path,sizeof(base_path),BBP_LEGACY_RECORDING_FMT,base+sizeof(BBP_RECORDINGS_DIR));
+        if(length>=0 && length<(int)sizeof(base_path))f=open_ext(".inp","rb");
+    }
+    return f;
+}
+
 bool clip_open(const char *base, const char *serial)
 {
     clip_close();
     if (strlen(base)>=sizeof(base_path)) return fail("Clip path too long");
     snprintf(base_path,sizeof(base_path),"%s",base);
-    FILE *f=open_ext(".inp","rb"); if (!f) return fail("Recording not found");
+    FILE *f=open_input(base);
+    if (!f) return fail("Recording not found");
     unsigned char h[HEADER_BYTES];
     bool ok=fread(h,1,sizeof(h),f)==sizeof(h) && !memcmp(h,"PSX3DINP",8) && get32(h+8)==1 &&
         get32(h+12)==HEADER_BYTES && get32(h+16)==FRAME_BYTES && get32(h+28)==CLIP_CHECK_INTERVAL &&

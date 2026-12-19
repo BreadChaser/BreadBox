@@ -2,9 +2,11 @@
 """Pack the libretro-database cheat lists into one indexed file per system (romfs:/cheats/<system>.bbc).
 
   python3 -I tools/cheats/pack.py <libretro-database checkout> <output directory>
+  python3 -I tools/cheats/pack.py --nes-only <libretro-database checkout> <output directory> --nes-headers <catalogue.json>
 
 Systems: ps1 (key = file name), gba and gb (Game Boy and Color): key = CRC-32 of the whole ROM (big endian), taken from the
 no-intro list of retail dumps, so a ROM hack or a modified file never gets a list made for the original.
+NES keys combine the No-Intro headerless (.unh) CRC of PRG and CHR with the verified cartridge layout.
 Format (little endian), read by app/ui/bb_cheatdb.c (version 3):
   header 32 bytes: "BBCH", version 3, key length, record count, index offset, data offset, file size, header CRC-32
   record: key (key length bytes) + offset of the game's table in the data + entry count (2 x u32)
@@ -12,7 +14,7 @@ Format (little endian), read by app/ui/bb_cheatdb.c (version 3):
     size, text size, text CRC-32, number of the block's first entry (5 x u32)
   block: zlib of about 4 KiB of lines "<type>\t<description>\t<code>\n" (whole entries), so a row can be read without
     inflating a whole game: the app keeps a small index and two or three blocks in memory, never the list.
-Types: p PlayStation, c GBA CodeBreaker, g Game Boy GameShark (RAM write), n Game Genie.
+Types: p PlayStation, c GBA CodeBreaker, g Game Boy GameShark, n Game Genie, r NES RAM or mixed.
 Left out (the core cannot run them, so a list of them would only be switches that do nothing): GBA codes in a
 format gpSP cannot run (encrypted seeds, eight plus eight digits) and Game Boy GameShark types other than 01.
 Also left out: an empty code, or a code that still needs a typed value ("?", "XX").
@@ -23,6 +25,9 @@ import re
 import struct
 import sys
 import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nes_catalog
 
 GBA_CODE_MAX = 1023   # gpSP refuses a longer code ("Cheats are too big")
 HEX = re.compile(r'^[0-9A-Fa-f]+$')
@@ -240,17 +245,31 @@ def classify_gb(code):
     return 'b', '+'.join(out)   # mixed or unknown: not applied as a whole
 
 
-def parse_dat(path):
-    """-> list of (name, serial, crc int)"""
+def parse_dat(path, rom_suffix=None, digests=None):
+    """Return (name, serial, CRC-32) entries. Optionally retain the selected ROMs' SHA-1s."""
     text = read_text(path)
     games = []
     for g in re.finditer(r'^game \((.*?)^\)', text, re.M | re.S):
         body = g.group(1)
         nm = re.search(r'^\s*(?:name|comment) "(.*?)"', body, re.M)
         sr = re.search(r'serial "(.*?)"', body)
-        cr = re.search(r'crc ([0-9A-Fa-f]{8})', body)
-        if nm and cr:
-            games.append((nm.group(1), sr.group(1) if sr else '', int(cr.group(1), 16)))
+        if not nm:
+            continue
+        crc_pattern = r'crc ([0-9A-Fa-f]{8})'
+        if rom_suffix is None:
+            first_crc = re.search(crc_pattern, body)
+            crcs = [first_crc.group(1)] if first_crc else []
+        else:
+            rom_pattern = r'rom \( name "[^"\n]+%s"[^\n]*?\b' % re.escape(rom_suffix)
+            by_hash = re.findall(rom_pattern + crc_pattern + r'([^\n]*)', body)
+            crcs = [crc for crc, _ in by_hash]
+            if digests is not None:
+                for crc, fields in by_hash:
+                    digest = re.search(r'\bsha1 ([\da-fA-F]{40})\b', fields)
+                    if digest:
+                        digests.setdefault((nm.group(1), int(crc, 16)), set()).add(digest[1].lower())
+        for crc in crcs:
+            games.append((nm.group(1), sr.group(1) if sr else '', int(crc, 16)))
     return games
 
 
@@ -394,20 +413,35 @@ def pack_ps1(root, out):
     return 'ps1: %d files, %d entries (none cut; the longest list: %d entries, %s), %d bytes' % (len(records), kept, biggest[0], biggest[1], size)
 
 
-def pack_nintendo(root, out, systems, outname, classify, key_of):
+def pack_nintendo(root, out, systems, outname, classify, nes_keys=None):
     """One file for the systems named (Game Boy and Game Boy Color share one: their ROM CRC-32s never collide)."""
     per_key, unmatched, matched_files, files_total = {}, [], 0, 0
     for system in systems:
         folder = os.path.join(root, 'cht', 'Nintendo - ' + system)
-        games = parse_dat(os.path.join(root, 'metadat', 'no-intro', 'Nintendo - %s.dat' % system))
-        by_title = {}
+        digests = {} if nes_keys is not None else None
+        games = parse_dat(os.path.join(root, 'metadat', 'no-intro', 'Nintendo - %s.dat' % system),
+                          '.unh' if nes_keys is not None else None, digests)
+        by_title, by_crc = {}, {}
         for name, serial, crc in games:
             by_title.setdefault(norm(split_name(name)[0]), []).append((name, serial, crc))
+            if nes_keys is not None:
+                by_crc.setdefault(crc, set()).add(name)
         for f in sorted(os.listdir(folder)):
             if not f.endswith('.cht'):
                 continue
             files_total += 1
             found = match_keys(f, by_title)
+            if nes_keys is not None:
+                # NES ROM patches can affect the wrong code on a different revision or region.
+                title = norm(DEVICES.sub('', f[:-4]))
+                found = [game for game in found if norm(game[0]) == title]
+                keys = []
+                for name, _, crc in found:
+                    hashes = digests.get((name, crc), ())
+                    if len(by_crc[crc]) == 1 and len(hashes) == 1:
+                        keys.extend(nes_keys.get((name, crc, next(iter(hashes))), ()))
+            else:
+                keys = [struct.pack('>I', crc) for _, _, crc in found]
             entries = []
             listed = cht_entries(read_text(os.path.join(folder, f)))
             # A CodeBreaker file with an encryption seed (an entry that is one 9xxxxxxx word, "(M) Must Be On") holds only ciphertext after
@@ -418,34 +452,54 @@ def pack_nintendo(root, out, systems, outname, classify, key_of):
                 c = classify(code)
                 if c and desc:
                     entries.append(('e' if seeded and c[0] == 'c' else c[0], desc, c[1]))
-            if not found:
+            if not keys:
                 unmatched.append(f)
                 continue
             matched_files += 1
-            for name, serial, crc in found:
-                key = struct.pack('>I', crc)
+            for key in keys:
                 per_key.setdefault(key, []).extend(entries)
     records, kept, left_out = [], 0, 0
     for key, lists in per_key.items():
-        runnable = [e for e in lists if e[0] in 'cgn']
+        runnable = [e for e in lists if e[0] in 'cgnr']
         left_out += len(lists) - len(runnable)
         merged = merge(runnable)
         if merged:
             records.append((key, merged))
             kept += len(merged)
-    size = write_db(os.path.join(out, outname), 4, records, outname[:-4])
+    if nes_keys is not None and not records:
+        raise ValueError("no cheat lists matched an audited NES cartridge layout")
+    size = write_db(os.path.join(out, outname), nes_catalog.KEY.size if nes_keys is not None else 4,
+                    records, outname[:-4])
     return '%s: %d of %d cheat files matched a known game, %d keys, %d entries (%d the core cannot run left out), %d bytes' % (
         outname, matched_files, files_total, len(records), kept, left_out, size)
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    nes_only = '--nes-only' in args[:1]
+    if nes_only:
+        args = args[1:]
+        if len(args) != 4 or args[2] != '--nes-headers':
+            sys.exit(__doc__)
+        try:
+            nes_keys = nes_catalog.catalogue(args[3])
+        except (OSError, TypeError, KeyError, ValueError) as error:
+            sys.exit(f"NES catalogue: {error}")
+        args = args[:2]
+    if len(args) != 2:
         sys.exit(__doc__)
-    root, out = sys.argv[1], sys.argv[2]
+    root, out = args
     os.makedirs(out, exist_ok=True)
-    print(pack_ps1(root, out))
-    print(pack_nintendo(root, out, ['Game Boy Advance'], 'gba.bbc', classify_gba, 'crc'))
-    print(pack_nintendo(root, out, ['Game Boy', 'Game Boy Color'], 'gb.bbc', classify_gb, 'crc'))
+    if nes_only:
+        try:
+            print(pack_nintendo(root, out, ['Nintendo Entertainment System'], 'nes.bbc',
+                                nes_catalog.classify_code, nes_keys))
+        except ValueError as error:
+            sys.exit(f"NES catalogue: {error}")
+    else:
+        print(pack_ps1(root, out))
+        print(pack_nintendo(root, out, ['Game Boy Advance'], 'gba.bbc', classify_gba))
+        print(pack_nintendo(root, out, ['Game Boy', 'Game Boy Color'], 'gb.bbc', classify_gb))
     print('blocks: %(blocks)d, the largest block text %(max_block_text)d bytes, the most blocks in one game %(max_blocks)d' % STATS)
 
 

@@ -3,14 +3,14 @@
 from pathlib import Path
 import json, re, sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from coremk import ROOT, image_room, loadable_kib, resets_data, session_kib
+from coremk import ROOT, loadable_kib, resets_data, session_extent, session_slots
 
 def replace_once(text, old, new):
     if text.count(old) != 1:
         raise ValueError(f'linker template expected one occurrence of {old!r}, got {text.count(old)}')
     return text.replace(old, new, 1)
 
-GTE_TABLE_OFFSET = 0x4727c8 - 0x471df8  # from __psx3d_core_rodata_start, as measured on trunk c72335b1
+GTE_TABLE_OFFSET = 0x4727c8 - 0x471df8  # from __psx3d_core_rodata_start
 
 def generate(script, libraries, systems=("gba", "ps1"), cores=("gba",), reset=()):
     """systems: every system of the app; cores: those with systems/<id>/core.mk;
@@ -108,7 +108,7 @@ WINDOWS = (  # name, form, kind, template text, what grows into the window
      'render-to-texture and UI cold code'),
     # The frontend's PSX3D_COLD code ends where the cores' cold code (pinned) begins.
     ('cold', 'before', 'text', '\t\t*pcsx_rearmed_libretro_ctr.a:(.psx3d_cold.text .psx3d_cold.text.*)', 'PSX3D_COLD code'),
-    ('text', 'end', 'text', '\t\tKEEP( *(.fini) )\n\t\t. = ALIGN(4);\n', 'late cold code'),
+    ('text', 'end', 'text', '\t\t/* End of the fixed text window. */\n', 'late cold code'),
     ('sysconst', 'slot', 'rodata', '\t\t. = . + ((0x9b0 - .) & 0xfff);\n\t\t*(.sys.*.rodata', 'frontend constants'),
     ('rodata', 'section', 'rodata', '\t__exidx_end = .;\n', 'frontend strings and constants'),
     ('data', 'section', 'data', '\t__bss_start__ = .;\n', 'frontend data'),
@@ -122,7 +122,7 @@ def window_check(name, kind, address, what, limit=None):
             f'\t\tASSERT(ABSOLUTE(.) <= {limit or address:#x}, "fixed layout window {name} ({kind}: {what}) ends at {address:#x}: '
             f'mark new definitions BB_MENU_CODE / BB_MENU_CONST / BB_MENU_DATA / BB_LATE_BSS (cold_code.h)");\n')
 
-def fix_windows(script, windows, image_end=None):
+def fix_windows(script, windows, image_end=None, system_data_start=None):
     """windows: {name: address} from data-pins.json; every window of WINDOWS must be given. image_end: the
     pinned end of the data segment's mapped memory, which late zeroed state (BB_LATE_BSS) must not pass."""
     if set(windows) != {name for name, *_ in WINDOWS}:
@@ -132,6 +132,12 @@ def fix_windows(script, windows, image_end=None):
                           '\t\t. = ABSOLUTE(0x2a8318);')
     script = replace_once(script, '\t\t/* The rest of the frontend, in link order. */',
                           '\t\t__bb_window_frontend_start = ABSOLUTE(.);\n\t\t/* The rest of the frontend, in link order. */')
+    if system_data_start is not None:
+        anchor = '\t\t*(.sys.*.data .sys.*.data.*)'
+        # The first GBA data item already has a measured address. Leave usable room
+        # before it when an app service shrinks, just like the frontend string window.
+        check = window_check('sysdata', 'data', system_data_start, 'frontend initialized variables')
+        script = replace_once(script, anchor, f'\t\t{check}\t\t. = ABSOLUTE({system_data_start:#x});\n{anchor}')
     for name, form, kind, old, what in WINDOWS:
         address = int(windows[name], 16)
         check = window_check(name, kind, address, what)
@@ -170,23 +176,23 @@ def fix_windows(script, windows, image_end=None):
     return script
 
 def session_state(script, loadable):
-    """loadable: [(id, image room, session bytes)]. The glue's session-only zeroed state (BB_SESSION_BSS) as an INFO
-    overlay at the end of the core's slot in the executable arena: it moves nothing in the image."""
-    slots = [entry for entry in loadable if entry[2]]
-    if len(slots) > 1:
-        raise ValueError('only one loadable core may have session state (one .bb_session.bss input)')
-    for system, room, size in slots:
-        if not re.fullmatch(r'[a-z][a-z0-9]{1,7}', system):
-            raise ValueError('invalid loadable id')
-        script = replace_once(script, '    .sys.unclaimed __bb_image_end (INFO)', f"""    .bb_session.{system} ALIGN(ndrc_bss, 0x1000) + {room:#x} (INFO) :
+    """Place the shared runner's zeroed state after every core image, in the executable arena."""
+    if not any(size for _, _, size in loadable):
+        return script
+    if any(not re.fullmatch(r'[a-z][a-z0-9]{1,7}', system) for system, _, _ in loadable):
+        raise ValueError('invalid loadable id')
+    system = loadable[0][0] if len(loadable) == 1 else 'shared'
+    room, size = session_extent(loadable)
+    return replace_once(script, '    .sys.unclaimed __bb_image_end (INFO)', f"""    .bb_session.{system} ALIGN(ndrc_bss, 0x1000) + {room:#x} (INFO) :
     {{
         __bb_{system}_session_start = .;
         *(.bb_session.bss .bb_session.bss.*)
         __bb_{system}_session_end = .;
     }} :NONE
     ASSERT(SIZEOF(.bb_session.{system}) <= {size:#x}, "{system} session state (BB_SESSION_BSS) exceeds its slot")
+    ASSERT(ALIGN(ndrc_bss, 0x1000) - ndrc_bss + {room + size:#x} <= __bb_exec_size,
+        "loadable core images and session state exceed executable arena")
     .sys.unclaimed __bb_image_end (INFO)""")
-    return script
 
 
 if __name__ == '__main__':
@@ -200,9 +206,9 @@ if __name__ == '__main__':
     if sorted(systems) == ['gba', 'ps1']:  # the shipping profile; other system sets are experiments
         pins = json.loads((ROOT/'tools/layout/data-pins.json').read_text())
         start, _, mapped = (int(value, 16) for value in pins['load']['RW'])
-        result = fix_windows(result, pins['windows'], start + mapped)
-    loadable = [(s, image_room(s), session_kib(s) * 1024) for s in sys.argv[1:]
-                if (ROOT/'systems'/s/'core.mk').exists() and loadable_kib(s)]
+        system_data_start = int(pins['symbols']['gpsp_open_gba_bios_rom'], 16)
+        result = fix_windows(result, pins['windows'], start + mapped, system_data_start)
+    loadable = session_slots(s for s in sys.argv[1:] if (ROOT/'systems'/s/'core.mk').exists())
     result = session_state(result, loadable)
     out = ROOT/'build/3ds/core-first-breadbox.ld'
     if not out.exists() or out.read_text() != result:

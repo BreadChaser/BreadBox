@@ -15,7 +15,8 @@ if sid=='gba':
  a=src.index('static const char *const filters[]');b=src.index('static const char *solar_value',a)
  parts.append(src[a:b])
 if sid=='nes':
- a=src.index('static bb_probe_result probe(');b=src.index('static bb_profile profile;',a)
+ parts.append('#include "cold_code.h"\n')
+ a=src.index('static const char *const sizes[]');b=src.index('static bb_profile profile',a)
  parts.append(src[a:b])
 if sid=='gb':
  parts.append('#include "gb_cart.h"\n#include "gb_retro.h"\n')
@@ -25,10 +26,16 @@ pause=(r/'app/ui/bb_pause.c').read_text()
 parts.append(re.search(r'static const char \*const kind_name\[\]=\{.*?\};',pause)[0])
 budget=re.search(r'\.budget\s*=\s*(\{\{.*?\}\})',src,re.S)
 assert budget, sid+': missing memory budget'
+if sid in ('gb','nes'):
+ parts[0]+='#include "loadable.h"\n'
 parts.append('static const bb_budget budgets[]='+budget[1]+';\n')
 parts.append('int main(void){\nfor(unsigned m=0;m<BB_MODELS;m++){assert(budgets[m].heap_kib>0 && budgets[m].exec_kib>0 && budgets[m].keep_kib==0); }\n')
 if sid in ('gba','nes','gb'):
- parts.append('assert(sizeof(settings)/sizeof(*settings)==%d);' % {'gba':6,'gb':6}.get(sid,3))
+ parts.append('assert(sizeof(settings)/sizeof(*settings)==%d);' % {'gba':6,'gb':6,'nes':7}[sid])
+ if sid=='nes':
+  parts.append('assert(!strcmp(settings[4].key,"show_fps") && settings[4].kind==BB_SET_TOGGLE && (settings[4].flags&BB_SET_LIVE));')
+ if sid in ('gb','nes'):   # their sound follows the volume slider: no Audio row
+  parts.append('for(unsigned i=0;i<sizeof(settings)/sizeof(*settings);i++)assert(strcmp(settings[i].key,"audio"));')
  parts.append('''
  for(unsigned i=0;i<sizeof(settings)/sizeof(*settings);i++){
   const bb_setting_desc *s=&settings[i];assert(s->key && *s->key && s->label && *s->label);
@@ -43,15 +50,6 @@ if sid in ('gba','nes','gb'):
   }
  }
 ''')
-if sid=='nes':
- parts.append('''
- bb_content_id id={0};char error[128];
- assert(identify("fixture.nes",NULL,&id,error,sizeof(error)) && id.key[0] && id.crc);
- unsigned char header[16];FILE *f=fopen("fixture.nes","rb");assert(f && fread(header,1,16,f)==16);fclose(f);
- bb_probe_input in={.head=header,.head_len=16,.size=24592,.name="fixture.nes"};bb_entry entry;
- assert(probe(&in,&entry)==BB_PROBE_YES && entry.title[0]);
- header[0]=0;assert(probe(&in,&entry)==BB_PROBE_NO);
- ''')
 if sid=='gb':
  parts.append('''
  bb_content_id id={0};char error[128];
@@ -88,20 +86,22 @@ parts.append('''
 ''')
 with tempfile.TemporaryDirectory(prefix='bb-conformance-schema-') as td:
  p=Path(td)
- # sys_gb.c includes the build's generated "../../build/systems/gb/loadable.h": write the same header (coremk, from
+ # Loadable adapters include a generated loadable.h: write the same header (coremk, from
  # core.mk alone) into this temporary tree and let -I<tmp>/inc/sys resolve that path, so no build has to run first.
  gen=[]
- if sid=='gb':
+ if sid in ('gb','nes'):
   sys.path.insert(0,str(r/'tools/build'))
   from coremk import loadable_header
-  (p/'build/systems/gb').mkdir(parents=True);(p/'inc/sys').mkdir(parents=True)
-  (p/'build/systems/gb/loadable.h').write_text(loadable_header('gb'))
-  gen=['-iquote',str(p/'inc/sys')]
- subprocess.run(['cc','-std=gnu11','-fsyntax-only',*gen,*(['-DBB_RETRO_SPEED'] if sid=='gb' else []),'-include','stddef.h','-include','string.h','-include','stdlib.h','-DlinearAlloc=malloc','-DlinearFree=free','-Itests/app/host','-Iapp/ui','-Iinclude/breadbox','-Iplatform/3ds','-Isystems/gba','-Isystems/common','-Icore/deps/libretro-common/include',str(r/f'systems/{sid}/sys_{sid}.c')],cwd=r,check=True)
+  folder=p/'build/systems'/sid
+  folder.mkdir(parents=True);(p/'inc/sys').mkdir(parents=True)
+  (folder/'loadable.h').write_text(loadable_header(sid))
+  gen=['-iquote',str(p/'inc/sys'),'-I'+str(folder)]
+ flags=['-DBB_RETRO_SPEED'] if sid in ('gb','nes') else []
+ if sid=='nes':flags.extend(('-DBB_RETRO_CONTENT_BUFFER','-DBB_STATE_PREFLIGHT','-DBB_CHEAT_EXTENDED_KEY'))
+ subprocess.run(['cc','-std=gnu11','-fsyntax-only',*gen,*flags,'-include','stddef.h','-include','string.h','-include','stdlib.h','-DlinearAlloc=malloc','-DlinearFree=free','-Itests/app/host','-Iapp/ui','-Iinclude/breadbox','-Iplatform/3ds','-Isystems/gba','-Isystems/common','-Icore/deps/libretro-common/include',str(r/f'systems/{sid}/sys_{sid}.c')],cwd=r,check=True)
  (p/'check.c').write_text(''.join(parts))
- if sid=='nes':subprocess.run([sys.executable,str(r/'systems/nes/tests/make-rom.py'),str(p/'fixture.nes')],check=True)
  if sid=='gb':subprocess.run([sys.executable,str(r/'systems/gb/tests/make-rom.py'),str(p/'fixture.gb')],check=True)
  extra={'gba':['systems/gba/gba_color.c','-lm'], 'gb':['-Isystems/gb','systems/gb/gb_cart.c']}.get(sid,[])
- subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Wno-unused-function','-Wno-misleading-indentation','-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-fsanitize=address,undefined','-fno-sanitize-recover=all','-Itests/app/host','-Iapp/ui','-Iinclude/breadbox','-Iplatform/3ds','-Isystems/gba','-Isystems/common','-Icore/deps/libretro-common/include',str(p/'check.c'),*extra,'-lz','-o',str(p/'check')],cwd=r,check=True)
+ subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Wno-unused-function','-Wno-misleading-indentation','-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-fsanitize=address,undefined','-fno-sanitize-recover=all',*gen,'-Itests/app/host','-Iapp/ui','-Iinclude/breadbox','-Iplatform/3ds','-Isystems/gba','-Isystems/common','-Icore/deps/libretro-common/include',str(p/'check.c'),*extra,'-lz','-o',str(p/'check')],cwd=r,check=True)
  subprocess.run([str(p/'check')],cwd=p,check=True)
 print(sid+': compiled production settings schema + seven shared pause rows PASS')

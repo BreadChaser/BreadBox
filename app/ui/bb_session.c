@@ -10,11 +10,25 @@
 #ifdef __3DS__
 #include "cold_code.h"
 #endif
+#ifndef BB_FRAME_SPEED
+#define BB_FRAME_SPEED
+#endif
+#ifndef BB_LATE_BSS
+#define BB_LATE_BSS
+#endif
 #ifndef BB_LATE_COLD
 #define BB_LATE_COLD __attribute__((noinline))
 #endif
 #ifndef BB_MENU_CODE
 #define BB_MENU_CODE __attribute__((noinline))
+#endif
+#ifdef __3DS__
+#define SESSION_COLD __attribute__((optimize("Oz")))
+#else
+#define SESSION_COLD
+#endif
+#ifndef BB_COLD_SIZE
+#define BB_COLD_SIZE
 #endif
 /* Game Boy builds (-DBB_RUNNER_GAPS): what only the Game Boy calls goes to the layout's gaps; other builds never link it. */
 #ifdef BB_RUNNER_GAPS
@@ -26,18 +40,29 @@ static const bb_system_t *active;
 static bool resume_requested;
 bool bb_session_resume_requested(void){return resume_requested;}
 bool bb_session_stereo;
-const bb_system_t *bb_session_system(void) { return active; }
-bool bb_session_active(void) { return active!=NULL; }
-bool bb_session_begin(const bb_system_t *s,const bb_launch *l)
+BB_FRAME_SPEED const bb_system_t *bb_session_system(void) { return active; }
+BB_FRAME_SPEED bool bb_session_active(void) { return active!=NULL; }
+#if BB_PROGRESS_PATHS
+BB_MENU_CODE const char *bb_session_progress_folder(const char *key)
+{
+ return key && active && active->shell && active->shell->progress_folder ? active->shell->progress_folder(key) : NULL;
+}
+#endif
+/* Only the active game can own the extra Pause Undo row. */
+#include "bb_session_undo.h"
+void (*bb_session_undo)(void) BB_LATE_BSS;
+SESSION_COLD BB_MENU_CODE bool bb_session_begin(const bb_system_t *s,const bb_launch *l)
 {
  (void)l;
  if(active || !s || s->abi!=BB_SYSTEM_ABI)return false;
+ if(!(s->models & (1u<<bb_platform_model())))return false;
  if(!bb_platform_release_menu())return false;
  for(unsigned i=0;i<bb_system_count;i++) {
   const bb_shell_ops *ops=bb_systems[i]->shell;
   if(ops && ops->release_menu)ops->release_menu();
  }
  if(!bb_platform_budget(s)) {bb_platform_restore_menu();return false;}
+ bb_session_undo=NULL;
  active=s;
  if(!bb_platform_claim(s)) {active=NULL;bb_platform_restore_menu();return false;}
  bb_session_stereo=false;return true;
@@ -47,20 +72,23 @@ bool bb_session_begin(const bb_system_t *s,const bb_launch *l)
 static bool abandoned;
 void bb_exit_abandon(void) { __atomic_store_n(&abandoned,true,__ATOMIC_RELEASE); }
 bool bb_exit_abandoned(void) { return __atomic_load_n(&abandoned,__ATOMIC_ACQUIRE); }
-void bb_session_end(void)
+BB_COLD_SIZE void bb_session_end(void)
 {
+ extern void history_session_begin(bool enable, const char *group) __attribute__((weak));
+ bb_session_undo=NULL;
+ if(history_session_begin)history_session_begin(false,NULL);
  if(bb_exit_abandoned()) {bb_session_stereo=false;active=NULL;return;}   /* the core's threads still use the loan */
  bb_platform_drop();bb_session_stereo=false;active=NULL;bb_platform_restore_menu();
 }
 void bb_session_set_stereo(bool enabled) { bb_session_stereo=enabled; }
-static void normalized(const char *s,char out[128])
+SESSION_COLD static void normalized(const char *s,char out[128])
 {
  unsigned n=0;
  for(;s && *s && n<127;s++)if((*s>='a'&&*s<='z')||(*s>='0'&&*s<='9')||(*s>='A'&&*s<='Z'))
   out[n++]=*s>='A'&&*s<='Z'?*s+32:*s;
  out[n]=0;
 }
-const bb_system_t *bb_system_folder(const char *name)
+SESSION_COLD const bb_system_t *bb_system_folder(const char *name)
 {
  char n[128],hint[128];normalized(name,n);
  for(unsigned i=0;i<bb_system_count;i++)for(const char *const *h=bb_systems[i]->folder_hints;h && *h;h++) {
@@ -98,7 +126,7 @@ const bb_system_t *bb_system_continue_adapter(const char *path)
  return ops && ops->continue_path && !ops->continue_capture && !ops->legacy_continue?match:NULL;
 }
 __attribute__((section(".psx3d_cold.text")))
-const bb_system_t *bb_system_probe_path(const char *path,bb_entry *entry)
+SESSION_COLD const bb_system_t *bb_system_probe_path(const char *path,bb_entry *entry)
 {
  if(!path)return NULL;
  unsigned char *head=NULL;size_t need=0,n=0;bool candidate=false;
@@ -133,7 +161,7 @@ const bb_system_t *bb_system_for_path(const char *path) {return bb_system_probe_
 bool room_show_hands = false;
 int sw_room3d = 30;   // room3d=30|60|off: the Old 3DS's room in 3D (video.c); defined here with its switch
 float sw_quitturn = .7f;   // quitturn=<seconds>: the confirmed Quit's turn and fade (home.c)
-bool bb_system_switch(const char *arg)
+SESSION_COLD bool bb_system_switch(const char *arg)
 {
  if(!strcmp(arg,"roomhands=on") || !strcmp(arg,"roomhands=off")){room_show_hands=!strcmp(arg,"roomhands=on");return true;}
  if(!strncmp(arg,"quitturn=",9)){sw_quitturn=strtof(arg+9,NULL);return true;}
@@ -145,7 +173,7 @@ bool bb_system_switch(const char *arg)
  }
  return false;
 }
-const char *bb_system_autostart(void)
+SESSION_COLD const char *bb_system_autostart(void)
 {
  for(unsigned i=0;i<bb_system_count;i++) {
   const bb_shell_ops *s=bb_systems[i]->shell;
@@ -172,7 +200,7 @@ void bb_system_counts(char *out,size_t cap)
  }
 }
 
-bool bb_system_init(void)
+SESSION_COLD bool bb_system_init(void)
 {
  for(unsigned i=0;i<bb_system_count;i++) {
   const bb_shell_ops *s=bb_systems[i]->shell;
@@ -183,7 +211,7 @@ bool bb_system_init(void)
  }
  return true;
 }
-void bb_system_deinit(void)
+SESSION_COLD void bb_system_deinit(void)
 {
  for(unsigned i=bb_system_count;i;) {
   const bb_shell_ops *s=bb_systems[--i]->shell;
@@ -197,12 +225,12 @@ BB_MENU_CODE void bb_system_resume(const char *path,bool enabled)
  if(!s)s=bb_system_for_path(path);
  if(s && s->shell && s->shell->resume)s->shell->resume(enabled);
 }
-const char *bb_session_title(void)
+BB_FRAME_SPEED const char *bb_session_title(void)
 {
  return active && active->shell && active->shell->title?active->shell->title():"";
 }
 
-BB_GB_GAP void bb_session_tick(void) { if(active && active->tick)active->tick(); }
+BB_FRAME_SPEED BB_GB_GAP void bb_session_tick(void) { if(active && active->tick)active->tick(); }
 __attribute__((weak)) unsigned bb_platform_model(void) {return BB_OLD;}
 int bb_setting(const bb_system_t *s,unsigned row)
 {

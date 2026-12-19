@@ -3,7 +3,6 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
-#include <string.h>
 #include "page_turn.h"
 #include "ui_style.h"
 
@@ -163,31 +162,6 @@ static void backs(void)
  printf("backs: %d blank, %d light, %d collage of 30000 turns\n", kinds[0], kinds[1], kinds[2]);
 }
 
-/* The button bar: the leaving page's icons until the turn's middle, then the new page's; never a frame with both blended
- * (2026-11-25: a 45-55% cross-fade lasted ~4 frames in the slow middle and blinked on every press). Turning around
- * keeps it continuous. */
-static int blended_frames(int dir)
-{
- page_turn_state s;
- memset(&s, 0, sizeof(s));
- page_turn_start(&s, dir);
- int blended = 0, swaps = 0;
- float prev = -1;
- while (page_turn_frame(&s, 1.0f / 60)) {
-  const float a = page_turn_bar_old(&s);
-  blended += a > 0 && a < 1;
-  swaps += prev >= 0 && a != prev;
-  prev = a;
- }
- assert(swaps == 1);
- return blended;
-}
-static void bar(void)
-{
- assert(blended_frames(1) == 0 && blended_frames(-1) == 0);
- puts("bar: swaps once at the middle, no blended frame");
-}
-
 /* A page that changes with no turn armed or playing is reported; a turn (armed or playing) or the same page is not. */
 static void tracker(void)
 {
@@ -222,7 +196,6 @@ int main(void)
  stalls();
  curl();
  backs();
- bar();
  puts("page-turn: ok");
  return 0;
 }

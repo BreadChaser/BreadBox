@@ -1,0 +1,1 @@
+extern const bb_datapack_api resident_datapack_api;

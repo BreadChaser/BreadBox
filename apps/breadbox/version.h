@@ -1,6 +1,6 @@
-// BreadBox release version. The CIA title version derives from it (tools/build/title-version.py: 0.9.5 => 25743);
-// test CIAs pass VERSION=N, a test number under the last release (0.9.4.N), shown as such.
-#define BB_VERSION "0.9.5"
+// BreadBox release version. The CIA title version derives from it (tools/build/title-version.py: 0.9.6 => 25807);
+// test CIAs pass VERSION=N, a test number above the last release (for example, 0.9.5.N), shown as such.
+#define BB_VERSION "0.9.6"
 #ifndef BB_BUILD
 // Older build scripts still pass the retired -DPSX3D_BUILD=...; accept it.
 #ifdef PSX3D_BUILD

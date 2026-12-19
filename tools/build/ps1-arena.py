@@ -17,11 +17,16 @@ for line in relocs.splitlines():
 if len(sites)!=1 or sites[0][0]!='RELOCATION RECORDS FOR [.text.new_dynarec_init]:' or 'R_ARM_CALL' not in sites[0][1]:
  raise SystemExit('expected exactly one PS1 process-memory call relocation')
 if not out.exists() or max(src.stat().st_mtime_ns,Path(__file__).stat().st_mtime_ns)>out.stat().st_mtime_ns:
- subprocess.run([os.environ.get('DEVKITARM','/opt/devkitpro/devkitARM')+'/bin/arm-none-eabi-objcopy','--globalize-symbol=ndrc_bss','--redefine-sym=svcControlProcessMemory=bb_ps1_exec_request',str(src),str(out)],check=True)
+ subprocess.run([os.environ.get('DEVKITARM','/opt/devkitpro/devkitARM')+'/bin/arm-none-eabi-objcopy',
+                 '--globalize-symbol=ndrc_bss','--globalize-symbol=reset_pending',
+                 '--redefine-sym=svcControlProcessMemory=bb_ps1_exec_request',str(src),str(out)],check=True)
 
 # The reservation follows the actual core type, not a copied struct size.
 nm=os.environ.get('DEVKITARM','/opt/devkitpro/devkitARM')+'/bin/arm-none-eabi-nm'
 rows=subprocess.check_output([nm,'-S',str(out)],text=True).splitlines()
+latch=[p for line in rows if len(p:=line.split())==4 and p[-1]=='reset_pending']
+if len(latch)!=1 or latch[0][2]!='B' or int(latch[0][1],16)!=1:
+ raise SystemExit('expected one exposed one-byte PS1 reset latch')
 sizes=[int(p[1],16) for row in rows if len(p:=row.split())==4 and p[-1]=='ndrc_bss']
 if len(sizes)!=1: raise SystemExit('expected one sized ndrc_bss')
 size=sizes[0]

@@ -1,8 +1,10 @@
 #include "covers_internal.h"
 #include "cold_code.h"
 #include <errno.h>
+extern bool shelf_scene_launch_settled;
 #ifdef __3DS__
-BB_MENU_OBJECT_TEXT_CONST;
+BB_MENU_OBJECT;
+BB_MENU_TEXT_STRINGS;
 #endif
 
 /* The shelf on screen when a game starts, kept so the return needs no card read for it: each visible box's colours
@@ -68,7 +70,7 @@ static int system_index(const bb_system_t *s)
 
 void spine_kept_path(const char *system, char *out, size_t cap)
 {
-	snprintf(out, cap, COVER_DIR "/%s/spines.pk", system);
+	snprintf(out, cap, BBP_SHELF_PACK_FMT, system);
 }
 
 static spine_kept_entry *entry_by_key(spine_kept_entry *e, int n, u64 key)
@@ -103,10 +105,12 @@ static void spine_keep(bool game)
 		games[n] = colors[i].game;
 		from[n++] = NULL;
 	}
-	bool used[SPINE_LOGO_SLOTS] = { false };
+	int nslots = SPINE_SLOT_COUNT;
+	if (nslots > (int)BB_ART_SPINE_SLOTS_MAX) nslots = (int)BB_ART_SPINE_SLOTS_MAX;
+	bool used[BB_ART_SPINE_SLOTS_MAX] = { false };
 	while (covers_core->spine_slots && logos < SPINE_KEPT_MAX) {   // the most recently shown first
 		int pick = -1;
-		for (int i = 0; i < SPINE_LOGO_SLOTS; i++) {
+		for (int i = 0; i < nslots; i++) {
 			const slot_t *t = &covers_core->spine_slots[i].slot;
 			if (used[i] || t->state != 3 || !t->tex_ok) continue;
 			if (pick < 0 || t->last_used > covers_core->spine_slots[pick].slot.last_used) pick = i;
@@ -148,7 +152,7 @@ static void spine_keep(bool game)
 	size_t size = kept_head(n) + bytes;
 	spine_kept *k = game ? malloc(size) : sys ? KEPT_ALLOC(size) : NULL;
 	if (k) {
-		*k = (spine_kept){ .n = n, .logos = logos, .bytes = bytes, .sys = sys, .write = sys != NULL, .note = !game, .launch = game,
+		*k = (spine_kept){ .n = n, .logos = logos, .bytes = bytes, .sys = sys, .write = sys && (!game || shelf_scene_launch_settled), .note = !game, .launch = game,
 		                   .first_offer = game ? 0 : osGetTime() };
 		memcpy(k->e, e, n * sizeof(*e));
 		for (int i = 0; i < n; i++)
@@ -187,6 +191,17 @@ void covers_kept_shelf_seat(void)
 		log_printf("shelf: kept %u B %s\n", (unsigned)size, k ? "seated" : "dropped");
 	}
 	LightLock_Unlock(&covers_list_lock);
+}
+
+/* Launch drain stopped the lanes. Leave the archived shelf available on SD. */
+BB_MENU_CODE bool covers_kept_shelf_release(void)
+{
+ if(!covers_core)return false;
+ covers_lock();
+ bool kept=covers_spine_kept!=NULL;
+ if(kept)kept_drop();
+ LightLock_Unlock(&covers_list_lock);
+ return kept;
 }
 
 // Menu thread: the Library is left for Home with its shelf drawn: that shelf's file is written (main lane).
@@ -479,7 +494,7 @@ void spine_kept_settle(void)
 			covers_spine_kept = read;
 			for (int i = 0; i < COLOR_WANTS; i++)   // asked before the file came: asked again next frame if still colourless
 				if (covers_core->color_want[i].state == 1) covers_core->color_want[i].state = 0;
-			for (int i = 0; covers_core->spine_slots && i < SPINE_LOGO_SLOTS; i++) {   // the spines waiting for it
+			for (int i = 0; covers_core->spine_slots && i < SPINE_SLOT_COUNT; i++) {   // the spines waiting for it
 				spine_slot_t *slot = &covers_core->spine_slots[i];
 				if (slot->slot.state == 1 && slot->slot.cache_only) spine_kept_take(slot);
 			}

@@ -367,7 +367,7 @@ static void check_spine_publishers(void)
     assert(!gba_spine_publisher_name(0) && !gba_spine_publisher_name(13) && !gba_spine_publisher_name(255));
 }
 
-/* Issue #9 and the reviews of f4578dda, e2e8e441 and e1f3a661: listed by mGBA's GBAIsROM rule exactly (0xEA at byte 3
+/* Issue #9: listed by mGBA's GBAIsROM rule exactly (0xEA at byte 3
  * AND 0x96 at 0xB2 or an all-zero logo, never a BIOS); launch refuses nothing trunk runs. */
 static void mgba_rule(void)
 {
@@ -397,7 +397,7 @@ static void mgba_rule(void)
     big[0xb2]=0x96;
     put_file("bios.gba",big,16384);
     assert(!gba_cart_header("bios.gba",h));
-    /* Launch refuses nothing trunk runs (review of e1f3a661): a header with nothing after it, a 1 MiB cartridge that
+    /* Launch refuses nothing trunk runs: a header with nothing after it, a 1 MiB cartridge that
      * enters through the ROM mirror (its entry branch points past the file's end), a cartridge whose start-up loads an
      * EWRAM address, an EWRAM jump, a self-branching header: all start, as on trunk. */
     memset(g,0,sizeof(g));g[0]=0x2e;g[3]=0xea;g[0xb2]=0x96;
@@ -494,12 +494,16 @@ int main(void)
     unsigned code=rom[0xac];
     rom[0xac]='M';rom[0xbd]+=code-'M';
     write_large_zip("banks.zip",GBA_CART_MAX_BYTES,1131,false);
-    f=fopen("banks.gba","wb");assert(f);
+    const char *video="Game Boy Advance Video - Shark Tale (USA) (Rev 6).gba";
+    f=fopen(video,"wb");assert(f);
     assert(fwrite(rom,1,sizeof(rom),f)==sizeof(rom) && !fclose(f));
-    assert(!truncate("banks.gba",GBA_CART_MAX_BYTES+1131));
-    assert(gba_cart_too_large("banks.zip") && gba_cart_too_large("banks.gba"));
+    assert(!truncate(video,64u*1024*1024));
+    assert(gba_cart_too_large("banks.zip") && gba_cart_too_large(video));
     assert(gba_cart_prepare("banks.zip",&out)==GBA_CART_TOO_LARGE);
-    assert(gba_cart_prepare("banks.gba",&out)==GBA_CART_TOO_LARGE);
+    assert(gba_cart_prepare(video,&out)==GBA_CART_TOO_LARGE);
+    read_bytes=0;
+    assert(!gba_cart_identify(video,&raw_id));
+    assert(read_bytes>=192 && read_bytes<=256*1024);
     assert(!gba_cart_too_large("one.zip") && !gba_cart_too_large("missing.gba"));
     {const char *e=gba_cart_error(GBA_CART_TOO_LARGE),*nl=strchr(e,'\n');
      assert(nl && !strncmp(e,"Could not start the game",(size_t)(nl-e)) && strstr(nl,"switches between banks"));}
@@ -584,9 +588,9 @@ int main(void)
     assert(gba_cart_fingerprint(out,fp,&raw_crc) && raw_crc==zip_crc);
     mut=fopen(out,"r+b");assert(mut && !fseek(mut,4096,SEEK_SET));fputc(1,mut);fclose(mut);
     /* Bad cache entries never yield a save owner; the worker repairs them. */
-    DIR *ids=opendir("sdmc:/3ds/BreadBox/cache/gba-id");assert(ids);struct dirent *entry;
+    DIR *ids=opendir(BBP_CACHE_DIR "/gba-id");assert(ids);struct dirent *entry;
     while((entry=readdir(ids)))if(strstr(entry->d_name,".sha256")) {
-        char file[512];snprintf(file,sizeof(file),"sdmc:/3ds/BreadBox/cache/gba-id/%s",entry->d_name);
+        char file[512];snprintf(file,sizeof(file),BBP_CACHE_DIR "/gba-id/%s",entry->d_name);
         FILE *bad=fopen(file,"wb");assert(bad);fputs("torn",bad);fclose(bad);
     }
     closedir(ids);assert(gba_cart_fingerprint(out,fp,&raw_crc));

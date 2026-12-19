@@ -25,8 +25,8 @@ static const ui_action_icon_t ui_action_icons[] UI_ACTION_ICONS_SECTION = {
 	{ "Play without saving", UI_ICON_PLAY },
 	{ "Play without it", UI_ICON_PLAY },
 	{ "Go back", UI_ICON_BACK },
-	{ "Keep current", UI_ICON_PLAY },
-	{ "Use earlier", UI_ICON_RESET },
+	{ "Current", UI_ICON_PLAY },          /* the progress question (question_text.h): play on from the current copy */
+	{ "Earlier", UI_ICON_RESET },
 	{ "Use an empty card", UI_ICON_PLUS },
 	{ "Start empty", UI_ICON_PLUS },      /* a damaged game save: start with an empty one */
 	{ "Use it", UI_ICON_CHECK },          /* a save that may be from another emulator: use it */
@@ -40,7 +40,7 @@ static const ui_action_icon_t ui_action_icons[] UI_ACTION_ICONS_SECTION = {
 	{ "Continue", UI_ICON_PLAY },
 	{ "Erase", UI_ICON_TRASH },
 	{ "Erase all", UI_ICON_TRASH },
-	{ "Keep", UI_ICON_CROSS },            /* leave it as it is (after "Keep current", which keeps its own icon) */
+	{ "Keep", UI_ICON_CROSS },            /* leave it as it is (the drawings' questions) */
 };
 #undef UI_ACTION_ICONS_SECTION
 

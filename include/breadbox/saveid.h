@@ -7,6 +7,10 @@
 // Before loading path: the save name to start with. base: the library's name
 // for the game (NULL from the folder browser).
 void saveid_begin(const char *path, const char *base, char *name, size_t len);
+// Card reads only. True for a generated playlist, even if its owner could not be read.
+bool saveid_card_begin(const char *path, char *name, size_t len);
+// Setup alone may prove the base record and its backup absent from a current listing.
+void saveid_plan_begin(const char *path, char *name, size_t len, bool (*absent)(const char *base));
 // Before anything of the game is opened (the core, a card, a save, history):
 // saveid_begin's reading, kept for the launch's own saveid_begin. false: an
 // owner record is there but not complete and valid; the start is refused and
@@ -18,6 +22,8 @@ bool saveid_preflight(const char *path, const char *base);
 // A record it needs is unreadable: saveid_unreadable, and name becomes one no
 // file can have ("<name> [?]"), so the refused start reads and writes nothing.
 bool saveid_confirm(const char *serial, char *name, size_t len, bool *created);
+// The refused start of saveid_confirm, also for a game folder that could not be checked (folder builds).
+void saveid_refuse(char *name, size_t len);
 // saveid_begin: the name is another game's (its settings must not apply
 // before saveid_confirm); saveid_confirm: the owner record could not be written;
 // saveid_unreadable: an owner record is there but could not be read whole, so no

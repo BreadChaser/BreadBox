@@ -17,6 +17,7 @@ void video_exit(void);
 void *video_framebuffer(unsigned width, unsigned height, size_t *pitch);
 void video_frame(const void *data, unsigned width, unsigned height, size_t pitch);
 void video_gpu_frame_begin(void);
+bool video_gpu_frame_open(void);
 
 void video_hold(void);
 bool video_display_changed(void);
@@ -24,6 +25,7 @@ void video_present_screens(bool show_game, bool repaint_top, void (*draw_top)(vo
 	void (*draw_bottom)(void *), void *ud);
 void video_present(bool show_game, void (*draw_top)(void *),
 	void (*draw_bottom)(void *), void *ud);
+void video_startup_present(void (*draw_bottom)(void *));
 void video_present_vsync(bool show_game, void (*draw_top)(void *),
 	void (*draw_bottom)(void *), void *ud);
 C3D_RenderTarget *video_bottom_target(void);

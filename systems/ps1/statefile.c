@@ -29,7 +29,7 @@
 #include "../../core/libpcsxcore/r3000a.h"
 #include "../../core/libpcsxcore/gpu.h"
 #include "../../core/include/psemu_plugin_defs.h"
-#include "statefile.h"
+#include "statefile_disk.h"
 #include "ps1_pad.h"
 #include "state_ext.h"
 #include "cold_code.h"
@@ -199,6 +199,58 @@ unsigned state_crc32(const void *data, size_t len, unsigned crc)
 	for (; len; len--)
 		c = crc_table[0][(c ^ *p++) & 0xff] ^ (c >> 8);
 	return ~c;
+}
+
+static BB_MENU_CODE bool ps1_stream_crc(FILE *f, size_t n, u32 *crc_out)
+{
+	u8 small[4096], *buf = n > 32768 ? malloc(256 * 1024) : NULL;
+	size_t cap = buf ? 256 * 1024 : (n > sizeof(small) && (buf = malloc(32768))) ? 32768 : sizeof(small);
+	u8 *p = buf ? buf : small;
+	u32 crc = 0; bool ok = fseek(f, 0, SEEK_SET) == 0;
+	while (ok && n) {
+		size_t k = n < cap ? n : cap;
+		if (fread(p, 1, k, f) != k) ok = false;
+		else { crc = state_crc32(p, k, crc); n -= k; }
+	}
+	free(buf);
+	if (ok) *crc_out = crc;
+	return ok;
+}
+BB_MENU_CODE bool ps1_state_raw_crc_stream(FILE *f, u32 *crc_out, u32 *len_out)
+{
+	u8 small[4096], *buf = malloc(256 * 1024);
+	size_t cap = buf ? 256 * 1024 : (buf = malloc(32768)) ? 32768 : sizeof(small), total = 0, n;
+	u8 *p = buf ? buf : small;
+	u32 crc = 0; bool ok = fseek(f, 0, SEEK_SET) == 0;
+	while (ok && (n = fread(p, 1, cap, f)) > 0) { crc = state_crc32(p, n, crc); total += n; if (n < cap) break; }
+	if (ferror(f)) ok = false;
+	free(buf);
+	if (ok) { *crc_out = crc; *len_out = (u32)total; }
+	return ok;
+}
+BB_MENU_CODE bool ps1_state_raw_crc(const char *path, u32 *crc_out, u32 *len_out)
+{
+	FILE *f = fopen(path, "rb");
+	if (!f) return false;
+	(void)setvbuf(f, NULL, _IONBF, 0);
+	bool ok = ps1_state_raw_crc_stream(f, crc_out, len_out);
+	if (fclose(f)) ok = false;
+	return ok;
+}
+BB_MENU_CODE bool ps1_state_read_sealed(FILE *f, size_t file_size, const safe_format_t *fmt,
+	bool verify_crc, state_trailer_t *out)
+{
+	u8 head[32]; state_trailer_t t;
+	if (file_size != fmt->size || file_size < sizeof(head) + sizeof(t)) return false;
+	if (fseek(f, 0, SEEK_SET) != 0 || fread(head, 1, sizeof(head), f) != sizeof(head) || (fmt->valid && !fmt->valid(head))) return false;
+	if (fseek(f, -(long)sizeof(t), SEEK_END) != 0 || fread(&t, sizeof(t), 1, f) != 1) return false;
+	if (memcmp(t.magic, TRAILER_MAGIC, 8) || t.version != 1 || !(t.flags & STATE_SEALED) ||
+	    t.data_len > file_size - sizeof(t) || t.disc[sizeof(t.disc) - 1]) return false;
+	if (verify_crc) {
+		u32 dcrc = 0;
+		if (!ps1_stream_crc(f, t.data_len, &dcrc) || state_crc32(&t, offsetof(state_trailer_t, crc), dcrc) != t.crc) return false;
+	}
+	*out = t; return true;
 }
 
 // ---------------------------------------------------------------- trailer

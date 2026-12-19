@@ -2,7 +2,7 @@
 
 Run `python3 tests/system_conformance gba` (or `bash tests/system_conformance/run.sh gba`) or
 `BB_EXPERIMENTAL_NES=1 bash tests/system_conformance/run.sh nes`.
-No ids means every adapter, including the experimental NES and GB/GBC adapters. The host
+No ids means every adapter, including the experimental NES, GB/GBC and SNES adapters. The host
 suite and CI run this command; no downloads or consoles.
 Requires Python 3, C/C++ compilers, make, pthreads, zlib, libdl and sanitizers.
 The PS1 partial driver additionally requires ARM Linux GCC and qemu-arm
@@ -31,6 +31,11 @@ clearing, C++ construction, play, state restore, and destruction in one
 sanitized process, a save-RAM write and a state round trip in the middle of
 each. `BB_GB_ARENA_ROMS=<one.gb>:<one.gbc>` runs the same cycles on real
 cartridges.
+
+The SNES driver uses `tests/snes_host/run.sh`. It compiles the production registry and adapter
+schema, generates an original tone cartridge and an unsupported-chip fixture, and checks both
+the picture and PCM after restoring a state following reset. The shared runner's postcard file,
+pause and rewind routes are covered separately by the headless 3DS route.
 
 The libretro drivers execute the production `retro_host.c`, `bb_save.c`, `save_writer.c`,
 `safefile.c`, `history.c` and `bb_session.c`. The writer uses the existing pthread SDK substitute.

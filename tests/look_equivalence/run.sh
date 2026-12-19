@@ -7,18 +7,18 @@ export PSX3D_TITLE_FONT="$root/tests/app/host/Michroma-Regular.ttf" PSX3D_BODY_F
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections,--wrap=rename \
  -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/settings.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
+ "$root/tests/look_equivalence/settings.c" "$root/app/services/bb_slot_look.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/services/bb_paths.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -o "$out/settings"
 python3 "$root/tests/look_equivalence/extract.py" systems/gba/sys_gba.c gba_legacy_choose > "$out/gba-ownership-dialog.inc"
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/dialogs.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
+ "$root/tests/look_equivalence/dialogs.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/services/bb_paths.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -o "$out/dialogs"
 python3 "$root/tests/looks/hit_geometry.py" > "$out/hits.inc"
 cc -DSHELF_HIT_TEST=\"$out/hits.inc\" -std=gnu11 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=all \
  -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/gba" \
- -I"$root/core/deps/libretro-common/include" "$root/tests/shelf/shelf.c" "$root/app/ui/bb_order.c" "$root/app/ui/shelf_frame.c" "$root/app/ui/ui_follow.c" -lm -o "$out/shelf"
+ -I"$root/core/deps/libretro-common/include" "$root/tests/shelf/shelf.c" "$root/app/ui/bb_order.c" "$root/app/ui/shelf_frame.c" "$root/app/ui/ui_follow.c" "$root/app/ui/safefile.c" -lm -o "$out/shelf"
 python3 "$root/tests/look_equivalence/extract.py" app/ui/home.c room_sfx place_of tile_of room_vertical room_next room_tabs room_pos room_moved layout room_actions home_list_input room_input > "$out/home-controller.inc"
 # Action arrays belong to the same production controller.
 sed -n '/^static .*ui_button_t room_at_tv\[/,/^static const ui_button_t \*room_actions/p' "$root/app/ui/home.c" | sed '$d' > "$out/home-actions.inc"
@@ -31,8 +31,8 @@ python3 "$root/tests/look_equivalence/extract.py" app/ui/components/bb_pause.inc
 python3 "$root/tests/look_equivalence/extract.py" app/ui/components/bb_pause.inc draw_paused_top > "$out/pause-top.inc"
 python3 "$root/tests/look_equivalence/extract.py" app/ui/breadbox_import_ui.c breadbox_import_notice > "$out/overlays.inc"
 python3 "$root/tests/look_equivalence/extract.py" app/ui/components/shelf.inc draw_top | sed 's/^static void draw_top(/static void first_shelf_top(/' > "$out/shelf-top.inc"
-{ echo "static bool pc_flat;"; python3 "$root/tests/look_equivalence/extract.py" app/ui/components/postcards.inc pc_layout pc_hit; } > "$out/postcards-controller.inc"
-python3 "$root/tests/look_equivalence/extract.py" app/ui/postcards.c selectable neighbour pc_input pc_tick >> "$out/postcards-controller.inc"
+{ cat "$root/tests/postcards/board_page_stub.inc"; echo "static bool pc_flat;"; python3 "$root/tests/look_equivalence/extract.py" app/ui/components/postcards.inc pc_board pc_layout pc_strip_shown pc_hit; } > "$out/postcards-controller.inc"
+python3 "$root/tests/look_equivalence/extract.py" app/ui/postcards.c selectable neighbour pc_bar_build pc_bar_keys pc_input pc_tick >> "$out/postcards-controller.inc"
 python3 "$root/tests/look_equivalence/extract.py" app/ui/ui_trace_views.c ui_trace_postcards > "$out/postcards-trace.inc"
 python3 - "$root" "$out/gba-pause-rows.inc" <<'PYCODE'
 from pathlib import Path
@@ -48,7 +48,7 @@ PYCODE
 cc -std=gnu11 -w -g -Wl,--wrap=time,--wrap=malloc,--wrap=fopen,--wrap=pthread_create -DSAVE_WRITER_TEST -DSAVE_LINEAR_TEST -DBB_UI_TRACE_HOST -DBB_MENU_SCRIPT -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections -pthread \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/systems/gba" -I"$root/tests/gba_saves" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/pause.c" "$root/app/ui/postcard_fill.c" "$root/app/ui/bb_save.c" "$root/app/ui/postcard_files.c" "$root/app/ui/bb_final.c" "$root/app/ui/save_writer.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/app/ui/history.c" "$root/systems/ps1/clip.c" "$root/tools/input-replay/mock-core.c" \
+ "$root/tests/look_equivalence/pause.c" "$root/app/ui/postcard_fill.c" "$root/app/ui/bb_save.c" "$root/app/ui/bb_later.c" "$root/app/ui/older_points.c" "$root/app/ui/battery_seal.c" "$root/app/ui/bb_continue_read.c" "$root/app/services/bb_paths.c" "$root/app/ui/postcard_files.c" "$root/app/ui/bb_final.c" "$root/app/ui/save_writer.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/app/ui/history.c" "$root/systems/ps1/clip.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -o "$out/pause"
 python3 "$root/tools/build/changelog.py" "$root/CHANGELOG.md" "$root/apps/breadbox/version.h" "$out/whatsnew_text.h" --asset "$out/whatsnew.txt"
 python3 "$root/tests/look_equivalence/extract.py" app/ui/whatsnew_seen.c bb_whatsnew_title > "$out/whatsnew-title.inc"
@@ -56,13 +56,13 @@ python3 "$root/tests/look_equivalence/extract.py" app/services/update.c update_r
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/cards.c" "$root/app/ui/whatsnew_asset.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
+ "$root/tests/look_equivalence/cards.c" "$root/app/ui/whatsnew_asset.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/services/bb_paths.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -o "$out/cards"
 cat "$root/app/ui/home_welcome.inc" > "$out/welcome-controller.inc"
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/welcome.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/app/ui/room_bbr.c" "$root/tools/input-replay/mock-core.c" \
+ "$root/tests/look_equivalence/welcome.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/services/bb_paths.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/app/ui/welcome_card.c" "$root/app/ui/room_bbr.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -o "$out/welcome"
 python3 - "$root" "$out/share-controller.inc" <<'PYCODE'
 from pathlib import Path
@@ -76,7 +76,7 @@ PYCODE
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/share.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/app/ui/qrcode.c" "$root/tools/input-replay/mock-core.c" \
+ "$root/tests/look_equivalence/share.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/services/bb_paths.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/app/ui/qrcode.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -o "$out/share"
 python3 - "$root" "$out/ps1-menu.inc" <<'PYCODE'
 from pathlib import Path
@@ -86,9 +86,9 @@ from extract import function
 src=(Path(sys.argv[1])/'systems/ps1/emu.c').read_text()
 a=src.index('enum { M_RESUME');b=src.index('static void menu_draw_top',a)
 text=src[a:b]
-a=src.index('static const unsigned char menu_icon');b=src.index('// One card row',a)
+a=src.index('static const unsigned char menu_icon');b=src.index('static void menu_card_row',a)
 text+=src[a:b]
-for name in ('menu_label','menu_value','menu_card_row','menu_bar','menu_build','menu_scan','menu_note','menu_card_input','menu_run'):
+for name in ('menu_label','menu_value','menu_card_row','menu_bar','menu_build','menu_scan','menu_note','menu_card_input','menu_present','menu_refresh','menu_run'):
  text+=function(src,name)+'\n'
 shared=(Path(sys.argv[1])/'app/ui/bb_pause.c').read_text()
 a=shared.index('const ui_button_t bb_pause_bar');b=shared.index('#define pause_bar',a)
@@ -102,45 +102,37 @@ PYCODE
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/ps1_pause.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
+ "$root/tests/look_equivalence/ps1_pause.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/services/bb_paths.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -o "$out/ps1_pause"
 python3 - "$root" "$out/features-controller.inc" <<'PYCODE'
 from pathlib import Path
 import sys
 src=(Path(sys.argv[1])/'app/ui/bb_feature_ui.c').read_text()
-a=src.index('bb_controls bb_active_controls');b=src.index('const char *bb_cheats_keyboard',a)
+a=src.index('bb_controls bb_active_controls');b=src.rindex('static __attribute__', a, src.index('bool cheat_keyboard_input',a))
 Path(sys.argv[2]).write_text(src[a:b])
 PYCODE
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/features.c" "$root/app/ui/bb_controls.c" "$root/app/ui/bb_cheatdb.c" "$root/app/ui/bb_profile.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
+ "$root/tests/look_equivalence/features.c" "$root/app/ui/bb_controls.c" "$root/app/ui/bb_cheatdb.c" "$root/app/ui/bb_profile.c" "$root/app/services/bb_paths.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -o "$out/features"
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/browser.c" "$root/app/ui/folder_peek.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
+ "$root/tests/look_equivalence/browser.c" "$root/app/ui/folder_peek.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/services/bb_paths.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -o "$out/browser"
 python3 "$root/tests/look_equivalence/extract.py" app/ui/list_look.c list_scroll > "$out/list-scroll.inc"
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/tests/settings/fixtures/presets\"" -DPSX3D_DEFAULTS="\"$root/assets/romfs/presets/defaults.ini\"" $(pkg-config --cflags freetype2) \
- -I"$out" "$root/tests/look_equivalence/settings_systems.c" "$root/tests/look_equivalence/gba_adapter.c" "$root/systems/gba/gba_settings.c" "$root/systems/gba/gba_color.c" "$root/systems/gba/gba_settings_ui.c" "$root/systems/gba/gba_touch.c" "$root/systems/common/control_schemas.c" "$root/app/ui/bb_controls.c" "$root/app/ui/bb_profile.c" "$root/app/ui/bb_cheats.c" "$root/app/ui/bb_cheatdb.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
+ -I"$out" "$root/app/services/bb_paths.c" "$root/app/services/bb_bios.c" "$root/systems/ps1/ps1_bios_files.c" "$root/systems/gba/gba_bios_files.c" "$root/systems/ps1/ps1_bios.c" -I"$root/core/include" "$root/systems/gba/gba_bios_choice.c" "$root/tests/look_equivalence/settings_systems.c" "$root/tests/look_equivalence/gba_adapter.c" "$root/systems/gba/gba_settings.c" "$root/systems/gba/gba_color.c" "$root/systems/gba/gba_settings_ui.c" "$root/systems/gba/gba_touch.c" "$root/systems/common/control_schemas.c" "$root/app/ui/bb_controls.c" "$root/app/ui/bb_profile.c" "$root/app/ui/bb_cheats.c" "$root/app/ui/bb_cheatdb.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -I"$root/systems/gba" -o "$out/settings_systems"
 sed '/^#include "components\/savestates.inc"/d' "$root/systems/ps1/savestates.c" > "$out/ps1-slots-real.inc"
-python3 - "$root" "$out" <<'PYCODE'
-from pathlib import Path
-import sys
-sys.path.insert(0,str(Path(sys.argv[1])/'tests/look_equivalence'))
-from extract import function
-view=(Path(sys.argv[1])/'systems/ps1/components/savestates.inc').read_text()
-Path(sys.argv[2],'ps1-slots-view.inc').write_text('\n'.join(function(view,name) for name in ('backup_row','backups_card'))+'\n')
-PYCODE
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/include" -I"$root/tests/gba_saves" -I"$root/core/deps/libretro-common/include" \
- -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/ps1_slots.c" "$root/app/ui/postcard_fill.c" "$root/systems/ps1/statefile.c" "$root/app/ui/postcard_files.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/app/ui/history.c" "$root/tools/input-replay/mock-core.c" \
- $(pkg-config --libs freetype2) -lz -lm -o "$out/ps1_slots"
+ -DHOST_APT_HOOKS_EXTERN -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
+ "$root/tests/look_equivalence/ps1_slots.c" "$root/tests/menu_overlay/board_sheet.c" "$root/overlays/backups/inventory.c" "$root/app/ui/older_points.c" "$root/app/ui/postcard_fill.c" "$root/systems/ps1/statefile.c" "$root/app/ui/postcard_files.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/services/bb_paths.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/app/ui/history.c" "$root/tools/input-replay/mock-core.c" \
+ $(pkg-config --libs freetype2) -lz -lm -Wl,--wrap=fread -o "$out/ps1_slots"
 export BB_PAGE_TURN_LOG="$out/page-turns.log";: > "$BB_PAGE_TURN_LOG"   # each harness reports the turns its scenarios asked for
 for look in day psx3d simple;do
  mkdir "$out/slots-ps1-$look" "$out/settings-ps1-$look" "$out/browser-$look" "$out/features-$look" "$out/ps1-$look" "$out/$look" "$out/save-$look" "$out/cards-$look" "$out/welcome-$look" "$out/share-$look"

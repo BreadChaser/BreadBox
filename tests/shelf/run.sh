@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd); root=$here/../..
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cc -std=gnu11 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=all \
 	-I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/gba" \
-	-I"$root/core/deps/libretro-common/include" "$here/shelf.c" "$root/app/ui/bb_order.c" "$root/app/ui/shelf_frame.c" "$root/app/ui/ui_follow.c" -lm -o "$tmp/shelf"
+	-I"$root/core/deps/libretro-common/include" "$here/shelf.c" "$root/app/ui/bb_order.c" "$root/app/ui/shelf_frame.c" "$root/app/ui/ui_follow.c" "$root/app/ui/safefile.c" -lm -o "$tmp/shelf"
 for look in day night psx3d simple; do "$tmp/shelf" "$look"; done
 cc -std=gnu11 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
 	-I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" "$here/order.c" "$root/app/ui/bb_order.c" -o "$tmp/order"
@@ -30,5 +30,5 @@ sdk=${DEVKITPRO:-/opt/devkitpro}/libctru/include
 "$arm_cc" -std=gnu11 -Wall -Wextra -Werror -static -D__3DS__ \
 	-I"$root/tests/c3d_abi/stub" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$sdk" \
 	"$here/spine_finish.c" "$root/app/ui/spine_finish.c" "$root/app/ui/shelf_scene_spines.c" \
-	"$root/app/ui/spine_paper.c" -Wl,--wrap=spine_finish -lm -o "$tmp/spine_finish"
+	"$root/app/ui/spine_paper.c" "$root/app/ui/box_fallback.c" -Wl,--wrap=spine_finish -lm -o "$tmp/spine_finish"
 (ulimit -c 0; "$qemu" "$tmp/spine_finish")

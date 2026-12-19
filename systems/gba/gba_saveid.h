@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <time.h>
 #define GBA_ID_LEN 24
+#include "gba_system_id.h"
 /* Historical full-CRC filename, also used for path-scoped shelf metadata. */
 void gba_saveid_header(const unsigned char header[192], uint32_t crc, char id[GBA_ID_LEN]);
 bool gba_saveid_resolve(const char *path, unsigned char header[192], uint32_t *crc,
@@ -12,17 +13,52 @@ bool gba_saveid_resolve(const char *path, unsigned char header[192], uint32_t *c
 struct gba_cart_id;
 void gba_saveid_key(const struct gba_cart_id *, char id[GBA_ID_LEN]);
 bool gba_saveid_path(const char *path, char id[GBA_ID_LEN]);
+bool gba_saveid_settings_path(const char *path, char id[GBA_ID_LEN]);   /* NULL: active session only */
 /* Verify an owner and claim its namespace before any writable entry point. */
 /* The CRC-32 of the whole cartridge file being run or set up (the launch check read every byte); 0: not known. */
 uint32_t gba_saveid_open_crc(void);
+/* Settings may use an indexed cart before any progress owner exists. */
+bool gba_saveid_settings_open(const char *path, char id[GBA_ID_LEN]);
 bool gba_saveid_open(const char *path, char id[GBA_ID_LEN]);
 bool gba_saveid_owner(const char *id, unsigned char *digest);
 const unsigned char *gba_saveid_session_owner(const char *id);
 bool gba_saveid_preview(const char *path, unsigned char header[192], uint32_t *crc, char id[GBA_ID_LEN]);
 bool gba_saveid_lookup(const char *path, unsigned char header[192], uint32_t *crc,char id[GBA_ID_LEN]);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+#include "bb_progress_owner.h"
+#include "bb_system.h"
+/* Borrow the adapter's stack buffer for one serialized launch. */
+void gba_saveid_route_scope(char *folder,size_t cap);
+const char *gba_saveid_progress_folder(const char *key);
+bool gba_saveid_settings_route(const char *path,char id[GBA_ID_LEN],char *folder,size_t cap);
+int gba_saveid_earlier_saves(const char *path);
+bbp_legacy_result gba_legacy_route_proof(const char *path,const struct gba_cart_id *,const char *id);
+/* Only families other than the identity's own current-key files (0.9.4 names, forks, claims). */
+bool gba_saveid_has_legacy(void);             /* bb_shell_ops.has_legacy */
+void gba_saveid_plan_scope(bool open);        /* bb_shell_ops.plan_scope */
+bool gba_saveid_plan_candidate(const char *path);
+bool gba_saveid_resolve_batch(const char *path,struct gba_cart_id *cart_out);
+bool gba_saveid_resolve_verified(const char *path,struct gba_cart_id *cart_out);
+void gba_saveid_plan_stats(unsigned *sample_hits,unsigned *cache_hits,unsigned *full_fallbacks,unsigned *tie_fallbacks);
+bool gba_saveid_read_rom_owner(const char *owner_file,char path_out[512],struct gba_cart_id *cart_out);
+bool gba_saveid_plan_path(const char *path,bb_move_plan *out);   /* bb_shell_ops.plan_path */
+int gba_saveid_move_path(const char *path);   /* bb_shell_ops.move_path */
+bbp_legacy_result gba_legacy_foreign_proof(const char *path,const struct gba_cart_id *,const char *id);
+bbp_legacy_result gba_legacy_family_proof(const char *path,const struct gba_cart_id *,const char *id,const struct gba_cart_id *previous);   /* this cartridge's own old name families, claims and forks */
+bbp_route_result gba_saveid_progress_route(const char *path,const struct gba_cart_id *,char *folder,size_t cap,bool create);
+#endif
+/* Locate the legacy path-to-cartridge association for adoption and inventory. */
+void gba_rom_owner_path(const char *path,char file[512]);
+bool gba_rom_owner_new_path(const char *path,char file[512]);
+/* The path-owner record (new layout, then released, read only): 1 found, 0 none or not yet written, -1 unknown. */
+void gba_saveid_owner_memo(bool on);   /* a launch's route scope: its path-record reads share one answer */
+int gba_saveid_path_owner(const char *path,char path_out[512],struct gba_cart_id *cart_out);   /* the new layout's record of a ROM path (new game folders): 1 found, 0 none, -1 unreadable (unknown), -2 damaged (a hint lost) */
+bool gba_saveid_record_absent_cached(const char *file);   /* no copy of the record in the batch listing */
 /* Adopt verified legacy families before granting write access. */
 bool gba_saveid_migrate(const char *path, char id[GBA_ID_LEN]);
 bool gba_saveid_fork(const struct gba_cart_id *, uint32_t inventory, uint32_t generation, char id[GBA_ID_LEN]);
+/* A shelf settings page may edit a matching family or a new one with no owner record. */
+bool gba_saveid_settings_key(const struct gba_cart_id *,char id[GBA_ID_LEN]);
 bool gba_saveid_preferred(const struct gba_cart_id *, char id[GBA_ID_LEN]);
 void gba_saveid_continue_key(const struct gba_cart_id *, char id[GBA_ID_LEN]);
 bool gba_legacy_preferred(const char *id, char preferred[GBA_ID_LEN]);
@@ -37,6 +73,10 @@ bool gba_legacy_continue_peek(const char *path, uint32_t *saved, bool (*cancel)(
 void gba_legacy_continue_forget(void);
 bool gba_legacy_replace(const char *path, const char *id, const struct gba_cart_id *, const struct gba_cart_id *previous);
 enum { GBA_LEGACY_FULL, GBA_LEGACY_SAMPLE, GBA_LEGACY_NAME, GBA_LEGACY_SETTINGS, GBA_LEGACY_NEW };
+typedef char gba_legacy_names[GBA_LEGACY_NEW][256];
+bool gba_legacy_find_names(const char *path,const struct gba_cart_id *,gba_legacy_names);
+void gba_legacy_claim_source(char *out,const char *source);
+void gba_legacy_claim_path(char path[512],const char *normalized);
 typedef struct { char path[512], title[96], code[5]; } gba_legacy_game;
 typedef struct {
  const char *code, *basename;
@@ -66,6 +106,7 @@ bool gba_legacy_progress(unsigned done, unsigned total);
 void gba_saveid_finish_launch(void);
 bool gba_legacy_copy_progress(unsigned done, unsigned total);
 void gba_saveid_close(void);
+void gba_saveid_session_move(void);   /* a flat game's move into its folder, after its session (bb_after_game_post_idle) */
 /* Timestamp sidecar is bound to the state payload CRC, so a failed replacement
  * cannot display the previous state's time. Old states report unknown (0). */
 bool gba_state_time_write(const char *path, uint32_t crc, uint32_t saved);

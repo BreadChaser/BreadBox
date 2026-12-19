@@ -7,6 +7,8 @@
 #include "doodle.h"
 #include "input_transport.h"
 #include "page_turn.h"
+#include "r15_chrome.h"
+#include "r15_screens.h"
 #include "theme.h"
 #include "ui.h"
 #include "ui_style.h"
@@ -20,7 +22,7 @@ static struct { u32 keys; int x, y; } script[POLLS] = {
 	[4] = { KEY_TOUCH, UI_BOTTOM_SCREEN_WIDTH / 2, BAR_TOP + 1 },
 	[CANCEL_ERASE] = { .keys = KEY_B },
 	[TRY_ERASE_AGAIN] = { KEY_TOUCH, UI_BOTTOM_SCREEN_WIDTH / 2, BAR_TOP + 1 },
-	[ACCEPT_ERASE - 2] = { .keys = KEY_LEFT },
+	[ACCEPT_ERASE - 2] = { .keys = KEY_UP },   /* the answers are a list: up to Erase */
 	[ACCEPT_ERASE] = { .keys = KEY_A },
 	[DONE] = { .keys = KEY_B },
 };
@@ -56,6 +58,15 @@ bool C3D_TexInit(C3D_Tex *t, int w, int h, int format)
 }
 void C3D_TexSetFilter(C3D_Tex *t, int mag, int min) {}
 void C3D_TexSetWrap(C3D_Tex *t, int s, int t_wrap) {}
+static bool alpha;
+static int page_flushes;
+void C3D_AlphaTest(bool on, int func, int ref)
+{
+	assert(on != alpha && func == (on ? GPU_GREATER : GPU_ALWAYS) && ref == 0);
+	if (on) page_flushes = f_flushes;
+	else assert(f_flushes == page_flushes + 1);
+	alpha = on;
+}
 void C3D_DepthTest(bool on, int func, int mask) {}
 void C2D_DrawTriangle(float x0, float y0, u32 c0, float x1, float y1, u32 c1, float x2, float y2, u32 c2, float z) {}
 void C2D_DrawLine(float x0, float y0, u32 c0, float x1, float y1, u32 c1, float w, float z) {}
@@ -65,6 +76,22 @@ void C2D_DrawImageAt(C2D_Image image, float x, float y, float z, const C2D_Image
 u32 theme_row(const theme_t *t, int row, int alpha) { return 0; }
 
 void ui_begin(void) {}
+void r15_frame_active(r15_frame_geo *out)
+{
+	memset(out, 0, sizeof(*out));
+	out->content = (r15_rect){ 0.0f, 0.0f, (float)UI_BOTTOM_SCREEN_WIDTH, (float)BAR_TOP };
+	out->rail = (r15_rect){ 0.0f, (float)BAR_TOP, (float)UI_BOTTOM_SCREEN_WIDTH, (float)(240 - BAR_TOP) };
+}
+void r15_canvas_layout(const r15_frame_geo *frame, r15_rect *canvas_out) { *canvas_out = frame->content; }
+bool r15_rect_contains(const r15_rect *r, float x, float y)
+{
+	return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
+}
+int r15_doodle_touch_dispatch(int active_tool, bool can_undo, bool has_ink, bool notes_mode, float tx, float ty)
+{
+	return ty >= (float)BAR_TOP ? 4 : -1;
+}
+void r15_draw_doodle_screen(int active_tool, bool can_undo, bool has_ink, bool notes_mode) {}
 void ui_menu_top(void *ud) {}
 void ui_tabs_icons(const ui_button_t *buttons, int n, int selected) {}
 void ui_tabs_draw(const ui_button_t *buttons, int n, int selected) {}
@@ -74,7 +101,7 @@ void ui_dialog_body(const char *title, const char *eyebrow, const char *message,
 static void ui_trace_choices(const char *title, const ui_button_t *buttons, int n, int selected) {}
 static int ui_action_icon(const char *label, int fallback) { return fallback; }
 static u32 ui_moved(u32 keys) { return keys & ~KEY_A; }
-static void ui_swap_enter(void)
+static void question_enter(void)
 {
 	assert(ui_page_turn_pending(PAGE_DRAWINGS_ERASE_OPEN) == curling_look);
 	question++;
@@ -87,13 +114,33 @@ static u32 ui_swap_confirm_keys_for(u32 keys, bool destructive, u32 swap_mask)
 	sfx_new_frame();
 	return keys;
 }
+bool covers_spine_trim(size_t want) { return false; }   /* no shelf open here: no spine logos to free (tests/app/covers/lanes.c) */
+/* the shared card the question is drawn on: rows, Up / Down, no drawing */
+typedef struct { float scroll; bool init; } flist_t;
+typedef struct { const char *label, *value; u8 icon, tone; bool dim, arrows, heading; } ui_card_row_t;
+static void ui_card_snap(flist_t *f, int sel, int n) {}
+static void ui_card_update(flist_t *f, int sel, int n) {}
+static u32 ui_card_input_ends(const flist_t *f, int n, int *sel, u32 k)
+{ int was = *sel; if ((k & KEY_UP) && *sel > 0) --*sel; if ((k & KEY_DOWN) && *sel < n - 1) ++*sel; return *sel != was ? ui_moved(k) : k; }
+static u32 ui_card_input_from(const flist_t *f, int n, int first, int *sel, u32 k)
+{ return ui_card_input_ends(f, n, sel, *sel <= first ? k & ~KEY_UP : k); }
+static float ui_text_width(void *font, float size, const char *s) { return strlen(s) * size * 10; }
+static u32 ui_bar_input(const ui_button_t *b, int n, u32 k) { return k; }
+void ui_dialog_card(const flist_t *f, int n, int sel, void (*row)(int, void *, ui_card_row_t *), void *ud, const char *title, const ui_button_t *bar, int nbar) {}
+int r15_dialog_wrap(const char *text, char *out, int stride, int first, int max) { (void)first; if (max > 0) snprintf(out, (size_t)stride, "%s", text); return max > 0 && *text; }
+void r15_bar_card_draw_cb(const void *flist, const char *title, const char *eyebrow, const char *notice, int nrows, int sel,
+	r15_row_fn row_cb, void *ud, const struct ui_button *bar, int nbar) { (void)flist; (void)title; (void)eyebrow; (void)notice; (void)nrows; (void)sel; (void)row_cb; (void)ud; (void)bar; (void)nbar; }
+uint32_t r15_bar_card_touch(const struct ui_button *bar, int nbar, bool has_notice, int nrows, int *sel, uint32_t keys) { (void)bar; (void)nbar; (void)has_notice; (void)nrows; (void)sel; return keys; }
+#define bb_loading_pause(p) ((void)0)
 #include "pick_n.inc"
 
 static void canvas(void *ud)
 {
 	images = 0;
 	doodle_page_next();
-	doodle_layer();
+	bool masked = alpha;
+	doodle_layer(UI_CARD_Z_DOODLE);
+	assert(!alpha && masked == (images != 0));
 	if (poll == CANCEL_ERASE + 1) canceled_to_ink = images == 2;
 	if (poll == ACCEPT_ERASE + 1) erased_to_blank = images == 0;
 }

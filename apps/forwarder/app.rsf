@@ -1,0 +1,66 @@
+BasicInfo:
+  Title: BBForwar
+  ProductCode: CTR-P-BBFW
+  Logo: Homebrew
+TitleInfo:
+  Category: Application
+  UniqueId: 0x0FF400
+Option:
+  UseOnSD: true
+  FreeProductCode: true
+  MediaFootPadding: false
+  EnableCrypt: false
+  EnableCompress: false
+AccessControlInfo:
+  CoreVersion: 2
+  DescVersion: 2
+  ReleaseKernelMajor: "02"
+  ReleaseKernelMinor: "33"
+  MemoryType: Application
+  # The next application can inherit this title's memory limit across the APT jump.
+  SystemMode: $(BB_OLD_SYSTEM_MODE)
+  SystemModeExt: 124MB
+  CpuSpeed: 804MHz
+  EnableL2Cache: true
+  IdealProcessor: 0
+  AffinityMask: 1
+  # makerom adds 32 for applications. Match BreadBox's main thread (0x30 of 0x00..0x3f).
+  Priority: 16
+  MaxCpu: 0x9E
+  HandleTableSize: 0x100
+  CanWriteSharedPage: true
+  CanUseNonAlphabetAndNumber: true
+  CanShareDeviceMemory: true
+  ServiceAccessControl:
+    - APT:U
+    - am:u
+  SystemCallAccess:
+    ControlMemory: 1
+    QueryMemory: 2
+    ExitProcess: 3
+    CreateThread: 8
+    ExitThread: 9
+    SleepThread: 10
+    ReleaseMutex: 20
+    SignalEvent: 24
+    ClearEvent: 25
+    MapMemoryBlock: 31
+    UnmapMemoryBlock: 32
+    CreateAddressArbiter: 33
+    ArbitrateAddress: 34
+    CloseHandle: 35
+    WaitSynchronization1: 36
+    WaitSynchronizationN: 37
+    DuplicateHandle: 39
+    ConnectToPort: 45
+    SendSyncRequest: 50
+    GetResourceLimit: 56
+    GetResourceLimitLimitValues: 57
+    GetResourceLimitCurrentValues: 58
+    Break: 60
+SystemControlInfo:
+  SaveDataSize: 0K
+  RemasterVersion: 0
+  StackSize: 0x10000
+  Dependency:
+    am: 0x0004013000001502

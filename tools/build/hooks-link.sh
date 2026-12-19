@@ -17,6 +17,8 @@ patches=("$BB_TEST_HOOKS"/*.patch)
 [[ -f ${patches[0]} ]] || { echo "hooks-link: no .patch files in $BB_TEST_HOOKS" >&2; exit 2; }
 out=${1:-artifacts/hooks-link}
 jobs=${BB_BUILD_JOBS:-3}
+# BB_HOOKS_DEFS: the build profile's own definitions, kept in every link here (the folder layout: -DBB_NEW_GAME_FOLDERS=1).
+defs=${BB_HOOKS_DEFS:-}
 elf=build/3ds/BreadBox.elf
 mkdir -p "$out"
 [[ -f $elf ]] || { echo "hooks-link: $elf missing (run make)" >&2; exit 2; }
@@ -39,8 +41,10 @@ for index in "${!patches[@]}"; do
 	for kind in "${kinds[@]}"; do
 		gb=0
 		[[ $kind == gb ]] && gb=1
-		if make -j"$jobs" EXTRA_DEFS=-DBB_UI_FIXTURES BB_EXPERIMENTAL_GB="$gb" > "$out/$name-$kind.log" 2>&1; then
+		if BB_GAP_TEST_HOOKS_GB="$gb" make -j"$jobs" EXTRA_DEFS="-DBB_UI_FIXTURES${defs:+ $defs}" BB_EXPERIMENTAL_GB="$gb" > "$out/$name-$kind.log" 2>&1; then
 			echo "hooks-link: $name ($kind) links"
+			# the measured gap room of this link (docs/building.md: a floor changes only with all six links measured)
+			grep -a '^Menu layout gaps: ' "$out/$name-$kind.log" | tail -n 1 | sed 's/^/hooks-link:   /' || true
 		else
 			echo "hooks-link: FAIL $name ($kind) no longer links with this tree (the hooks or this change must move" \
 				"code or data to the gap pool; docs/building.md \"When the link says a window is full\"):" >&2
@@ -52,7 +56,8 @@ for index in "${!patches[@]}"; do
 	git apply -R "$patch"
 	[[ -z $(git status --porcelain) ]] || { echo "hooks-link: the tree did not come back after $name" >&2; exit 1; }
 done
-make -j"$jobs" > "$out/build-default.log" 2>&1 || { tail -20 "$out/build-default.log" >&2; exit 1; }
+if [[ -n $defs ]]; then restore=(EXTRA_DEFS="$defs"); else restore=(); fi
+make -j"$jobs" "${restore[@]}" > "$out/build-default.log" 2>&1 || { tail -20 "$out/build-default.log" >&2; exit 1; }
 python3 -I tools/build/elf-identity.py "$elf" > "$out/default-again.identity"
 cmp -s "$out/default.identity" "$out/default-again.identity" ||
 	{ echo 'hooks-link: the shipping rebuild after the hook builds is not the same executable' >&2; exit 1; }

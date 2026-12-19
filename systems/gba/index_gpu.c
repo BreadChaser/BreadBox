@@ -10,6 +10,7 @@
 #include <string.h>
 #include "gba_index_shbin.h"
 #include "../../gba-core/indexed.h"
+#include "bb_paths.h"
 #ifndef MIN
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #endif
@@ -245,12 +246,12 @@ bool gba_index_gpu_render(const void *cpu,size_t pitch,const u16 *right){
    GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGB565)|GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB565)|GX_TRANSFER_OUT_TILED(1));
   if(mode==2){
    C3D_FrameEnd(0);C3D_FrameBegin(0);GX_TextureCopy(present[eye].data,0,readback.data,0,readback.size,8);C3D_FrameEnd(0);C3D_FrameBegin(0);GSPGPU_InvalidateDataCache(readback.data,readback.size);
-   if(verify_frames<2){FILE *d=fopen(verify_frames?"sdmc:/3ds/BreadBox/index-gpu1.bin":"sdmc:/3ds/BreadBox/index-gpu0.bin","wb");if(d){fwrite(readback.data,1,readback.size,d);fclose(d);}d=fopen(verify_frames?"sdmc:/3ds/BreadBox/index-cpu1.bin":"sdmc:/3ds/BreadBox/index-cpu0.bin","wb");if(d){for(unsigned y=0;y<160;y++)fwrite((const char*)cpu+y*pitch,2,240,d);fclose(d);}}
+   if(verify_frames<2){FILE *d=fopen(verify_frames?BBP_DEV_FILE("index-gpu1.bin"):BBP_DEV_FILE("index-gpu0.bin"),"wb");if(d){fwrite(readback.data,1,readback.size,d);fclose(d);}d=fopen(verify_frames?BBP_DEV_FILE("index-cpu1.bin"):BBP_DEV_FILE("index-cpu0.bin"),"wb");if(d){for(unsigned y=0;y<160;y++)fwrite((const char*)cpu+y*pitch,2,240,d);fclose(d);}}
    unsigned errors=0;for(unsigned y=0;y<160;y++)for(unsigned x=0;x<240;x++){
     unsigned yy=y,m=((yy/8)*32+x/8)*64+(x&1)+((yy&1)<<1)+((x&2)<<1)+((yy&2)<<2)+((x&4)<<2)+((yy&4)<<3);
     u16 got=((u16*)readback.data)[m],want=eye&&right?right[y*240+x]:*(const u16*)((const u8*)cpu+y*pitch+x*2);errors+=got!=want;
-   }if(errors){FILE *d=fopen("sdmc:/3ds/BreadBox/index-error-gpu.bin","wb");if(d){fwrite(readback.data,1,readback.size,d);fclose(d);}d=fopen("sdmc:/3ds/BreadBox/index-error-cpu.bin","wb");if(d){for(unsigned y=0;y<160;y++)fwrite((const char*)cpu+y*pitch,2,240,d);fclose(d);}}
-   if(errors){const char *names[]={"sdmc:/3ds/BreadBox/index-error-frame.bin","sdmc:/3ds/BreadBox/index-error-raw4.bin","sdmc:/3ds/BreadBox/index-error-raw8.bin"};const void *data[]={frame,raw[0].data,raw[1].data};size_t sizes[]={sizeof(*frame),raw[0].size,raw[1].size};for(unsigned i=0;i<3;i++){FILE *d=fopen(names[i],"wb");if(d){fwrite(data[i],1,sizes[i],d);fclose(d);}}}
+   }if(errors){FILE *d=fopen(BBP_DEV_FILE("index-error-gpu.bin"),"wb");if(d){fwrite(readback.data,1,readback.size,d);fclose(d);}d=fopen(BBP_DEV_FILE("index-error-cpu.bin"),"wb");if(d){for(unsigned y=0;y<160;y++)fwrite((const char*)cpu+y*pitch,2,240,d);fclose(d);}}
+   if(errors){const char *names[]={BBP_DEV_FILE("index-error-frame.bin"),BBP_DEV_FILE("index-error-raw4.bin"),BBP_DEV_FILE("index-error-raw8.bin")};const void *data[]={frame,raw[0].data,raw[1].data};size_t sizes[]={sizeof(*frame),raw[0].size,raw[1].size};for(unsigned i=0;i<3;i++){FILE *d=fopen(names[i],"wb");if(d){fwrite(data[i],1,sizes[i],d);fclose(d);}}}
 
    verify_errors+=errors;verify_frames++;if(errors||verify_frames%60==0)log_printf("gba-index-verify: frame=%llu eye=%u errors=%u total=%llu\n",(unsigned long long)verify_frames,eye,errors,(unsigned long long)verify_errors);
   }

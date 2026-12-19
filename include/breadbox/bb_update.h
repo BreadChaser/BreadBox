@@ -34,7 +34,6 @@ bool bb_update_tick(void); /* true: AM committed; bypass scene cleanup and shut 
 /* Shared menu frame: continue staging only; the room alone installs. */
 void bb_update_menu_tick(void);
 void bb_update_draw_notice(void);
-bool bb_update_startup_ready(void); /* receipt has had its time in the room */
 bool bb_update_installing(void);
 bool bb_update_committed(void);
 void bb_update_install_frame(void);

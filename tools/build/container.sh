@@ -84,6 +84,12 @@ bwrap)
 	sandbox+=(--setenv SOURCE_DATE_EPOCH "$SOURCE_DATE_EPOCH" --setenv PSX3D_COMMIT "$PSX3D_COMMIT" --setenv PSX3D_DESCRIBE "$PSX3D_DESCRIBE")
 	for var in "${passenv[@]}"; do sandbox+=(--setenv "$var" "${!var}"); done
 	for d in "${gitdirs[@]}"; do sandbox+=(--ro-bind "$d" "$d"); done
+	# The unpacked image is shared by every build on this machine: a build step that writes into the
+	# toolchain breaks all later builds (a 3DS library was once replaced by an empty archive this way).
+	# The toolchain is read-only while a command runs; only provisioning above may write it.
+	for d in /opt/devkitpro /opt/psx3d-tools; do
+		[[ -d $rootfs$d ]] && sandbox+=(--ro-bind "$rootfs$d" "$d")
+	done
 	exec "${sandbox[@]}" --bind "$root" /work --chdir /work "$@"
 	;;
 *)

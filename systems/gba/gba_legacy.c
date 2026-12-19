@@ -17,7 +17,9 @@
 #include <sys/stat.h>
 #include <zlib.h>
 #include "gba_sd_stamp.h"
+#include "gba_legacy_receipt.h"
 #include "cold_code.h"
+#include "bb_paths.h"
 
 #ifndef __3DS__
 extern int gba_legacy_choose(const char *, const char *, bool) __attribute__((weak));
@@ -26,44 +28,17 @@ extern bool gba_legacy_progress(unsigned, unsigned) __attribute__((weak));
 extern bool gba_legacy_copy_progress(unsigned, unsigned) __attribute__((weak));
 #endif
 
-#define ROOT APP_SD_ROOT
-#define SAVES ROOT "/saves/gba"
+#define SAVES BBP_OLD_SAVES(GBA_SYSTEM_ID)
 #define MAX_LEGACY_BYTES (33u * 1024 * 1024 + sizeof(bb_state_header))
 #define CURRENT_ONLY ((1u << SAFE_BACKUP) | (1u << SAFE_TEMP))
-static const char *const folders[] = { SAVES, ROOT "/states/gba", ROOT "/config", ROOT "/games/gba", ROOT "/cheats/gba" };
+static const char *const folders[] = { SAVES, BBP_OLD_STATES(GBA_SYSTEM_ID), BBP_CONFIG_DIR, BBP_OLD_GAMES(GBA_SYSTEM_ID), BBP_OLD_CHEATS(GBA_SYSTEM_ID) };
 
-typedef struct {
-    char source[256];
-    unsigned char folder, family, suffix, state;
-    bool known, copied;
-    bool unhashed;   /* in memory only: crc not read yet (the copy reads it); a receipt stores such a file as not known */
-    uint64_t stamp;
-    uint32_t bytes, crc;
-} legacy_file;
-/* The receipt layout on the SD card: unhashed sits in what was padding. */
-_Static_assert(sizeof(legacy_file) == 280 && offsetof(legacy_file, stamp) == 264, "legacy receipt layout");
 typedef struct {
     char name[GBA_LEGACY_NEW][256];
     legacy_file *files;
     size_t count, capacity;
     unsigned choices;
 } legacy_family;
-typedef struct {
-    unsigned char digest[GBA_DIGEST_BYTES];
-    char source[256];
-    uint32_t crc;
-} legacy_claim;
-
-/* Each receipt names the exact originals copied from 0.9.4. The file list
- * is sorted by folder/name; the CRC covers the entire serialized receipt. */
-#define LEGACY_MAX_FILES 4096u
-typedef struct {
-    char magic[8], preferred[GBA_ID_LEN];
-    char names[GBA_LEGACY_NEW][256];
-    uint32_t selected, count, generation, checksum;
-    legacy_file files[];
-} legacy_receipt;
-
 typedef struct {
     const char *receipt, *plan;
     unsigned receipts, plans;
@@ -76,25 +51,6 @@ static bool scan_folder(legacy_family *family, unsigned folder, receipt_names *r
 extern int gba_legacy_versions(time_t, time_t) __attribute__((weak));
 extern bool gba_legacy_play_without_battery(void) __attribute__((weak));
 #endif
-
-static uint32_t receipt_checksum(const legacy_receipt *receipt, size_t bytes)
-{
-    uint32_t crc = crc32(0, (const void *)receipt, offsetof(legacy_receipt, checksum));
-    return crc32(crc, (const void *)receipt->files, bytes - sizeof(*receipt));
-}
-
-static bool receipt_valid(const void *data, size_t bytes)
-{
-    const legacy_receipt *r = data;
-    if (bytes < sizeof(*r) || memcmp(r->magic, "BBGBAIM4", 8) ||
-        r->count > LEGACY_MAX_FILES || bytes != sizeof(*r) + r->count * sizeof(*r->files) ||
-        r->selected >= (1u << GBA_LEGACY_NEW) ||
-        !memchr(r->preferred, 0, sizeof(r->preferred)) ||
-        r->checksum != receipt_checksum(r, bytes)) return false;
-    for (unsigned i = 0; i < GBA_LEGACY_NEW; i++)
-        if (!memchr(r->names[i], 0, sizeof(r->names[i]))) return false;
-    return true;
-}
 
 static legacy_receipt *receipt_open(const char *path, safe_name_t *status)
 {
@@ -164,7 +120,7 @@ static legacy_receipt *receipt_read(const char *path, const char *plan, receipt_
 }
 
 static bool publish(const char *target, const void *data, size_t bytes);
-static bool publish_listed(const char *target, const void *data, size_t bytes, void *scratch, size_t cap);
+static bool publish_with(const char *target, const void *data, size_t bytes, void *scratch, size_t cap, bool listed_absent);
 
 static bool receipt_write(const char *path, const legacy_family *family, unsigned selected, const char *preferred, uint32_t generation)
 {
@@ -188,7 +144,7 @@ static bool receipt_write(const char *path, const legacy_family *family, unsigne
     const safe_format_t fmt = {.size = size};
     bool listed = gba_save_scan_absent(path);
     safe_name_t name = listed ? SAFE_NAME_ABSENT : safe_name(path, NULL);
-    bool ok = listed ? publish_listed(path, r, size, NULL, 0) : name == SAFE_NAME_ABSENT ? publish(path, r, size) :
+    bool ok = listed ? publish_with(path, r, size, NULL, 0, true) : name == SAFE_NAME_ABSENT ? publish(path, r, size) :
         name == SAFE_NAME_PRESENT && safe_write(path, &fmt, r, false) && safe_verify(path, r, size);
     free(r);
     return ok;
@@ -336,45 +292,34 @@ BB_MENU_CODE bool gba_legacy_save_copies_absent(const char *name)
     return scan_folder(NULL, BATTERIES, &records) && !records.receipts;
 }
 
-static bool publish_with(const char *target, const void *data, size_t bytes, void *scratch, size_t cap)
+static BB_MENU_CODE bool publish_with(const char *target, const void *data, size_t bytes,
+    void *scratch, size_t cap, bool listed_absent)
 {
-    /* Staging has its own name so a cut can't masquerade as the legacy .tmp. */
+    /* A private stage name keeps interrupted copies away from legacy recovery. */
     char stage[512];
     gba_save_scan_changed(target);
-    return snprintf(stage, sizeof(stage), "%s.import-copy.tmp", target) < (int)sizeof(stage) &&
+    int count = snprintf(stage, sizeof(stage), "%s.import-copy.tmp", target);
+    if (count < 0 || count >= (int)sizeof(stage)) return false;
+    return listed_absent ? safe_publish_fresh(target, stage, data, bytes, scratch, cap) :
         safe_publish_new(target, stage, data, bytes, scratch, cap);
 }
 
 static bool publish(const char *target, const void *data, size_t bytes)
 {
-    return publish_with(target, data, bytes, NULL, 0);
+    return publish_with(target, data, bytes, NULL, 0, false);
 }
 
-/* publish_with for a target the launch's listing showed absent (gba_save_scan_absent, asked before this call marks
- * it changed): the same staging, read-back and rename without re-checking the target's name on the card. */
-static BB_MENU_CODE bool publish_listed(const char *target, const void *data, size_t bytes, void *scratch, size_t cap)
-{
-    char stage[512];
-    gba_save_scan_changed(target);
-    return snprintf(stage, sizeof(stage), "%s.import-copy.tmp", target) < (int)sizeof(stage) &&
-        safe_publish_fresh(target, stage, data, bytes, scratch, cap);
-}
-
-static size_t tag_state(void *data, size_t size, const gba_cart_id *cart, const gba_cart_id *previous)
+/* Only v1 snapshots from this cartridge's own import need an owner trailer. */
+static size_t tag_state(void *data, size_t size, const gba_cart_id *cart)
 {
     bb_state_header *h = data;
-    const gba_cart_id *owner = previous ? previous : cart;
-    size_t trailer = previous ? GBA_DIGEST_BYTES : 0;
-    if (size < sizeof(*h) + trailer || memcmp(h->magic, "BBGBAST1", 8) ||
-        h->version != (previous ? 2u : 1u) || h->content_bytes != owner->size ||
-        h->identity != crc32(0, owner->header, sizeof(owner->header)) ||
-        h->bytes != size - sizeof(*h) - trailer || h->crc != crc32(0, (const void *)(h + 1), h->bytes) ||
-        (previous && memcmp((char *)data + size - trailer, owner->digest, trailer))) return size;
+    if (size < sizeof(*h) || memcmp(h->magic, "BBGBAST1", 8) ||
+        h->version != 1 || h->content_bytes != cart->size ||
+        h->identity != crc32(0, cart->header, sizeof(cart->header)) ||
+        h->bytes != size - sizeof(*h) || h->crc != crc32(0, (const void *)(h + 1), h->bytes)) return size;
     h->version = 2;
-    h->identity = crc32(0, cart->header, sizeof(cart->header));
-    h->content_bytes = cart->size;
-    memcpy((char *)data + size - trailer, cart->digest, GBA_DIGEST_BYTES);
-    return size + GBA_DIGEST_BYTES - trailer;
+    memcpy((char *)data + size, cart->digest, GBA_DIGEST_BYTES);
+    return size + GBA_DIGEST_BYTES;
 }
 
 static bool source_path(char path[512], const legacy_file *file)
@@ -523,7 +468,7 @@ static bool wins_group(const legacy_family *family, const legacy_file *file, uns
  * else compared), then the copy is written and read back, or an existing
  * copy compared, in VERIFY_CHUNK reads. */
 #define VERIFY_CHUNK (64u * 1024)
-static bool copy_one(legacy_file *file, const char *id, const gba_cart_id *cart, const gba_cart_id *previous, bool *conflict)
+static bool copy_one(legacy_file *file, const char *id, const gba_cart_id *cart, bool *conflict)
 {
     char source[512], target[512];
     if (!source_path(source, file) || snprintf(target, sizeof(target), "%s/%s%s", folders[file->folder], id,
@@ -533,22 +478,20 @@ static bool copy_one(legacy_file *file, const char *id, const gba_cart_id *cart,
     unsigned char *data = malloc(size + GBA_DIGEST_BYTES + VERIFY_CHUNK);
     if (!data) return false;
     unsigned char *scratch = data + size + GBA_DIGEST_BYTES;
-    FILE *f = fopen(source, "rb");
-    bool ok = f && fread(data, 1, size, f) == size && fgetc(f) == EOF && !ferror(f);
-    if (f && fclose(f)) ok = false;
+    bool ok = safe_read_exact(source, data, size) == SAFE_NAME_PRESENT;
     if (ok) {
         uint32_t crc = crc32(0, data, size);
         if (file->unhashed) { file->crc = crc; file->unhashed = false; }
         else ok = crc == file->crc;
     }
-    if (ok && file->state) size = tag_state(data, size, cart, previous);
+    if (ok && file->state) size = tag_state(data, size, cart);
     /* A profile's name comes from the player's file: asked of the card (gba_save_scan_absent's rule). */
     if (ok && file->folder != PROFILES && gba_save_scan_absent(target))
-        ok = publish_listed(target, data, size, scratch, VERIFY_CHUNK);
+        ok = publish_with(target, data, size, scratch, VERIFY_CHUNK, true);
     else if (ok) {
         safe_name_t existing = safe_name(target, NULL);
         ok = existing == SAFE_NAME_PRESENT ? safe_verify_in(target, data, size, scratch, VERIFY_CHUNK) :
-            existing == SAFE_NAME_ABSENT && publish_with(target, data, size, scratch, VERIFY_CHUNK);
+            existing == SAFE_NAME_ABSENT && publish_with(target, data, size, scratch, VERIFY_CHUNK, false);
         if (!ok && existing == SAFE_NAME_PRESENT && safe_read_candidate(target) == SAFE_NAME_PRESENT) {
             ok = safe_verify_in(target, data, size, scratch, VERIFY_CHUNK);
             *conflict |= !ok;
@@ -558,15 +501,36 @@ static bool copy_one(legacy_file *file, const char *id, const gba_cart_id *cart,
     return ok;
 }
 
-static bool find_legacy(const char *path, const gba_cart_id *cart, legacy_family *family)
+__attribute__((section(".bb_menu.text.gba_legacy_find_names")))
+bool gba_legacy_find_names(const char *path, const gba_cart_id *cart, gba_legacy_names names)
 {
-    gba_saveid_header(cart->header, cart->crc, family->name[GBA_LEGACY_FULL]);
-    gba_saveid_header(cart->header, cart->sample, family->name[GBA_LEGACY_SAMPLE]);
-    memcpy(family->name[GBA_LEGACY_SAMPLE], "gbs", 3);
-    if (!owned_name(path, family->name[GBA_LEGACY_NAME])) return false;
-    if (reserved_name(family->name[GBA_LEGACY_NAME])) family->name[GBA_LEGACY_NAME][0] = 0;
-    snprintf(family->name[GBA_LEGACY_SETTINGS], sizeof(family->name[0]), "gba-%08x", gba_peer_path_key(path));
+    gba_saveid_header(cart->header, cart->crc, names[GBA_LEGACY_FULL]);
+    gba_saveid_header(cart->header, cart->sample, names[GBA_LEGACY_SAMPLE]);
+    memcpy(names[GBA_LEGACY_SAMPLE], "gbs", 3);
+    if (!owned_name(path, names[GBA_LEGACY_NAME])) return false;
+    if (reserved_name(names[GBA_LEGACY_NAME])) names[GBA_LEGACY_NAME][0] = 0;
+    snprintf(names[GBA_LEGACY_SETTINGS], sizeof(names[0]), "gba-%08x", gba_peer_path_key(path));
     return true;
+}
+
+/* The name hash locates a claim. Only its full source name and digest authorize it. */
+__attribute__((section(".bb_menu.text.gba_legacy_claim_path")))
+void gba_legacy_claim_path(char path[512], const char *normalized)
+{
+    uint32_t key = crc32(0, (const void *)normalized, strlen(normalized));
+    char stem[16];
+    snprintf(stem, sizeof(stem), "%08lx", (unsigned long)key);
+    bbp_path(path, 512, BBP_IDENTITY, BBP_GAME(GBA_SYSTEM_ID, stem), 0, ".legacy-claim");
+}
+
+__attribute__((section(".bb_menu.text.gba_legacy_claim_source")))
+void gba_legacy_claim_source(char *out,const char *source)
+{
+    for (; *source; ++source) {
+        unsigned char c = *source;
+        *out++ = c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c;
+    }
+    *out = 0;
 }
 
 static bool valid_claim(const void *p, size_t size)
@@ -582,14 +546,9 @@ static claim_result claim_family(const char *source, const gba_cart_id *cart, bo
 {
     legacy_claim claim = {0};
     memcpy(claim.digest, cart->digest, sizeof(claim.digest));
-    for (size_t i = 0; source[i]; i++) {
-        unsigned char c = source[i];
-        claim.source[i] = c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c;
-    }
-    /* The name hash locates the record. The complete name and digest authorize it. */
-    uint32_t key = crc32(0, (const void *)claim.source, strlen(claim.source));
+    gba_legacy_claim_source(claim.source,source);
     char path[512];
-    snprintf(path, sizeof(path), SAVES "/%08lx.legacy-claim", (unsigned long)key);
+    gba_legacy_claim_path(path,claim.source);
     const safe_format_t fmt = {.size = sizeof(claim), .deep = valid_claim};
     /* The launch's listing showed no claim under this name: nothing to open. */
     bool listed = gba_save_scan_absent(path);
@@ -610,7 +569,7 @@ static claim_result claim_family(const char *source, const gba_cart_id *cart, bo
     if (info.outcome != SAFE_ABSENT) return CLAIM_ERROR;
     if (!write) return CLAIM_FREE;
     claim.crc = crc32(0, (const void *)&claim, offsetof(legacy_claim, crc));
-    bool published = listed ? publish_listed(path, &claim, sizeof(claim), NULL, 0) : publish(path, &claim, sizeof(claim));
+    bool published = listed ? publish_with(path, &claim, sizeof(claim), NULL, 0, true) : publish(path, &claim, sizeof(claim));
     return published ? CLAIM_OURS : CLAIM_ERROR;
 }
 
@@ -618,7 +577,7 @@ static claim_result claim_family(const char *source, const gba_cart_id *cart, bo
 static claim_result basename_claim(const legacy_family *family, unsigned *match)
 {
     char base[512];
-    snprintf(base, sizeof(base), SAVES "/%s.id", family->name[GBA_LEGACY_NAME]);
+    bbp_path(base, sizeof(base), BBP_IDENTITY, BBP_GAME(GBA_SYSTEM_ID, family->name[GBA_LEGACY_NAME]), 0, ".id");
     for (safe_source_t which = SAFE_CURRENT; which <= SAFE_TEMP; which++) {
         char path[SAFE_PATH_CAP], owner[GBA_ID_LEN + 1] = {0};
         long size;
@@ -769,9 +728,9 @@ typedef struct {
 
 static PSX3D_COLD bool peer_cache_path(char out[512], const gba_cart_id *cart)
 {
-    int n = snprintf(out, 512, ROOT "/cache/gba-id/");
-    for (unsigned i = 0; i < 8 && n < 480; i++) n += snprintf(out + n, 512 - n, "%02x", cart->digest[i]);
-    return n < 480 && snprintf(out + n, 512 - n, ".peers-v1") < 512 - n;
+    char stem[17];
+    for (unsigned i = 0; i < 8; i++) snprintf(stem + 2 * i, sizeof(stem) - 2 * i, "%02x", cart->digest[i]);
+    return bbp_path(out, 512, BBP_ID_CACHE, BBP_GAME(GBA_SYSTEM_ID, stem), 0, ".peers-v1") < 512;
 }
 
 static PSX3D_COLD bool peer_cache_key(uint32_t *key, const gba_legacy_game *peer, unsigned claims)
@@ -798,7 +757,8 @@ static PSX3D_COLD bool peer_cache_use(const gba_cart_id *cart, uint32_t key, uns
         c.crc = (uint32_t)crc32(0, (const void *)&c, offsetof(peer_cache, crc));
         char tmp[520];
         snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-        const char *dirs[] = {ROOT "/cache", ROOT "/cache/gba-id"};
+        char dirs[2][256] = {BBP_CACHE_DIR};
+        bbp_path(dirs[1], sizeof(dirs[1]), BBP_ID_CACHE_DIR, BBP_GAME(GBA_SYSTEM_ID, NULL), 0, NULL);
         for (unsigned i = 0; i < 2; i++) if (mkdir(dirs[i], 0777) && errno != EEXIST) return false;
         FILE *f = fopen(tmp, "wb");
         bool ok = f && fwrite(&c, 1, sizeof(c), f) == sizeof(c);
@@ -849,7 +809,7 @@ static PSX3D_COLD family_selection peer_titles(const char *path, const gba_cart_
     for (safe_source_t from = SAFE_CURRENT; from <= SAFE_TEMP; from++) {
         char base[512], id_path[SAFE_PATH_CAP];
         struct stat st;
-        snprintf(base, sizeof(base), SAVES "/%s.id", family->name[GBA_LEGACY_NAME]);
+        bbp_path(base, sizeof(base), BBP_IDENTITY, BBP_GAME(GBA_SYSTEM_ID, family->name[GBA_LEGACY_NAME]), 0, ".id");
         if (!safe_candidate_path(id_path, base, from)) { keyed = false; break; }
         uint64_t facts[2] = {0, 0};
         if (!stat(id_path, &st)) { facts[0] = (uint64_t)st.st_size; facts[1] = gba_sd_stamp(id_path, &st); }
@@ -950,7 +910,7 @@ static family_selection select_families(const char *path, const gba_cart_id *car
 
 static void receipt_path(char out[512], const char *id)
 {
-    snprintf(out, 512, SAVES "/%s.imported", id);
+    bbp_path(out, 512, BBP_IDENTITY, BBP_GAME(GBA_SYSTEM_ID, id), 0, ".imported");
 }
 
 static bool same_contents(const legacy_family *family, const legacy_receipt *old, uint32_t count)
@@ -982,13 +942,13 @@ static time_t progress_date(const legacy_family *family, const char *id, unsigne
     if (!id) return latest;
     for (unsigned slot = 0; slot <= BB_SLOT_LAST; slot++) {
         char path[512];
-        snprintf(path, sizeof(path), "%s/%s.state%u", folders[STATES], id, slot);
+        bbp_path(path, sizeof(path), BBP_POSTCARD, BBP_GAME(GBA_SYSTEM_ID, id), slot, "");
         time_t date = gba_state_time(path);
         if (date > latest) latest = date;
     }
     char path[512];
     struct stat st;
-    snprintf(path, sizeof(path), SAVES "/%s.sav", id);
+    bbp_path(path, sizeof(path), BBP_BATTERY, BBP_GAME(GBA_SYSTEM_ID, id), 0, NULL);
     if (!stat(path, &st)) {
         time_t date = gba_sd_date(gba_sd_stamp(path, &st));
         if (date > latest) latest = date;
@@ -1025,17 +985,18 @@ static bool copy_progress(unsigned done, unsigned total)
 }
 
 static bool copy_family(legacy_family *family, unsigned selected, const char *id, const gba_cart_id *cart,
-    const gba_cart_id *previous, bool *battery_unreadable, bool *conflict)
+    bool battery_only, bool *battery_unreadable, bool *conflict)
 {
     bool complete = true;
     for (size_t i = 0; i < family->count; i++) {
         legacy_file *file = &family->files[i];
+        if (battery_only && file->folder != BATTERIES) continue;
         if (!(selected & (1u << file->family)) || !wins_group(family, file, selected)) continue;
         /* A family can be dozens of files, each several SD operations (the White took 117 s for one): the loading card
          * moves between files, and HOME and Close come through. A file copied is recorded, so a closed copy resumes. */
         if (!copy_progress((unsigned)i, (unsigned)family->count)) return false;
         bool differs = false;
-        if (file->known && (file->copied || copy_one(file, id, cart, previous, &differs))) {
+        if (file->known && (file->copied || copy_one(file, id, cart, &differs))) {
             file->copied = true;
             continue;
         }
@@ -1065,7 +1026,7 @@ static bool choose_version(const char *complete, const char *current, const gba_
     if (!gba_saveid_fork(cart, checksum, generation + 1, fork)) return play_without_battery();
     for (size_t i = 0; i < family->count; i++) family->files[i].copied = false;
     bool unreadable = false, conflict = false;
-    if (copy_family(family, selected, fork, cart, NULL, &unreadable, &conflict) &&
+    if (copy_family(family, selected, fork, cart, false, &unreadable, &conflict) &&
         receipt_write(complete, family, selected, fork, generation + 1)) {
         strcpy(preferred, fork);
         return true;
@@ -1092,7 +1053,7 @@ static bool run_import(const char *path, const char *id, const gba_cart_id *cart
      * (an unreadable record, a full SD card) asks first. */
     if (!pending && status != SAFE_NAME_ABSENT) return play_without_battery();
     if (pending) memcpy(family->name, pending->names, sizeof(family->name));
-    bool named = pending || find_legacy(path, cart, family);
+    bool named = pending || gba_legacy_find_names(path, cart, family->name);
     if (!named) {
         free(pending);
         return true;
@@ -1154,7 +1115,7 @@ static bool run_import(const char *path, const char *id, const gba_cart_id *cart
     if (selected && !receipt_write(decision, family, selected, id, 0)) return play_without_battery();
     if (!launch_step(GBA_STEP_PLAN)) return false;
     bool conflict = false;
-    bool copied = copy_family(family, selected, id, cart, NULL, &unreadable, &conflict);
+    bool copied = copy_family(family, selected, id, cart, false, &unreadable, &conflict);
     /* The checksums the copy did not read: only when a receipt or a fork needs them. */
     bool verified = !legacy_closing && listed && (conflict || (copied && !deferred)) &&
         plan_settle(family, selected, &count, &checksum);
@@ -1221,7 +1182,7 @@ bool gba_legacy_import(const char *path, const char *id, const gba_cart_id *cart
     if (gba_cart_loose_header(cart->header)) { strcpy(preferred, id); return true; }
     char decision[512], complete[512];
     legacy_closing = false;
-    snprintf(decision, sizeof(decision), SAVES "/%s.import-plan", id);
+    bbp_path(decision, sizeof(decision), BBP_IDENTITY, BBP_GAME(GBA_SYSTEM_ID, id), 0, ".import-plan");
     receipt_path(complete, id);
     strcpy(preferred, id);
     legacy_family family = {0};
@@ -1279,7 +1240,7 @@ static PSX3D_COLD bool family_continue(const char *family, const unsigned char h
     uint64_t rom_bytes, uint32_t *saved)
 {
     char base[512];
-    return snprintf(base, sizeof(base), "%s/%s.state10", folders[STATES], family) < (int)sizeof(base) &&
+    return bbp_path(base, sizeof(base), BBP_CONTINUE, BBP_GAME(GBA_SYSTEM_ID, family), 0, "") < (int)sizeof(base) &&
         legacy_continue_at(base, header, rom_bytes, saved) && !claimed_elsewhere(family);
 }
 
@@ -1367,7 +1328,11 @@ bool gba_legacy_preferred(const char *id, char preferred[GBA_ID_LEN])
     receipt_names records;
     safe_name_t status;
     legacy_receipt *r = receipt_read(path, NULL, &records, &status);
-    if (!r) return false;
+    if (!r) {
+        if (status != SAFE_NAME_ABSENT || records.receipts) return false;
+        if (preferred != id) strcpy(preferred, id);
+        return true;
+    }
     strcpy(preferred, r->preferred);
     free(r);
     return true;
@@ -1375,7 +1340,8 @@ bool gba_legacy_preferred(const char *id, char preferred[GBA_ID_LEN])
 
 /* 1 when the replaced cartridge may still be in the library (an unread one
  * counts: its progress then stays where it is), 0 when it is gone, -1 on error. */
-static int previous_in_library(const char *path, const gba_cart_id *previous)
+static __attribute__((noinline, section(".bb_menu.text.previous_in_library")))
+int previous_in_library(const char *path, const gba_cart_id *previous)
 {
     char key[GBA_ID_LEN];
     gba_saveid_header(previous->header, 0, key);
@@ -1400,21 +1366,32 @@ static int previous_in_library(const char *path, const gba_cart_id *previous)
 
 bool gba_legacy_replace(const char *path, const char *id, const gba_cart_id *cart, const gba_cart_id *previous)
 {
+    legacy_closing = false;
     if (gba_cart_loose_header(cart->header) || gba_cart_loose_header(previous->header)) return true;   /* nothing carried over */
     char owner[GBA_ID_LEN];
     unsigned char digest[GBA_DIGEST_BYTES];
     if (gba_legacy_complete(id)) return true;
+    /* Unprovable previous owner or unreadable peer cannot be cured by retrying
+     * the SD card: ask the player instead of locking the game out forever. */
     if (!gba_saveid_preferred(previous, owner) || !gba_saveid_owner(owner, digest) ||
-        memcmp(digest, previous->digest, sizeof(digest))) return false;
+        memcmp(digest, previous->digest, sizeof(digest)))
+        return play_without_battery();
     int found = previous_in_library(path, previous);
-    if (found) return found > 0;
+    if (found > 0) return true;
+    if (found < 0) return !legacy_closing && play_without_battery();
     legacy_family family = {0};
     unsigned selected = 1u << GBA_LEGACY_FULL;
     strcpy(family.name[GBA_LEGACY_FULL], owner);
     bool unreadable = false, conflict = false;
     bool ok = scan_families(&family, &unreadable) &&
         plan_inventory(&family, selected, NULL, true) &&
-        copy_family(&family, selected, id, cart, previous, &unreadable, &conflict);
+        copy_family(&family, selected, id, cart, true, &unreadable, &conflict);
     free(family.files);
-    return ok;
+    if (ok) return true;
+    if (legacy_closing) return false;
+    /* A destination file already holds different progress (no I/O failure):
+     * ask before starting without carrying the earlier revision's copy over.
+     * Any actual read/write failure refuses the launch outright. */
+    if (conflict && !unreadable) return play_without_battery();
+    return false;
 }

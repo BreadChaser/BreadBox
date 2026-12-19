@@ -1,0 +1,31 @@
+{
+  "name": "pack_fetcher",
+  "headers": [
+    "bb_datapack.h"
+  ],
+  "sources": [
+    "../../app/services/datapack.c"
+  ],
+  "trampoline_ofiles": [
+    "datapack.o"
+  ],
+  "forbid_app_symbols": [
+    "resident_datapack_api",
+    "mod_datapack_work"
+  ],
+  "export": {
+    "field": "datapack",
+    "type": "bb_datapack_api",
+    "table": "resident_datapack_api",
+    "methods": [
+      "init",
+      "due",
+      "work",
+      "poll",
+      "pause_validation",
+      "check_status"
+    ]
+  },
+  "runtime_inc": "pack_fetcher_runtime.inc",
+  "host_test": "pack_fetcher_test.inc"
+}

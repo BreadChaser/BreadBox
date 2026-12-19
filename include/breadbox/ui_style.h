@@ -48,6 +48,7 @@
 #define UI_MOTION_UI_S .24f
 #define UI_MOTION_DIM_S .15f
 #define UI_MOTION_DIM_ALPHA .94f
+#define UI_MOTION_FULL_ALPHA 1.0f
 // A destructive dialog answers only a press made after it has been up this long: the second tap of a double
 // tap that opened it never confirms it (the same span the old OUT + IN dim gave).
 #define UI_MOTION_CONFIRM_S .3f
@@ -58,13 +59,10 @@
 #define UI_MOTION_PHASE_IN 3u
 #define UI_MOTION_PHASE_HOLD 4u
 #define UI_MOTION_BUFFER_MS ((unsigned)(UI_MOTION_DIM_S * UI_MOTION_CLOCK_HZ))
-// The sole reveal exception: boot assembles the room under a static lamp before
-// a longer shared camera reveal; both screens use the same wall-time clock.
-#define UI_MOTION_BOOT_WAIT_S .3f
 #define UI_MOTION_TURN_S .35f
 #define UI_MOTION_CASE_S .65f
 #define UI_MOTION_LAUNCH_S .4f
-#define UI_MOTION_INTRO_S .65f
+#define UI_MOTION_INTRO_S .4f
 #define UI_MOTION_SETTLE_RATE 18.0f
 #define UI_MOTION_CARD_TRAVEL 12.0f
 #define UI_MOTION_QUIT_RADIANS .28f
@@ -149,42 +147,28 @@
 #define UI_ICON_GLOW_SCALE 1.625f
 
 // Controller animation/input timings use the same style data.
-// Save slot postcards (components/postcards.inc). Bottom: a corkboard with
-// the Continue card on the left and ten slot cards in a 4-wide grid (5 x 2 when
-// a system has no Continue card); top: the chosen card large.
-#define UI_PC_BOARD_X 6
-#define UI_PC_BOARD_Y 6
-#define UI_PC_BOARD_W 308
-#define UI_PC_BOARD_H 166              // to 172: the foot line and the 40 px bar below
-#define UI_PC_FRAME 4
+// Save slot postcards (components/postcards.inc). Bottom: the board on the shared side-bar page, one cork board in the
+// Room looks and the same cards flat in the list looks: a strip on top (the frame being saved, the Continue point, or a
+// question) over twelve slots in a 4 x 3 grid; top: the chosen card large.
+#define UI_PC_SHEET_W 227
+#define UI_PC_SHEET_Y 10
+#define UI_PC_SHEET_H 220
+#define UI_PC_BOARD_INSET 2            // the board's edge from the page's content area
+#define UI_PC_BOARD_PAD 6              // the board's edge to its cards (the frame's width inside it)
+#define UI_PC_FRAME 3
 #define UI_PC_CORK_SHADE 90
-#define UI_PC_CONT_X 56
-#define UI_PC_CONT_Y 64
-#define UI_PC_CONT_W 92
-#define UI_PC_CONT_H 76
+#define UI_PC_COLS 4
+#define UI_PC_ROWS 3
+#define UI_PC_GAP 5                    // between cards, strip and grid
+#define UI_PC_STRIP_H 40
+#define UI_PC_STRIP_LINE 15            // the pitch of a question on two lines
+#define UI_PC_STRIP_PIC_W 44
+#define UI_PC_STRIP_TEXT_X 52          // the strip's writing, from its left edge
 #define UI_PC_CONT_TILT 0.05f
 #define UI_PC_CONT_EDGE 3
 #define UI_PC_CONT_STAMP_W 14
 #define UI_PC_CONT_STAMP_H 18
 #define UI_PC_CONT_STAMP_UP 4
-#define UI_PC_GRID_X 138
-#define UI_PC_GRID_Y 38
-#define UI_PC_GRID_DX 50
-#define UI_PC_GRID_DY 56
-// The Room's board with Continue: three rows of slots under the rule that end above the sheet's last ruled
-// line, so the foot line (a notice, "Save over slot 3?", "Toss slot 3?") always has its own line.
-#define UI_PC_ROOM_GRID_Y (UI_ROOM_CARD_ROWS_Y + UI_PC_CARD_H / 2 + UI_PAPER_RULE_PX * 2)   // the first row's middle
-#define UI_PC_ROOM_GRID_DY 48
-#define UI_PC_ROOM_CONT_Y (UI_PC_ROOM_GRID_Y + UI_PC_ROOM_GRID_DY / 2)
-#define UI_PC_ROOM_LINE_Y (UI_ROOM_CARD_RULE_Y + UI_ROOM_CARD_ROWS * UI_CARD_ROW)          // the foot line's ruled line
-#define UI_PC_CARD_W 42
-#define UI_PC_CARD_H 40
-#define UI_PC_FLAT_X 36
-#define UI_PC_FLAT_Y 56
-#define UI_PC_FLAT_DX 50
-#define UI_PC_FLAT_DY 76
-#define UI_PC_FLAT_W 44
-#define UI_PC_FLAT_H 42
 #define UI_PC_NOTE_X 18
 #define UI_PC_NOTE_Y 130
 #define UI_PC_NOTE_W 84
@@ -210,6 +194,26 @@
 #define UI_PC_PIN_DOWN 3
 #define UI_PC_GLOW 3
 #define UI_PC_GLOW_ALPHA 110
+#define UI_PC_NAME_CHARS 12            // a card's number written out
+#define UI_PC_ASK_CHARS 32             // a line of the strip
+#define UI_PC_ASK_LINES 2              // a question wraps onto two lines of the strip
+#define UI_PC_PIN_MASK 3               // four pin colours
+#define UI_PC_HALF 2.0f                // the middle of a count of lines
+#define UI_PC_RGB_MASK 0x00ffffff        // the colour channels of a packed colour
+#define UI_PC_RGB_BITS 24
+#define UI_PC_CHANNEL_BITS 8
+#define UI_PC_CHANNEL_MAX 255
+// The side bar on the Room's cork: its buttons stand on paper tags pinned to the board (the postcards' own family). The places, sizes,
+// icons, letters and touch areas stay the shared bar's.
+#define UI_PC_TAG_HL_PAD 3              // the highlighter on a pressed tag
+#define UI_PC_TAG_CUT 7                 // the cut top left corner of a tag, with the pin through it
+#define UI_PC_TAG_PIN 5
+#define UI_PC_TAG_TILT 0.009f           // at most one degree, to leave cork between tags
+#define UI_PC_TAG_MUL 3
+#define UI_PC_TAG_MOD 5
+#define UI_PC_TAG_MID 2
+
+#define UI_PC_SEL_LINE 2               // the chosen card's bright edge
 #define UI_PC_LIFT_SCALE 0.035f
 #define UI_PC_LIFT_Y 3
 #define UI_PC_CARD_SHADOW_X 2
@@ -228,8 +232,6 @@
 #define UI_PC_SAVED_W 34
 #define UI_PC_SAVED_H 14
 #define UI_PC_SAVED_LINE 1.5f
-#define UI_PC_LINE_Y 189              // the foot line's baseline, above the 40 px bar
-#define UI_PC_LINE_W 300
 #define UI_PC_HAND_SLANT 0.22f
 #define UI_PC_HAND_BIG 0.62f
 #define UI_PC_HAND_SMALL UI_TEXT_FLOOR   // the corkboard's handwriting on the bottom screen: the floor (was .46 / .38)
@@ -283,10 +285,14 @@
 #define UI_PC_HOUR 3600
 #define UI_PC_MINUTE 60
 #define UI_PC_Z_BACK 0.10f
-#define UI_PC_Z_FRAME 0.11f
-#define UI_PC_Z_CORK 0.12f
-#define UI_PC_Z_GLOW 0.18f
-#define UI_PC_Z_SHADOW 0.2f
+#define UI_PC_Z_BACKDROP 0.27f   // above the side-bar page (r15 paper .14, rules .16, frame .20, rail .24, divider .26), under its buttons (.32 and up)
+#define UI_PC_Z_FRAME 0.275f
+#define UI_PC_Z_CORK 0.278f
+#define UI_PC_Z_SHADOW 0.281f
+#define UI_PC_Z_GLOW 0.284f
+#define UI_PC_Z_SIDE 0.289f
+#define UI_PC_Z_TAG 0.345f   // paper under the rail ink
+#define UI_PC_Z_TAG_HL 0.35f
 #define UI_PC_Z_PAPER 0.3f
 #define UI_PC_Z_BORDER 0.31f
 #define UI_PC_Z_INK 0.32f
@@ -365,9 +371,10 @@
 // the bookshelf close-up: the selected box tips out this far (mm) as the camera reaches it;
 // after this many seconds still it would come out by itself (0: never, A takes it out)
 #define UI_SHELF_TIP_MM 18.0f
+#define UI_SHELF_SPINE_Z_MM 40.0f   // the spines stand this far behind the shelf's front edge, 35 mm deeper than in 0.9.5
 #define UI_SHELF_AUTO_TAKEOUT_S 0.0f
 #define UI_SHELF_COVER_WAIT_S 0.6f   // A waits at most this long for the cover, back and case texture before the take-out (the case moves out in 0.65 s)
-#define UI_SHELF_HANDS_WAIT_S 3.0f   // ... and for the hands' file (read by the later thread, which may be writing a game's save): the take-out starts without them after this
+#define UI_SHELF_HANDS_WAIT_S 0.6f   // ... and for the hands' file (read by the later thread after a game's saves, ahead of its bookkeeping): no longer than the cover wait, then the take-out starts without them
 // Pause card (ui_pause_scene, ui_tag, ui_card_*): the paused game in a wooden CRT on the wall, its title
 // on a hang tag, and the menu on a ruled notebook card. Every number the three components draw.
 #define UI_CRT_CX 156                 // the CRT's centre on the top screen
@@ -451,7 +458,6 @@
 #define UI_VALUE_CARD_PAD 6
 #define UI_VALUE_CARD_LINES 9         // includes one continuation line for a paged value
 #define UI_VALUE_CARD_CUE_LINES 1
-#define UI_DESC_Z_GROUND 0.19f        // the ledge under the raised picture, just behind the box's shadow
 #define UI_COST_MAJOR_R 235           // the cost note's marker: red for a major cost ...
 #define UI_COST_MAJOR_G 56
 #define UI_COST_MAJOR_B 44
@@ -488,6 +494,15 @@
 #define UI_CARD_ROW_NAME_BYTES 255    // the longest row name drawn (bytes)
 #define UI_ROW_HASH_SEED 2166136261u   // FNV-1a: tells two rows that start alike apart
 #define UI_ROW_HASH_PRIME 16777619u
+#define UI_SETUP_COVER_PAD 8
+#define UI_SETUP_COVER_INSET (2*UI_SETUP_COVER_PAD)
+#define UI_SETUP_COVER_TOP 8
+#define UI_SETUP_COVER_HEIGHT 21
+#define UI_SETUP_COVER_BASELINE 4
+#define UI_SETUP_TRANSFER_ROW 5
+#define UI_SETUP_TITLE_ROW 6
+#define UI_SETUP_DETAIL_ROW 7
+#define UI_SETUP_LINE 16              // ruled Setup notebook rows
 #define UI_CARD_VALUE_GAP 8           // between a row's name and its value
 #define UI_CARD_ROW_SIZE UI_TEXT_FLOOR
 #define UI_CARD_VALUE_SIZE UI_TEXT_FLOOR
@@ -549,7 +564,7 @@
 #define UI_PAGE_CURL_ROLL_DARK .80f       // the back where it rolls over, before it lies flat
 #define UI_PAGE_CURL_HIGHLIGHT .10f       // a thin light line near the top of the roll
 #define UI_PAGE_CURL_HIGHLIGHT_AT .88f    // ... at this share of the half turn
-#define UI_PAGE_CURL_BACK_R .88f          // the back of the sheet: its own paper (sampled from its picture) in its own
+#define UI_PAGE_CURL_BACK_R .88f          // the back of the sheet: its own paper colour in its own
 #define UI_PAGE_CURL_BACK_G .84f          // shade, per channel: a little darker than the lit front, and a touch cooler
 #define UI_PAGE_CURL_BACK_B .80f          // (blue kept a little more than the front's lamplight keeps it)
 #define UI_PAGE_CURL_SPOT 12.0f           // the back's paper is sampled this far in from the sheet's corner (a blank spot)
@@ -568,9 +583,6 @@
 #define UI_PAGE_BACK_LIGHTS 4             // at most this many nearly blank backs (page_back_l01.t3x ...)
 #define UI_PAGE_BACK_COLLAGES 12          // ... and collages (page_back_c01.t3x ...)
 #define UI_PAGE_BACK_INK_ALPHA 120        // pencil on paper, not a sticker
-// The button bar does not curl: the leaving page's icons give way to the new page's at once, at the turn's middle. No
-// blend: the turn is slow through its middle, so even a 45-55% cross-fade showed both icon sets for ~4 frames (blink).
-#define UI_PAGE_BAR_SWAP .5f
 #define UI_QR_QUIET 4
 #define UI_QR_BORDER (UI_QR_QUIET * 2)
 #define UI_ROOM_QR_FOOT (UI_CARD_FOOT_MARGIN * 2)
@@ -656,6 +668,7 @@
 #define UI_PLAY_MENU_MIRROR_X 238
 #define UI_PLAY_MENU_W 82
 #define UI_PLAY_MENU_H 40
+#define UI_PLAY_DETAIL_FPS_MODE 2
 #define UI_PLAY_DETAIL_MENU_X 125
 #define UI_PLAY_DETAIL_MENU_Y 184
 #define UI_PLAY_DETAIL_MENU_W 70
@@ -881,14 +894,16 @@
 #define UI_LOOK_TILE_LINE 18          // a home tile's lines
 #define UI_LOOK_TILE_ICON 20          // a home tile's place icon
 #define UI_PC_STRAIGHT 0.0f           // the list themes' postcards: no tilt, no slant
-#define UI_PC_WHEN_CHARS 48           // a saved date as the slot line says it
 #define UI_VERSION_CHARS 32           // "v" and a version such as 0.9.4.18
 #define UI_BROWSER_INTRO "Version %s - Pick the folder that holds your games."   // the games-folder page's first line
 #define UI_BROWSER_INTRO_CHARS (UI_VERSION_CHARS + sizeof(UI_BROWSER_INTRO))
 #define UI_BROWSER_INTRO_WIDTH (UI_TOP_SCREEN_WIDTH - 2 * UI_BROWSER_LEFT)   // shrinks to fit, never cut
 
 // Drawings on the pages (doodle.c, components/doodle.inc): the player's pencil lies between the paper and the writing.
-#define UI_CARD_Z_DOODLE .33f         // over the paper's rules, under the highlighter and every word
+// Draw ink after the entire selection, closer than its edge but behind type and controls.
+#define UI_CARD_Z_DOODLE .35f
+#define UI_LIST_Z_DOODLE .58f
+#define UI_CARD_Z_DOODLE_R15 .22f
 #define UI_DOODLE_ALPHA_ROOM 120      // the pencil on paper: the page's ink at this strength
 #define UI_DOODLE_ALPHA_LIST 105      // the list looks: a light pencil on the dark page
 #define UI_DOODLE_TILE_W 256          // the layer: a 256 and a 64 wide A8 texture of 256 rows, BAR_TOP rows used
@@ -898,13 +913,14 @@
 #define UI_DOODLE_INSET 2.0f          // the pencil stays this far inside the sheet (the Room) or above the bar
 #define UI_DOODLE_PEN_CX 297.0f       // the pencil button: the sheet's top-right corner, free on every page
 #define UI_DOODLE_PEN_CY 17.0f
-#define UI_DOODLE_PEN_SIZE 16.0f      // its length, tip to end
-#define UI_DOODLE_PEN_HIT_X 17        // half the tap box round it: 34 wide, and only 19 tall, so it ends above the first row,
-#define UI_DOODLE_PEN_HIT_Y 9         // the letter strip and the letter tabs (tests/doodle checks it)
+#define UI_DOODLE_PEN_RIGHT_INSET 20.0f // on the Round 15 screens with the rail right, the pencil stands this far inside the page's right edge (the rail takes the corner)
+#define UI_DOODLE_PEN_SIZE 20.0f      // its length, tip to end
+#define UI_DOODLE_PEN_HIT_X 19        // half the tap box round it: 38 wide, and only 21 tall, so it ends above the first row,
+#define UI_DOODLE_PEN_HIT_Y 10        // the letter strip and the letter tabs (tests/doodle checks it)
 #define UI_DOODLE_PEN_ALPHA 140       // the button's pencil grey: darker than a drawing, so it is found
-#define UI_DOODLE_PEN_TILE 12.0f      // drawing: the button is a dark tile this far round the pencil's middle
+#define UI_DOODLE_PEN_TILE 13.0f      // drawing: the button is a dark tile this far round the pencil's middle
 #define UI_DOODLE_DIAG .7071f         // the pencil lies from lower left (its point) to upper right
-#define UI_DOODLE_PEN_W .14f          // half its width, of its length
+#define UI_DOODLE_PEN_W .16f          // half its width, of its length
 #define UI_DOODLE_PEN_CONE .3f        // the sharpened wood, of its length
 #define UI_DOODLE_PEN_POINT .12f      // the graphite
 #define UI_DOODLE_PEN_BAND .8f        // the metal band
@@ -926,3 +942,31 @@
 #define UI_DOODLE_UNDO_STEPS 8
 #define UI_DOODLE_UNDO_NUDGE 13.0f    // left of the tab's middle: the Y glyph stands on its right
 #define UI_DOODLE_PI 3.14159265f
+
+// Home Menu forwarder top-screen preview and camera crop guide (components/forwarder_media.inc).
+#define UI_FW_PREVIEW_TEX_W 512.0f
+#define UI_FW_PREVIEW_TEX_H 256.0f
+#define UI_FW_PREVIEW_GUIDE_W 320.0f
+#define UI_FW_PREVIEW_GUIDE_H 240.0f
+#define UI_FW_PREVIEW_BOX_MAX 180.0f
+#define UI_FW_PREVIEW_HALF 0.5f
+#define UI_FW_PREVIEW_UV_ZERO 0.0f
+#define UI_FW_PREVIEW_UV_ONE 1.0f
+#define UI_FW_PREVIEW_MAT_PAD 4.0f
+#define UI_FW_PREVIEW_MAT_DOUBLE 8.0f
+#define UI_FW_PREVIEW_MAT_ALPHA 220
+#define UI_FW_PREVIEW_MAT_Z 0.4f
+#define UI_FW_PREVIEW_IMG_Z 0.5f
+#define UI_FW_PREVIEW_GUIDE_Z 0.6f
+#define UI_FW_PREVIEW_GUIDE_RATIO 0.72f
+#define UI_FW_PREVIEW_GUIDE_LINE 2.0f
+#define UI_FW_PREVIEW_GUIDE_ALPHA 210
+#define UI_FW_PROGRESS_INDET (-1)
+
+// Theme picker optional preview thumbnail (160x120 scaled to compact card in the picker corner).
+#define UI_THEME_PREVIEW_W 96.0f
+#define UI_THEME_PREVIEW_H 72.0f
+#define UI_THEME_PREVIEW_X (UI_BOTTOM_SCREEN_WIDTH_F - UI_THEME_PREVIEW_W - UI_CARD_RIGHT)
+#define UI_THEME_PREVIEW_Y (BAR_TOP - UI_THEME_PREVIEW_H - UI_CARD_FOOT_MARGIN)
+#define UI_THEME_PREVIEW_PAD 2.0f
+#define UI_THEME_PREVIEW_Z 0.62f

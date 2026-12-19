@@ -13,13 +13,7 @@
 /* Preserve the previous aggregate linear-memory ceiling. */
 #define SPINE_LOGO_CACHE_BYTES (SPINE_LOGO_SLOTS * 32u * 1024u)
 
-typedef struct {
-	uint8_t *data;
-	uint16_t w, h;
-	uint8_t light, publisher;
-} spine_logo_pixels;
-
-enum spine_logo_answer { SPINE_LOGO_FOUND, SPINE_LOGO_MISSING, SPINE_LOGO_RETRY, SPINE_LOGO_STOP };
+#include "spine_logo_types.h"
 typedef enum spine_logo_answer (*spine_logo_ask)(void *, int source, const char *, spine_logo_pixels *);
 
 unsigned spine_logo_extent(unsigned n);

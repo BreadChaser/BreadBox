@@ -61,10 +61,9 @@ policy and avoids a second dispatch/tick read. `open` rejects this mode and
 The compositor callbacks and indexed/journal interfaces are unchanged. Its
 remaining direct extension guards are generated from `retro-guards.json`.
 
-QuickNES is the optional third-system proof (`BB_EXPERIMENTAL_NES=1`). See
-`systems/nes/PROVENANCE.md` and `systems/nes/tests/ROMS.md`. Default BreadBox
-continues to register only PS1 and GBA. Its memory declarations are conservative
-budgets that have not been measured on a console yet.
+QuickNES (on by default; `BB_EXPERIMENTAL_NES=0` leaves it out) runs the NES
+adapter through the shared loadable-core host. See `systems/nes/PROVENANCE.md`
+and `systems/nes/tests/ROMS.md`.
 
 The Game Boy family adapter (on by default; `BB_EXPERIMENTAL_GB=0` leaves it out) runs Gambatte without a
 boot ROM. It opts into the core's `RETRO_MEMORY_RTC` base-time blob for

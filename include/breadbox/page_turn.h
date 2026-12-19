@@ -71,9 +71,6 @@ bool page_back_memory_ok(uint32_t heap_largest, uint32_t linear_free);
 // The kind by weight (UI_PAGE_BACK_WEIGHT_*), then one of it at random; never `last` again (blank included) while
 // there is any other back. *seed carries over between turns.
 int page_back_pick(uint32_t *seed, int lights, int collages, int last);
-// Whether the leaving page's button bar still shows (1) or the new one's (0): it swaps at the turn's middle, never blended.
-float page_turn_bar_old(const page_turn_state *s);
-
 // ---------------------------------------------------------------- a page that changed with no turn (portable)
 // Every page frame names its page (the bottom drawing function). A frame whose page differs from the last page frame's,
 // with no turn armed or playing, is a page change that skipped the turn: the app logs it (framelog) and the host

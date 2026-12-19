@@ -1,3 +1,4 @@
+#include "ui_format.h"
 /* Cartridge scan/identity belongs to the module, never the index worker. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,8 +79,7 @@ bb_probe_result bb_gba_probe(const bb_probe_input *in,bb_entry *out)
 {
  unsigned char h[192];
  if(!gba_cart_catalog_header(in->path,h))return BB_PROBE_NO;
- const char *name=in->name;snprintf(out->title,sizeof(out->title),"%s",name);
- char *dot=strrchr(out->title,'.');if(dot)*dot=0;
+ ui_file_title(out->title,sizeof(out->title),in->name);
  uint32_t hash=2166136261u;for(const unsigned char *p=(const void *)in->path;*p;p++)hash=(hash^*p)*16777619u;
  gba_saveid_header(h,hash,out->key);
  snprintf(out->cover,sizeof(out->cover),"%.4s",h+0xac);

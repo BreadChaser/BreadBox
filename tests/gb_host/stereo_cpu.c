@@ -1,6 +1,6 @@
-/* The CPU compositor's console side (systems/gb/gb_stereo_cpu.c) with a fake GPU: init makes one linear RGB565
+/* The CPU compositor's console side (systems/gb/gb_stereo_cpu.c) with a fake GPU: init makes two linear RGB565
  * texture and clears all of it (the padding outside 160x144 is sampled with Smoothing on), draw uploads the core's
- * right eye with the left eye's own upload, release deletes it and resets citro2d. Nothing else is made: no texture of
+ * eye pictures with the flat picture's own upload, release deletes it and resets citro2d. Nothing else is made: no texture of
  * the 3D path outlives the session (a neutral one kept for the process lowered the Old's largest block). Closing
  * (HOME -> Close) gives the memory back with no GPU call. */
 #include <assert.h>
@@ -11,6 +11,7 @@
 static bool rights = true, closing, close_during_upload;
 static unsigned prepares, deletes, uploads, flushes, gpu_calls;
 static int live_textures;
+static unsigned tex_inits, fail_init = ~0u;   /* fail_init: the n-th C3D_TexInit from now fails (linear memory ran out) */
 #include "gb_stereo_cpu.c"
 static C3D_Tex fallback;
 static C3D_Tex *c2d_texture, *bound_texture;
@@ -19,6 +20,7 @@ bool gspHasGpuRight(void) { return rights; }
 bool aptShouldClose(void) { return closing; }
 bool C3D_TexInit(C3D_Tex *t, uint16_t w, uint16_t h, GPU_TEXCOLOR f)
 {
+ if(tex_inits++ == fail_init)return false;
  live_textures++;
  assert(f == GPU_RGB565 && w == 256 && h == 256);
  t->width = w, t->height = h, t->size = (uint32_t)w * h * 2, t->data = malloc(t->size);
@@ -57,39 +59,55 @@ bool bb_retro_upload(uint16_t *out, unsigned tw, unsigned th, const void *data, 
 
 int main(void)
 {
- static uint16_t right[160 * 144];
+ static uint16_t left[160 * 144], right[160 * 144];
  for(unsigned i = 0; i < 160 * 144; ++i)
-  right[i] = (uint16_t)(i * 7 + 1);
- assert(!bb_gb_stereo_cpu_draw(right, false));           /* nothing before init */
- assert(bb_gb_stereo_cpu_init() && bb_gb_stereo_cpu_init());   /* twice: one texture */
- assert(live_textures == 1);                            /* the right eye's, nothing else */
- const uint16_t *tex = right_eye.data;
- for(unsigned i = 0; i < 256 * 256; ++i)
-  assert(tex[i] == 0);                                  /* cleared, padding included */
- C3D_Tex *t = bb_gb_stereo_cpu_draw(right, true);
- assert(t == &right_eye && t->filter == GPU_LINEAR && uploads == 1 && flushes >= 2);
+  left[i] = (uint16_t)(i * 5 + 3), right[i] = (uint16_t)(i * 7 + 1);
+ assert(!bb_gb_stereo_cpu_draw(right, true, false));    /* nothing before init */
+ assert(bb_gb_stereo_cpu_init() && bb_gb_stereo_cpu_init());   /* twice: one texture per eye */
+ assert(live_textures == 2);                            /* the two eyes', nothing else */
+ for(unsigned eye = 0; eye < 2; ++eye)
+  for(unsigned i = 0; i < 256 * 256; ++i)
+   assert(((const uint16_t *)eyes[eye].data)[i] == 0);  /* cleared, padding included */
+ C3D_Tex *l = bb_gb_stereo_cpu_draw(left, false, true);
+ C3D_Tex *t = bb_gb_stereo_cpu_draw(right, true, true);
+ assert(l == &eyes[0] && t == &eyes[1] && t->filter == GPU_LINEAR && l->filter == GPU_LINEAR && uploads == 2 && flushes >= 4);
  for(unsigned y = 0; y < 256; ++y)
-  for(unsigned x = 0; x < 256; ++x)
-   assert(tex[y * 256 + x] == (x < 160 && y < 144 ? right[y * 160 + x] : 0));   /* the border stays clear */
- assert(bb_gb_stereo_cpu_draw(right, false)->filter == GPU_NEAREST);
+  for(unsigned x = 0; x < 256; ++x){
+   bool in = x < 160 && y < 144;
+   assert(((const uint16_t *)l->data)[y * 256 + x] == (in ? left[y * 160 + x] : 0));    /* the border stays clear */
+   assert(((const uint16_t *)t->data)[y * 256 + x] == (in ? right[y * 160 + x] : 0));
+  }
+ assert(bb_gb_stereo_cpu_draw(right, true, false)->filter == GPU_NEAREST);
  c2d_texture = bound_texture = t;
  bb_gb_stereo_cpu_release();
  assert(bound_texture == &fallback);
- assert(deletes == 1 && prepares == 1 && !right_eye.data && live_textures == 0);
+ assert(deletes == 2 && prepares == 1 && !eyes[0].data && !eyes[1].data && live_textures == 0);
  bb_gb_stereo_cpu_release();                            /* again: nothing to do */
- assert(deletes == 1);
- /* Closing with the texture made: its memory comes back, no GPU call (no flush, no citro2d reset). */
- assert(bb_gb_stereo_cpu_init() && live_textures == 1);
+ assert(deletes == 2);
+ /* Closing with the textures made: their memory comes back, no GPU call (no flush, no citro2d reset). */
+ assert(bb_gb_stereo_cpu_init() && live_textures == 2);
  unsigned before = gpu_calls;
  close_during_upload = true;
- assert(!bb_gb_stereo_cpu_draw(right,true) && closing && gpu_calls == before);
- assert(!bb_gb_stereo_cpu_draw(right,true) && gpu_calls == before);
+ assert(!bb_gb_stereo_cpu_draw(right, true, false) && closing && gpu_calls == before);
+ assert(!bb_gb_stereo_cpu_draw(right, true, false) && gpu_calls == before);
  bb_gb_stereo_cpu_release();
- assert(live_textures == 0 && !right_eye.data && gpu_calls == before);
+ assert(live_textures == 0 && !eyes[1].data && gpu_calls == before);
+ bb_gb_stereo_cpu_release();
+ assert(live_textures == 0);
+ /* The second texture cannot be made: the first is given back, nothing half-made is kept, play stays flat. */
+ closing = close_during_upload = false;
+ unsigned before_deletes = deletes;
+ tex_inits = 0, fail_init = 1;
+ assert(!bb_gb_stereo_cpu_init() && live_textures == 0 && !eyes[0].data && !eyes[1].data && deletes == before_deletes + 1);
+ assert(!bb_gb_stereo_cpu_draw(left, false, false) && !bb_gb_stereo_cpu_draw(right, true, false));
+ tex_inits = 0, fail_init = 0;                          /* the first fails */
+ assert(!bb_gb_stereo_cpu_init() && live_textures == 0 && !eyes[0].data && !eyes[1].data);
+ fail_init = ~0u;
+ assert(bb_gb_stereo_cpu_init() && live_textures == 2);  /* a later try works again */
  bb_gb_stereo_cpu_release();
  assert(live_textures == 0);
  rights = false;                                        /* HOME closed: no texture is made */
- assert(!bb_gb_stereo_cpu_init() && !right_eye.data);
- puts("Game Boy CPU compositor texture: cleared on init, right eye uploaded, border kept clear, nothing left after release or close: PASS");
+ assert(!bb_gb_stereo_cpu_init() && !eyes[0].data && !eyes[1].data);
+ puts("Game Boy CPU compositor textures: cleared on init, both eyes uploaded, border kept clear, nothing left after release or close: PASS");
  return 0;
 }

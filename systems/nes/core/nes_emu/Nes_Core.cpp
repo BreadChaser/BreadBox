@@ -2,6 +2,7 @@
 // Nes_Emu 0.7.0. http://www.slack.net/~ant/
 
 #include "Nes_Core.h"
+#include "../../nes_state_region.h"
 
 #include <string.h>
 #include "Nes_Mapper.h"
@@ -75,6 +76,8 @@ const char * Nes_Core::open( Nes_Cart const* new_cart )
 	RETURN_ERR( ppu.open_chr( new_cart->chr(), new_cart->chr_size() ) );
 	
 	cart = new_cart;
+	nes.pal = new_cart->pal();
+	ppu.set_pal( nes.pal );
 	memset( impl->unmapped_page, unmapped_fill, sizeof impl->unmapped_page );
 	reset( true, true );
 
@@ -92,6 +95,10 @@ void Nes_Core::save_state( Nes_State_* out ) const
 	out->clear();
 	
 	out->nes = nes;
+	// Bit 7 marks a state that records the $6000-$7FFF window (older states leave it 0):
+	// bit 0 readable, bit 1 writable, bit 2 program ROM mapped there.
+	out->nes.unused [0] = 0x80 | BB_NES_REGION_KNOWN | (sram_readable ? 1 : 0) | (sram_writable ? 2 : 0) | (lrom_readable ? 4 : 0) |
+			(sram_present ? 8 : 0);
 	out->nes_valid = true;
 	
 	*out->cpu = cpu::r;
@@ -108,12 +115,9 @@ void Nes_Core::save_state( Nes_State_* out ) const
 	memcpy( out->ram, cpu::low_mem, out->ram_size );
 	out->ram_valid = true;
 	
-	out->sram_size = 0;
-	if ( sram_present )
-	{
-		out->sram_size = sizeof impl->sram;
-		memcpy( out->sram, impl->sram, out->sram_size );
-	}
+	// Always the whole save RAM, so the state has the same size at any time
+	out->sram_size = sizeof impl->sram;
+	memcpy( out->sram, impl->sram, out->sram_size );
 	
 	out->mapper->size = 0;
 	mapper->save_state( *out->mapper );
@@ -125,13 +129,40 @@ void Nes_Core::save_state( Nes_State* out ) const
 	save_state( reinterpret_cast<Nes_State_*>(out) );
 }
 
+const char * Nes_Core::check_state( Nes_State_ const& in ) const
+{
+	if ( !(in.nes_valid && in.cpu_valid && in.joypad_valid && in.apu_valid && in.ppu_valid &&
+			in.mapper_valid && in.ram_valid && in.spr_ram_valid) )
+		return "Bad save state: a block is missing";
+	if ( in.nametable_size != Nes_State_::nametable_max || in.chr_size != Nes_State_::chr_max ||
+			in.sram_size != Nes_State_::sram_max )
+		return "Bad save state: memory block missing";
+	if ( in.mapper->size != (int) mapper->registered_state_size() )
+		return "Bad save state: not from this cartridge";
+	// A frame can end during a 513-cycle OAM DMA plus the current instruction.
+	// Leave room in PAL fifth-dots or NTSC dots while fitting the on-disk * 5.
+	if ( in.nes.timestamp > (in.nes.pal ? 9000 : 1700) || in.nes.pal > 1 ||
+			bb_nes_timing_conflict( nes.pal, in.nes.pal, in.nes.unused [0] ) ||
+			(in.nes.unused [0] & ~(0x8F | BB_NES_REGION_KNOWN)) )
+		return "Bad save state: timing";
+	return 0;
+}
+
 void Nes_Core::load_state( Nes_State_ const& in )
 {
 	disable_rendering();
 	error_count = 0;
 	
 	if ( in.nes_valid )
+	{
+		bool cart_pal = nes.pal;
 		nes = in.nes;
+		/* Older builds ran PAL carts at NTSC timing. Keep their progress and
+		 * convert the fractional CPU phase before the first PAL frame. */
+		if ( cart_pal && !nes.pal )
+			nes.timestamp = (nes.timestamp / 3) * 16 + (nes.timestamp % 3) * 16 / 3;
+		nes.pal = cart_pal;
+	}
 	
 	// always use frame count
 	ppu.burst_phase = 0; // avoids shimmer when seeking to same time over and over
@@ -149,11 +180,11 @@ void Nes_Core::load_state( Nes_State_ const& in )
 	{
 		impl->apu.load_state( *in.apu );
 		// prevent apu from running extra at beginning of frame
-		impl->apu.end_frame( -(int) nes.timestamp / ppu_overclock );
+		impl->apu.end_frame( -(int) nes.timestamp / (nes.pal ? 16 : ppu_overclock) );
 	}
 	else
 	{
-		impl->apu.reset();
+		impl->apu.reset( nes.pal );
 	}
 	
 	ppu.load_state( in );
@@ -161,16 +192,25 @@ void Nes_Core::load_state( Nes_State_ const& in )
 	if ( in.ram_valid )
 		memcpy( cpu::low_mem, in.ram, in.ram_size );
 	
+	int window = in.nes_valid ? in.nes.unused [0] : 0;
 	sram_present = false;
-	if ( in.sram_size )
+	if ( in.sram_size == (int) sizeof impl->sram )
 	{
-		sram_present = true;
-		memcpy( impl->sram, in.sram, min( (int) in.sram_size, (int) sizeof impl->sram ) );
+		sram_present = (window & 0x80) ? (window & 8) != 0 : true;
+		memcpy( impl->sram, in.sram, sizeof impl->sram );
 		enable_sram( true ); // mapper can override (read-only, unmapped, etc.)
 	}
 	
 	if ( in.mapper_valid ) // restore last since it might reconfigure things
 		mapper->load_state( *in.mapper );
+	
+	// A state that recorded the window restores it exactly, so a cartridge whose
+	// mapper keeps $6000 closed does not gain writable RAM from a load.
+	if ( (window & 0x80) && !(window & 4) && in.sram_size )
+	{
+		enable_sram( window & 3, !(window & 2) );
+		sram_present = (window & 8) != 0;
+	}
 }
 
 void Nes_Core::enable_prg_6000()
@@ -331,7 +371,7 @@ void Nes_Core::reset( bool full_reset, bool erase_battery_ram )
 	// to do: emulate partial reset
 	
 	ppu.reset( full_reset );
-	impl->apu.reset();
+	impl->apu.reset( nes.pal );
 	
 	mapper->reset();
 	

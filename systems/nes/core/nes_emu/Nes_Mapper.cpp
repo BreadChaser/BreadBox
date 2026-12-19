@@ -4,8 +4,11 @@
 #include "Nes_Mapper.h"
 
 #include <cstdio>
+#include <stdlib.h>
 #include <string.h>
 #include "Nes_Core.h"
+#include "nes_util.h"
+#include "../../nes_cheat_code.h"
 
 /* Copyright (C) 2004-2006 Shay Green. This module is free software; you
 can redistribute it and/or modify it under the terms of the GNU Lesser
@@ -80,7 +83,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA */
 #include "mappers/mapper244.hpp"
 #include "mappers/mapper246.hpp"
 
-Nes_Mapper::Nes_Mapper()
+Nes_Mapper::Nes_Mapper() : genie( NULL )
 {
 	emu_ = NULL;
 	static char c;
@@ -90,6 +93,7 @@ Nes_Mapper::Nes_Mapper()
 
 Nes_Mapper::~Nes_Mapper()
 {
+	free( genie );
 }
 
 // Sets mirroring, maps first 8K CHR in, first and last 16K of PRG,
@@ -178,18 +182,178 @@ void Nes_Mapper::set_treble( blip_eq_t const& ) { }
 
 // Memory mapping
 
+struct Nes_Mapper::Game_Genie
+{
+	enum { base = 0x8000, size = 0x8000, page_size = Nes_Cpu::page_size,
+	       pages = size / page_size, max_patches = BB_NES_CHEAT_SLOTS * BB_NES_CHEAT_PARTS };
+	struct Patch {
+		uint16_t offset;
+		int16_t compare;
+		uint8_t value;
+		uint16_t next;
+	};
+	uint8_t const* source [pages];
+	uint16_t first [pages];
+	uint16_t shadow_pages;
+	uint16_t next_shadow_pages;
+	unsigned count;
+	Patch patches [max_patches];
+	// The CPU looks ahead up to two operand bytes at the end of PRG.
+	uint8_t shadow [size + 2];
+
+	void refresh( unsigned page )
+	{
+		uint8_t const* src = source [page];
+		uint8_t* dst = shadow + page * page_size;
+		memcpy( dst, src, page_size );
+		for ( unsigned index = first [page]; index; )
+		{
+			Patch const& p = patches [index - 1];
+			if ( p.compare < 0 || src [p.offset] == p.compare )
+				dst [p.offset] = p.value;
+			index = p.next;
+		}
+	}
+
+	bool shadowed( unsigned page ) const { return shadow_pages & (1u << page); }
+
+	void refresh_operand_tail( unsigned page )
+	{
+		// An opcode on a shadowed page can read up to two operand bytes
+		// from the next page, even if instruction fetch there uses ROM.
+		if ( page && shadowed( page - 1 ) )
+			memcpy( shadow + page * page_size, source [page], 2 );
+	}
+};
+
+bool Nes_Mapper::begin_game_genie()
+{
+	static_assert( sizeof(Game_Genie) <= BB_NES_GAME_GENIE_MEMORY_KIB * 1024,
+	               "Game Genie shadow outgrew the arena reserve" );
+	if ( !genie )
+	{
+		genie = (Game_Genie*) calloc( 1, sizeof *genie );
+		if ( !genie ) return false;
+	}
+	memset( genie->first, 0, sizeof genie->first );
+	genie->next_shadow_pages = 0;
+	genie->count = 0;
+	return true;
+}
+
+void Nes_Mapper::add_game_genie( game_genie_patch_t const& patch )
+{
+	unsigned page = (patch.addr - Game_Genie::base) / Game_Genie::page_size;
+	assert( genie->count < Game_Genie::max_patches && page < Game_Genie::pages );
+	Game_Genie::Patch& entry = genie->patches [genie->count++];
+	entry.offset = patch.addr % Game_Genie::page_size;
+	entry.compare = patch.compare_with;
+	entry.value = patch.change_to;
+	entry.next = genie->first [page];
+	genie->first [page] = genie->count;
+	genie->next_shadow_pages |= 1u << page;
+	// An instruction on the previous page can see a patch to these operands.
+	if ( page && entry.offset < 2 )
+		genie->next_shadow_pages |= 1u << (page - 1);
+}
+
+void Nes_Mapper::apply_game_genie()
+{
+	unsigned previous = genie->shadow_pages;
+	genie->shadow_pages = genie->next_shadow_pages;
+	for ( unsigned page = 0; page < Game_Genie::pages; ++page )
+	{
+		unsigned addr = Game_Genie::base + page * Game_Genie::page_size;
+		bool was_shadowed = previous & (1u << page);
+		uint8_t const* data = was_shadowed ? genie->source [page] : emu().get_code( addr );
+		genie->source [page] = data;
+		if ( genie->shadowed( page ) )
+		{
+			genie->refresh( page );
+			emu().map_code( addr, Game_Genie::page_size, genie->shadow + page * Game_Genie::page_size );
+		}
+		else
+		{
+			genie->refresh_operand_tail( page );
+			if ( was_shadowed ) emu().map_code( addr, Game_Genie::page_size, data );
+		}
+	}
+}
+
+void Nes_Mapper::clear_game_genie()
+{
+	if ( !genie ) return;
+	for ( unsigned page = 0; page < Game_Genie::pages; ++page )
+		if ( genie->shadowed( page ) )
+			emu().map_code( Game_Genie::base + page * Game_Genie::page_size,
+			                Game_Genie::page_size, genie->source [page] );
+	free( genie );
+	genie = NULL;
+}
+
+// Patch the actual CPU window supplied by the mapper. Another window can show
+// the same cartridge bytes without seeing a code for this address.
+void Nes_Mapper::map_prg( nes_addr_t addr, unsigned size, uint8_t const* src )
+{
+	if ( !genie || addr + size <= Game_Genie::base )
+	{
+		emu().map_code( addr, size, src );
+		return;
+	}
+	if ( addr < Game_Genie::base )
+	{
+		unsigned below = Game_Genie::base - addr;
+		emu().map_code( addr, below, src );
+		addr += below;
+		src += below;
+		size -= below;
+	}
+	unsigned first = (addr - Game_Genie::base) / Game_Genie::page_size;
+	unsigned pages = ((1u << (size / Game_Genie::page_size)) - 1) << first;
+	unsigned shadowed = genie->shadow_pages;
+	// A bank outside the patched pages and their operand tails maps in one call.
+	unsigned affected = pages & (shadowed | (shadowed << 1));
+	emu().map_code( addr, size, src );
+	for ( ; affected; affected &= affected - 1 )
+	{
+		unsigned page = __builtin_ctz( affected );
+		uint8_t const* data = src + (page - first) * Game_Genie::page_size;
+		bool changed = genie->source [page] != data;
+		genie->source [page] = data;
+		if ( genie->shadowed( page ) )
+		{
+			if ( changed ) genie->refresh( page );
+			// Reset can unmap the CPU while leaving this shadow and its sources intact.
+			emu().map_code( Game_Genie::base + page * Game_Genie::page_size,
+			                Game_Genie::page_size, genie->shadow + page * Game_Genie::page_size );
+		}
+		else if ( changed )
+			genie->refresh_operand_tail( page );
+	}
+}
+
 void Nes_Mapper::set_prg_bank( nes_addr_t addr, bank_size_t bs, int bank )
 {
 	int bank_size = 1 << bs;
 	
 	int bank_count = cart_->prg_size() >> bs;
-	if ( bank < 0 )
-		bank += bank_count;
-	
-	if ( bank >= bank_count )
+	if ( bank_count == 0 )
+	{
+		// less program ROM than one bank (16 KiB ROM in a 32 KiB window): it repeats
+		long size = cart_->prg_size();
+		for ( long offset = 0; size > 0 && offset < bank_size; offset += size )
+		{
+			long remaining = bank_size - offset;
+			map_prg( addr + offset, size < remaining ? size : remaining, cart_->prg() );
+		}
+	}
+	else
+	{
 		bank %= bank_count;
-	
-	emu().map_code( addr, bank_size, cart_->prg() + (bank << bs) );
+		if ( bank < 0 )
+			bank += bank_count;
+		map_prg( addr, bank_size, cart_->prg() + (bank << bs) );
+	}
 	
 	if ( unsigned (addr - 0x6000) < 0x2000 )
 		emu().enable_prg_6000();

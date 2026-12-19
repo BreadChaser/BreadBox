@@ -1,5 +1,8 @@
 #include "shelf_scene_internal.h"
 #include "spine_caps.h"
+#ifdef __3DS__
+#include "ui_line.h"
+#endif
 #include "spine_finish.h"
 #include "ui_pause.h"
 #include "ui_trace.h"
@@ -207,7 +210,12 @@ static void header_text(C2D_Font font, float x, float y, float size, u32 c, u32 
 {
 	C2D_Text t;
 	C2D_TextBufClear(shelf_scene_state.text);
-	if (!s || !*s || !C2D_TextFontParse(&t, font, shelf_scene_state.text, s)) return;
+	if (!s || !*s) return;
+#ifdef __3DS__
+	char line[UI_LINE_BYTES];
+	font = ui_line_face(font, &s, &size, &y, line);
+#endif
+	if (!C2D_TextFontParse(&t, font, shelf_scene_state.text, s)) return;
 	C2D_TextOptimize(&t);
 	C2D_DrawText(&t, C2D_WithColor | flags, x, y, Z, size, size, c);
 }
@@ -468,43 +476,6 @@ static void shelf_bottom(const shelf_view *v)
  else ui_room_card_art(NULL,shelf_game_art,(void *)v);   // the title too: shelf_card_title_draw, one line, scrolling when long
 }
 
-// The cold start (k 0..1): the room comes up out of the dark, the lamp first. The black cover has a
-// lit disc round the floor lamp that grows until it holds the whole screen (10 x 6 quads of 40 px,
-// each corner's alpha from its distance to the lamp).
-void shelf_scene_intro(float k)
-{
-	if (k >= 1) return;
-	const float lx = 150, ly = 62, soft = 150;
-	float r = soft + 20 + ui_motion_ease(k) * 300;   // lit round the lamp from the first frame, the farthest corner (307 px from it) at the end
-	float a[7][11];
-	for (int j = 0; j < 7; j++)
-		for (int i = 0; i < 11; i++) {
-			float x = i * 40, y = j * 40, d = sqrtf((x - lx) * (x - lx) + (y - ly) * (y - ly));
-			a[j][i] = clampf((d - (r - soft)) / soft, 0, 1);
-		}
-	for (int j = 0; j < 6; j++)
-		for (int i = 0; i < 10; i++) {
-			float x = i * 40, y = j * 40;
-			const float p[4][2] = { { x, y }, { x + 40, y }, { x + 40, y + 40 }, { x, y + 40 } };
-			u32 c[4] = { with_alpha(0xff000000, a[j][i]), with_alpha(0xff000000, a[j][i + 1]),
-				with_alpha(0xff000000, a[j + 1][i + 1]), with_alpha(0xff000000, a[j + 1][i]) };
-			shelf_scene_solid4(p, c);
-		}
-}
-
-// The app's first picture, drawn as soon as the screens work, long before the room can be: the dark
-// with the floor lamp's glow where the lamp will be (shelf_scene_intro(0) over the lamp's warm light),
-// the desk's dark wood below. The room's own lamp-first fade-up takes over from the same picture.
-void shelf_scene_dawn(bool top)
-{
-	if (!top) {
-		rect(0, 0, 320, 240, shelf_scene_rgba(26, 15, 8, 255));
-		return;
-	}
-	rect(0, 0, 400, 240, shelf_scene_rgba(112, 68, 30, 255));
-	shelf_scene_intro(0);
-}
-
 // The room's bottom screen (shelf.h shelf_card): the desk, one card, as R8's
 // catalogue card above, so the room and the bookshelf share one look.
 // The focused place's sign at home (UI mock R10 focusTag): a paper tag hanging over the
@@ -581,7 +552,7 @@ void shelf_scene_card(const shelf_card *c)
 }
 
 PSX3D_COLD float shelf_scene_line_width(const char *s)
-{ return theme_is_room()?ui_text_width(NULL,UI_CARD_ROW_SIZE,s):text_w(UI_ROOM_LINE_PX,s); }
+{ return ui_text_width(NULL, theme_is_room() ? UI_CARD_ROW_SIZE : text_px(UI_ROOM_LINE_PX), s); }
 
 // The desk under the list looks' Continue postcard (postcards.inc): the theme's desk colour, else its surface.
 // Nothing is written to the depth buffer: what is drawn next lies on it.

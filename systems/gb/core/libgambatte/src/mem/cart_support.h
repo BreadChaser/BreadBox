@@ -70,6 +70,17 @@ static inline int detectSachenMmc1(const uint8_t *rom, unsigned romsize) {
 }
 
 
+/* CRC-32/ISO-HDLC for cartridge signatures. Runs once at load. */
+static inline uint32_t cartSignature(const uint8_t *bytes, unsigned size) {
+   uint32_t crc = UINT32_MAX;
+   for (unsigned i = 0; i < size; ++i) {
+      crc ^= bytes[i];
+      for (unsigned bit = 0; bit < 8; ++bit)
+         crc = (crc >> 1) ^ ((crc & 1) ? 0xEDB88320u : 0);
+   }
+   return ~crc;
+}
+
 /* Header type bytes (0x147) the loader runs; everything else it refuses (MM01, MBC4, MBC6, MBC7, Pocket Camera,
  * TAMA5 and unknown values). 0xEA is Sonic 3D Blast 5's mislabeled MBC1. */
 static inline int cartSupportedType(unsigned char type) {

@@ -14,8 +14,11 @@ typedef struct {
 void bb_pause_begin(const bb_pause_config *);
 void bb_pause_notice(const char *);
 bool bb_pause_confirm(const char *,const char *,const char *);
+void bb_pause_continue_note_set(const char *note);   /* reset at the next bb_pause_begin */
 int bb_pause_prompt(void);   /* the Continue question: BB_CONTINUE_YES, _OVER or _BACK (below) */
 bool bb_pause_run(void); /* true = quit */
+bool pause_ready_visible(void);
+extern const char saving_postcard[];
 bool bb_pause_active(void);
 void bb_pause_reset(void); /* the game restarts (a rewind that failed half-way) */
 /* "Select + R" for hotkey 0 (fast forward) or 1 (rewind), "" when off. */
@@ -62,6 +65,22 @@ extern const ui_button_t bb_pause_bar[3];
 /* Top: the paused game in the CRT, a tag with its clean name (no "(USA)", no "Paused"/system lines) and,
  * just after X saved, the SAVED postmark on the picture. Bottom: the card and the bar. */
 void bb_pause_present_top(const char *title, const float *game_box, void (*game)(void *), const bb_pause_slots *slots);
+#ifdef __3DS__
+u32 bb_pause_card_input(const ui_button_t *bar, int nbar, u32 keys);
+bool bb_pause_panel_controls_selected(void);
+void bb_pause_panel_update(flist_t *list, int sel, int n);
+u32 bb_pause_panel_input(const flist_t *list, int n, int *sel, u32 keys);
+void bb_pause_shared_game(void *ud);
+void bb_pause_frame_top(const ui_tag_t *tag, const float *box, void (*game)(void *), void *ud);
+void bb_pause_panel_rows(const flist_t *list, int n, int sel, void (*read)(int, void *, ui_card_row_t *),
+                         void *data, const ui_card_t *card);
+void bb_pause_panel_bar(const ui_button_t *bar, int nbar);
+#else
+#define bb_pause_card_input ui_bar_input
+#define bb_pause_panel_update ui_card_update
+#define bb_pause_panel_input ui_card_input
+#define bb_pause_frame_top ui_pause_scene
+#endif
 void bb_pause_present_card(const flist_t *list, int n, int sel, void (*row)(int, void *, ui_card_row_t *), void *ud,
  const char *title, const char *notice, const ui_button_t *bar, int nbar);
 /* The Continue question at a game's start, for every system: A plays on from the Continue point, X starts the
@@ -73,6 +92,11 @@ enum { BB_CONTINUE_ASK, BB_CONTINUE_YES, BB_CONTINUE_OVER, BB_CONTINUE_OLDER, BB
 /* Back at the question: the shell leaves the room's TV picture and corkboard as they were (main.c takes it). */
 void bb_continue_went_back(void);
 bool bb_continue_went_back_take(void);
+/* The player chose Quit on the pause card of the game now ending; cleared by the shell before every system run.
+ * A shortcut session ends at the console's HOME Menu only after this. */
+bool bb_pause_quit_chosen(void);
+void bb_pause_quit_mark(void);    /* the shared card's Quit and the PlayStation menu's Quit row */
+void bb_pause_quit_clear(void);
 /* The paused game for screens opened from the pause card (Cheats, Button mappings): set while the card is open
  * (NULL game: none). bb_pause_scene_top draws it with `tag` on its tag (NULL: the game's name); false: none. */
 void bb_pause_scene_set(const char *title, void (*box)(float *), void (*game)(void *));
@@ -83,5 +107,6 @@ int bb_continue_input(u32 keys, bool older);   /* a key on the question: BB_CONT
 void bb_continue_present_top(const char *title, C3D_Tex *tex, float tw, float th, u32 saved);
 /* Bottom: the Continue point as the postcard on the desk (postcards.h pc_continue), "Continue?" in red, and the bar;
  * stamp the system's short name; over_failed: Start over could not move the old spot (the red foot line). */
-void bb_continue_present_card(const char *title, C3D_Tex *tex, float tw, float th, u32 saved, const char *stamp, bool older, bool over_failed);
+void bb_continue_present_card(const char *title, C3D_Tex *tex, float tw, float th, u32 saved, const char *stamp, bool older, const char *note);
+extern const char bb_continue_over_failed[];
 #endif

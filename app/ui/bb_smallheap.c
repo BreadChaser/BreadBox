@@ -133,7 +133,8 @@ void *__wrap_calloc(size_t a, size_t b)
 
 void *__wrap_realloc(void *old, size_t n)
 {
-	int c = old ? class_of_block(old) : -1;
+	if (!old) return __wrap_malloc(n);   /* a first allocation: a small one from the pool, as malloc's */
+	int c = class_of_block(old);
 	if (c < 0) return __real_realloc(old, n);   /* heap blocks stay in the heap */
 	if (n && n <= class_size[c]) return old;
 	if (!n) { give(old, c); return NULL; }

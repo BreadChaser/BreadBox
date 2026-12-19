@@ -16,9 +16,8 @@
 #define APP_CIA APP_SLUG ".cia"
 #define APP_RELEASE_PAGE "github.com/BreadChaser/" APP_SLUG "/releases"
 #define APP_RELEASE_URL "https://" APP_RELEASE_PAGE "/latest/download/" APP_CIA
-// The PS1 preset pack is shared, but lives under BreadBox's own SD root. The
-// URL stays on the frozen PSX3D release page until the pack is hosted elsewhere.
-#define APP_PRESETS_URL "https://github.com/BreadChaser/PSX3D/releases/download/presets/"
+// The data branch publishes complete packs under pack/.
+#define APP_DATA_URL "https://raw.githubusercontent.com/BreadChaser/" APP_SLUG "/data/pack/"
 
 // Save-state slots the player sees. PSX3D: ten, shown 0..9. BreadBox: twelve, shown 1..12 (bb_slots.h);
 // the number in the code (card index, PS1 file .stN) stays 0-based, SLOT_NO() is what is written on screen.

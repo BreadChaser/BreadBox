@@ -10,7 +10,7 @@ flags=(-std=gnu11 -g -Wall -Wextra -Werror -Wno-misleading-indentation -fsanitiz
        -Itests/retro_host -Itests/app/host -Iapp/ui -Iinclude/breadbox -Iplatform/3ds -Isystems/common -Isystems/gb
        -Icore/deps/libretro-common/include)
 
-cc "${flags[@]}" tests/gb_speed/check.c systems/common/retro_speed.c app/ui/bb_controls.c app/ui/bb_profile.c \
+cc "${flags[@]}" tests/gb_speed/check.c systems/common/retro_speed.c app/ui/bb_controls.c app/ui/bb_profile.c app/services/bb_paths.c \
    app/ui/config_scope.c app/ui/safefile.c -o "$work/check"
 (cd "$work" && ./check)
 

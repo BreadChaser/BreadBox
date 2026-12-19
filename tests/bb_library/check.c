@@ -55,6 +55,8 @@ int bb_system_total(void) {return npaths+gba_total;}
 void bb_system_counts(char *out,size_t cap) {snprintf(out,cap,"%d PS1 + 315 GBA",npaths); }
 bool bb_index_ps1_get(int i,char *p,size_t n) {path_reads++;if(i<0||i>=npaths)return false;snprintf(p,n,"%s",paths[i]);return true;}
 unsigned bb_index_generation(void) {return gen;}
+unsigned bb_index_system_generation(const bb_system_t *s) {(void)s;return gen;}
+const bb_system_t *bb_system_by_id(const char *id) {(void)id;return NULL;}
 bool bb_index_busy(void) {return busy;}
 void bb_index_service(void) {}
 static bool cancelling;
@@ -112,6 +114,7 @@ static void *library_calloc(size_t n,size_t bytes)
 #include "../../systems/ps1/ps1_library_import.c"
 #include "../common/test_tmpdir.h"
 #undef calloc
+#include "postcard.inc"
 static char *rows_text(void)
 {
  char *text=NULL;size_t size=0;FILE *f=open_memstream(&text,&size);assert(f);
@@ -181,13 +184,37 @@ static void put(const char *root, const char *rel, const char *text)
 
 
 #define CHECK(c) do {if(!(c)) {fprintf(stderr,"FAIL %d: %s\n",__LINE__,#c);return 1;}}while(0)
+/* The list's names live in its two boot areas (production: ps1_library_reserve ran): every name a row holds is in
+ * one of them, and their live bytes are exactly the names the rows hold (none leaked, none given back twice). */
+#define HELD(c) do {if(!(c)) {fprintf(stderr,"FAIL %d: %s\n",__LINE__,#c);exit(1);}}while(0)
+static size_t row_names(const game_t *g,int first_disc,bool all)
+{
+ size_t bytes=0;const char *s[MAX_DISCS+3];int n=0;
+ if(all){s[n++]=g->title;s[n++]=g->cover_key;s[n++]=g->group;}
+ for(int d=first_disc;d<g->ndiscs;d++)s[n++]=g->discs[d];
+ for(int k=0;k<n;k++)if(s[k]){HELD(names && (bb_names_owns(&names->area[0],s[k]) || bb_names_owns(&names->area[1],s[k])));bytes+=strlen(s[k])+1;}
+ return bytes;
+}
+static int names_checked;
+static void names_held(bool reserved)
+{
+ if(!reserved)return;
+ size_t bytes=0;
+ for(int i=0;i<visible_count;i++)bytes+=row_names(&visible_games[i],0,true);
+ for(int i=0;ps1_library_games && i<ps1_library_ngames;i++) {
+  if(!visible_borrowed)bytes+=row_names(&ps1_library_games[i],0,true);
+  else if(i>=visible_count)bytes+=row_names(&ps1_library_games[i],0,true);
+  else bytes+=row_names(&ps1_library_games[i],visible_games[i].ndiscs,false);
+ }
+ HELD(names && names->area[0].live+names->area[1].live==bytes);names_checked++;
+}
 int main(void) {
  /* "reserved": the shell's boot reservation first (production); without it, the growing list (its fallback) */
  bool reserved=getenv("BB_LIBRARY_RESERVED")!=NULL;
  if(reserved)ps1_library_reserve();
  game_t *const boot_rows=visible_games;CHECK(!reserved || (boot_rows && visible_capacity==MAX_GAMES && visible_fixed));
  char tmp[4096];CHECK(test_mkdtemp(tmp, sizeof(tmp), "bb-library"));CHECK(!chdir(tmp));
- mkdirs(PSX3D_DIR);
+ mkdirs(BBP_CACHE_DIR);
  const char *root="sdmc:/roms";
  strcpy(g_cfg.games_dir,root);
  const char *dir="(1994) Sony PlayStation - V1.0";
@@ -219,12 +246,14 @@ int main(void) {
  CHECK(!strcmp(library_get(1)->title,"Crash Bandicoot 2"));
  CHECK(library_get(2)->ndiscs==2);
  CHECK(strstr(library_get(0)->cover_key,"Crash Bandicoot"));
+ names_held(reserved);
  CHECK(!library_poll_index());
  // A replaced snapshot reuses the matching presentation cache.
  hold_cache=true;gen++;CHECK(!library_poll_index());
  CHECK(library_index_busy() && library_count()==3 && !cover_changes && cache_job);
  cache_job(cache_arg);cache_job=NULL;hold_cache=false;
  CHECK(library_poll_index());CHECK(library_count()==3);CHECK(!cover_changes);
+ names_held(reserved);
  // Cache with changed candidates MUST be invalidated.
  npaths=2;gen++;hold_cache=true;CHECK(!library_poll_index());CHECK(cache_job);
  cache_job(cache_arg);cache_job=NULL;
@@ -234,6 +263,7 @@ int main(void) {
  cache_job(cache_arg);cache_job=NULL;hold_cache=false;
  while(library_index_busy()) {library_poll_index();}
  CHECK(library_count()==1);
+ names_held(reserved);
  CHECK(library_load(root,true));CHECK(library_count()==1);
  // A game launch in the middle of a build (the launch drained the index: no job runs): the builder's game
  // table, scan lists and candidate reads are freed, the covers hold ends, the shelf's rows stay, and the
@@ -329,7 +359,10 @@ int main(void) {
  CHECK(published && !grow_on_probe && !busy && library_count()==1 && library_index_busy());
  for(int i=0;i<200 && library_index_busy();i++)library_poll_index();
  CHECK(!library_index_busy() && library_count()==3);
+ begin_postcard_lookup();
  npaths=0;gen++;ps1_force=true;
+ CHECK(!library_poll_index() && library_count()==3);
+ finish_postcard_lookup();
  for(int i=0;i<200 && library_index_busy();i++)library_poll_index();
  CHECK(!library_index_busy() && library_count()==0 && (reserved ? visible_games==boot_rows : !visible_games));   /* the boot block stays */
  // A GBA-only folder is loaded through both the enum and compatibility APIs.
@@ -355,6 +388,7 @@ int main(void) {
  /* every build, retirement and launch release published into the boot block: it never moved */
  if(reserved){CHECK(visible_games==boot_rows && visible_capacity==MAX_GAMES);ps1_library_reserve();CHECK(visible_games==boot_rows);}
  if(reserved)fputs("(rows reserved at boot) ",stdout);
+ names_held(reserved);CHECK(!reserved || names_checked==4);
  puts("Shared-index PS1 import, owner root, CUE track hiding, clean titles, discs, series, covers, cache invalidation: PASS");
  return 0;
 }

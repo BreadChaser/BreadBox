@@ -183,6 +183,19 @@ int main(int argc, char **argv)
   assert(bb_gb_home_key(a, got, &cg, NULL, NULL) && !strcmp(got, ka) && cg == ca);
   bytes_read = 0;
   assert(bb_gb_home_key(a, got, &cg, NULL, NULL) && !strcmp(got, ka) && bytes_read < 16 * 1024);   /* remembered: no second full read */
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+  bb_gb_caption disk, core;
+  char sampled[BB_KEY_LEN];
+  assert(bb_gb_home_keys(a,got,&cg,sampled,&disk,NULL,NULL));
+  assert(!strcmp(got,ka) && !strcmp(sampled,ea.key));
+  bb_gb_caption_read(rom,&core);
+  assert(!strcmp(disk.title,core.title) && disk.color==core.color);
+  uint8_t color_header[0x150]={0};
+  memcpy(color_header+0x134,"  tEtRiS / DX",13);
+  color_header[0x143]=0x80;
+  bb_gb_caption_read(color_header,&disk);
+  assert(disk.color && !strcmp(disk.title,"TETRIS-DX"));
+#endif
   /* Replaced by a file of the same size (between between the windows, so the same listing key) and a later time:
    * the stamp differs, so it is hashed again and Home no longer offers the other file's Continue. */
   struct utimbuf old = {1000000000, 1000000000}, later = {1000000100, 1000000100};

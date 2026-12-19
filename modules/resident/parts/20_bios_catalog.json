@@ -1,0 +1,42 @@
+{
+  "name": "bios_catalog",
+  "sources": [
+    "bb_bios.c"
+  ],
+  "headers": [
+    "bb_bios.h",
+    "bb_bios_io.h"
+  ],
+  "trampoline_ofiles": [
+    "bb_bios.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_bb_bios_bind",
+    "mod_bb_bios_refresh",
+    "mod_bb_bios_prepare_launch",
+    "mod_bb_bios_validate_gba"
+  ],
+  "api_header": "20_bios_catalog.h",
+  "export": {
+    "field": "bios_catalog",
+    "type": "bb_bios_catalog_api",
+    "table": "bios_catalog_api",
+    "methods": [
+      "bind",
+      "refresh",
+      "settings_begin",
+      "forget",
+      "recheck_file",
+      "label",
+      "step",
+      "from_text",
+      "to_text",
+      "resolve_other",
+      "resolve",
+      "validate_gba",
+      "prepare_launch"
+    ]
+  },
+  "runtime_inc": "20_bios_catalog_runtime.inc",
+  "host_test": "20_bios_catalog_test.inc"
+}

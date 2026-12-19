@@ -14,6 +14,7 @@
 #include "theme.h"
 #include "icons.h"
 #include "ui_style.h"
+#include "ui_words.h"
 #include "../../../include/breadbox/app_paths.h"
 #include "../../../include/breadbox/app_log.h"
 #include "../../../include/breadbox/app_config.h"
@@ -53,7 +54,23 @@ const char *bb_session_title(void) { return emu_game_title(); }
 #include "../../../systems/ps1/presets.c"
 #include "../../../platform/3ds/input.c"
 #include "../../../app/ui/ui_play_controls.c"
+#ifdef TEST_BUTTON_WRAPPERS
+void __wrap_input_transport_handler(void (*)(void));
+u32 __wrap_input_keys_held(void);
+#define input_transport_handler __wrap_input_transport_handler
+#define input_keys_held __wrap_input_keys_held
+#endif
 #include "../../../systems/ps1/ps1_controls.c"
+#ifdef TEST_BUTTON_WRAPPERS
+#include "../../settings_b/button_wrap.h"
+#endif
+/* the pen panel's PlayStation policy, with its rewind query under a name of its own (suites that reuse this file
+ * define rewind_active themselves) */
+#define rewind_active host_pen_rewind_active
+#include "../../../systems/ps1/ps1_play_marks.c"
+#undef rewind_active
+static bool host_rewind_open;
+bool host_pen_rewind_active(void) { return host_rewind_open; }
 typedef ui_play_rect tbutton_t;
 static bool touch_button_visible(int i) {ps1_panel_prepare();return i==TB_MENU?touch_buttons_active():panel.layout.slots[i].visible;}
 static tbutton_t touch_button(int i) {ps1_panel_prepare();return i==TB_MENU?(tbutton_t){panel.layout.left?238:0,0,82,40,NULL}:panel.layout.slots[i].rect;}
@@ -62,6 +79,7 @@ static bool touch_button_lit(int i) {ps1_panel_prepare();return panel.active==i 
 #include "../../../app/ui/config.c"
 #include "../../../app/ui/welcome.c"
 #include "../../../app/ui/config_scope.c"
+#include "../../../app/ui/config_customize.c"
 #include "../../../systems/ps1/gamecfg.c"
 #include "../../../systems/ps1/gamecfg_hold.c"
 #include "../../../systems/ps1/options.c"
@@ -99,6 +117,12 @@ void bb_index_publish(void) {}
 bool bb_update_installing(void) {return false;}
 bool bb_update_committed(void) {return false;}
 void breadbox_import_poll(void) {} /* migration has its own threaded production-controller test */
+static int progress_value;
+void r15_draw_progress_screen(const char *title,const char *message,int percent,bool can_cancel)
+{
+ assert(!strcmp(title,"Preparing GBA game") && !message && !can_cancel);
+ progress_value=percent;
+}
 #include "../../../app/ui/ui.c"
 #include "../../../app/ui/ui_card_slide.c"
 /* Count the prose sheet's measuring (room_prose_checks): an idle sheet measures nothing. */
@@ -110,6 +134,11 @@ static float counted_text_width(C2D_Font f,float size,const char *t){prose_measu
 #include "../../../app/ui/ui_marquee.c"
 #undef ui_text_width
 #include "../../../app/ui/ui_dialog.c"
+bool bb_loading_active(void){return false;}
+void bb_loading_pause(bool paused){(void)paused;}
+#if !defined(BB_PAUSE_EQ) && !defined(BB_FEATURES_EQ)
+bool bb_pause_scene_top(const char *tag){(void)tag;return false;}
+#endif
 #include "../../../app/ui/ui_questions.c"
 #include "../../../app/ui/look_style.c"
 #include "../../../app/ui/card_notice.c"
@@ -193,9 +222,13 @@ static unsigned host_present_count;
 void log_printf(const char *fmt, ...) { (void)fmt; }
 /* the later thread (the settings file is written there): here, and now, unless a test queues it itself */
 void (*host_later_hook)(void (*)(void *), void *);
+bool (*host_later_try_hook)(bb_later_kind, void (*)(void *), void *);
 void (*host_settle_hook)(void);
 /* weak: a test that links the real save service (look_equivalence/pause.c) uses its thread */
-__attribute__((weak)) void bb_later(void (*fn)(void *), void *arg) { if (host_later_hook) host_later_hook(fn, arg); else fn(arg); }
+__attribute__((weak)) void bb_later(bb_later_kind kind, void (*fn)(void *), void *arg) { (void)kind; if (host_later_hook) host_later_hook(fn, arg); else fn(arg); }
+__attribute__((weak)) bool bb_save_settle_timeout(uint64_t timeout) { (void)timeout; return true; }   /* the jobs above ran at once */
+__attribute__((weak)) bool bb_later_try(bb_later_kind kind,void (*fn)(void *),void *arg)
+{if(host_later_try_hook)return host_later_try_hook(kind,fn,arg);bb_later(kind,fn,arg);return true;}
 __attribute__((weak)) void bb_save_settle(void) { if (host_settle_hook) host_settle_hook(); }
 void room_pace_frame(const char *label) { (void)label; }
 void room_pace_span(const char *what, uint64_t began) { (void)what; (void)began; }
@@ -264,7 +297,7 @@ FINF_s *C2D_FontGetInfo(C2D_Font f)
  (void)f; static u8 sheet[512*512/2];
  static TGLP_s tglp={.cellHeight=30,.cellWidth=30,.baselinePos=25,.nRows=16,.nLines=8,
   .sheetWidth=512,.sheetSize=sizeof(sheet),.sheetFmt=GPU_A4,.sheetData=sheet};
- static FINF_s info={&tglp,HOST_SHEET_BASELINE,30}; static bool ready;
+ static FINF_s info={&tglp,HOST_SHEET_BASELINE,30,0}; static bool ready;
  if(!ready) {
   const char *chars="LR123HEITxz";   /* the shoulder labels and ui_font.c's flat letters */
   for(const char*p=chars;*p;p++) {
@@ -562,9 +595,26 @@ static void cache_idle_checks(void)
  assert(panel.draws==paints);
  puts("PASS: PS1 cache model/side/stick invalidation without reset, 600 idle frames zero paints");
 }
+/* The pen play panel's PlayStation policy (systems/ps1/ps1_play_marks.c): on a New 3DS the recommended "Touch top" (L3)
+ * shows only when the curated preset needs the stick clicks (Ape Escape) or the player mapped it; Rewind only with its
+ * history open. */
+static void pen_offer_checks(void)
+{
+ clean_input(true);
+ assert(!ui_play_slot_offered(2,14,true));                     /* uncurated: R3 alone, as 0.9.5 */
+ input_touch_disc_log("CD-ROM ID: SCUS94423\n");              /* Ape Escape: crouch / dive need L3 */
+ assert(current_preset && game_capabilities().needs_l3r3==1 && ui_play_slot_offered(2,14,true));
+ assert(ui_play_slot_offered(3,15,true) && ui_play_slot_offered(2,14,false));
+ clean_input(true); input_map_set(12,RETRO_DEVICE_ID_JOYPAD_L3);   /* mapped by the player: shown */
+ assert(ui_play_slot_offered(2,14,true));
+ host_rewind_open=false; assert(!ui_play_slot_offered(5,INPUT_REWIND_HOLD,true));
+ host_rewind_open=true; assert(ui_play_slot_offered(5,INPUT_REWIND_HOLD,true)); host_rewind_open=false;
+ clean_input(false);
+ puts("PASS: pen panel offers: curated L3 on New (Ape Escape), mapped L3, Rewind only with history");
+}
 static void side_and_new_checks(void)
 {
- clean_input(true); hide_touch();
+ clean_input(true); current_preset=&enabled_fixture; input_touch_reset(); hide_touch();
  input_map_set(14,INPUT_FF_TOGGLE); tbutton_t a=touch_button(4);
  assert(a.x==12 && a.y==64 && a.w==56 && a.h==112);
  paint("side-one-button");
@@ -642,7 +692,7 @@ static void action_checks(void)
    }
   }
  }
- clean_input(true); input_gameplay(true);
+ clean_input(true); current_preset=&enabled_fixture; input_touch_reset(); input_gameplay(true);
  poll(KEY_SELECT|KEY_R,0,0); assert(input_fast_forward() && !joypad_mask());
  poll(0,0,0); poll(KEY_SELECT|KEY_L,0,0); assert(input_rewind() && !input_fast_forward());
  // Turbo is deterministic across repeated libretro queries in one input frame.
@@ -759,7 +809,7 @@ static void serial_config_checks(void)
   bb_welcome_boot(config_present(),0);assert(bb_welcome_due());
   bb_welcome_seen();assert(contains(PSX3D_CONFIG,"welcome=1\n") && !bb_welcome_due());
   config_reset_defaults();assert(contains(PSX3D_CONFIG,"welcome=1\n"));
-  config_room_defaults();assert(contains(PSX3D_CONFIG,"welcome=1\n"));
+  config_customize_defaults();assert(contains(PSX3D_CONFIG,"welcome=1\n"));
   config_load();assert(config_welcome==1 && !bb_welcome_due());
   write_text(PSX3D_CONFIG,"show_fps=1\n");had=config_present();config_load();assert(config_welcome==-1);
   bb_welcome_boot(had,0);assert(config_welcome==1 && !bb_welcome_due() && contains(PSX3D_CONFIG,"welcome=1\n") && g_cfg.show_fps==1);
@@ -774,14 +824,16 @@ static void serial_config_checks(void)
  write_text(PSX3D_CONFIG,"seen_version=0.9.2\nshow_fps=1\n");config_load();
  assert(!strcmp(config_seen_version,"0.9.2") && !user_has("seen_version"));
  config_save();assert(contains(PSX3D_CONFIG,"seen_version=0.9.2\n"));
- config_reset_defaults();config_room_defaults();config_load();
+ config_reset_defaults();config_customize_defaults();config_load();
  assert(!strcmp(config_seen_version,"0.9.2"));
  // Every serial of the shipped data files resolves through the startup index.
- game_presets_init(PSX3D_TEST_PRESETS, PSX3D_DIR "/presets"); assert(nindex > 40 && game_presets_pack() > 0);
- for(int i=0;i<nindex;i++) {
-  char msg[64]; snprintf(msg,sizeof(msg),"CD-ROM ID: %s\n",index_[i].serial);
+ game_presets_init(PSX3D_TEST_PRESETS, PSX3D_DIR "/presets");
+ const game_preset_pack *presets = active_pack();
+ assert(presets->count > 40 && game_presets_pack() > 0);
+ for(int i=0;i<presets->count;i++) {
+  char msg[64]; snprintf(msg,sizeof(msg),"CD-ROM ID: %s\n",presets->index[i].serial);
   input_touch_disc_log(msg);
-  assert(current_preset && !strcmp(current_preset->serial,index_[i].serial) && input_map_raw(10)==-2);
+  assert(current_preset && !strcmp(current_preset->serial,presets->index[i].serial) && input_map_raw(10)==-2);
   assert(game_capabilities().fast_forward == (current_preset->old3ds.fast_forward != 0));
   if (current_preset->old3ds.widescreen == WS_HIDDEN && current_preset->new3ds.widescreen == WS_HIDDEN) { assert(game_capabilities().widescreen == WS_HIDDEN); g_new3ds=true; assert(game_capabilities().widescreen == WS_HIDDEN); g_new3ds=false; }
  }
@@ -899,6 +951,7 @@ static void dialog_icon_checks(void)
  assert(ui_action_icon("Erase",-1)==UI_ICON_TRASH);
  assert(ui_action_icon("Erase all",-1)==UI_ICON_TRASH);
  assert(ui_action_icon("Keep",-1)==UI_ICON_CROSS);
+ assert(ui_action_icon("Current",-1)==UI_ICON_PLAY && ui_action_icon("Earlier",-1)==UI_ICON_RESET);   /* the progress question: two icons */
  assert(ui_action_icon("Something new",-7)==-7);
  puts("PASS: dialog answers keep their own icons per caller (memory card, credits/help paging, reset, quit)");
 }
@@ -1243,13 +1296,16 @@ static void room_idle_checks(void)
  host_measures=0;
  host_clock_skip+=SYSCLOCK_ARM11/60;ui_card_update(&list,1,3);ui_card_draw(&list,3,1,room_idle_row,NULL,&card);
  assert(host_measures==0);
- ui_progress_draw("Updating BreadBox...","Keep power on. HOME interrupts the update.",39);   /* wraps its message once */
- ui_progress_draw("Updating BreadBox...","Keep power on. HOME interrupts the update.",40);
- host_measures=0;
- ui_progress_draw("Updating BreadBox...","Keep power on. HOME interrupts the update.",41);
- assert(host_measures==0);
+ for(int i=0;i<3;i++) {
+  g_cfg.theme=theme_from_saved_id((const char *[]){"day","simple","psx3d"}[i]);
+  progress_value=-1;
+  ui_progress_draw("Preparing GBA game","39%",39);
+  assert(progress_value==39);
+  ui_progress_draw("Preparing GBA game","100%",100);
+  assert(progress_value==100);
+ }
  g_cfg.theme=saved;
- puts("PASS: an idle Room card and the progress card measure no text");
+ puts("PASS: idle Room card and shared GBA preparation progress");
 }
 
 
@@ -1297,7 +1353,7 @@ int main(void)
  assert(!strcmp(options_get("pcsx_rearmed_spu_interpolation"),"simple"));
  g_new3ds=true;
  assert(!strcmp(options_get("pcsx_rearmed_spu_interpolation"),"gaussian"));
- config_load(); text_cap_checks(); list_depth_checks(); game_palette_checks(); room_palette_checks(); room_prose_checks(); room_idle_checks(); theme_game_begin(); layout_checks(); curved_fill_checks(); cache_idle_checks(); side_and_new_checks(); action_checks(); serial_config_checks(); damaged_config_checks(); symbol_checks(); descriptor_checks();stats_input_checks();
+ config_load(); text_cap_checks(); list_depth_checks(); game_palette_checks(); room_palette_checks(); room_prose_checks(); room_idle_checks(); theme_game_begin(); layout_checks(); curved_fill_checks(); cache_idle_checks(); pen_offer_checks(); side_and_new_checks(); action_checks(); serial_config_checks(); damaged_config_checks(); symbol_checks(); descriptor_checks();stats_input_checks();
  frameskip_checks(); presets_v2_checks(); bar_cue_checks(); dialog_icon_checks(); play_label_checks();
  fps_mockups();
  shot("reset-global"); confirm_t c={"RESET ALL SETTINGS?","Restore this console's defaults and all slot bindings? Game overrides are kept.","A  Reset to defaults",{{KEY_B,"Cancel",0,false},{KEY_A,"Reset to defaults",0,false}}}; confirm_draw(&c); shot_end();
@@ -1314,6 +1370,13 @@ int main(void)
  for(unsigned i=0;i<sizeof(launch_cards)/sizeof(launch_cards[0]);i++){
   shot(launch_cards[i][0]);draw_message((void *)launch_cards[i][1]);shot_end();
  }
+ const int saved_look=g_cfg.theme;
+ for(int look=0;look<theme_count();look++){
+  g_cfg.theme=look;
+  host_text_begin();draw_message((void *)UI_NEW_3DS_REQUIRED);host_text_on=false;
+  assert(host_text_find(UI_NEW_3DS_REQUIRED)>=0);
+ }
+ g_cfg.theme=saved_look;
  clean_input(false); controls_shot("controls-old-unlisted",14); clean_input(true); controls_shot("controls",14);
  card_notice_checks();
  FT_Done_Face(title_face); FT_Done_Face(body_face); FT_Done_FreeType(ft); options_clear(); clear_overrides();

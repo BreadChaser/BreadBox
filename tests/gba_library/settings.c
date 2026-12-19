@@ -15,9 +15,6 @@ bool gba_saveid_open(const char *path,char id[GBA_ID_LEN]) {
  snprintf(id,GBA_ID_LEN,"%.20s",name?name+1:path);
  return true;
 }
-static int side;
-int control_side(void){return side;}
-void control_side_set(int v){side=!!v;}
 int main(void) {
  char dir[4096];assert(test_mkdtemp(dir, sizeof(dir), "bb-gba-settings"));assert(!chdir(dir));
  mkdir("sdmc:",0700);mkdir("sdmc:/3ds",0700);mkdir("sdmc:/3ds/BreadBox",0700);
@@ -49,8 +46,8 @@ int main(void) {
  #if GBA_TOUCH_BUTTONS   /* the on-screen buttons built in (run.py builds this test both ways) */
  /* Old files acquire the new defaults without borrowing PlayStation map keys. */
  assert(gba_touch_settings.binding[0]==8 && gba_touch_settings.binding[1]==0 && gba_touch_settings.fps==0);
- gba_settings_load();gba_touch_setting_set(0,10);gba_touch_setting_set(4,1);gba_touch_setting_set(5,2);
- gba_settings_load();assert(gba_touch_settings.binding[0]==10 && control_side()==1 && gba_touch_settings.fps==2);
+ gba_settings_load();gba_touch_setting_set(0,10);gba_touch_setting_set(5,2);
+ gba_settings_load();assert(gba_touch_settings.binding[0]==10 && gba_touch_settings.fps==2);
  gba_settings_for_game("roms/touch.gba");assert(gba_touch_settings.binding[0]==10);
  gba_touch_setting_set(0,-1);gba_touch_setting_set(1,999);assert(gba_touch_settings.binding[1]==0);
  gba_touch_setting_set(5,1);gba_settings_for_game("roms/touch-other.gba");assert(gba_touch_settings.binding[0]==10 && gba_touch_settings.fps==2);
@@ -67,8 +64,8 @@ int main(void) {
  gba_touch_intro_shown();assert(!gba_touch_intro());
  #else   /* 0.9 release: the buttons are off (gba_touch.h); the FPS counter keeps its storage */
  for(int i=0;i<4;i++)assert(gba_touch_settings.binding[i]==GBA_TOUCH_HIDE);
- gba_settings_load();gba_touch_setting_set(0,10);gba_touch_setting_set(4,1);gba_touch_setting_set(5,2);
- gba_settings_load();assert(gba_touch_settings.binding[0]==GBA_TOUCH_HIDE && control_side()==1 && gba_touch_settings.fps==2);
+ gba_settings_load();gba_touch_setting_set(0,10);gba_touch_setting_set(5,2);
+ gba_settings_load();assert(gba_touch_settings.binding[0]==GBA_TOUCH_HIDE && gba_touch_settings.fps==2);
  gba_settings_for_game("roms/touch.gba");gba_touch_setting_set(1,0);gba_touch_setting_set(5,1);
  gba_settings_for_game("roms/touch.gba");assert(gba_touch_settings.binding[1]==GBA_TOUCH_HIDE && gba_touch_settings.fps==1);
  gba_touch_setting_clear(5);gba_settings_load();gba_touch_setting_clear(5);
@@ -83,3 +80,7 @@ int main(void) {
  puts("GBA system defaults, two independent game overrides, persisted source, rewind and clear-to-inherited: PASS");
  return 0;
 }
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+/* No game folders on this fake card: settings are read at the 0.9.5 layout's places. */
+const char *gba_saveid_progress_folder(const char *key){(void)key;return NULL;}
+#endif

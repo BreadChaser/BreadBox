@@ -34,6 +34,48 @@ for name in ('UI_PC_SAVED', 'UI_PC_LOADED', 'UI_PC_SAVE_FAILED', 'UI_PC_ALL_USED
 emu_inc = (r / 'systems/ps1/components/emu.inc').read_text()
 emu = (r / 'systems/ps1/emu.c').read_text()
 pause = (r / 'app/ui/bb_pause.c').read_text()
+# The pinned GBA callback is unreachable only while its system supplies a model.
+# Reject indirect registrations too: a dynamic system cannot guarantee that.
+def pause_settings_ok(source, models):
+    source = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
+    configs = re.findall(r'\bbb_pause_config\s+(\w+)\s*=\s*\{(.*?)\}\s*;', source, re.S)
+    if len(configs) != len(re.findall(r'\bbb_pause_config\b', source)):
+        return False
+    for name, init in configs:
+        if re.search(r'\b' + name + r'\s*\.\s*(settings|system)\s*=', source):
+            return False
+        if not re.match(r'\s*\.', init):
+            return False
+        if re.search(r'\.settings\s*=', init):
+            system = re.search(r'\.system\s*=\s*&(\w+)\s*(?:,|$)', init)
+            if not system or system[1] not in models:
+                return False
+    return True
+
+def shared_route(source):
+    body = re.search(r'bool settings_run\(void\)\s*\{(.*?)\n\}', source, re.S)
+    if not body:
+        return False
+    calls = re.findall(r'\b(\w+)\s*\(', body[1].replace('config.settings()', ''))
+    allowed = {'if', 'bb_settings_visible', 'bb_settings_turn', 'ui_page_navigate',
+               'bb_settings_run'}
+    return (not set(calls) - allowed and calls.count('bb_settings_run') == 1 and
+            'bb_settings_run(config.system,' in body[1] and
+            re.search(r'if\s*\(\s*!config\.system->settings_model\s*&&\s*config\.settings\s*\)', body[1]) and
+            re.search(r'case K_SETTINGS:\s*if\s*\(settings_run\(\)\)', source))
+
+sources = {p: text for p in (r/'systems').rglob('*')
+           if p.suffix in ('.c', '.inc', '.h') and 'core' not in p.parts and 'tests' not in p.parts
+           and re.search(r'\b(?:bb_system_t|bb_pause_config)\b', (text := p.read_text(errors='replace')))}
+models = {name for text in sources.values()
+          for name, init in re.findall(r'\bbb_system_t\s+(\w+)\s*=\s*\{(.*?)\}\s*;', text, re.S)
+          if re.search(r'\.settings_model\s*=\s*&\w+', init)}
+for path, source in sources.items():
+    if 'bb_pause_config' in source and not pause_settings_ok(source, models):
+        bad.append(f'{path.relative_to(r)}: a pause settings callback requires a settings model')
+if (not shared_route(pause) or 'draw_settings(' in (r/'app/ui/components/bb_pause.inc').read_text() or
+        not re.search(r'case M_SETTINGS:\s*if\s*\(\(k & KEY_A\) && settings_ui_run\(true, NULL\)\)', emu)):
+    bad.append('Pause Settings must use the shared settings page for descriptor and model systems')
 for need in ('bb_pause_present_top(', 'bb_pause_present_card('):
     if need not in emu_inc:
         bad.append('PS1 pause does not draw through ' + need)
@@ -76,7 +118,8 @@ static int asked, answer_yes;
 static __attribute__((unused)) void sfx_play(int s) { (void)s; }
 static void sfx_now(int s) { (void)s; }
 static void sfx_flush(void) {}__attribute__((unused)) static void sfx_new_frame(void){}__attribute__((unused)) static void sfx_page_turn(void){}
-static void ui_swap_enter(void) {}
+__attribute__((unused)) static void ui_swap_enter(void) {}
+static void ui_question_open(void) {}
 static bool ui_confirm_action(const char *t, const char *m, const char *a, bool g) { (void)t; (void)m; (void)a; (void)g; asked++; return answer_yes; }
 static bool ui_confirm_destructive_action(const char *t, const char *m, const char *a, bool g) { return ui_confirm_action(t, m, a, g); }
 '''
@@ -100,22 +143,26 @@ int main(void) {
 # 4. Old F1/F2: opening the card writes no Continue point; quitting from the card puts the game's own picture
 # back on the top screen before the room takes its TV picture from there
 run = re.search(r'bool bb_pause_run\(void\)\n\{.*?\n\}', pause, re.S)[0]
-opening = run[:run.index('ui_pause_open()')]
+opening = run[:run.index('pause_open_and_save(')]
 if 'bb_save_checkpoint' in opening or 'bb_save_state(' in opening:
     bad.append('the pause card writes the Continue point before it opens')
 tail = run[run.index('done:'):]
-if not re.search(r'if\(quit\) \{\s*(?://[^\n]*\s*)*if\(leaving\)quit_picture_take\(\);', tail):
+if not re.search(r'if\(quit\) \{\s*(?://[^\n]*\s*)*if\(leaving\)\{quit_picture_take\(\);bb_pause_quit_mark\(\);\}', tail):
     bad.append('quitting from the pause card does not keep the game\'s own picture for the room\'s TV')
 main = (r / 'app/ui/main.c').read_text()
 if not re.search(r'!bb_pause_last_picture\(path\)\)\s*bb_last_picture_from_screen\(path\)', main):
     bad.append('the room takes the TV picture from the (dimmed) screen even after a quit from the pause card')
 if 'case K_QUIT: if(bb_save_checkpoint' in run:
     bad.append('Quit writes the Continue point twice')
-# The pause's own Continue point, taken before the card and written after its first frame
-if 'bb_save_pause_take()' not in opening or 'bb_save_pause_put()' in opening:
-    bad.append('the pause card must take its Continue point at once and write it only after the first frame')
-loop = run[run.index('ui_pause_open()'):run.index('done:')]
-if not re.search(r'(?:video_present_vsync|ui_page_present)\(false,draw_paused_top,draw_pause,NULL\);\s*if\(continue_waiting\)\{[^}]*bb_save_pause_put\(\);\}', loop):
+# The pause's own Continue point, taken before the card (in bb_save_pause_flush_finish after the battery drain) and
+# written after its first frame
+if 'bb_save_pause_flush_finish(' not in pause or 'bb_save_pause_put()' in opening:
+    bad.append('the pause card must take its Continue point after the battery drain and publish it after the first frame')
+loop = run[run.index('pause_open_and_save('):run.index('done:')]
+present = re.search(r'void pause_present\(void\)\n\{.*?\n\}', pause, re.S)
+if not present or 'ui_page_present(false,draw_paused_top,draw_pause,NULL);' not in present[0]:
+    bad.append('the pause card is not drawn by its one present step')
+if not re.search(r'(?:(?:video_present_vsync|ui_page_present)\(false,draw_paused_top,draw_pause,NULL\);|pause_present\(\);)\s*if\(continue_waiting\)\{[^}]*bb_save_pause_put\(\);\}', loop):
     bad.append('the pause Continue point is not handed on right after the first frame')
 
 # 5. F05/P3: the cheats card says nothing the bar contradicts; A toggles a cheat; the paused game stays on top

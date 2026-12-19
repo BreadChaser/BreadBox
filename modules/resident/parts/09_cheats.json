@@ -1,0 +1,62 @@
+{
+  "name": "cheats",
+  "sources": [
+    "bb_cheats.c"
+  ],
+  "trampoline_ofiles": [
+    "bb_cheats.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_bb_cheats_toggle",
+    "chl_parse",
+    "chl_bundled_off"
+  ],
+  "api_header": "09_cheats.h",
+  "export": {
+    "field": "cheats",
+    "type": "bb_cheats_api",
+    "table": "cheats_api",
+    "methods": [
+      "open_with",
+      "open",
+      "open_checked",
+      "close",
+      "enter",
+      "leave",
+      "count",
+      "label",
+      "enabled",
+      "nth_on",
+      "toggle",
+      "force_off",
+      "add",
+      "apply",
+      "refusal",
+      "note",
+      "file_open",
+      "file_rows",
+      "file_code",
+      "file_enable"
+    ],
+    "conditional_methods": {
+      "BB_PROGRESS_PATHS": [
+        "open_game",
+        "open_slot"
+      ],
+      "BB_CHEAT_EXTENDED_KEY": [
+        "open_attached"
+      ]
+    }
+  },
+  "runtime_inc": "09_cheats_runtime.inc",
+  "host_test": "09_cheats_test.inc",
+  "headers": [
+    "bb_cheats.h"
+  ],
+  "feature_sources": {
+    "bb_cheats_open_attached": {
+      "define": "BB_CHEAT_EXTENDED_KEY=1",
+      "sources": []
+    }
+  }
+}

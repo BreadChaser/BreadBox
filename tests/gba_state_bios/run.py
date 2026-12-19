@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(['make', '-s', '-j2', '-C', core, 'platform=armv6-hardfloat', f'CC={cc}',
                     f'CXX={prefix}g++{suffix}', 'EXTRA_CFLAGS=-DSMALL_TRANSLATION_CACHE -DROM_BUFFER_SIZE=4'],
                    check=True, capture_output=True)
-    subprocess.run([prefix + 'ld', '-r', '-o', out / 'core.o', *core.rglob('*.o')], check=True)
+    subprocess.run([prefix + 'ld', '-r', '--wrap=load_bios', '-o', out / 'core.o', *core.rglob('*.o')], check=True)
     def image(source, target, base, *defs):
         subprocess.run([prefix + 'as', '-mcpu=arm7tdmi', *defs, here / source, '-o', out / 'img.o'], check=True)
         subprocess.run([prefix + 'ld', f'-Ttext={base:#x}', '-e', '_start', out / 'img.o', '-o', out / 'img.elf'], check=True)
@@ -35,9 +35,13 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run([cc, '-O2', '-static', '-no-pie', '-I' + str(core / 'libretro/libretro-common/include'),
                     '-I' + str(root / 'systems/gba'), '-I' + str(root / 'include/breadbox'), '-DGBA_CORE(n)=n',
                     f'-DGBA_RETAIL_CRC={retail:#x}u', here / 'check.c',
-                    root / 'systems/gba/gba_state_bios.c', out / 'core.o', '-lm', '-ldl', '-lrt', '-o', out / 'check'],
+                    root / 'systems/gba/gba_state_bios.c', out / 'core.o', '-Wl,--wrap=fopen',
+                    '-lm', '-ldl', '-lrt', '-o', out / 'check'],
                    check=True)
     (out / 'empty').mkdir()
+    (out / 'bad').mkdir()
+    (out / 'oversized').mkdir()
+    (out / 'oversized' / 'gba_bios.bin').write_bytes((out / 'a' / 'gba_bios.bin').read_bytes() + b'\0')
     for jit in ('0', '1'):
         run = subprocess.run([qemu, out / 'check', out / 'cart.gba', out, jit], capture_output=True, text=True, timeout=600)
         print(('interpreter' if jit == '0' else 'recompiler') + ':\n' + run.stdout.strip())

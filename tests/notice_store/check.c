@@ -20,6 +20,10 @@ const char *ui_fit(const char *s,float size,float width)
 { (void)size; (void)width; return s; }
 void ui_text_ex(C2D_Font font,float x,float y,float size,u32 color,u32 flags,const char *s)
 { (void)font; (void)x; (void)y; (void)size; (void)color; (void)flags; message = s; }
+const char *ui_fit_body(const char *s,float size,float width)
+{ (void)size; (void)width; return s; }
+void ui_text_body(float x,float y,float size,u32 color,u32 flags,const char *s)
+{ (void)x; (void)y; (void)size; (void)color; (void)flags; message = s; }
 
 static uint32_t get32(const unsigned char *b)
 {
@@ -218,6 +222,21 @@ static void reset_faults(void)
  sticky_op = sticky_files = sticky_left = 0;
  seconds = 100;
  short_write = 16;
+}
+
+static void closing_failure(void)
+{
+ reset_faults();
+ fixture(EMPTY);
+ game = GAME_A;
+ allowed = FAILURE;
+ requested_slot = 3;
+ requested_wording = 0;
+ requested_owner = games[GAME_A];
+ ui_postcard_failure(2, true, false);
+ CHECK(!file_opens && !dir_opens && !publishes);
+ ui_postcard_failure_sync(true);
+ CHECK(publishes == 1);
 }
 
 static int row(enum state state, enum action a, enum action b,int at,int faults,int power)
@@ -472,6 +491,7 @@ static void costs(void)
 
 int main(void)
 {
+ closing_failure();
  regressions();
  costs();
  table();

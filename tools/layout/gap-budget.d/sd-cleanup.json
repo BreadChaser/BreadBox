@@ -1,0 +1,4 @@
+{
+  "shipping": {"text": 1313, "rodata": 289, "data": 4, "late_bss": 16},
+  "nes_on": {"text": 1335, "rodata": 284, "data": 4, "late_bss": 16}
+}

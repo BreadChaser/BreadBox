@@ -60,14 +60,19 @@ CFLAGS	:=	-g -Wall -O2 -mword-relocations -fomit-frame-pointer -mfpu=vfp \
 			$(ARCH)
 
 CFLAGS += -I$(TOPDIR)/../../systems/common
+CFLAGS += $(if $(filter nes,$(SYSTEMS)),-DBB_STATE_PREFLIGHT -DBB_CHEAT_EXTENDED_KEY=1 -DBB_NES_RESIDENT_CART=1)
 CFLAGS += -DPICA_LAYOUT_NAME=\"split\"
 
-CFLAGS	+=	$(INCLUDE) -D__3DS__ $(EXTRA_DEFS) -I$(COREDIR)/deps/libretro-common/include $(if $(filter 1,$(BB_EXPERIMENTAL_GB)),-DBB_CHEAT_VALIDATION)
+CFLAGS	+=	$(INCLUDE) -D__3DS__ $(EXTRA_DEFS) $(if $(filter 1,$(BB_NEW_GAME_FOLDERS)),-DBB_NEW_GAME_FOLDERS=1) -DBB_DEV_REMOTE=$(BB_DEV_REMOTE) -I$(COREDIR)/deps/libretro-common/include $(if $(filter 1,$(BB_EXPERIMENTAL_GB)),-DBB_CHEAT_VALIDATION)
 # The CHD probe hands the PS1 core's libchdr the handle it reads: built like the core
 # (core/Makefile.libretro, platform ctr: USE_LIBRETRO_VFS), checked by tests/bb_disc.
 bb_disc.o: CFLAGS += -DUSE_LIBRETRO_VFS
 # New 3DS per-game PS1 clock presets (versioned in romfs/presets).
 CFLAGS	+=	-DPSX3D_PS1_OVERCLOCK_PRESETS
+
+ifeq ($(BB_EXPERIMENTAL_NES),1)
+CFLAGS += -DBB_NES_STUDIO
+endif
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
@@ -80,7 +85,17 @@ PICA_SPECS := $(TOPDIR)/breadbox.specs
 endif
 LDFLAGS	=	-specs=$(PICA_SPECS) -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 LDFLAGS += -Wl,--wrap=GSPGPU_FlushDataCache,--wrap=C3D_DrawElements,--wrap=C3D_GetCmdBufUsage,-z,noexecstack
-LDFLAGS += -Wl,--wrap=fread
+LDFLAGS += -Wl,--wrap=video_present,--wrap=video_present_screens
+LDFLAGS += -Wl,--wrap=ui_text_ex,--wrap=fread,--wrap=gspPresentBuffer
+# The in-game bottom screen's idle dim reaches the pinned PlayStation and Game Boy Advance code through these (bottom_dim_hooks.c)
+LDFLAGS += -Wl,--wrap=states_run,--wrap=states_backup_slot_expected
+LDFLAGS += -Wl,--wrap=statsview_begin,--wrap=statsview_redraw,--wrap=statsview_draw,--wrap=ui_play_poll,--wrap=ui_game_notice
+# The dark pen play panel draws the PlayStation and Game Boy Advance touch controls (play_panel.c)
+# The row-count entry precedes the fixed play-panel code even without the old editor.
+LDFLAGS += -Wl,--undefined=input_controls_count
+LDFLAGS += -Wl,--wrap=input_transport_handler,--wrap=input_keys_held,--wrap=gba_speed_input,--wrap=bb_controls_hotkey
+LDFLAGS += -Wl,--wrap=input_map_raw,--wrap=input_map_get,--wrap=input_map_set,--wrap=input_map_reset
+LDFLAGS += -Wl,--wrap=ui_play_draw,--wrap=settings_ui_run
 # Old-mode builds are private device benchmarks. Real games still call the
 # same SDK APIs, with the wrappers linked after the protected frame code.
 ifeq ($(BB_OLDMODE),1)
@@ -89,7 +104,7 @@ LDFLAGS += -Wl,--wrap=APT_CheckNew3DS,--wrap=CFGU_GetSystemModel,--wrap=threadCr
 LDFLAGS += -Wl,--wrap=APT_SetAppCpuTimeLimit,--wrap=APT_GetAppCpuTimeLimit
 endif
 # save states and memory cards through PSX3D (statefile.c, emu.c)
-LDFLAGS += -Wl,--wrap=retro_serialize,--wrap=retro_unserialize,--wrap=LoadMcd,--wrap=Apply_Hacks_Cdrom
+LDFLAGS += -Wl,--wrap=retro_serialize,--wrap=retro_unserialize,--wrap=LoadMcd,--wrap=Apply_Hacks_Cdrom,--wrap=psxMemReset,--wrap=gamecfg_load
 LDFLAGS += -Wl,--wrap=C3D_UpdateUniforms,--wrap=C3Di_LoadShaderUniforms,--wrap=C3Di_DirtyUniforms
 LDFLAGS += -Wl,--wrap=C3D_DrawArrays,--wrap=GX_TextureCopy
 # Real 3D draw-order layers (gpustereo_layers.c) hook into the existing code
@@ -98,7 +113,17 @@ LDFLAGS += -Wl,--wrap=gpustereo_status,--wrap=pica_picture,--wrap=gs_flat
 
 # Keep rc9 archive members after replacing the old image backdrop. Their
 # removal would shift gameplay library code on Old 3DS. Never executed here.
+# The HOME Menu shortcut action will enter at this seam once its UI is approved.
+LDFLAGS += -Wl,-u,bb_forwarder_add
 LDFLAGS += -Wl,-u,Tex3DS_TextureImportStdio,-u,Tex3DS_GetSubTexture,-u,Tex3DS_TextureFree,-u,fmodf
+# The old Controls list's callers are gone; these PlayStation functions stay in the image so the pinned frame code and the cores keep
+# their addresses (their removal moved both up one page). No caller, no behavior: they go at the next planned re-layout.
+LDFLAGS += -Wl,-u,input_control_cycle,-u,input_controls_help,-u,input_control_label,-u,config_control_overridden
+ifeq ($(BB_DEV_REMOTE),0)
+# Retain read-only status/getter symbols only referenced by devcontrol/devnet so
+# --gc-sections does not shift pinned frame/play-control objects in release builds.
+LDFLAGS += -Wl,-u,emu_frontend_stats,-u,gpustereo_status,-u,gs_core_counts,-u,gs_core_queue,-u,input_remote_key,-u,C3D_FrameSync,-u,statsview_emulated,-u,video_stereo_on,-u,video_top_aa,-u,ws_identity
+endif
 
 # Systems with their own core (systems/<id>/core.mk, built by the root
 # Makefile's system-cores): their namespaced blobs, headers and libraries, the
@@ -127,9 +152,10 @@ SYSTEM_LDSCRIPT := $(TOPDIR)/core-first-breadbox.ld
 CFLAGS += $(foreach s,$(CORE_SYSTEMS),$(addprefix -I$(TOPDIR)/../../,$($(s)_CORE_INCLUDES)))
 endif
 
-LIBS	:= $(CORELIB) -lcitro2d -lcitro3d -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz -lctru -lm
+FORWARDER_CTRU := $(TOPDIR)/$(BUILD)/libctru.a
+LIBS	:= $(CORELIB) -lcitro2d -lcitro3d -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lpng16 -lz $(FORWARDER_CTRU) -lm
 ifneq ($(CORE_SYSTEMS),)
-LIBS += $(CORE_BLOBS) -lctru $(foreach s,$(LINKED_CORES),$($(s)_CORE_LIBS)) -lz -lm
+LIBS += $(CORE_BLOBS) $(FORWARDER_CTRU) $(foreach s,$(LINKED_CORES),$($(s)_CORE_LIBS)) -lz -lm
 endif
 
 #---------------------------------------------------------------------------------
@@ -151,8 +177,12 @@ export OUTPUT	:=	$(CURDIR)/$(TARGET)
 export TOPDIR	:=	$(CURDIR)
 
 SYSTEM_TABLE := $(CURDIR)/$(BUILD)/systems_table.c
-$(shell mkdir -p $(CURDIR)/$(BUILD))
+$(shell mkdir -p $(CURDIR)/$(BUILD) $(CURDIR)/generated)
 $(shell python3 ../../tools/build/systems-table.py $(SYSTEM_TABLE) $(SYSTEMS))
+RESIDENT_PARTS_GEN := $(shell python3 ../../tools/build/menu-overlay.py gen-resident $(CURDIR)/generated)
+ifneq ($(strip $(RESIDENT_PARTS_GEN)),ok)
+$(error menu-overlay.py gen-resident failed: $(RESIDENT_PARTS_GEN))
+endif
 
 export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 			$(foreach dir,$(GRAPHICS),$(CURDIR)/$(dir)) \
@@ -161,6 +191,17 @@ export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
 
 CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
+CFILES += folders_bridge.c
+# Compile the cold forwarder sources only in its transient overlay.
+FORWARDER_OVERLAY_SOURCES := bb_forwarder_arg.c bb_forwarder_identity.c bb_forwarder_icon.c bb_forwarder_sd.c bb_forwarder_search.c bb_forwarder_tx.c \
+	forwarder_add.c forwarder_launch.c ps1_forwarder.c ps1_forwarder_disc.c
+CFILES := $(filter-out $(FORWARDER_OVERLAY_SOURCES),$(CFILES))
+ifeq ($(strip $(LOADABLE_SYSTEMS)),)
+CFILES := $(filter-out gb_mem.c retro_turbo.c,$(CFILES))
+endif
+ifneq ($(BB_EXPERIMENTAL_SNES),1)
+CFILES := $(filter-out core_blob_reader.c,$(CFILES))
+endif
 ifneq ($(BB_OLDMODE),1)
 CFILES := $(filter-out bb_oldmode.c,$(CFILES))
 endif
@@ -172,11 +213,13 @@ CFILES := $(foreach f,$(LINK_ORDER),$(filter $(f),$(CFILES))) $(sort $(filter-ou
 # (apps/breadbox.mk BB_GB_LAYER3D ?= 1). BB_GB_LAYER3D=0: the files are not built, the runner has no stereo path and no
 # stereo render target is ever made for a Game Boy game (the slider shows the flat picture).
 ifneq ($(BB_GB_LAYER3D),1)
-CFILES := $(filter-out gb_stereo_ctr.c gb_stereo_gpu.c gb_stereo_cpu.c,$(CFILES))
-else ifeq ($(BB_GB_LAYER3D_GPU),1)
-CFILES := $(filter-out gb_stereo_cpu.c,$(CFILES))
+CFILES := $(filter-out gb_stereo_ctr.c gb_stereo_cpu.c,$(CFILES))
+endif
+# No developer remote in a shipping release (see apps/breadbox.mk).
+ifeq ($(BB_DEV_REMOTE),0)
+CFILES := $(filter-out devcontrol.c devnet.c dev_png.c devupdate.c,$(CFILES))
 else
-CFILES := $(filter-out gb_stereo_gpu.c,$(CFILES))
+CFILES := $(filter-out devremote_stub.c,$(CFILES))
 endif
 CFILES += systems_table.c
 CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
@@ -188,9 +231,6 @@ ifneq ($(strip $(DUPLICATE_SOURCES)),)
 $(error Duplicate source basenames: $(DUPLICATE_SOURCES))
 endif
 PICAFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.v.pica)))
-ifneq ($(BB_GB_LAYER3D)$(BB_GB_LAYER3D_GPU),11)
-PICAFILES := $(filter-out gb_stereo_gpu.v.pica,$(PICAFILES))
-endif
 # The spines' light (box_light.c) is not in builds of trunk's flat look.
 ifneq ($(findstring -DBB_SHELF_FLAT_LOOK,$(EXTRA_DEFS)),)
 PICAFILES := $(filter-out box_light.v.pica,$(PICAFILES))
@@ -226,20 +266,27 @@ export T3XHFILES		:=	$(patsubst %.t3s, $(BUILD)/%.h, $(GFXFILES))
 endif
 #---------------------------------------------------------------------------------
 
-# picadirect.o, presetupdate.o, uploadskip.o, display.o and boxart.o link after
+# picadirect.o, uploadskip.o, display.o and boxart.o link after
 # every other frontend object, so they move no existing frontend code
-# (docs/building.md); presetupdate.o and boxart.o run only in the idle
+# (docs/building.md); boxart.o runs only in the idle
 # library, display.o once per picture. Share PSX3D (qrcode.o, share.o, mp_ui.o)
 # and playlog.o (library play history and favourites) follow; the save code
 # links last. cmdroom.o's code is PSX3D_COLD (after everything);
 # gpustereo_layers.o (New 3DS 3D) comes last.
-LATE_OFILES := picadirect.o presetupdate.o uploadskip.o display.o boxart.o qrcode.o share.o mp_ui.o playlog.o history.o safefile.o saveid.o savestates.o statefile.o scene.o icons.o cmdroom.o gpustereo_layers.o whatsnew.o whatsnew_seen.o whatsnew_model.o whatsnew_ui.o config_scope.o gba_settings.o app_version.o ui_dialog.o ui_card.o ui_card_slide.o shelf_card.o ui_prose.o ui_marquee.o
+LATE_OFILES := picadirect.o uploadskip.o display.o boxart.o qrcode.o share.o mp_ui.o playlog.o history.o safefile.o saveid.o savestates.o statefile.o scene.o icons.o cmdroom.o gpustereo_layers.o first_run.o whatsnew.o whatsnew_seen.o whatsnew_model.o whatsnew_ui.o config_scope.o config_customize.o gba_settings.o app_version.o ui_dialog.o ui_card.o ui_card_slide.o shelf_card.o ui_prose.o ui_marquee.o
 LATE_OFILES += $(patsubst %.c,%.o,$(filter bb_oldmode.c,$(CFILES)))
-export OFILES_SOURCES 	:=	$(CPPFILES:.cpp=.o) $(filter-out $(LATE_OFILES),$(CFILES:.c=.o)) $(SFILES:.s=.o) $(LATE_OFILES)
+LATE_OFILES += bb_launch_budget.o
+LATE_OFILES += datapack.o datapack_files.o datapack_manifest.o covers_record.o
+LATE_OFILES += bb_later.o older_points.o
+# The app links the cover worker bridge. The resident module compiles covers_fetch.c.
+COVER_OFILES := $(patsubst covers_fetch.o,covers_worker_bridge.o,$(filter-out covers_worker_bridge.o,$(CFILES:.c=.o)))
+export OFILES_SOURCES 	:=	$(CPPFILES:.cpp=.o) $(filter-out $(LATE_OFILES),$(COVER_OFILES)) $(SFILES:.s=.o) $(LATE_OFILES)
 
 export OFILES_BIN	:=	$(addsuffix .o,$(BINFILES)) \
 			$(PICAFILES:.v.pica=.shbin.o) $(SHLISTFILES:.shlist=.shbin.o) \
 			$(addsuffix .o,$(T3XFILES))
+
+export OFILES_SOURCES := $(filter-out shelf_color_cache.o,$(OFILES_SOURCES)) shelf_color_cache.o
 
 # Link the spine material after the existing frontend objects.
 export OFILES_SOURCES := $(filter-out spine_finish.o,$(OFILES_SOURCES)) spine_finish.o
@@ -251,6 +298,33 @@ export OFILES_SOURCES := $(filter-out $(LATE_ADAPTER_OBJECTS),$(OFILES_SOURCES))
 # The page turn's menu objects link last in the gap pool.
 PAGE_TURN_OFILES := page_turn_model.o page_curl_draw.o page_turn.o
 export OFILES_SOURCES := $(filter-out $(PAGE_TURN_OFILES),$(OFILES_SOURCES)) $(PAGE_TURN_OFILES)
+# Bounded network helpers link after the existing menu objects.
+export OFILES_SOURCES := $(filter-out bb_dns.o,$(OFILES_SOURCES)) bb_dns.o
+export OFILES_SOURCES := $(filter-out bb_paths.o,$(OFILES_SOURCES)) bb_paths.o
+# The battery seal (game-folder builds only; an empty object otherwise) links after the path service it uses.
+export OFILES_SOURCES := $(filter-out battery_seal.o,$(OFILES_SOURCES)) battery_seal.o
+LATE_PROGRESS_OFILES := $(patsubst %.c,%.o,$(filter nes_progress.c,$(CFILES)))
+export OFILES_SOURCES := $(filter-out $(LATE_PROGRESS_OFILES),$(OFILES_SOURCES)) $(LATE_PROGRESS_OFILES)
+export OFILES_SOURCES := $(filter-out menu_look.o,$(OFILES_SOURCES)) menu_look.o
+FIXED_LOADER_OFILES := menu_overlay_image.o bb_fixed_loader.o
+MENU_OVERLAY_OFILES := $(FIXED_LOADER_OFILES) menu_overlay_run.o bb_menu_overlay.o
+export OFILES_SOURCES := $(filter-out $(MENU_OVERLAY_OFILES),$(OFILES_SOURCES)) $(MENU_OVERLAY_OFILES)
+STORAGE_OFILES := bb_storage.o home_continue_worker.o bb_continue_read.o
+export OFILES_SOURCES := $(filter-out $(STORAGE_OFILES),$(OFILES_SOURCES)) $(STORAGE_OFILES)
+export FORWARDER_OVERLAY_INPUTS := $(foreach f,$(FORWARDER_OVERLAY_SOURCES),$(firstword $(wildcard $(addsuffix /$(f),$(addprefix $(CURDIR)/,$(SOURCES))))))
+
+# Names live in the menu gap pool, after the existing objects.
+export OFILES_SOURCES := $(filter-out bb_names.o,$(OFILES_SOURCES)) bb_names.o
+# Theme engine and shared bottom-screen chrome link last in the menu gap pool.
+THEME_ENGINE_OFILES := theme_pack.o theme_assets.o r15_chrome.o r15_screens.o bb_slot_ui.o
+export OFILES_SOURCES := $(filter-out $(THEME_ENGINE_OFILES),$(OFILES_SOURCES)) $(THEME_ENGINE_OFILES)
+# Shelf return colours link after the existing menu objects.
+export OFILES_SOURCES := $(filter-out shelf_colors.o,$(OFILES_SOURCES)) shelf_colors.o
+REVIEW_FIX_OFILES := $(filter gba_speed_log.o ps1_pause_save.o,$(OFILES_SOURCES))
+export OFILES_SOURCES := $(filter-out $(REVIEW_FIX_OFILES),$(OFILES_SOURCES)) $(REVIEW_FIX_OFILES)
+export OFILES_SOURCES := $(filter-out pause_panel.o,$(OFILES_SOURCES)) pause_panel.o
+# A first Play's folder behind the running game (game-folder builds; an empty object otherwise) links last.
+export OFILES_SOURCES := $(filter-out bb_first_folder.o,$(OFILES_SOURCES)) $(filter bb_first_folder.o,$(OFILES_SOURCES))
 export OFILES := $(OFILES_BIN) $(OFILES_SOURCES)
 
 export HFILES	:=	$(PICAFILES:.v.pica=_shbin.h) $(SHLISTFILES:.shlist=_shbin.h) \
@@ -335,17 +409,35 @@ else
 # main targets
 #---------------------------------------------------------------------------------
 # the room's baked files are packed as they are: a new bake must repack the .3dsx (the CIA recipe always packs)
-$(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS) $(TOPDIR)/$(GFXBUILD)/whatsnew.txt $(wildcard $(TOPDIR)/$(ROMFS)/room/*) $(wildcard $(TOPDIR)/$(ROMFS)/font/*)
+$(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS) $(TOPDIR)/$(GFXBUILD)/whatsnew.txt $(wildcard $(TOPDIR)/$(ROMFS)/room/*) $(wildcard $(TOPDIR)/$(ROMFS)/font/*) $(wildcard $(TOPDIR)/$(ROMFS)/modules/*.bbm) $(wildcard $(TOPDIR)/$(ROMFS)/overlays/*.bbo) $(wildcard $(TOPDIR)/$(ROMFS)/spines/*)
 
 $(OFILES_SOURCES) : $(HFILES)
 
-$(OUTPUT).elf	:	$(OFILES) $(CORELIB) $(CORE_BLOBS) $(SYSTEM_LDSCRIPT) $(TOPDIR)/core-first.ld $(TOPDIR)/core-first.specs
+$(FORWARDER_CTRU): $(CTRULIB)/lib/libctru.a $(TOPDIR)/../../tools/build/forwarder-libctru.py
+	python3 $(TOPDIR)/../../tools/build/forwarder-libctru.py $(PREFIX)objdump $(OBJCOPY) $< $@
 
-# After the app's link: its identity, then every loadable core against it (so every relink relinks them).
+$(OUTPUT).elf	:	$(OFILES) $(CORELIB) $(CORE_BLOBS) $(FORWARDER_CTRU) $(SYSTEM_LDSCRIPT) $(TOPDIR)/core-first.ld $(TOPDIR)/core-first.specs
+
+# After the app's link: its identity, then every loadable core, resident module, and menu overlay against it.
 LOADABLE_LINK := $(TOPDIR)/../../tools/build/core-loadable.py
+OVERLAY_LINK := $(TOPDIR)/../../tools/build/menu-overlay.py
+OVERLAY_DEPS := $(OVERLAY_LINK) $(FORWARDER_OVERLAY_INPUTS) \
+	$(wildcard $(TOPDIR)/../../modules/*/module.json $(TOPDIR)/../../modules/*/*.c $(TOPDIR)/../../modules/*/*.h $(TOPDIR)/../../modules/*/parts/*) \
+	$(wildcard $(TOPDIR)/../../overlays/*/overlay.json $(TOPDIR)/../../overlays/*/*.c $(TOPDIR)/../../overlays/*/*.h $(TOPDIR)/../../overlays/*/*.inc) \
+	$(wildcard $(TOPDIR)/../../app/services/bb_slot_store.c $(TOPDIR)/../../app/services/bb_folders_shared.h $(TOPDIR)/../../modules/resident/bb_folders*.inc) \
+	$(TOPDIR)/../../app/services/covers_fetch.c $(wildcard $(TOPDIR)/../../app/services/covers_worker*.h $(TOPDIR)/../../app/services/covers_worker*.inc) \
+	$(wildcard $(TOPDIR)/../../systems/gb/gb_boxart_aliases.inc $(TOPDIR)/../../systems/gba/gba_boxart_aliases.inc) \
+	$(wildcard $(TOPDIR)/../../systems/gba/gba_saveid_folders.inc $(TOPDIR)/../../systems/gba/gba_saveid_record.h $(TOPDIR)/../../systems/gba/gba_left_behind.h) \
+	$(HFILES)
 ifneq ($(LOADABLE_SYSTEMS),)
 $(OUTPUT).elf: $(LOADABLE_BLOBS) $(LOADABLE_LINK) $(TOPDIR)/../../tools/build/core_memory.py
 endif
+$(OUTPUT).elf: $(OVERLAY_DEPS)
+
+.PHONY: overlay-verified
+overlay-verified: $(OUTPUT).elf
+	$(SILENTCMD)python3 $(OVERLAY_LINK) verify $(OUTPUT).elf
+$(OUTPUT).3dsx: overlay-verified
 
 ifneq ($(LOADABLE_SYSTEMS),)
 # The 3DSX carries the RomFS: its core images must be the ones linked against this ELF (identity, CRC).
@@ -355,17 +447,16 @@ loadable-verified: $(OUTPUT).elf
 $(OUTPUT).3dsx: loadable-verified
 endif
 
-ifeq ($(sort $(LINKED_SYSTEMS)),$(strip gba ps1))
+# Loadable cores use the same pinned app layout and receive their own image after this link.
+ifeq ($(sort $(LINKED_SYSTEMS)),gba ps1)
 LAYOUT_LINK := $(TOPDIR)/../../tools/build/menu-layout.py
 $(OUTPUT).elf: $(LAYOUT_LINK) $(TOPDIR)/breadbox.specs $(TOPDIR)/../../systems/gba/core-text.ld
 	$(SILENTMSG) linking $(notdir $@)
 	$(ADD_COMPILE_COMMAND) end
-	$(SILENTCMD)python3 $(LAYOUT_LINK) $(SYSTEM_LDSCRIPT) $(OFILES_SOURCES) $(filter gb_stereo_gpu.shbin.o box_light.shbin.o,$(OFILES_BIN)) $(CORELIB) -- $(LD) $(LDFLAGS) $(OFILES) $(LIBPATHS) $(LIBS) -o $@
+	$(SILENTCMD)python3 $(LAYOUT_LINK) $(SYSTEM_LDSCRIPT) $(OFILES_SOURCES) $(filter box_light.shbin.o,$(OFILES_BIN)) $(CORELIB) $(FORWARDER_CTRU) $(CORE_BLOBS) -- $(LD) $(LDFLAGS) $(OFILES) $(LIBPATHS) $(LIBS) -o $@
 	$(SILENTCMD)$(NM) -CSn $@ > $(notdir $*.lst)
-ifneq ($(LOADABLE_SYSTEMS),)
-	$(SILENTCMD){ python3 $(LOADABLE_LINK) stamp $@ && $(foreach s,$(LOADABLE_SYSTEMS),python3 $(LOADABLE_LINK) link $(s) $@ &&) true; } \
-		|| { rm -f $@; exit 1; }   # no ELF without its core images: the next make relinks both
-endif
+	$(SILENTCMD){ python3 $(LOADABLE_LINK) stamp $@ && $(foreach s,$(LOADABLE_SYSTEMS),python3 $(LOADABLE_LINK) link $(s) $@ $(LOADABLE_SYSTEMS) &&) python3 $(OVERLAY_LINK) build $@; } \
+		|| { rm -f $@; exit 1; }   # no ELF without its identity, core images and menu overlays: the next make relinks all
 endif
 
 .PHONY: oldmode-config-force
@@ -379,48 +470,61 @@ main.o devcontrol.o: .oldmode-config
 .PHONY: extra-defs-force
 extra-defs-force:
 .extra-defs: extra-defs-force
-	@printf '%s\n' '$(EXTRA_DEFS)' | cmp -s - $@ || printf '%s\n' '$(EXTRA_DEFS)' > $@
+	@printf '%s\n' '$(EXTRA_DEFS) BB_NEW_GAME_FOLDERS=$(BB_NEW_GAME_FOLDERS) BB_DEV_REMOTE=$(BB_DEV_REMOTE)' | cmp -s - $@ || printf '%s\n' '$(EXTRA_DEFS) BB_NEW_GAME_FOLDERS=$(BB_NEW_GAME_FOLDERS) BB_DEV_REMOTE=$(BB_DEV_REMOTE)' > $@
 $(OFILES_SOURCES): .extra-defs
 
 # Variants of the Game Boy family (on by default, apps/breadbox.mk): BB_GB_NEW_ONLY=1 makes it a New 3DS system,
 # BB_GB_BETA=1 puts "(beta)" in its name. Never set in a default build.
-GB_VARIANT := $(if $(filter 1,$(BB_EXPERIMENTAL_GB)),gb )$(if $(filter 1,$(BB_GB_NEW_ONLY)),new-only )$(if $(filter 1,$(BB_GB_BETA)),beta )$(if $(filter 1,$(BB_GB_LAYER3D)),layer3d )$(if $(filter 1,$(BB_GB_LAYER3D_GPU)),layer3d-gpu)
+GB_VARIANT := $(if $(filter 1,$(BB_EXPERIMENTAL_GB)),gb )$(if $(filter 1,$(BB_GB_NEW_ONLY)),new-only )$(if $(filter 1,$(BB_GB_BETA)),beta )$(if $(filter 1,$(BB_GB_LAYER3D)),layer3d) $(LOADABLE_SYSTEMS) $(if $(filter 1,$(BB_EXPERIMENTAL_SNES)),$(if $(filter 1,$(BB_SNES_EMULATOR_TEST)),snes-emu))
 .PHONY: gb-variant-force
 gb-variant-force:
 .gb-variant: gb-variant-force
 	@printf '%s\n' '$(GB_VARIANT)' | cmp -s - $@ || printf '%s\n' '$(GB_VARIANT)' > $@
 # Cheat validation changes a header shared by more than one system.
 $(OFILES_SOURCES): .gb-variant
+ifneq ($(strip $(LOADABLE_SYSTEMS)),)
+# Rewind, fast forward, session memory recovery and gap placement for the shared runner.
+$(LOADABLE_SYSTEMS:%=sys_%.o) retro_ctr.o retro_rewind.o retro_rewind_host.o retro_speed.o bb_controls.o bb_feature_ui.o settings_ui.o config.o: CFLAGS += -DBB_RETRO_SPEED
+settings_ui.o: CFLAGS += $(if $(filter nes,$(SYSTEMS)),-DBB_DESCRIPTOR_GAME_ROWS)
+retro_ctr.o retro_rewind_host.o retro_speed.o: CFLAGS += -DBB_CORE_MEMORY_RULES
+retro_host.o bb_session.o bb_profile.o: CFLAGS += -DBB_RUNNER_GAPS
+endif
+ifneq ($(word 2,$(LOADABLE_SYSTEMS)),)
+$(LOADABLE_SYSTEMS:%=sys_%.o) $(LOADABLE_SYSTEMS:%=%_blob.o): CFLAGS += -DBB_MULTIPLE_LOADABLE_CORES
+endif
+BUFFERED_SYSTEMS := $(foreach s,$(CORE_SYSTEMS),$(if $(filter 1,$($(s)_CORE_BUFFERED_CONTENT)),$(s)))
+ifneq ($(strip $(BUFFERED_SYSTEMS)),)
+retro_ctr.o $(BUFFERED_SYSTEMS:%=sys_%.o): CFLAGS += -DBB_RETRO_CONTENT_BUFFER
+endif
 ifeq ($(BB_EXPERIMENTAL_GB),1)
-# Fast forward and rewind for the libretro runner (retro_speed.c; one block for the rewind history in retro_rewind.c;
-# the FF / Rewind key rows of the Button mappings page). Absent from default builds: their bytes stay identical.
-sys_gb.o retro_ctr.o retro_rewind.o retro_rewind_host.o retro_speed.o bb_controls.o bb_feature_ui.o settings_ui.o config.o: CFLAGS += -DBB_RETRO_SPEED
+sys_nes.o: CFLAGS += -DBB_NES_GB_MEMORY_HOOKS
 # Game Boy and Game Boy Color have separate thumbnail databases: the cover code may name several per system.
-covers_fetch.o covers_match.o: CFLAGS += -DBB_COVER_MULTIDB
+covers_worker_bridge.o covers_match.o covers_record.o: CFLAGS += -DBB_COVER_MULTIDB
 # A postcard picture that cannot be taken is reported and the older picture file stays (bb_save.c).
 bb_save.o bb_pause.o retro_ctr.o: CFLAGS += -DBB_PICTURE_LOSS_KEEP
 # A refused Game Boy file says why (main.c asks the adapter).
 main.o: CFLAGS += -DBB_REFUSAL_REASONS
 # A remote load whose run failed before the game started is answered with the reason (the remote stays open); Game Boy
 # builds first (refusal paths are tested there); the shipping build gets it with a layout-checked change.
-main.o devcontrol.o: CFLAGS += -DBB_REMOTE_RUN_FAILED_REPLY
+main.o devcontrol.o devremote_stub.o bb_launch_budget.o: CFLAGS += -DBB_REMOTE_RUN_FAILED_REPLY
 # The remote status reports what the last launch had once the menus let go (largest linear and heap blocks), so a remote
 # pre-check of a large cartridge sees what a launch really gets, not the library's numbers.
 devcontrol.o bb_memprobe.o: CFLAGS += -DBB_REMOTE_LAUNCH_MEMORY
-# The runner ends a session whose core ran out of its memory, or whose picture texture cannot be made, with the memory
-# message (retro_ctr.c); the Game Boy entry wrappers see the core's session memory (systems/gb/gb_mem.h).
-retro_ctr.o retro_rewind_host.o retro_speed.o: CFLAGS += -DBB_CORE_MEMORY_RULES
 ifeq ($(BB_GB_LAYER3D),1)
 retro_ctr.o: CFLAGS += -DBB_RETRO_LAYERED_PICTURE
 sys_gb.o: CFLAGS += -DBB_GB_LAYER3D
-ifeq ($(BB_GB_LAYER3D_GPU),1)
-gb_stereo_ctr.o: CFLAGS += -DBB_GB_LAYER3D_GPU
 endif
 endif
-# The runner functions only the Game Boy uses go to the layout's gaps (systems/common/retro_host.c).
-retro_host.o bb_session.o bb_profile.o: CFLAGS += -DBB_RUNNER_GAPS
-retro_bindings_gb.o: CFLAGS += -I$(TOPDIR)/../../systems/gb
-
+ifeq ($(BB_EXPERIMENTAL_SNES),1)
+# Keep the launch signature and source identical when routing SNES to its bounded list.
+retro_ctr.o: CFLAGS += -DBB_RETRO_EXPLICIT_CHEATS -Dbb_cheats_open_with=bb_cheats_open_for_retro -Dbb_cheats_open_game=bb_cheats_open_game_for_retro
+bb_cheats.o: CFLAGS += -DBB_CHEAT_FILE_VIEW
+retro_host.o: CFLAGS += -DBB_SNES_STATE_LOAD
+$(LOADABLE_SYSTEMS:%=%_blob.o): CFLAGS += -DBB_SHARED_CORE_BLOB_READ
+core_blob_reader.o snes_blob.o sys_snes.o snes_cheat_menu.o snes_cheat_pause.o: CFLAGS += -Os
+ifeq ($(BB_SNES_EMULATOR_TEST),1)
+snes_blob.o sys_snes.o: CFLAGS += -DBB_SNES_EMULATOR_TEST
+endif
 endif
 ifeq ($(BB_GB_NEW_ONLY),1)
 sys_gb.o: CFLAGS += -DBB_GB_NEW_ONLY
@@ -450,7 +554,6 @@ endif
 #---------------------------------------------------------------------------------
 	$(SILENTMSG) $(notdir $<)
 	$(bin2o)
-	$(if $(filter gb_stereo_gpu.shbin,$(notdir $<)),$(OBJCOPY) --rename-section .rodata.gb_stereo_gpu_shbin=.bb_menu.rodata.gb_stereo_gpu gb_stereo_gpu.shbin.o)
 	$(if $(filter box_light.shbin,$(notdir $<)),$(OBJCOPY) --rename-section .rodata.box_light_shbin=.bb_menu.text.box_light box_light.shbin.o)
 
 # A dependency file names a shader header by absolute path: the same file as $(HFILES)' relative name, made once.
@@ -459,28 +562,110 @@ $(DEPSDIR)/%_shbin.h : %_shbin.h ;
 # Kept from the presets round: the frontend's code layout (not the core's)
 # with it is the one measured on the Old 3DS (docs/building.md).
 presets.o: CFLAGS += -Os
-# save names: runs once per game start, kept small
-saveid.o: CFLAGS += -Os
-# preset updates: once a day in the library, kept small
-presetupdate.o: CFLAGS += -Os
+# Game data updates run once a day in the library.
+datapack.o datapack_files.o datapack_manifest.o: CFLAGS += -Oz
 # what the core's states leave out: runs at saves and loads only, kept small
 state_ext.o state_ext_gpu.o: CFLAGS += -Os
 # Size-optimize the cold menu paths: import, files, covers and spine logos, cheats, settings, history, save states.
 COMPACT_OFILES := bb_cheatdb.o bb_cheats.o boxart.o browser.o doodle.o gba_save_scan.o ui_questions.o bb_feature_ui.o bb_profile.o breadbox_import.o cheat_undo.o cheats.o \
-	config.o covers_disk.o covers_fetch.o covers_jobs.o covers_fill.o covers_match.o covers_png.o covers_spine.o devupdate.o \
+	config.o covers.o covers_disk.o covers_worker_bridge.o covers_jobs.o covers_fill.o covers_match.o covers_png.o covers_spine.o devupdate.o \
 	gba_cheat_code.o gba_cheats.o gba_library.o gba_saveid.o gba_settings.o gba_state_bios.o history.o playlog.o \
-	postcard_files.o ps1_library_import.o ps1_settings_ui.o safefile.o savestates.o settings_ui.o shelf_frame.o shelf_scene_title.o spine_caps.o spine_finish.o spine_kept.o spine_logo.o spine_paper.o \
+	postcard_files.o ps1_library_import.o ps1_settings_ui.o safefile.o savestates.o settings_ui.o shelf_frame.o shelf_scene_title.o spine_caps.o spine_finish.o spine_kept.o spine_logo.o spine_paper.o spine_recipe.o spine_recipe_load.o \
 	statefile.o update_model.o
+# Services that never run inside a game's frame: the 0.9.4 GBA progress import, the library index and the
+# PlayStation game list, Share and Credits, the menu's save decisions. Not postcards.o (it draws the Room's Continue
+# postcard and the postcard board every frame and swizzles their pictures pixel by pixel), and not the
+# updater (update.o): built for size, the first game start waited for its network to stop (2026-11-30).
+COMPACT_OFILES += bb_index.o bb_names.o bb_platform_saves.o breadbox_credits.o covers_record.o gba_legacy.o library.o share.o
+# Saves and postcards: the two functions a game calls every frame keep -O2 by attribute (app/ui/bb_save.c).
+COMPACT_OFILES += bb_save.o battery_seal.o box_fallback.o covers_generated_front.o
+# Shelf postcard handoff, background reader, and cold cover/shortcut discovery.
+COMPACT_OFILES += bb_card_postcards.o postcard_fill.o covers_fetch.o bb_forwarder_arg.o cover_wait.o home_helpers.o
+COMPACT_OFILES += nes_blob.o nes_progress.o nes_cart.o bb_paths.o bb_first_folder.o
+COMPACT_OFILES += bb_bios.o gba_bios_choice.o ps1_bios.o ps1_bios_files.o gba_bios_files.o
+# Keep the shelf and its separate NES carton bake inside the combined-system text budget
+# (unconditional so BB_EXPERIMENTAL_NES=0 keeps the same merged string pool as shipping).
+COMPACT_OFILES += shelf_scene.o shelf_scene_spines.o
+# Continue prompts, drawing-store bindings, release notes and menu text and input.
+COMPACT_OFILES += question_press.o doodle_model.o bb_text.o app_version.o first_run.o whatsnew_ui.o whatsnew_seen.o
+COMPACT_OFILES += ui_prose.o look_theme.o library_touch.o library_letters.o
+COMPACT_OFILES += home_empty.o home_model.o home_presentation.o pause_panel.o place_cards.o ui_mark.o
+COMPACT_OFILES += bb_setup.o bb_setup_view.o home_setup.o covers_activity.o covers_collection.o setup_save_move.o launch_wait_ui.o
+COMPACT_OFILES += bb_storage.o home_continue_worker.o bb_continue_read.o gba_folder_proof.o
+COMPACT_OFILES += bb_forwarder.o bb_forwarder_platform.o bb_forwarder_media_3ds.o forwarder_bridge.o \
+	gba_forwarder.o gba_forwarder_audio.o ps1_forwarder_ports.o ps1_forwarder_audio.o \
+	gb_forwarder_audio.o nes_forwarder_audio.o snes_forwarder_audio.o retro_turbo.o
+# Keep qrcode.o at -O2. Its tables precede the pinned input literal and its helpers precede video.
+# Cold launch, slot and history routines. Room drawing, battery_pin and play_panel stay at -O2.
+# BB_FRAME_SPEED keeps bb_session_tick, bb_save_slots_row, bb_save_slots_epoch,
+# bb_later_{idle,state,epoch,done,continue_idle,settings_idle,try_task}, writer
+# status checks, history_stream, raw_file_crc and the battery erase scan at -O2.
+COMPACT_OFILES += bb_progress_owner.o bb_gen_io.o bb_move_tx.o bb_slot_look.o bb_session.o bb_later.o older_points.o
+# Cold menu UI, pause, page turn, cards and system bindings (zero pinned symbols): reclaim .bb_menu.text room.
+COMPACT_OFILES += shelf.o shelf_colors.o bb_pause.o page_turn.o notice_bar.o ui_card.o shelf_card.o \
+	retro_bindings_nes.o retro_bindings_gb.o gba_settings_model.o controls_diagram_port.o
+# Both layouts need compact launch and menu code alongside the Continue service.
+COMPACT_OFILES += main.o library_model.o
+# Both layouts link Continue and Backups. Keep their fixture links within the text budget.
+# These paths run
+# during import, first-run setup, look changes, shortcut startup or PS1 library scans.
+COMPACT_OFILES += breadbox_import_ui.o welcome.o forwarder_wait.o menu_look.o ps1_disc_groups.o
+# Cold launch, slot file I/O, cartridge identification, cover jobs and folder discovery.
+COMPACT_OFILES += bb_launch_budget.o bb_memory_mode.o bb_slot_overlay.o breadbox_formats.o breadbox_handoff.o \
+	breadbox_picture.o covers_wait.o gb_boxart.o gba_cart.o ps1_folder_calls.o ps1_slot_ports.o \
+	bb_after_game.o cover_wait.o doodle_model.o home_helpers.o postcard_fill.o room_board.o
+ifeq ($(BB_NEW_GAME_FOLDERS),1)
+# Its Game Boy and NES adapters carry the folder routes; nothing in them runs per frame but a one-call hook.
+COMPACT_OFILES += sys_gb.o sys_nes.o
+# Its PlayStation progress paths: cold (cards.o and bb_controls.o run per frame, gamecfg.o is pinned: none of them).
+COMPACT_OFILES += ps1_progress_paths.o
+# Keep the developer remote small alongside the folder and slot services.
+# Release builds omit these objects. UI fixtures already select them below.
+ifeq ($(filter -DBB_UI_FIXTURES -DBB_UI_FIXTURES=1,$(EXTRA_DEFS)),)
+COMPACT_OFILES += devcontrol.o devnet.o
+endif
+endif
+# Run once per launch, quit or setting: the exit Continue writer, the DSP firmware dump, GBA cover names, the GBA
+# launch sequence and its Preparing figure, the GBA cartridge scan. Not gba_settings_ui.o: built for size, its strings
+# change how the merged string pool shares tails, so the Game Boy-off build no longer keeps the shipping pool.
+COMPACT_OFILES += bb_final.o dspdump.o gba_boxart.o gba_cart_launch.o gba_launch_progress.o sys_gba_scan.o
+# Network and cover workers; game identity, loader and settings I/O; explicit debug commands.
+# The QR encoder is cold, but its helpers sit before video frame pins.
+COMPACT_OFILES += dev_png.o bb_disc.o bb_dns.o bb_launch_wait.o bb_menu_release.o bb_settings_exit.o benchstate.o \
+	config_recovery.o config_scope.o config_customize.o covers_pack.o devswitch.o folder_peek.o gb_blob.o gb_cart.o \
+	saveid.o sd_bench.o update_phase.o whatsnew_asset.o \
+	bb_fixed_loader.o bb_menu_overlay.o menu_overlay_image.o menu_overlay_run.o \
+	theme_pack.o theme_assets.o r15_chrome.o r15_screens.o bb_slot_ui.o
 
 # Fixture builds add remote control, input injection and UI tracing to the same
-# fixed executable segment. Keep those additional objects small too.
+# fixed executable segment. Keep those additional objects small too, and the list look,
+# whose cold drawing code moves to the gaps in fixture builds (its trace calls outgrow the cold window).
 ifneq ($(filter -DBB_UI_FIXTURES -DBB_UI_FIXTURES=1,$(EXTRA_DEFS)),)
-COMPACT_OFILES += devcontrol.o devnet.o fixture_lifecycle.o input_fixture.o ui_fixture.o ui_trace.o ui_trace_views.o
+COMPACT_OFILES += devcontrol.o devnet.o fixture_lifecycle.o input_fixture.o ui_fixture.o ui_trace.o ui_trace_views.o \
+	list_look.o ui_fixture_question.o home.o
 endif
 $(COMPACT_OFILES): CFLAGS += -Oz
 $(COMPACT_OFILES): $(TOPDIR)/Makefile
+-include $(TOPDIR)/generated/resident_parts.mk
+.PHONY: resident-trampolines-force
+resident-trampolines-force:
+.resident-trampolines: resident-trampolines-force
+	@printf '%s\n' '$(RESIDENT_TRAMPOLINE_OFILES)' | cmp -s - $@ || printf '%s\n' '$(RESIDENT_TRAMPOLINE_OFILES)' > $@
+$(OFILES_SOURCES): .resident-trampolines
+$(RESIDENT_TRAMPOLINE_OFILES): CFLAGS += -DBB_USE_RESIDENT_MODULE=1
+FOLDER_MODULE_OFILES := bb_slot_store.o bb_slot_record.o bb_slot_launch.o bb_gen.o bb_move.o bb_move_seed.o bb_move_tx.o bb_progress_owner.o bb_gen_file.o bb_gen_io.o bb_families.o gba_folder_proof.o gba_save_scan.o gba_saveid.o bb_postcard_scan.o postcard_files.o nes_progress.o gb_cart.o progress_cards.o setup_save_move.o ps1_move.o ps1_move_inv.o ps1_progress_paths.o ps1_launch_route.o
+vpath folders_bridge.c $(TOPDIR)/../../modules/resident
+folders_bridge.o: CFLAGS += -I$(TOPDIR)/../../systems/gba -I$(TOPDIR)/../../systems/common -I$(TOPDIR)/../../app/services -I$(TOPDIR)/../../systems/ps1 $(SHELL_INCLUDE)
+ifeq ($(BB_EXPERIMENTAL_NES),1)
+folders_bridge.o: CFLAGS += -DBB_FOLDERS_NES=1 -I$(TOPDIR)/../../systems/nes
+endif
+ifeq ($(BB_EXPERIMENTAL_GB),1)
+folders_bridge.o: CFLAGS += -DBB_FOLDERS_GB=1 -I$(TOPDIR)/../../systems/gb
+endif
+$(FOLDER_MODULE_OFILES): CFLAGS += -DBB_USE_FOLDERS_MODULE=1
+$(FOLDER_MODULE_OFILES): $(TOPDIR)/Makefile
 # the core's state layout (statefile.c reads core headers)
-statefile.o state_ext.o state_ext_gpu.o ps1_timing.o: CFLAGS += -I$(COREDIR)/include
+statefile.o state_ext.o state_ext_gpu.o ps1_timing.o ps1_bios.o: CFLAGS += -I$(COREDIR)/include
 $(SHELL_OFILES): CFLAGS += $(SHELL_INCLUDE)
 
 -include $(DEPSDIR)/*.d

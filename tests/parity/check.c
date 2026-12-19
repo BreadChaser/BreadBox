@@ -17,7 +17,7 @@ static void set(unsigned i,bool on,const char *code){assert(i==sets++ && on);snp
 static const char *const sizes[]={"Original","Fit","Stretch"};
 static const bb_setting_desc schema[]={
  {.key="screen_size",.kind=BB_SET_CHOICE,.values=sizes,.nvalues=3,.def={1,1}},
- {.key="filter",.kind=BB_SET_TOGGLE}, {.key="audio",.kind=BB_SET_TOGGLE,.def={1,1}}
+ {.key="filter",.kind=BB_SET_TOGGLE}, {.key="rewind",.kind=BB_SET_TOGGLE,.def={1,1}}
 };
 
 #define CAP (2*1024*1024)
@@ -189,7 +189,7 @@ int main(void) {
   bb_cheats_open(&cheats,"gba","MANY",reset,set,NULL,NULL,0);assert(bb_cheats_toggle(&cheats,0));assert(bb_cheats_toggle(&cheats,0));bb_cheats_close(&cheats);
   SLURP();{char *code=strstr(text,"cheat1_code = \"");assert(code);char *eol=strchr(code,'\n');assert(eol && eol-code==15+4096+1);
    assert(!strncmp(eol+1,"cheat1_enable = true\n",22));}
-  /* a file that became unreadable since it was read is never saved over (trunk 7c3cd3145): the toggle reports the failure */
+  /* a file that became unreadable since it was read is never saved over: the toggle reports the failure */
   f=fopen(many,"w");assert(f);fprintf(f,"cheats = 1\ncheat0_desc = \"A\"\ncheat0_code = \"32000010 0001\"\ncheat0_enable = false\n");fclose(f);
   bb_cheats_open(&cheats,"gba","MANY",reset,set,NULL,NULL,0);assert(bb_cheats_count(&cheats)==1);SLURP();char before[4096];strcpy(before,text);
   chmod(many,0);FILE *probe=fopen(many,"r");
@@ -201,7 +201,7 @@ int main(void) {
   if(probe)fclose(probe);
   else{bb_cheats_open(&cheats,"gba","MANY",reset,set,NULL,NULL,0);assert(bb_cheats_count(&cheats)==0 && !bb_cheats_add(&cheats,"X","32000010 0002"));bb_cheats_close(&cheats);chmod(many,0644);SLURP();assert(!strcmp(text,before));}
   chmod(many,0644);
-  /* the file grew past the cheat file cap after it was opened: a save reads none of it and rewrites nothing (trunk 44615d227) */
+  /* the file grew past the cheat file cap after it was opened: a save reads none of it and rewrites nothing */
   f=fopen(many,"w");assert(f);fprintf(f,"cheats = 21\ncheat0_desc = \"A\"\ncheat0_code = \"32000010 0001\"\ncheat0_enable = false\n");fclose(f);
   bb_cheats_open(&cheats,"gba","MANY",reset,set,NULL,NULL,0);assert(bb_cheats_count(&cheats)==1);
   f=fopen(many,"a");assert(f);fprintf(f,"cheat20_desc = \"Z\"\ncheat20_code = \"");

@@ -9,7 +9,8 @@
 #include <unistd.h>
 
 void log_printf(const char *fmt,...){(void)fmt;}
-void bb_later(void (*fn)(void *),void *arg){fn(arg);}
+void bb_later(int kind,void (*fn)(void *),void *arg){(void)kind;fn(arg);}
+bool bb_later_try(int kind,void (*fn)(void *),void *arg){(void)kind;(void)fn;(void)arg;return false;}
 bool bb_index_defer(void (*fn)(void *),void *arg){fn(arg);return true;}
 bool bb_index_defer_low(void (*fn)(void *),void *arg){fn(arg);return true;}
 bool bb_index_cancelled(void){return false;}

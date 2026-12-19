@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include "look_style.h"
 #include "theme.h"
+#include "theme_pack.h"
 #include "uisound.h"
 #include "ui_prose.h"
 #include "ui_marquee.h"
@@ -61,11 +62,13 @@ BB_MENU_CODE u32 ui_list_input_wrap(const flist_t *f, int n, int *sel, u32 keys,
 	return keys;
 }
 
-BB_MENU_CODE static u32 card_input_flat(const flist_t *f, int n, int *sel, u32 keys, bool wrap)
+BB_MENU_CODE static u32 card_input_flat(const flist_t *f, int n, int first, int *sel, u32 keys, bool wrap)
 {
 	u32 touch = keys & KEY_TOUCH;
 	const int before = *sel;   /* the row the last drawn frame lit */
-	keys = wrap ? ui_list_input_wrap(f, n, sel, keys & ~KEY_TOUCH, false) : ui_list_input(f, n, sel, keys & ~KEY_TOUCH, false);
+	int at = *sel - first;   /* the keys (a held one's repeat too) move among the rows from first on */
+	keys = wrap ? ui_list_input_wrap(f, n - first, &at, keys & ~KEY_TOUCH, false) : ui_list_input(f, n - first, &at, keys & ~KEY_TOUCH, false);
+	*sel = at + first;
 	if (touch && n > 0) {
 		touchPosition t;
 		ui_card_touch(&t);
@@ -180,7 +183,13 @@ static void room_card_drawn(const flist_t *f, int n, int sel)
  drawn.whole = sel >= UI_LOOK_ZERO && ui_room_card_row_whole(f->scroll, card_reveal_offset(), sel);
 }
 
-BB_MENU_CODE static u32 room_card_input(const flist_t *f, int n, int *sel, u32 keys, bool horizontal, bool wrap)
+BB_MENU_CODE void ui_card_mark_drawn(const flist_t *f, int n, int focus)
+{
+ if (!f || n <= UI_LOOK_ZERO) { drawn.list = NULL; return; }
+ if (theme_is_room()) room_card_drawn(f, n, focus);
+}
+
+BB_MENU_CODE static u32 room_card_input(const flist_t *f, int n, int first, int *sel, u32 keys, bool horizontal, bool wrap)
 {
  if (*sel < 0 || *sel >= n) *sel = 0;
  const u32 touch = keys & KEY_TOUCH;
@@ -190,7 +199,7 @@ BB_MENU_CODE static u32 room_card_input(const flist_t *f, int n, int *sel, u32 k
  u32 up = KEY_UP | KEY_CPAD_UP, down = KEY_DOWN | KEY_CPAD_DOWN;
  if (horizontal) { up |= KEY_LEFT | KEY_CPAD_LEFT; down |= KEY_RIGHT | KEY_CPAD_RIGHT; }
  const int last = n - 1;
- if (keys & up) { if (*sel) --*sel; else if (wrap && (asked & up)) *sel = last; }
+ if (keys & up) { if (*sel > first) --*sel; else if (wrap && (asked & up)) *sel = last; }
  if (keys & down) { if (*sel < last) ++*sel; else if (wrap && (asked & down)) *sel = 0; }
  /* A and (in a list of values) Left / Right act on the row the last drawn frame lit and showed whole: a press that
   * comes with a move is the move only, and nothing acts on a row the player has not seen lit. X is not a row's
@@ -220,26 +229,50 @@ BB_MENU_CODE static u32 room_card_input(const flist_t *f, int n, int *sel, u32 k
  return keys;
 }
 
-static u32 card_input(const flist_t *f, int n, int *sel, u32 keys, bool wrap)
+static u32 card_input(const flist_t *f, int n, int first, int *sel, u32 keys, bool wrap)
 {
- if (!theme_is_room() || n <= 0) return card_input_flat(f, n, sel, keys, wrap);
- return room_card_input(f, n, sel, keys, false, wrap);
+ if (!theme_is_room() || n <= 0) return card_input_flat(f, n, first, sel, keys, wrap);
+ return room_card_input(f, n, first, sel, keys, false, wrap);
 }
 
 u32 ui_card_input_body(const flist_t *f, int n, int *sel, u32 keys)
 {
- return card_input(f, n, sel, keys, true);
+ return card_input(f, n, UI_LOOK_ZERO, sel, keys, true);
 }
 
 /* The same, stopping at the first and last rows (lists whose ends stopped before the paper, e.g. Auto-saves). */
 u32 ui_card_input_ends(const flist_t *f, int n, int *sel, u32 keys)
 {
- return card_input(f, n, sel, keys, false);
+ return card_input(f, n, UI_LOOK_ZERO, sel, keys, false);
+}
+
+/* A tap on one of the rows before `first`, as the card in this look lays its rows out */
+static bool card_touch_before(const flist_t *f, int n, int first)
+{
+ float row;
+ if (theme_is_room() && n > UI_LOOK_ZERO) {
+  float x, y;
+  if (!room_card_touch(f, &x, &y) || y < UI_ROOM_CARD_ROWS_Y) return false;
+  row = (y - UI_ROOM_CARD_ROWS_Y) / UI_CARD_ROW;
+ } else {
+  touchPosition t;
+  ui_card_touch(&t);
+  if (t.py < UI_CARD_ROWS_Y) return false;
+  row = f->scroll + (t.py - UI_CARD_ROWS_Y) / (float)UI_CARD_ROW;
+ }
+ return row < first;
+}
+/* ui_card_input_ends for a card whose rows before `first` are read, never chosen (a question's body): Up, pressed or
+ * held, stops at `first` and a tap on those rows does nothing (both silent) */
+u32 ui_card_input_from(const flist_t *f, int n, int first, int *sel, u32 keys)
+{
+ if ((keys & KEY_TOUCH) && card_touch_before(f, n, first)) keys &= ~KEY_TOUCH;
+ return card_input(f, n, first, sel, keys, false);
 }
 
 u32 ui_room_card_browser_input(const flist_t *f, int n, int *sel, u32 keys)
 {
- return room_card_input(f, n, sel, keys, true, false);
+ return room_card_input(f, n, UI_LOOK_ZERO, sel, keys, true, false);
 }
 
 static void card_clip(bool on)
@@ -264,19 +297,23 @@ static BB_MENU_CODE u32 paper_mix(u32 a,u32 b,float t)
  }
  return out;
 }
-static void room_sheet_begin(C3D_Mtx *saved, const paper_t *paper, float height, float scroll, float reveal,
-                             const char *title, const char *scope, bool page)
+static __attribute__((noinline,section(".bb_menu.text.setup_room_sheet")))
+void room_sheet_with_look(C3D_Mtx *saved, const paper_t *paper, float height, float scroll, float reveal,
+                          const char *title, const char *scope, const theme_t *look)
 {
  const float x=UI_CARD_X, y=UI_CARD_Y, w=UI_CARD_W, rule=UI_ROOM_CARD_RULE_Y;
  const float offset=scroll*UI_CARD_ROW;
- C2D_DrawRectSolid(0,0,UI_Z_BACKDROP,UI_BOTTOM_SCREEN_WIDTH,UI_SCREEN_HEIGHT,theme()->surface);
+ C2D_DrawRectSolid(0,0,UI_Z_BACKDROP,UI_BOTTOM_SCREEN_WIDTH,UI_SCREEN_HEIGHT,look->surface);
  card_clip(true);
  C2D_ViewSave(saved);
  C2D_ViewTranslate(0,(1-reveal)*UI_MOTION_CARD_TRAVEL);
- ui_card_turn(x+UI_CARD_HALF_W,y+UI_CARD_HALF_H);
+ const float cx=x+UI_CARD_HALF_W,cy=y+UI_CARD_HALF_H;
+ C2D_ViewTranslate(cx,cy);
+ C2D_ViewRotate(look->look==BB_LOOK_ROOM?UI_CARD_TILT:UI_PC_STRAIGHT);
+ C2D_ViewTranslate(-cx,-cy);
  C2D_ViewTranslate(0,-offset);
  C2D_DrawRectSolid(x+UI_CARD_SHADOW,y+UI_CARD_SHADOW,UI_CARD_Z_SHADOW,w,height,
-                   theme_alpha(theme()->shadow,(int)(UI_CRT_SHADOW_ALPHA*reveal)));
+                   theme_alpha(look->shadow,(int)(UI_CRT_SHADOW_ALPHA*reveal)));
  /* One paper for every page: the paper darkens toward the card's lower left over the card window (UI_CARD_H), whatever the
     sheet's height or scroll. A tall sheet used to stretch the whole gradient over all its rows, so the same paper looked
     lighter on a long page than on a short one, and darker at the end of a scrolled list than at its top. */
@@ -289,12 +326,14 @@ static void room_sheet_begin(C3D_Mtx *saved, const paper_t *paper, float height,
   C2D_DrawRectSolid(x,rule+i*UI_CARD_ROW,UI_CARD_Z_RULE,w,UI_PAPER_RULE_PX,paper->lines);
  C2D_DrawRectSolid(x,rule,UI_CARD_Z_RULE,w,UI_PAPER_RULE_PX,paper->rule);
  C2D_DrawRectSolid(UI_CARD_MARGIN_X,rule,UI_CARD_Z_RULE,UI_PAPER_RULE_PX,y+height-rule,paper->rule);
- if(page){   /* the player's drawing (doodle.h): on the sheet as it shows (not scrolled), over the lines, under every word */
-  C2D_ViewTranslate(UI_LOOK_ZERO,offset);
-  doodle_layer();
-  C2D_ViewTranslate(UI_LOOK_ZERO,-offset);
- }
  if(title)ui_card_header(ui_text_ex,UI_CARD_TEXT_X,x+w-UI_CARD_RIGHT,rule,title,scope,paper->ink,paper->stamp);
+}
+
+static __attribute__((noinline))
+void room_sheet_begin(C3D_Mtx *saved,const paper_t *paper,float height,float scroll,float reveal,
+                      const char *title,const char *scope)
+{
+ room_sheet_with_look(saved,paper,height,scroll,reveal,title,scope,theme());
 }
 
 static void room_sheet_end(const C3D_Mtx *saved)
@@ -333,7 +372,8 @@ void ui_room_card_art(const char *title,void (*draw)(void *),void *ud)
  paper_t paper;
  C3D_Mtx saved;
  ui_card_paper(&paper);
- room_sheet_begin(&saved,&paper,UI_CARD_H,0,1,title,NULL,true);
+ room_sheet_begin(&saved,&paper,UI_CARD_H,0,1,title,NULL);
+ doodle_layer(UI_CARD_Z_DOODLE);
  draw(ud);
  room_sheet_end(&saved);
 }
@@ -384,7 +424,7 @@ void ui_room_card_text(const char *title,const char *scope,const char *text,int 
  paper_t paper;
  C3D_Mtx saved;
  ui_card_paper(&paper);
- room_sheet_begin(&saved,&paper,ui_room_card_height(lines),sheet.scroll,1,title,scope,false);
+ room_sheet_begin(&saved,&paper,ui_room_card_height(lines),sheet.scroll,1,title,scope);
  int first,last;
  ui_room_card_visible(sheet.scroll,lines,&first,&last);
  if(first>0)--first;
@@ -548,8 +588,7 @@ void ui_card_draw_body(const flist_t *f, int n, int sel, void (*row)(int, void *
 		C2D_ViewTranslate(0, card_reveal_offset());
 		if (!at_title) ui_card_header(ui_text_ex, UI_HEADER_LEFT, right, UI_HEADER_RULE_Y - UI_LOOK_HEAD_GAP, card->title, card->eyebrow_right, p.ink, th->heading_scope);
 		look_rule(UI_HEADER_LEFT, UI_HEADER_RULE_Y, right, UI_LOOK_HEAD_STROKE, UI_LOOK_HEAD_RULE_H);
-		doodle_layer();
-	} else room_sheet_begin(&motion_saved,&p,ch,f->scroll,pause_progress,at_title?NULL:card->title,card->eyebrow_right,true);
+	} else room_sheet_begin(&motion_saved,&p,ch,f->scroll,pause_progress,at_title?NULL:card->title,card->eyebrow_right);
 	// The selection: the highlighter's stroke behind the selected row's text (ui_mark.h), drawn out as it arrives.
 	const float row_scroll = flat ? f->scroll : 0;
 	const float sy = rows_y + (focus - row_scroll) * UI_CARD_ROW;
@@ -565,6 +604,10 @@ void ui_card_draw_body(const flist_t *f, int n, int sel, void (*row)(int, void *
 			else ui_mark_row(fit.lx, x1, sy + UI_CARD_ROW - 1, focus, ui_mark_progress_from_lift(lift), pause_progress, UI_CARD_Z_SELECT);
 		}
 	}
+	// Ink writes color only. Finish the whole marker first, including its soft edge.
+	if (!flat) C2D_ViewTranslate(UI_LOOK_ZERO, scroll);
+	doodle_layer(UI_CARD_Z_DOODLE);
+	if (!flat) C2D_ViewTranslate(UI_LOOK_ZERO, -scroll);
 	int first = (int)floorf(f->scroll), last = first + UI_CARD_ROWS;
 	if (!flat) {
 		ui_room_card_visible(room_card_view_scroll(f), n, &first, &last);
@@ -626,4 +669,13 @@ void ui_card_draw_body(const flist_t *f, int n, int sel, void (*row)(int, void *
 		C2D_ViewRestore(&motion_saved);
 	}
 	if (!flat) card_clip(false);
+}
+
+BB_MENU_CODE void ui_card_paper_chosen(paper_t *p)
+{
+	const bb_theme_colors *c = theme_paper_chosen();
+	if (!c) return;
+	p->paper = c->surface; p->edge = c->surface_alt; p->ink = c->ink; p->soft = c->ink_muted;
+	p->rule = c->margin_line; p->lines = c->rule_line; p->stamp = c->danger; p->blue = c->accent_4;
+	p->green = c->accent_3; p->focus_icon = c->accent; p->dark = c->frame_outer;
 }

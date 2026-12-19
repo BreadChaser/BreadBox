@@ -23,13 +23,14 @@
 #include "platform_video.h"
 #include "look_theme.h"
 #include "theme.h"
+#include "theme_pack.h"
 #include "dev_switches.h"
 #include "app_log.h"
 #include "cold_code.h"
 #include "ui_style.h"
 
-#define COLS 240                      /* the bottom target: 240 wide (screen Y), 320 tall (screen X) */
-#define ROWS 320
+#define COLS UI_SCREEN_HEIGHT         /* the bottom target is rotated: columns are screen Y */
+#define ROWS UI_BOTTOM_SCREEN_WIDTH
 #define TEX_W 256
 #define TEX_H 512
 #define PIC_BYTES UI_PAGE_PIC_BYTES   /* only the rows the screen uses, and one tile row of margin (ui_style.h: the floors are built from it) */
@@ -132,6 +133,8 @@ BB_MENU_CODE static bool picture_init(C3D_Tex *t, int w, int h, size_t bytes)
 {
  memset(t, 0, sizeof(*t));
  if (!(t->data = linearAlloc(bytes))) return false;
+ memset(t->data, 0, bytes);
+ GSPGPU_FlushDataCache(t->data, bytes);
  t->fmt = GPU_RGBA8; t->size = bytes; t->width = w; t->height = h;
  t->param = GPU_TEXTURE_MAG_FILTER(GPU_LINEAR) | GPU_TEXTURE_MIN_FILTER(GPU_LINEAR) |
             GPU_TEXTURE_WRAP_S(GPU_CLAMP_TO_EDGE) | GPU_TEXTURE_WRAP_T(GPU_CLAMP_TO_EDGE);
@@ -282,8 +285,8 @@ BB_MENU_CODE static void back_read(void)
  r->f = (bb_later_file){ r->path, NULL, 0, 0, NULL };
  W->bk.rd = r;
  W->bk.reading = true;
- bb_later_read(&r->f);
- bb_later(rd_unref, r);   /* the queue is in order: this runs after the read job has been passed */
+ bb_later_read(BB_JOB_PAGE_BACK, &r->f);
+ bb_later(BB_JOB_PAGE_BACK, rd_unref, r);   /* the queue is in order: this runs after the read job has been passed */
 }
 BB_MENU_CODE static void back_arrived(int st)
 {
@@ -329,33 +332,39 @@ BB_MENU_CODE static void back_choose(void)
 }
 
 /* ---------------------------------------------------------------- drawing */
-/* The back's shade: the sheet's own paper a little darker and cooler (it is in its own shadow). */
-BB_MENU_CODE static u32 back_of(void)
+/* Use the shaded paper colour on the back. The snapshot can have ink anywhere. */
+BB_MENU_CODE static u32 back_of(u32 surface)
 {
- return C2D_Color32((u8)(255 * UI_PAGE_CURL_BACK_R), (u8)(255 * UI_PAGE_CURL_BACK_G), (u8)(255 * UI_PAGE_CURL_BACK_B), 255);
+ return C2D_Color32((u8)((u8)surface * UI_PAGE_CURL_BACK_R),
+  (u8)((u8)(surface >> 8) * UI_PAGE_CURL_BACK_G), (u8)((u8)(surface >> 16) * UI_PAGE_CURL_BACK_B), 255);
 }
-/* The sheet that curls: the Room's notebook card (turned on the desk, ruled, with a margin), or the list looks' page
- * above the bar (plain). */
-BB_MENU_CODE static void sheet_of(page_curl_look *l)
+BB_MENU_CODE static void sheet_of(page_curl_look *l, const bb_theme_pack *pack)
 {
- paper_t p;
- ui_card_paper(&p);
- if (!theme_is_room()) {
-  *l = (page_curl_look){ .w = UI_BOTTOM_SCREEN_WIDTH_F, .h = BAR_TOP, .back_solid = theme()->bar | 0xff000000u };
+ u32 surface = pack ? pack->colors.surface : theme()->bar;
+ *l = (page_curl_look){ .w = ROWS, .h = COLS, .back_solid = surface | 0xff000000u };
+ if (!pack || (pack->bottom.paper_style != BB_THEME_PAPER_RULED && pack->bottom.paper_style != BB_THEME_PAPER_GRID))
   return;
- }
- *l = (page_curl_look){ .x0 = UI_CARD_X, .y0 = UI_CARD_Y, .w = UI_CARD_W, .h = UI_CARD_H, .tilt = ui_card_tilt(),
-  .back = back_of(), .rule = theme_alpha(p.lines, UI_PAGE_CURL_BACK_RULES), .margin = theme_alpha(p.rule, UI_PAGE_CURL_BACK_RULES),
-  .rule_y0 = UI_ROOM_CARD_RULE_Y - UI_CARD_Y, .rule_step = UI_CARD_ROW, .margin_x = UI_CARD_MARGIN_X - UI_CARD_X };
+
+ int row_h = pack->bottom.row_height;
+ if (row_h < BB_THEME_ROW_H_MIN) row_h = BB_THEME_ROW_H_MIN;
+ if (row_h > BB_THEME_ROW_H_MAX) row_h = BB_THEME_ROW_H_MAX;
+ int off_y = pack->bottom.rule_offset_y;
+ if (off_y < BB_THEME_RULE_Y_MIN) off_y = BB_THEME_RULE_Y_MIN;
+ if (off_y > BB_THEME_RULE_Y_MAX) off_y = BB_THEME_RULE_Y_MAX;
+ l->back_solid = back_of(surface);
+ l->rule = theme_alpha(pack->colors.rule_line, UI_PAGE_CURL_BACK_RULES);
+ l->rule_y0 = off_y;
+ l->rule_step = row_h;
 }
 BB_MENU_CODE static void look_now(page_curl_look *l)
 {
  const theme_t *th = theme();
  const theme_room_t *room = theme_room(th);
- sheet_of(l);
+ const bb_theme_pack *pack = theme_pack_active();
+ sheet_of(l, pack);
  l->radius = cfg.flat ? 0 : UI_PAGE_CURL_RADIUS;
  l->shadow = th->shadow;
- l->ink = theme_alpha(room ? room->ink : th->shadow, UI_PAGE_BACK_INK_ALPHA);
+ l->ink = theme_alpha(pack ? pack->colors.ink : (room ? room->ink : th->shadow), UI_PAGE_BACK_INK_ALPHA);
  l->art = W && T.back > 0 && W->bk.ready && W->bk.id == T.back ? &W->bk.art : NULL;
 }
 
@@ -376,17 +385,13 @@ BB_MENU_CODE static void bottom_pass(void *ud)
  u64 start = sw_framelog ? svcGetSystemTick() : 0;
  C3D_Tex *frozen = &W->pic[T.frozen], *live = &W->pic[T.frozen ^ 1];
  copy_screen(live);   /* the page just drawn, clean: what stays if the turn goes the other way */
- float open = page_turn_open(&T.m);
- page_clip(true);   /* the button bar is not part of the page: it stays, and nothing is drawn over it */
- if (T.m.dir < 0)   /* back: the leaving page lies beneath, the earlier one folds back in over it */
-  page_picture_still(frozen, 0, 0, UI_BOTTOM_SCREEN_WIDTH_F, BAR_TOP, true);
+ bool back = T.m.dir < 0;
  page_curl_look look;
  look_now(&look);
- page_curl_draw(T.m.dir < 0 ? live : frozen, open, &look);
+ page_clip(true);
+ if (back) page_picture_still(frozen);   /* the outgoing sheet is underneath on Back */
+ page_curl_draw(back ? live : frozen, page_turn_open(&T.m), &look);
  page_clip(false);
- /* the bar: the leaving page's icons to the middle, then the new page's at once (one quad over the bar just drawn) */
- page_picture_still(frozen, 0, BAR_TOP, UI_BOTTOM_SCREEN_WIDTH_F, UI_SCREEN_HEIGHT, page_turn_bar_old(&T.m) > 0);
- C2D_Flush();
  if (start) T.extra_ticks += svcGetSystemTick() - start;
 }
 BB_MENU_CODE static void stop(void)
@@ -472,6 +477,9 @@ BB_MENU_CODE static float frame_clock(u64 now)
 }
 BB_MENU_CODE void ui_page_present(bool show_game, void (*draw_top)(void *), void (*draw_bottom)(void *), void *ud)
 {
+ /* No GPU work without the GPU right. Every menu frame, question and pause card comes through here: a question that
+  * HOME > Close ended returns false and its caller presents once more (the PlayStation pause card's "Reset game?"). */
+ if (!gspHasGpuRight()) return;
  if ((!tp && style_now() == PAGE_TURN_OFF) || !state()) { video_present_vsync(show_game, draw_top, draw_bottom, ud); return; }
  u64 now = svcGetSystemTick();
  float dt = frame_clock(now);

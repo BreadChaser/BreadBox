@@ -880,3 +880,33 @@ void sound_flush_ring(void)
    direct_sound_channel[0].buffer_index = gbc_sound_buffer_index;
    direct_sound_channel[1].buffer_index = gbc_sound_buffer_index;
 }
+
+/* What a state carries beyond its own document (gba-core/savestate.c): the samples mixed but not yet read out
+ * (a frame and the read-out holdback; a channel can be ahead of the others). In a section of its own, placed
+ * after everything (core-text.ld), so that no other function moves. */
+/* save: copy the unread samples (at most count) into data and return how many; otherwise put count samples back. */
+__attribute__((noinline, optimize("Os"), section(".gba_state.text")))
+u32 gba_sound_ring(u8 *data, u32 count, u32 save)
+{
+  u32 i, base = sound_buffer_base;
+  if (save)
+  {
+    u32 a = (direct_sound_channel[0].buffer_index - base) & BUFFER_SIZE_MASK;
+    u32 b = (direct_sound_channel[1].buffer_index - base) & BUFFER_SIZE_MASK;
+    u32 span = (gbc_sound_buffer_index - base) & BUFFER_SIZE_MASK;
+    if (a > span && a < BUFFER_SIZE / 2)
+      span = a;
+    if (b > span && b < BUFFER_SIZE / 2)
+      span = b;
+    count = span < count ? span : count;
+  }
+  for (i = 0; i < count; i++)
+  {
+    s32 *at = &sound_buffer[(base + i) & BUFFER_SIZE_MASK];
+    if (save)
+      memcpy(data + 4 * i, at, 4);
+    else
+      memcpy(at, data + 4 * i, 4);
+  }
+  return count;
+}

@@ -189,14 +189,14 @@ static void test_launch_path(void)
 	CHECK(ends_with(buf, "/Solo.chd"));
 
 	// several: a playlist, in place when it returns
-	const char *m3u = PSX3D_DIR "/m3u/Duo _Disc 1_.m3u";
+	const char *m3u = BBP_M3U_DIR "/Duo _Disc 1_.m3u";
 	CHECK(library_launch_path(duo, buf, sizeof(buf)) == buf);
 	CHECK(!strcmp(buf, m3u));
 	char want[PATH_MAX];
 	snprintf(want, sizeof(want), "/lib/%d/Duo (Disc 1).chd\n/lib/%d/Duo (Disc 2).chd\n", case_no, case_no);
 	CHECK(slurp(m3u) && !strcmp(slurp(m3u), want));
-	CHECK(!exists(PSX3D_DIR "/m3u/Duo _Disc 1_.m3u.tmp"));
-	CHECK(!exists(PSX3D_DIR "/m3u/Duo _Disc 1_.m3u.bak"));
+	CHECK(!exists(BBP_M3U_DIR "/Duo _Disc 1_.m3u.tmp"));
+	CHECK(!exists(BBP_M3U_DIR "/Duo _Disc 1_.m3u.bak"));
 
 	// the disc swap order follows the game, a rewrite replaces the old list
 	char *old = strdup(slurp(m3u));
@@ -205,24 +205,24 @@ static void test_launch_path(void)
 
 	// the card is full: the write fails at the end (/dev/full), the player
 	// gets NULL, the previous list stays as it was
-	const char *tmp = PSX3D_DIR "/m3u/Duo _Disc 1_.m3u.tmp";
+	const char *tmp = BBP_M3U_DIR "/Duo _Disc 1_.m3u.tmp";
 	if (symlink("/dev/full", tmp) == 0) {
 		CHECK(library_launch_path(duo, buf, sizeof(buf)) == NULL);
 		CHECK(slurp(m3u) && !strcmp(slurp(m3u), old));
-		CHECK(!exists(PSX3D_DIR "/m3u/Duo _Disc 1_.m3u.bak"));
+		CHECK(!exists(BBP_M3U_DIR "/Duo _Disc 1_.m3u.bak"));
 		struct stat st;
 		CHECK(lstat(tmp, &st) != 0);   // nothing left behind
 	} else
 		printf("skip: no symlink to /dev/full\n");
 
 	// the list cannot be created (read-only folder)
-	chmod(PSX3D_DIR "/m3u", 0555);
-	if (access(PSX3D_DIR "/m3u", W_OK) != 0) {
+	chmod(BBP_M3U_DIR, 0555);
+	if (access(BBP_M3U_DIR, W_OK) != 0) {
 		CHECK(library_launch_path(duo, buf, sizeof(buf)) == NULL);
 		CHECK(slurp(m3u) && !strcmp(slurp(m3u), old));
 	} else
 		printf("skip: running as root, a folder cannot be made read-only\n");
-	chmod(PSX3D_DIR "/m3u", 0777);
+	chmod(BBP_M3U_DIR, 0777);
 
 	// and it works again once there is room
 	CHECK(library_launch_path(duo, buf, sizeof(buf)) == buf);
@@ -232,8 +232,8 @@ static void test_launch_path(void)
 	free(old);
 
 	// no folder for the lists yet: it is made
-	snprintf(want, sizeof(want), "%s.gone", PSX3D_DIR "/m3u");
-	CHECK(rename(PSX3D_DIR "/m3u", want) == 0);
+	snprintf(want, sizeof(want), "%s.gone", BBP_M3U_DIR);
+	CHECK(rename(BBP_M3U_DIR, want) == 0);
 	CHECK(library_launch_path(duo, buf, sizeof(buf)) == buf);
 	CHECK(slurp(m3u) && !strcmp(slurp(m3u), old2));
 }
@@ -290,7 +290,7 @@ int main(void)
 		printf("no temp directory\n");
 		return 2;
 	}
-	mkdirs("sdmc:/3ds/BreadBox");
+	mkdirs(BBP_CACHE_DIR);
 	mkdirs("sdmc:/lib");
 
 	test_grouping();

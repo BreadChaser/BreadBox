@@ -1,4 +1,4 @@
-"""Exact clip metadata operands, with only the declared build version substituted."""
+"""Exact clip metadata and developer path operands in pinned frontend code."""
 from pathlib import Path
 import re
 import subprocess
@@ -7,6 +7,14 @@ import compare
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = ('idle=%d\nidleptr=%d\nidledelay=%d\nrenderer=%s\nconsole=%s\n'
           'app_version={version}\ngldbg=%d\ngpu_async=%d\n')
+
+
+DEV_PATHS = {
+    'audio_write': {0x644: b'audio_dspout.raw', 0x648: b'audio_core.raw', 0x650: b'audio_played.raw'},
+    'clip_game_path.constprop.0': {0xb0: b'recordings/%s'},
+    'clip_start': {0x2f8: b'recordings'},
+    'run_game': {0x2968: b'vram.bin'},
+}
 
 
 def version(header):
@@ -49,6 +57,27 @@ def string(image, address):
     return None
 
 
+def dev_paths(images, name, aa, bb, size, refs, changed, pools=None):
+    """Verify both operands at the exact offsets of the developer-only paths."""
+    paths = DEV_PATHS.get(name)
+    if not paths:
+        return refs, changed
+    left, right = pools if pools is not None else (literals(images.a, aa, size), literals(images.b, bb, size))
+    changed = set(changed)
+    for offset, leaf in paths.items():
+        old = b'sdmc:/3ds/BreadBox/' + leaf
+        new = b'sdmc:/3ds/BreadBox/Dev/' + leaf
+        a = string(images.a, compare.word(images.A, aa + offset))
+        b = string(images.b, compare.word(images.B, bb + offset))
+        if offset in left and offset in right and a in (old, new) and b == new:
+            if offset in changed:
+                changed.remove(offset)
+                refs += 1
+        else:
+            changed.add(offset)
+    return refs, sorted(changed)
+
+
 def words(images, aa, bb, size, base_header, new_header):
     """Apply the ordinary instruction comparison, then validate every clip string.
 
@@ -67,6 +96,8 @@ def words(images, aa, bb, size, base_header, new_header):
         wa = compare.word(images.A, aa + offset)
         wb = compare.word(images.B, bb + offset)
         sa, sb = string(images.a, wa), string(images.b, wb)
+        if offset in DEV_PATHS['clip_start']:
+            continue  # Bound to the exact old/new paths below.
         if sa == expected_a:
             metadata.append(offset)
             if offset in left & right and sb == expected_b:
@@ -80,4 +111,4 @@ def words(images, aa, bb, size, base_header, new_header):
                 changed.add(offset)
     if len(metadata) != 1:
         raise ValueError('clip_start must contain exactly one expected recording metadata operand')
-    return refs, sorted(changed)
+    return dev_paths(images, 'clip_start', aa, bb, size, refs, changed, (left, right))

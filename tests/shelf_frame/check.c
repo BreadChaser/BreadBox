@@ -432,6 +432,20 @@ static void check_shelf(const room_file *room)
 {
 	room_case_geo g;
 	CHECK(room_case_section(room, 0, &g), "the room has a bookcase");
+	// every box, set back to the spine plane, ends clear of the cubby's back (room_case_mesh: back at depth - 8),
+	// with 2 mm of air: the deeper shelf must never push a box through the wood
+	// the far view stands its picture of the boxes and its bookend with the real boxes: at most 5 mm before their
+	// spines, never behind them (0.9.5's bookend stayed at 8 mm when the boxes moved back: 33 mm ahead of them)
+	CHECK(ROOM_FAR_BOXES_Z >= UI_SHELF_SPINE_Z_MM && ROOM_FAR_BOXES_Z <= UI_SHELF_SPINE_Z_MM + 5, "far boxes at %.0f mm, spines at %.0f mm",
+	      (double)ROOM_FAR_BOXES_Z, (double)UI_SHELF_SPINE_Z_MM);
+	CHECK(ROOM_FAR_BOOKEND_Z >= UI_SHELF_SPINE_Z_MM && ROOM_FAR_BOOKEND_Z <= UI_SHELF_SPINE_Z_MM + 5, "far bookend at %.0f mm, spines at %.0f mm",
+	      (double)ROOM_FAR_BOOKEND_Z, (double)UI_SHELF_SPINE_Z_MM);
+	const float *c = room_anchor(room, "case");
+	float back = (c && c[6] > 40 ? c[6] : 200) - 8;
+	for (int i = 0; i < TABLES; i++)
+		for (int k = 0; k < table[i].n; k++)
+			CHECK(UI_SHELF_SPINE_Z_MM + table[i].rows[k].width + 2 <= back, "%s: a %.0f mm deep box from %.0f mm hits the cubby's back at %.0f mm",
+			      table[i].name, table[i].rows[k].width, UI_SHELF_SPINE_Z_MM, back);
 	for (int i = 0; i < TABLES; i++)
 		for (int k = 0; k < table[i].n; k++) {
 			const bb_package *r = &table[i].rows[k];
@@ -444,11 +458,11 @@ static void check_shelf(const room_file *room)
 				for (int eye = -1; eye <= 1; eye++) {
 					float m[16];
 					room_camera(&p, eye * p.eye * .5f, m, NULL, NULL, NULL);
-					// standing in its place (spines 5 mm out), and chosen: drawn forward by the tip
+					// standing in its place (spines UI_SHELF_SPINE_Z_MM behind the front edge), and chosen: drawn forward by the tip
 					for (int tipped = 0; tipped < 2; tipped++) {
 						bounds b = none;
 						for (int c = 0; c < 4; c++) {
-							float q[3] = { x + (c & 1 ? t : -t) / 2, g.base + (c & 2 ? h : 0), tipped ? 5 - UI_SHELF_TIP_MM : 5 };
+							float q[3] = { x + (c & 1 ? t : -t) / 2, g.base + (c & 2 ? h : 0), tipped ? UI_SHELF_SPINE_Z_MM - UI_SHELF_TIP_MM : UI_SHELF_SPINE_Z_MM };
 							grow(&b, m, q);
 						}
 						// air above the box; its foot on the board at the picture's lower edge (the chosen box's

@@ -29,7 +29,7 @@ int main(int argc,char **argv)
  config_reset_defaults();g_cfg.theme=theme_from_saved_id(argv[1]);
  mkdir("sdmc:",0700);mkdir("sdmc:/3ds",0700);mkdir(PSX3D_DIR,0700);mkdir("sdmc:/roms",0700);mkdir("sdmc:/roms/PS1",0700);mkdir("sdmc:/roms/GBA",0700);
  FILE *f=fopen("sdmc:/roms/GBA/Test.gba","wb");assert(f);fputs("rom",f);fclose(f);snprintf(g_cfg.games_dir,sizeof(g_cfg.games_dir),"sdmc:/roms");
- /* The first line stays whole and on screen for every version label shape (review of 7c5fb681): a long one
+ /* The first line stays whole and on screen for every version label shape: a long one
   * shrinks the line, never cuts "games." off. */
  static const char *const labels[]={"0.9.5","0.9.4.18","0.9.18.63","test build","test build 16790"};
  for(unsigned i=0;i<sizeof(labels)/sizeof(*labels);i++) {

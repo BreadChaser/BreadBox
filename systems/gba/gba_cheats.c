@@ -7,28 +7,38 @@ BB_MENU_OBJECT;   /* all menu code: its strings and tables go to the linker gaps
 #include "gba_saveid.h"
 #include "gba_cheat_code.h"
 extern const bb_retro_core bb_retro_gba;
-static bb_cheats *cheats;   /* on the heap while a game runs: the zeroed state this file may take is small */
 /* gpSP keeps 20 cheats on at once (gba-core/cheats.h MAX_CHEATS). The bundled list is keyed by the CRC-32 of the
  * whole cartridge file, so only the retail dump a list was made for gets it (a ROM hack that keeps its base game's
  * code does not). */
 enum { GBA_CHEATS_ON = 20 };
-BB_MENU_CODE void bb_gba_cheats_open_for(bb_cheats *c,const char *key,void (*reset)(void),void (*set)(unsigned,bool,const char *)){
- uint32_t crc=gba_saveid_open_crc();
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+__attribute__((noinline,section(".bb_menu.text.gba_cheats_open_crc"))) void bb_gba_cheats_open_game_crc(bb_cheats *c,const bbp_game *game,uint32_t crc,void (*reset)(void),void (*set)(unsigned,bool,const char *)){
+#else
+__attribute__((noinline,section(".bb_menu.text.gba_cheats_open_crc"))) void bb_gba_cheats_open_crc(bb_cheats *c,const char *key,uint32_t crc,void (*reset)(void),void (*set)(unsigned,bool,const char *)){
+#endif
  uint8_t db_key[4]={(uint8_t)(crc>>24),(uint8_t)(crc>>16),(uint8_t)(crc>>8),(uint8_t)crc};
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ bb_cheats_open_game(c,game,reset,set,"romfs:/cheats/gba.bbc",crc?db_key:NULL,GBA_CHEATS_ON,gba_cheat_code_valid);
+#else
  bb_cheats_open_with(c,"gba",key,reset,set,"romfs:/cheats/gba.bbc",crc?db_key:NULL,GBA_CHEATS_ON,gba_cheat_code_valid);
+#endif
 }
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+BB_MENU_CODE void bb_gba_cheats_open_game(bb_cheats *c,const bbp_game *game,void (*reset)(void),void (*set)(unsigned,bool,const char *)){
+ bb_gba_cheats_open_game_crc(c,game,gba_saveid_open_crc(),reset,set);
+}
+BB_MENU_CODE void bb_gba_cheats_open_for(bb_cheats *c,const char *key,void (*reset)(void),void (*set)(unsigned,bool,const char *)){
+ const bbp_game game={.system=GBA_SYSTEM_ID,.key=key,.progress_dir=gba_saveid_progress_folder(key)};
+ bb_gba_cheats_open_game(c,&game,reset,set);
+}
+#else
+BB_MENU_CODE void bb_gba_cheats_open_for(bb_cheats *c,const char *key,void (*reset)(void),void (*set)(unsigned,bool,const char *)){
+ bb_gba_cheats_open_crc(c,key,gba_saveid_open_crc(),reset,set);
+}
+#endif
 BB_MENU_CODE void bb_gba_cheats_open(const char *key){
- if(!cheats)cheats=calloc(1,sizeof(*cheats));
- if(cheats)bb_gba_cheats_open_for(cheats,key,bb_retro_gba.cheat_reset,bb_retro_gba.cheat_set);
+ if(!bb_active_cheats)bb_active_cheats=calloc(1,sizeof(*bb_active_cheats));
+ if(bb_active_cheats)bb_gba_cheats_open_for(bb_active_cheats,key,bb_retro_gba.cheat_reset,bb_retro_gba.cheat_set);
  else if(bb_retro_gba.cheat_reset)bb_retro_gba.cheat_reset();   /* no memory for the list: no cheats, the game runs */
 }
-BB_MENU_CODE void bb_gba_cheats_close(void){if(cheats){bb_cheats_close(cheats);free(cheats);cheats=NULL;}}
-static BB_MENU_CODE int count(void){return cheats?(int)bb_cheats_count(cheats):0;}
-static BB_MENU_CODE const char *label(int i){return cheats?bb_cheats_label(cheats,(unsigned)i):"";}
-static BB_MENU_CODE const char *value(int i){return cheats && bb_cheats_enabled(cheats,(unsigned)i)?"On":"Off";}
-static BB_MENU_CODE void enter(void){if(cheats)bb_cheats_enter(cheats);}
-static BB_MENU_CODE void leave(void){if(cheats)bb_cheats_leave(cheats);}
-static BB_MENU_CODE const char *toggle(int i){return cheats && bb_cheats_toggle(cheats,(unsigned)i)?NULL:cheats?bb_cheats_refusal(cheats):"Could not save cheats";}
-static BB_MENU_CODE const char *add(void){return cheats?bb_cheats_keyboard(cheats):NULL;}
-static BB_MENU_CODE const char *note(int i){return cheats?bb_cheats_note(cheats,(unsigned)i):NULL;}
-BB_MENU_CONST const bb_cheat_ops bb_gba_cheats={count,label,value,toggle,add,note,enter,leave};
+BB_MENU_CODE void bb_gba_cheats_close(void){if(bb_active_cheats){bb_cheats_close(bb_active_cheats);free(bb_active_cheats);bb_active_cheats=NULL;}}

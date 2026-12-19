@@ -1,0 +1,73 @@
+{
+  "name": "r15_layout",
+  "sources": [
+    "r15_chrome.c",
+    "r15_screens.c"
+  ],
+  "headers": [
+    "r15_chrome.h",
+    "r15_screens.h",
+    "r15_ui_io.h"
+  ],
+  "dependencies": [
+    "r15_mod_shim.h",
+    "../../app/ui/components/r15_button_style.inc",
+    "../../app/ui/components/r15_chrome.inc",
+    "../../app/ui/components/r15_screens.inc"
+  ],
+  "trampoline_ofiles": [
+    "r15_chrome.o",
+    "r15_screens.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_r15_bind",
+    "mod_r15_frame_layout",
+    "mod_r15_rail_layout",
+    "mod_r15_list_layout",
+    "mod_r15_chrome_draw_surface",
+    "mod_r15_chrome_draw_rail",
+    "mod_r15_draw_home_screen",
+    "mod_r15_draw_shelf_screen",
+    "mod_r15_draw_pause_screen",
+    "mod_r15_draw_settings_screen",
+    "mod_r15_draw_bar_card_screen",
+    "mod_r15_draw_progress_screen"
+  ],
+  "api_header": "17_r15_layout.h",
+  "export": {
+    "field": "r15_ui",
+    "type": "bb_r15_ui_api",
+    "table": "r15_ui_api",
+    "methods": [
+      "bind",
+      "rect_contains",
+      "frame_active",
+      "canvas_layout",
+      "home_touch_dispatch",
+      "continue_touch_dispatch",
+      "shelf_touch_dispatch",
+      "game_card_touch_dispatch",
+      "pause_touch_dispatch",
+      "settings_touch_dispatch",
+      "doodle_touch_dispatch",
+      "draw_home_screen",
+      "draw_continue_screen",
+      "draw_shelf_screen",
+      "draw_game_card_screen",
+      "draw_pause_screen",
+      "draw_settings_screen",
+      "draw_doodle_screen",
+      "play_panel_draw",
+      "play_panel_geometry",
+      "bar_card_touch_dispatch",
+      "draw_bar_card_screen",
+      "draw_progress_screen",
+      "confirm_popup_hit",
+      "draw_confirm_popup",
+      "loading",
+      "highlight_at"
+    ]
+  },
+  "runtime_inc": "17_r15_layout_runtime.inc",
+  "host_test": "17_r15_layout_test.inc"
+}

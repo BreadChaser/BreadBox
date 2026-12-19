@@ -204,6 +204,7 @@ void init_dynarec_caches(void);
 void term_dynarec_caches(void);
 void flush_dynarec_caches(void);
 void init_emitter(bool);
+void init_emitter_with_sram(bool);
 void init_bios_hooks(void);
 
 extern u32 reg_mode[7][7];

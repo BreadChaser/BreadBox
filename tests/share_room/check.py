@@ -70,7 +70,13 @@ static void draw_top(void *p){(void)p;}static void draw_bottom(void *p){(void)p;
 static bool share_start(void);
 typedef void *Thread;static Thread server_thread;static int listen_fd=-1;static bool server_stop;
 #define U64_MAX (~0ULL)
-static void threadJoin(Thread t,u64 timeout){assert(t && timeout==U64_MAX && server_stop);stops++;}
+static bool closing,stalled,abandoned;
+static bool aptShouldClose(void){return closing;}
+static void bb_exit_abandon(void){abandoned=true;}
+static int threadJoin(Thread t,u64 timeout){
+ assert(t && timeout==(closing && !homebrew ? 5000000000ULL : U64_MAX) && server_stop);
+ stops++;return stalled?1:0;
+}
 static void threadFree(Thread t){assert(t);}
 static void close(int fd){assert(fd==19);}
 
@@ -80,6 +86,7 @@ static u64 svcGetSystemTick(void){return clock_tick;}
 static void input_poll(void){}
 static u32 input_keys_down(void){
  if(scenario==0 && frame==8)return KEY_B; // reverse while entering
+ if(scenario==7 && frame==53){closing=stalled=true;alive=false;}
  if(scenario==1 && frame==8)alive=false; // HOME-close transition, no present allowed
  if(frame==48)return KEY_DOWN;
  if(frame==50)return KEY_A;
@@ -145,6 +152,15 @@ int main(void){
   if(scenario==3){assert(starts==1 && stops==1 && !server_thread && listen_fd==-1);share_stop();assert(stops==1);}
   if(scenario==4){assert(dialogs==2 && !alive);}
  }
+ /* A Close that interrupts Share returns through the menu, with the
+  * stalled worker still owning its socket so main can drain player saves. */
+ scenario=7;frame=starts=stops=0;files=1;alive=true;
+ share_about_run(false);
+ assert(closing && abandoned && starts==1 && stops==1);
+ assert(serving && server_thread && listen_fd==19 && !dialog);
+ closing=stalled=false;
+ share_stop();
+ assert(!serving && !server_thread && listen_fd==-1);
  int probes=opens;scenario=5;frame=paints=0;clock_tick=1;alive=true;serving=false;starts=0;
  share_about_run(true);assert(share_n==3 && !starts && opens==probes && !serving);
  files=1;invalid=1;assert(!find_cia() && strstr(cia_note,"Invalid or mismatched"));assert(opens>=closes);

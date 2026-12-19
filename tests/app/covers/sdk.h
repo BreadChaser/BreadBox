@@ -10,6 +10,7 @@ const char *covers_stop_pending(void);
 void covers_hint(const int *games, int n, unsigned key);
 _Bool covers_hint_stale(unsigned key);
 #define PSX3D_DIR "."
+#define BBP_ROOT "."
 #define PATH_LEN 512
 #define CUR_THREAD_HANDLE 0
 #define RESET_ONESHOT 0
@@ -31,6 +32,14 @@ _Bool covers_hint_stale(unsigned key);
 #include <sys/stat.h>
 #include <unistd.h>
 #include <curl/curl.h>
+#include "../../../include/breadbox/mem_limits.h"
+static bb_mem_limits test_mem_limits = {
+	.tier = BB_MEM_OLD_STANDARD, .region_kib = 64u * 1024u,
+	.heap_pool_kib = 14u * 1024u, .linear_pool_kib = 19u * 1024u,
+	.launch_heap_kib = 2112u, .launch_linear_kib = 4096u,
+	.margin_heap_kib = 1024u, .margin_linear_kib = 512u,
+};
+const bb_mem_limits *bb_memory_limits(void) { return &test_mem_limits; }
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
@@ -57,10 +66,10 @@ static char game_key[256]="cover",game_title[64]="Cover Title";
 static game_t game = { .cover_key = game_key, .title = game_title };
 static bool sw_nocovers,sw_nonet;
 bool dev_remote = true;
-// The daily preset check (presetupdate.c) has its own host test.
-static bool test_presets_due;
-bool presets_update_due(void) { return test_presets_due; }
-void presets_update_work(int (*fetch)(const char *, const char *, size_t, long *), bool (*stop)(void)) { (void)fetch; (void)stop; }
+// The daily data pack check (datapack.c) has its own host test.
+static bool test_datapack_due;
+bool datapack_due(void) { return test_datapack_due; }
+void datapack_work(int (*fetch)(const char *, const char *, size_t, long *), bool (*stop)(void)) { (void)fetch; (void)stop; }
 static bool blocked, g_new3ds;
 bool dev_covers_blocked(void) { return blocked; }
 static void (*video_pre_draw)(void);
@@ -92,13 +101,15 @@ static void aptHook(aptHookCookie *c,void (*f)(APT_HookType,void*),void *p) {(vo
 static void aptUnhook(aptHookCookie *c) {(void)c;}
 /* HOME: what covers_home_frame allows, a rejected press (one-shot), jumps to the HOME Menu */
 #define KEY_B (1u << 1)
+#define KEY_TOUCH (1u << 20)
 static bool closing, gpu_right=true;
-static unsigned keys_down;
+static unsigned keys_down, keys_held;static bool hold_on;
 static bool aptMainLoop(void) {return !closing;}
 static bool aptShouldClose(void) {return closing;}
 static bool gspHasGpuRight(void) {return gpu_right;}
 static void hidScanInput(void) {}
 static unsigned hidKeysDown(void) {unsigned keys=keys_down;keys_down=0;return keys;}
+static unsigned hidKeysHeld(void) {unsigned keys=keys_held|(hold_on?KEY_TOUCH:0);keys_held=0;return keys;}
 static bool home_allowed=true,home_rejected;static int home_jumps;
 static void aptSetHomeAllowed(bool on) {home_allowed=on;}
 static bool aptCheckHomePressRejected(void) {bool r=home_rejected;home_rejected=false;return r;}
@@ -138,6 +149,9 @@ static bool C3D_TexInit(C3D_Tex *t,int w,int h,int fmt) {
  if (t->data) live_tex_bytes += w*h*2u;
  return !!t->data;
 }
+/* linear memory: what is left of test_linear_base once the live textures are taken from it */
+static size_t test_linear_base = (size_t)1 << 30;
+__attribute__((unused)) static size_t linearSpaceFree(void) { return test_linear_base - live_tex_bytes; }
 static void C3D_TexSetFilter(C3D_Tex *t,int a,int b) {(void)t;(void)a;(void)b;}
 static void C3D_TexSetWrap(C3D_Tex *t,int a,int b) {(void)t;(void)a;(void)b;}
 static unsigned long long svcGetSystemTick(void) {return osGetTime()*(SYSCLOCK_ARM11/1000); }

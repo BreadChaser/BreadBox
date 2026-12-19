@@ -17,6 +17,7 @@ typedef int64_t s64;
 #define GPU_LINEAR 1
 #define GPU_CLAMP_TO_EDGE 2
 #define GPU_GEQUAL 0
+#define GPU_GREATER 1
 #define GPU_ALWAYS 0
 #define GPU_WRITE_COLOR 0
 #define GPU_WRITE_ALL 0
@@ -31,6 +32,12 @@ typedef int64_t s64;
 #define KEY_CPAD_RIGHT (1u << 8)
 #define KEY_TOUCH (1u << 9)
 #define KEY_X (1u << 10)
+#define KEY_UP (1u << 11)
+#define KEY_DOWN (1u << 12)
+#define KEY_SELECT (1u << 13)
+#define KEY_START (1u << 14)
+#define KEY_CPAD_UP (1u << 15)
+#define KEY_CPAD_DOWN (1u << 16)
 #define CUR_PROCESS_HANDLE 0
 #define GPU_TEXTURE_MAG_FILTER(x) (x)
 #define GPU_TEXTURE_MIN_FILTER(x) (x)

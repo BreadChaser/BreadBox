@@ -68,20 +68,19 @@ static void draw_top(void *ud)
 	}
 }
 static void draw_qr(void);
-static void share_row(int i, void *ud, ui_card_row_t *row)
+static void share_r15_row(int i, void *ud, r15_row_view *row)
 {
- *row = (ui_card_row_t){ .label = share_label(i, ud), .value = share_value(i, ud), .icon = UI_ICON_OPEN };
+ *row = (r15_row_view){ .label = share_label(i, ud), .value = share_value(i, ud) };
 }
 // Shared card content, or an unanimated full-screen scanning surface.
 static void draw_bottom(void *ud)
 {
  (void)ud;
  if (share_qr) { draw_qr(); return; }
- ui_card_t card = { .eyebrow = "Share", .eyebrow_right = in_game ? "About" : "Coffee table",
-  .title = "BreadBox for a friend", .notice = share_start_pending ? "Checking BreadBox.cia on the SD card" : serving ? "X Stop sharing" : share_failed ? "Sharing unavailable. See the help tag." : NULL };
- ui_card_draw(&share_list, share_n, share_sel, share_row, NULL, &card);
- static const ui_button_t bar[] = { { KEY_B, "Back", UI_ICON_BACK, false }, { KEY_A, "Select", UI_ICON_OPEN, false } };
- ui_bar_draw(bar, 2);
+ ui_button_t bar[UI_LOOK_THREE];
+ int nbar = share_bar_buttons(bar);
+ r15_bar_card_draw_cb(&share_list, "BreadBox for a friend", in_game ? "ABOUT" : "SHARE",
+                      share_card_notice(), share_n, share_sel, share_r15_row, NULL, bar, nbar);
 }
 static void qr_art(void *ud)
 {

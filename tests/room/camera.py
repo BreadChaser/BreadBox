@@ -54,8 +54,8 @@ static int all_box_oracle(int r, int *indices, int cap)
   for(int eye=-1;eye<=1;eye+=2) {
    float a,y,z,y2;
    float e=eye*(ui_parallax/1.5f)*p.eye*.5f;
-   if(!room_project(&p,e,x-b->t/2,g.base+b->h/2,5,&a,&y) ||
-      !room_project(&p,e,x+b->t/2,g.base+b->h/2,5,&z,&y2))continue;
+   if(!room_project(&p,e,x-b->t/2,g.base+b->h/2,UI_SHELF_SPINE_Z_MM,&a,&y) ||
+      !room_project(&p,e,x+b->t/2,g.base+b->h/2,UI_SHELF_SPINE_Z_MM,&z,&y2))continue;
    if(fmaxf(a,z)>=-12 && fminf(a,z)<=412 && y>=-24 && y<=264)visible=true;
    distance=fminf(distance,fabsf((a+z)/2-200));
   }
@@ -108,7 +108,7 @@ int main(int argc,char **argv){
      float x=g.xin0+shelf_scene_flowed.lx[k]-off;
      if(shelf_scene_flowed.cub[k]!=cub-shelf_scene_flowed.first || x-boxes[k].t/2<g.xl || x+boxes[k].t/2>g.xr)continue;
      bool on=false;
-     for(int eye=-1;eye<=1;eye+=2){float l=project(&p,eye*p.eye/2,x-boxes[k].t/2,base+62.5f,5),r=project(&p,eye*p.eye/2,x+boxes[k].t/2,base+62.5f,5);if(fmaxf(l,r)>=-12 && fminf(l,r)<=412)on=true;}
+     for(int eye=-1;eye<=1;eye+=2){float l=project(&p,eye*p.eye/2,x-boxes[k].t/2,base+62.5f,UI_SHELF_SPINE_Z_MM),r=project(&p,eye*p.eye/2,x+boxes[k].t/2,base+62.5f,UI_SHELF_SPINE_Z_MM);if(fmaxf(l,r)>=-12 && fminf(l,r)<=412)on=true;}
      if(on){expected++;bool found=false;for(int v=0;v<nv;v++)if(visible[v]==k)found=true;assert(found);}
     }
     assert(nv==expected && nv<=31);
@@ -118,7 +118,7 @@ int main(int argc,char **argv){
      int i=(int)shelf_scene_view->cur;float bx=g.xin0+shelf_scene_flowed.lx[i]-off;
      for(int eye=-1;eye<=1;eye++){
       float e=eye*p.eye/2;
-      for(int side=-1;side<=1;side+=2){float sx=project(&p,e,bx+side*boxes[i].t/2,base+62.5f,5);assert(sx>=10 && sx<=390);}
+      for(int side=-1;side<=1;side+=2){float sx=project(&p,e,bx+side*boxes[i].t/2,base+62.5f,UI_SHELF_SPINE_Z_MM);assert(sx>=10 && sx<=390);}
       // First sees the outer upright; last sees its upright or short-row bookend.
       float upr=g.xin0-g.xl,edge=!end?g.xl-upr:fminf(g.xr+upr,g.xin0+shelf_scene_flowed.cw[0]+8);
       float sx=project(&p,e,edge,base+62.5f,0);assert(sx>=10 && sx<=390);

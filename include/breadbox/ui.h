@@ -1,5 +1,7 @@
 // Text, dialogs, button bars and notices on the screens (ui.c)
 #pragma once
+#include "ui_rail_flags.h"
+#include "ui_button.h"
 #include "ui_trace.h"
 #include <3ds.h>
 #include <citro2d.h>
@@ -27,8 +29,13 @@ float ui_text_width(C2D_Font font, float size, const char *s);
 bool ui_confirm_action(const char *title, const char *message, const char *action, bool show_game);
 bool ui_confirm_pick_update(const char *, const char *, const char *, const char *, void (*update)(void *), void *);
 bool ui_confirm_pick_exit(const char *title, const char *message, const char *yes, const char *no);
+#ifdef __3DS__
+void ui_confirm_set_bg(void (*draw)(void *), void *ud);
+#else
+static inline void ui_confirm_set_bg(void (*draw)(void *), void *ud) { (void)draw; (void)ud; }
+#endif
 bool ui_confirm_pick(const char *title, const char *message, const char *yes, const char *no);   // two tabs, left / right picks, the second one (no) is chosen first; A answers it, B is no
-int ui_confirm_pick_n(const char *title, const char *message, const char *const *answers, int n, int lit);   // n tabs, `lit` (the safe one) chosen first; A answers its index, B / Close -1
+int ui_confirm_pick_n(const char *title, const char *message, const char *const *answers, int n, int lit);   // a list of n answers ("Word\tvalue": a value at the row's right), `lit` (the safe one) chosen first; A answers its index, B / Close -1
 enum { UI_CONFIRM_SINGLE = 1, UI_CONFIRM_PAIR };
 bool ui_confirm_page(const char *title, const char *message, const char *action, const char *back, bool show_game);
 bool ui_confirm_notice(const char *title, const char *message, const char *action, const char *back, bool show_game);
@@ -38,6 +45,10 @@ bool ui_confirm_destructive(const char *title, const char *message, const char *
 bool ui_confirm_destructive_action(const char *title, const char *message, const char *action, bool show_game);
 void ui_confirm_ok(const char *title, const char *message, bool show_game);   /* one answer: OK */
 void ui_text_ex(C2D_Font font, float x, float y, float size, u32 color, u32 flags, const char *s);
+/* The same in the one UI face (the theme's body font, or the system font when it is Clean): size and y as for the system font. */
+void ui_text_body(float x, float y, float size, u32 color, u32 flags, const char *s);
+float ui_body_width(float size, const char *s);
+const char *ui_fit_body(const char *s, float size, float width);
 /* The header row of every ruled card (this card; the room's place, Collection and game cards): the title in the
  * title font on the red rule from x, fitted from UI_CARD_TITLE_SIZE down to UI_CARD_TITLE_MIN, then cut; the
  * eyebrow in red capitals on the rule, right-aligned at right, left out when the title needs the row.
@@ -51,18 +62,6 @@ u32 ui_input_color(int id);
 void ui_menu_header(const char *title, const char *right);
 void ui_menu_backdrop(void);
 u32 ui_header_back(u32 keys);   // header tap -> KEY_B
-// touch button bar replacing the prompt lines (ui.c): B leftmost, A rightmost
-// each tab shows its icon and the button's glyph, no words; no icon: B back, A check
-enum { UI_ICON_NONE, UI_ICON_STAR, UI_ICON_SORT, UI_ICON_RESCAN, UI_ICON_LEFT, UI_ICON_RIGHT, UI_ICON_FOLDER,
-	UI_ICON_BACK, UI_ICON_PLAY, UI_ICON_CHECK, UI_ICON_CROSS, UI_ICON_PLUS, UI_ICON_TRASH, UI_ICON_SAVE,
-	UI_ICON_LOAD, UI_ICON_RESET, UI_ICON_UP, UI_ICON_OPEN, UI_ICON_CHANGE, UI_ICON_TOGGLE, UI_ICON_DISC, UI_ICON_EXIT,
-	UI_ICON_TV, UI_ICON_BOOKS, UI_ICON_SCOPE, UI_ICON_QR, UI_ICON_PADS, UI_ICON_TOGETHER,   // the room's places (drawn, no glyph)
-	UI_ICON_SLIDERS, UI_ICON_FF, UI_ICON_REWIND, UI_ICON_SUN,   // the pause card's rows (drawn)
-	UI_ICON_PAUSE,   // the in-game menu button (drawn)
-	UI_ICON_MOON,    // the Night room style (drawn; Day is the sun)
-	UI_ICON_START }; // start over: back to the start (a bar and PLAY's triangle turned back); the last bar glyph (icons.c)
-typedef struct { u32 key; const char *label; u8 icon; bool on; } ui_button_t;
-#define UI_BAR_MAX 6
 void ui_bar_draw(const ui_button_t *b, int n);           // bottom screen, BAR_TOP..240: icons and button glyphs
 void ui_icon_draw(int icon, float cx, float cy, float s, u32 ink, u32 bg);   // one of the bar's drawn icons anywhere
 u32 ui_bar_input(const ui_button_t *b, int n, u32 keys);  // tap -> its key; presses light it
@@ -76,8 +75,9 @@ void ui_star(float cx, float cy, float r, u32 c, u32 hollow, float z);
 void ui_notice(const char *s, int frames);
 void ui_notice_bar(const char *s, int frames);
 void ui_notice_offline(int frames);   // the same footer, a struck-out signal and no words
-void ui_postcard_failure(unsigned slot, bool keep, bool postcard_wording);
+void ui_postcard_failure(unsigned slot, bool closing, bool postcard_wording);
 void ui_postcard_saved(unsigned slot);
+void ui_postcard_failure_migrate(void);
 void ui_postcard_failure_restore(void);
 void ui_postcard_failure_sync(bool closing);
 bool ui_postcard_failure_draw(void);
@@ -98,7 +98,7 @@ int ui_wrap_lines(const char *text, float width, float x, float y, float step, i
 int ui_dialog_pages(const char *text);   /* pages of dialog text at the floor, above the bar */
 // Top screen behind bottom-screen dialogs: the theme's backdrop, never black.
 void ui_menu_top(void *ud);
-void ui_room_card_progress(const char *title,const char *message,int percent);
+void ui_menu_read_frame(const char *title, void (*top)(void *), void *ud);
 void ui_progress_draw(const char *title,const char *message,int percent);
 void ui_progress_card_draw(const char *title,const char *message,int percent);
 void ui_game_notice(const char *text,bool alert);

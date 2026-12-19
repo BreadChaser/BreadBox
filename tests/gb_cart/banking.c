@@ -68,11 +68,14 @@ static void check(const char *phase, const uint8_t *expected)
 
 int main(int argc, char **argv)
 {
-	assert(argc == 4);
-	const char *names[] = {"mbc1", "mbc1m", "mbc2", "plain", "battery"};
+	assert(argc == 3 || argc == 4);
+	const char *names[] = {"mbc1", "mbc1m", "mbc2", "plain", "battery", "nt_new", "nt_new_small", "bbd"};
 	const uint8_t current[][5] = {
 		{33, 32, 35, 0x5a, 0xff}, {16, 16, 16, 0xff, 0xff},
 		{2, 0, 1, 0xfb, 0xfb}, {0x35, 0, 1, 0xbc, 0xab}, {0x35, 0, 1, 0xbc, 0xab},
+		{18, 29, 112, 0x5a, 0xbc},
+		{0, 1, 0, 0xff, 0xff},
+		{0x20, 0x21, 0x26, 0xff, 0xff},
 	};
 	const uint8_t migrated[][5] = {
 		{33, 0, 3, 0x5a, 0xff}, {48, 0, 48, 0xff, 0xff},
@@ -104,9 +107,21 @@ int main(int argc, char **argv)
 	assert(out && fwrite(state, 1, state_size, out) == state_size && fclose(out) == 0);
 #else
 	check("hardware banking", current[index]);
+	retro_reset();
 	assert(retro_unserialize(state, state_size));
 	run();
 	check("current postcard", current[index]);
+	if (argc == 3) {
+		if (!strcmp(argv[1], "nt_new")) {
+			press_a = true;
+			run();
+			press_a = false;
+			check("split mode high-bank write after postcard", current[index]);
+			const uint8_t *wram = retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+			assert(wram[6] == 1);
+		}
+		goto cleanup;
+	}
 	size_t old_size;
 	void *old = read_file(argv[3], &old_size);
 	assert(retro_unserialize(old, old_size));
@@ -133,6 +148,7 @@ int main(int argc, char **argv)
 		check("post-write postcard", after_write[index]);
 	}
 	free(old);
+cleanup:
 #endif
 	free(state);
 	retro_unload_game();

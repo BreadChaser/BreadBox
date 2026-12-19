@@ -236,6 +236,33 @@ static void low_memory(void)
  assert(safe_verify("room.st0",data,sizeof(data)));
 }
 
+/* A primary this build cannot verify beside a backup in an older format it also
+ * cannot verify: Delete must refuse and keep both copies. Picking the lowest
+ * candidate would archive the damaged primary and destroy the backup, the only
+ * copy an older build can still read. */
+static void unverified_pair_refused(void)
+{
+	static const char older[sizeof(data)] = "an older copy this build cannot use";
+	const safe_format_t checked = {.size = sizeof(data), .deep = valid};
+	char primary[64], backup[64], corrupt[sizeof(data)] = {0};
+	assert(snprintf(primary, sizeof(primary), "pair.st0") < (int)sizeof(primary));
+	assert(snprintf(backup, sizeof(backup), "pair.st0.bak") < (int)sizeof(backup));
+	assert(safe_write(primary, &format, corrupt, false));
+	assert(safe_write(backup, &format, older, false));
+	history_session_begin(false, NULL);
+	postcard_change change = postcard_archive(primary, &checked, "pair", ".st0", HIST_DELETE, NULL, true);
+	assert(change.result == POSTCARD_ARCHIVE_FAILED);
+	assert(safe_verify(primary, corrupt, sizeof(corrupt)));
+	assert(safe_verify(backup, older, sizeof(older)));
+	/* With the primary good again the slot tosses normally, backup and all. */
+	FILE *f = fopen(primary, "wb");
+	assert(f && fwrite(data, 1, sizeof(data), f) == sizeof(data) && !fclose(f));
+	history_session_begin(false, NULL);
+	change = postcard_archive(primary, &checked, "pair", ".st0", HIST_DELETE, NULL, true);
+	assert(change.result == POSTCARD_KEPT && safe_verify(change.entry.path, data, sizeof(data)));
+	assert(safe_name(primary, NULL) == SAFE_NAME_ABSENT && safe_name(backup, NULL) == SAFE_NAME_ABSENT);
+}
+
 /* A fragmented heap can refuse the verification buffer. The first copy present
  * is then not known to be good: a damaged primary must never replace a good
  * backup in Backups, and the good copies must survive a cut after any step. */
@@ -510,6 +537,7 @@ int main(void)
  foreign_ps1_postcard();
  legacy_round_trip();
  low_memory();
+ unverified_pair_refused();
  for (unsigned i = 0; i < 3; i++) {
   const char *ext = i == 0 ? ".st0" : i == 1 ? ".state0" : ".state1";
   unsigned steps = low_memory_damaged_primary(ext);

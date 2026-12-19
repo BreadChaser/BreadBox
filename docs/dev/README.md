@@ -11,7 +11,7 @@ For people changing BreadBox. Build and test steps are in
 | [libretro-host.md](libretro-host.md) | The shared libretro host and runner |
 | [save-service.md](save-service.md) | Battery files, postcards, Continue, Undo and the pause menu |
 | [gb-memory.md](gb-memory.md) | The Game Boy core's per-launch memory arena, its bound and its failure path |
-| [loadable-core.md](loadable-core.md) | The Game Boy core as an image loaded into the executable arena (keeps the shipping layout) |
+| [loadable-core.md](loadable-core.md) | The Game Boy and NES cores as images loaded into the executable arena (keeps the shipping layout) |
 | [../gba-save-safety.md](../gba-save-safety.md) | Game Boy Advance save files, slots and their life cycle |
 | [../settings.md](../settings.md) | The settings contract the menu is tested against |
 | [../widescreen.md](../widescreen.md) | Adding or reviewing a PlayStation widescreen fix |

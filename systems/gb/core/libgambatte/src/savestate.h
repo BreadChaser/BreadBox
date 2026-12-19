@@ -70,6 +70,7 @@ struct SaveState {
 		unsigned long lastOamDmaUpdate;
 		unsigned long minIntTime;
 		unsigned long unhaltTime;
+		unsigned long lcdPhase;  // BreadBox's libretro tail, outside the tagged core payload.
 		unsigned short rombank;
 		unsigned short dmaSource;
 		unsigned short dmaDestination;

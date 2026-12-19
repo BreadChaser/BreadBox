@@ -3,6 +3,7 @@
  * remaining copy of a user's pre-import file. GPL-2.0-or-later. */
 
 #include "breadbox_import.h"
+#include "bb_paths.h"
 #include "history.h"
 #include "statefile.h"
 #include "safefile.h"
@@ -81,7 +82,29 @@ static COLD bool turn(void) {bool ok=!io_turn || io_turn(io_context);if(!ok)budg
 /* Count every filesystem call toward the permit, including metadata probes
  * between body slices. Cleanup closes still run after cancellation. A single
  * blocking SD call can exceed the deadline; no group of calls runs unchecked. */
-#define IO_TIMED(call,field,p) ({const char *io_path=(p);trace_io(#call,io_path,strcmp(#field,"read")!=0);uint64_t began=microseconds();__auto_type result=(call);uint64_t elapsed=microseconds()-began;int error=errno;if(metrics){metrics->field##_us+=elapsed;metrics->field##_calls++;}if(elapsed>50000)log_printf("import: slow op=%s path=%s us=%llu errno=%d\n",#call,io_path,(unsigned long long)elapsed,error);errno=error;result;})
+static COLD uint64_t io_begin(const char *op,const char *path,bool metadata)
+{
+ trace_io(op,path,metadata);
+ return microseconds();
+}
+static COLD void io_end(const char *op,const char *path,uint64_t began,size_t time_offset,size_t calls_offset)
+{
+ uint64_t elapsed=microseconds()-began;int error=errno;
+ if(metrics) {
+  unsigned char *base=(unsigned char *)metrics;
+  *(uint64_t *)(base+time_offset)+=elapsed;
+  (*(uint64_t *)(base+calls_offset))++;
+ }
+ if(elapsed>50000)log_printf("import: slow op=%s path=%s us=%llu errno=%d\n",op,path,(unsigned long long)elapsed,error);
+ errno=error;
+}
+#define IO_TIMED(call,field,p) ({ \
+ const char *io_path=(p); \
+ uint64_t began=io_begin(#call,io_path,strcmp(#field,"read")!=0); \
+ __auto_type result=(call); \
+ io_end(#call,io_path,began,offsetof(psx_import_io,field##_us),offsetof(psx_import_io,field##_calls)); \
+ result; \
+})
 #define IO_REQUIRE() do {if(!turn()){errno=ECANCELED;return -1;}}while(0)
 #define IO_MUTATE() do {if(!io_permit(true)){errno=resource_error?ENOMEM:ECANCELED;return -1;}}while(0)
 static COLD int io_stat(const char *p,struct stat *s){IO_REQUIRE();return IO_TIMED(stat(p,s),stat,p);}
@@ -403,18 +426,43 @@ static COLD bool transfer_result(Result rc,const char *op,const char *p,uint64_t
  if(elapsed>50000 || R_FAILED(rc))log_printf("import: fsfile op=%s path=%s us=%llu result=%08lx\n",op,p,(unsigned long long)elapsed,(unsigned long)rc);
  if(R_FAILED(rc)){errno=R_DESCRIPTION(rc)==RD_OUT_OF_MEMORY?ENOMEM:(R_SUMMARY(rc)==RS_OUTOFRESOURCE?ENOSPC:EIO);if(errno==ENOMEM)resource_error=true;if(errno==ENOSPC && no_space)*no_space=true;return false;}return true;
 }
-#endif
-static COLD bool transfer_open(transfer_file *f,const char *p,bool write)
+static COLD bool native_open(transfer_file *f,bool write,const char *op)
 {
- f->path=p;f->size=0;
-#if defined(__3DS__) || defined(PSX_IMPORT_FSFILE_TEST)
+ const char *p=f->path;
  if(!identity_path(p)){errno=EINVAL;return false;}
  uint16_t wide[PATH_CAP];ssize_t count=utf8_to_utf16(wide,(const uint8_t *)p+5,PATH_CAP-1);
  if(count<0 || count>=PATH_CAP-1){errno=EINVAL;return false;}wide[count]=0;
  if(!io_permit(write))return false;uint64_t began=microseconds();
  Result rc=FSUSER_OpenFileDirectly(&f->handle,ARCHIVE_SDMC,fsMakePath(PATH_EMPTY,""),fsMakePath(PATH_UTF16,wide),write?FS_OPEN_WRITE|FS_OPEN_CREATE:FS_OPEN_READ,0);
  if(metrics){metrics->open_us+=microseconds()-began;metrics->open_calls++;}
- return transfer_result(rc,"open",p,began);
+ return transfer_result(rc,op,p,began);
+}
+static COLD bool native_size(transfer_file *f,const char *op)
+{
+ if(!turn())return false;uint64_t began=microseconds();Result rc=FSFILE_GetSize(f->handle,&f->size);
+ if(metrics){metrics->stat_us+=microseconds()-began;metrics->stat_calls++;}
+ return transfer_result(rc,op,f->path,began);
+}
+static COLD bool native_close(transfer_file *f,const char *op)
+{
+ (void)turn();uint64_t began=microseconds();Result rc=FSFILE_Close(f->handle);
+ if(metrics){metrics->close_us+=microseconds()-began;metrics->close_calls++;}
+ return transfer_result(rc,op,f->path,began);
+}
+static COLD bool native_read(transfer_file *f,uint64_t at,void *data,size_t n,const char *op)
+{
+ if(!turn())return false;uint32_t got=0;uint64_t began=microseconds();
+ Result rc=FSFILE_Read(f->handle,&got,at,data,n);
+ uint64_t elapsed=microseconds()-began;
+ if(metrics){metrics->read_bytes+=got;metrics->read_calls++;metrics->read_us+=elapsed;if(elapsed>metrics->max_read_us)metrics->max_read_us=elapsed;}
+ return transfer_result(rc,op,f->path,began) && got==n;
+}
+#endif
+static COLD bool transfer_open(transfer_file *f,const char *p,bool write)
+{
+ f->path=p;f->size=0;
+#if defined(__3DS__) || defined(PSX_IMPORT_FSFILE_TEST)
+ return native_open(f,write,"open");
 #else
  f->file=fopen(p,write?"wb":"rb");return f->file!=NULL;
 #endif
@@ -422,8 +470,7 @@ static COLD bool transfer_open(transfer_file *f,const char *p,bool write)
 static COLD bool transfer_size(transfer_file *f)
 {
 #if defined(__3DS__) || defined(PSX_IMPORT_FSFILE_TEST)
- if(!turn())return false;uint64_t began=microseconds();Result rc=FSFILE_GetSize(f->handle,&f->size);
- if(metrics){metrics->stat_us+=microseconds()-began;metrics->stat_calls++;}return transfer_result(rc,"size",f->path,began);
+ return native_size(f,"size");
 #else
  struct stat st;if(!regular(f->path,&st))return false;f->size=st.st_size;return true;
 #endif
@@ -431,8 +478,7 @@ static COLD bool transfer_size(transfer_file *f)
 static COLD bool transfer_close(transfer_file *f)
 {
 #if defined(__3DS__) || defined(PSX_IMPORT_FSFILE_TEST)
- (void)turn();uint64_t began=microseconds();Result rc=FSFILE_Close(f->handle);
- if(metrics){metrics->close_us+=microseconds()-began;metrics->close_calls++;}return transfer_result(rc,"close",f->path,began);
+ return native_close(f,"close");
 #else
  return !fclose(f->file);
 #endif
@@ -440,9 +486,7 @@ static COLD bool transfer_close(transfer_file *f)
 static COLD bool transfer_read(transfer_file *f,size_t at,void *data,size_t n)
 {
 #if defined(__3DS__) || defined(PSX_IMPORT_FSFILE_TEST)
- if(!turn())return false;uint32_t got=0;uint64_t began=microseconds();Result rc=FSFILE_Read(f->handle,&got,at,data,n);uint64_t elapsed=microseconds()-began;
- if(metrics){metrics->read_bytes+=got;metrics->read_calls++;metrics->read_us+=elapsed;if(elapsed>metrics->max_read_us)metrics->max_read_us=elapsed;}
- return transfer_result(rc,"read",f->path,began) && got==n;
+ return native_read(f,at,data,n,"read");
 #else
  (void)at;return fread(data,1,n,f->file)==n;
 #endif
@@ -506,7 +550,7 @@ static COLD bool archive(const char *root,const char *bucket,const char *rel,con
                         const file_info *info,char *out)
 {
  char tail[PATH_CAP];
- if(snprintf(tail,sizeof(tail),"import/psx3d/%s/%s/%lu-%08x",bucket,rel,
+ if(snprintf(tail,sizeof(tail),BBP_IMPORT_REL "/%s/%s/%lu-%08x",bucket,rel,
              (unsigned long)info->size,info->crc)>=PATH_CAP || !path(out,root,tail))return false;
  return copy_new(from,out,info);
 }
@@ -562,8 +606,10 @@ static COLD bool receipt(const char *archive_path,bool write)
  * first. A failed snapshot forbids ring insertion and active replacement.
  * Later entries in this same import already have permanent verified copies. */
 static bool history_preserved,history_interrupted;
+#ifndef __3DS__
 static psx_import_progress history_progress;
 static void *history_progress_ctx;
+#endif
 static COLD bool history_turn(void *ctx)
 {(void)ctx;if(turn())return true;history_interrupted=true;return false;}
 static COLD bool preserve_history(const char *root)
@@ -585,7 +631,9 @@ static COLD bool preserve_history(const char *root)
    size_t n=strlen(e->d_name),partial=strlen(".import-tmp");
    if(n>=partial && !strcmp(e->d_name+n-partial,".import-tmp"))continue; /* ours, never a retained entry */
    char file[PATH_CAP],rel[PATH_CAP],a[PATH_CAP];file_info i;
+#ifndef __3DS__
    if(history_progress && !history_progress(e->d_name,history_progress_ctx)) {history_interrupted=true;ok=false;break;}
+#endif
    if(!path(file,dir,e->d_name) ||
       snprintf(rel,sizeof(rel),"backups/%s/%s",group->d_name,e->d_name)>=(int)sizeof(rel) ||
       !inspect(file,OTHER,&i) || !archive(root,"breadbox-history",rel,file,&i,a)) {ok=false;break;}
@@ -662,7 +710,7 @@ static COLD bool picture_state_done(const char *src,const char *dest,const char 
  if(fast_state_completed(dest,state))return true;
  if(!path(base,src,state) || !source_file(base,STATE,selected,&i))return false;
  char tail[PATH_CAP];
- if(snprintf(tail,sizeof(tail),"import/psx3d/source/%s/%lu-%08x",state,
+ if(snprintf(tail,sizeof(tail),BBP_IMPORT_REL "/source/%s/%lu-%08x",state,
              (unsigned long)i.size,i.crc)>=(int)sizeof(tail) || !path(a,dest,tail))return false;
  return receipt(a,false);
 }
@@ -674,7 +722,7 @@ static COLD bool fast_valid(const void *p)
 {fast_receipt r=*(const fast_receipt *)p;unsigned crc=r.crc;r.crc=0;
  return r.magic==0x31465249 && !r.suffix[7] && (!r.suffix[0] || !strcmp(r.suffix,".bak") || !strcmp(r.suffix,".tmp")) && crc==crc32(0,(const void *)&r,sizeof(r));}
 static COLD bool fast_path(char *p,const char *root,const char *rel)
-{char tail[PATH_CAP];return snprintf(tail,sizeof(tail),"import/psx3d/receipts/%s",rel)<PATH_CAP && path(p,root,tail);}
+{char tail[PATH_CAP];return snprintf(tail,sizeof(tail),BBP_IMPORT_REL "/receipts/%s",rel)<PATH_CAP && path(p,root,tail);}
 /* A disposable index avoids opening each tiny receipt twice on returning
  * launches. Per-file receipts remain the crash-resume authority. Invalidate
  * the index before the first changed transaction; a crash falls back to them. */
@@ -692,7 +740,7 @@ static COLD void remember_receipt(const char *rel,const fast_receipt *r)
 static COLD bool invalidate_index(const char *dest)
 {
  if(!index_invalid || *index_invalid)return true;
- char p[PATH_CAP];if(!path(p,dest,"import/psx3d/receipt-index") || !turn())return false;
+ char p[PATH_CAP];if(!path(p,dest,BBP_IMPORT_REL "/receipt-index") || !turn())return false;
  if(unlink(p) && errno!=ENOENT)return false;
  *index_invalid=true;return true;
 }
@@ -700,7 +748,7 @@ typedef struct {uint32_t magic,count,crc;} receipt_index_header;
 typedef struct {char rel[PATH_CAP];fast_receipt receipt;} receipt_disk_entry;
 static COLD bool read_receipt_index(const char *dest)
 {
- char p[PATH_CAP];if(!path(p,dest,"import/psx3d/receipt-index") || !turn())return false;
+ char p[PATH_CAP];if(!path(p,dest,BBP_IMPORT_REL "/receipt-index") || !turn())return false;
  FILE *f=fopen(p,"rb");if(!f)return false;
  receipt_index_header h;receipt_entry *entries=NULL;unsigned crc=0;
  bool ok=fread(&h,1,sizeof(h),f)==sizeof(h) && h.magic==0x31495850 && h.count<=1024;
@@ -719,7 +767,7 @@ static COLD bool write_receipt_index(const char *dest)
 {
  if(!receipt_map)return true;
  char p[PATH_CAP],tmp[PATH_CAP];
- if(!path(p,dest,"import/psx3d/receipt-index") || snprintf(tmp,sizeof(tmp),"%s.import-tmp",p)>=PATH_CAP || !dirs(p))return false;
+ if(!path(p,dest,BBP_IMPORT_REL "/receipt-index") || snprintf(tmp,sizeof(tmp),"%s.import-tmp",p)>=PATH_CAP || !dirs(p))return false;
  receipt_index_header h={.magic=0x31495850};
  for(receipt_entry *e=*receipt_map;e;e=e->next) {
   receipt_disk_entry d={0};strcpy(d.rel,e->rel);d.receipt=e->receipt;
@@ -752,57 +800,38 @@ static __attribute__((unused)) COLD bool identity_path(const char *p)
 #ifdef PSX_IMPORT_TEST
 bool psx_import_test_identity_path(const char *p){return identity_path(p);}
 #endif
-typedef struct {
- uint64_t size;const char *path;
-#if defined(__3DS__) || defined(PSX_IMPORT_FSFILE_TEST)
- Handle handle;
-#else
- FILE *file;
-#endif
-} identity_file;
-static COLD bool identity_close(identity_file *f)
+static COLD bool identity_close(transfer_file *f)
 {
 #if defined(__3DS__) || defined(PSX_IMPORT_FSFILE_TEST)
- (void)turn();uint64_t began=microseconds();Result rc=FSFILE_Close(f->handle);
- if(metrics){metrics->close_us+=microseconds()-began;metrics->close_calls++;}return transfer_result(rc,"identity-close",f->path,began);
+ return native_close(f,"identity-close");
 #else
  return !fclose(f->file);
 #endif
 }
-static COLD bool identity_open(identity_file *f,const char *p)
+static COLD bool identity_open(transfer_file *f,const char *p)
 {
  f->path=p;
 #if defined(__3DS__) || defined(PSX_IMPORT_FSFILE_TEST)
- if(!identity_path(p)){errno=EINVAL;return false;}
- uint16_t wide[PATH_CAP];ssize_t count=utf8_to_utf16(wide,(const uint8_t *)p+5,PATH_CAP-1);
- if(count<0 || count>=PATH_CAP-1){errno=EINVAL;return false;}wide[count]=0;
- if(!turn())return false;uint64_t began=microseconds();
- Result rc=FSUSER_OpenFileDirectly(&f->handle,ARCHIVE_SDMC,fsMakePath(PATH_EMPTY,""),fsMakePath(PATH_UTF16,wide),FS_OPEN_READ,0);
- if(metrics){metrics->open_us+=microseconds()-began;metrics->open_calls++;}if(!transfer_result(rc,"identity-open",p,began))return false;
- if(!turn()){identity_close(f);return false;}
- began=microseconds();rc=FSFILE_GetSize(f->handle,&f->size);
- if(metrics){metrics->stat_us+=microseconds()-began;metrics->stat_calls++;}
- if(!transfer_result(rc,"identity-size",p,began)){identity_close(f);return false;}return true;
+ if(!native_open(f,false,"identity-open"))return false;
+ if(!native_size(f,"identity-size")){identity_close(f);return false;}
+ return true;
 #else
  struct stat st;if(!regular(p,&st) || st.st_size<0)return false;
  f->file=fopen(p,"rb");if(!f->file)return false;f->size=st.st_size;
  setvbuf(f->file,NULL,_IONBF,0);return true;
 #endif
 }
-static COLD bool identity_read(identity_file *f,uint64_t at,void *data,size_t n)
+static COLD bool identity_read(transfer_file *f,uint64_t at,void *data,size_t n)
 {
 #if defined(__3DS__) || defined(PSX_IMPORT_FSFILE_TEST)
- if(!turn())return false;uint32_t got=0;uint64_t began=microseconds();
- Result rc=FSFILE_Read(f->handle,&got,at,data,n);uint64_t elapsed=microseconds()-began;
- if(metrics){metrics->read_bytes+=got;metrics->read_calls++;metrics->read_us+=elapsed;if(elapsed>metrics->max_read_us)metrics->max_read_us=elapsed;}
- return transfer_result(rc,"identity-read",f->path,began) && got==n;
+ return native_read(f,at,data,n,"identity-read");
 #else
  return !fseek(f->file,at,SEEK_SET) && fread(data,1,n,f->file)==n;
 #endif
 }
 static COLD bool cheap_identity(const char *p,int type,uint64_t *size,unsigned *identity)
 {
- identity_file f;if(!identity_open(&f,p))return false;size_t n=f.size;
+ transfer_file f;if(!identity_open(&f,p))return false;size_t n=f.size;
  if(f.size>MAX_FILE){*size=f.size;*identity=0;return identity_close(&f);}
  bool ok=true;unsigned crc=0;state_trailer_t t;bool trailer=false;
  if(type==STATE && n>=sizeof(t)) {
@@ -940,7 +969,7 @@ static COLD void import_one(const char *src,const char *dest,const char *dir,con
  free(prior);
  if(clean) {
   char tail[PATH_CAP],old_archive[PATH_CAP];
-  if(snprintf(tail,sizeof(tail),"import/psx3d/source/%s/%lu-%08x",rel,(unsigned long)si.size,si.crc)>=PATH_CAP || !path(old_archive,dest,tail)) {import_failure(r,"archive-path",base);return;}
+  if(snprintf(tail,sizeof(tail),BBP_IMPORT_REL "/source/%s/%lu-%08x",rel,(unsigned long)si.size,si.crc)>=PATH_CAP || !path(old_archive,dest,tail)) {import_failure(r,"archive-path",base);return;}
   if(receipt(old_archive,false))clean=false;
  }
  if(resource_error || budget_cancelled){import_failure(r,"prepare-resource",base);return;}
@@ -1011,6 +1040,8 @@ COLD bool psx_import_recover(const char *root)
  }
  return ok;
 }
+/* The 3DS uses the LOW worker cursor. These synchronous entry points drive host tests. */
+#ifndef __3DS__
 COLD psx_import_estimate psx_import_size_checked(const char *source, bool (*keep_going)(void *), void *ctx)
 {
  psx_import_estimate r={0};
@@ -1065,13 +1096,10 @@ COLD psx_import_result psx_import_run(const char *source,const char *dest,psx_im
  budget_cancelled=false;resource_error=false;history_preserved=false;history_interrupted=false;history_progress=progress;history_progress_ctx=ctx;
  psx_import_result r={0};size_t sn=strlen(source),dn=strlen(dest);
  /* Also reject aliases on the host. Production uses fixed, disjoint roots. */
- bool alias=false;
-#ifndef __3DS__
  /* FAT/libctru does not provide distinct inode numbers. Host aliases include
   * symlinks; production uses fixed disjoint roots on a filesystem without them. */
  struct stat ss,ds;
- alias=!stat(source,&ss) && !stat(dest,&ds) && ss.st_dev==ds.st_dev && ss.st_ino==ds.st_ino;
-#endif
+ bool alias=!stat(source,&ss) && !stat(dest,&ds) && ss.st_dev==ds.st_dev && ss.st_ino==ds.st_ino;
  if(!sn || !dn || !strncmp(source,dest,sn<dn?sn:dn) || alias) {import_failure(&r,"initialize",dest);return r;}
  char h[PATH_CAP];if(!path(h,dest,"backups") || !dirs(h)) {import_failure(&r,"initialize",dest);return r;}history_set_root(h);
  const char *const *dirs_=import_folders;
@@ -1105,6 +1133,7 @@ COLD psx_import_result psx_import_run(const char *source,const char *dest,psx_im
  }
  return r;
 }
+#endif
 /* Completion manifest covers metadata and the order-independent per-file
  * receipts. Missing/interrupted manifests are rebuilt from durable receipts. */
 typedef struct { uint32_t magic,count,hash,newest,crc; uint64_t bytes; psx_import_result result; } import_manifest;
@@ -1144,7 +1173,7 @@ static COLD bool manifest_valid(const void *ptr)
  return m.magic==0x324d4950 && crc==crc32(0,(const void *)&m,sizeof(m));
 }
 static COLD bool manifest_path(char *out,const char *dest)
-{return path(out,dest,"import/psx3d/finished");}
+{return path(out,dest,BBP_IMPORT_REL "/finished");}
 COLD psx_import_cursor *psx_import_open(const char *source,const char *dest,bool force)
 {
  size_t sn=strlen(source),dn=strlen(dest);
@@ -1229,7 +1258,10 @@ static COLD bool cursor_step(psx_import_cursor *c,psx_import_result *out)
    if(tmp){char bak[256];if(snprintf(bak,sizeof(bak),"%s.bak",name)>=(int)sizeof(bak)){import_failure(&c->result,"backup-path",base);goto end;}if(listed(c,bak))goto end;}
   }
   char h[PATH_CAP];if(!path(h,c->dest,"backups")){import_failure(&c->result,"history-path",c->dest);goto end;}
-  history_set_root(h);history_preserved=c->preserved;history_interrupted=false;history_progress=NULL;history_progress_ctx=NULL;
+  history_set_root(h);history_preserved=c->preserved;history_interrupted=false;
+#ifndef __3DS__
+  history_progress=NULL;history_progress_ctx=NULL;
+#endif
   /* The legacy app cannot run while BreadBox imports. Reuse its selected
    * validated state across state/thumbnail work; no destination result is
    * reused after a write. Clear the context before yielding the LOW lane. */

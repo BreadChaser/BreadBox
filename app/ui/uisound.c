@@ -134,6 +134,12 @@ void uisound_init(void)
 	music_reload_later(false);   // cold start: the music's memory now (the heap's order stays), its 3 MB read after the first frame (music_stream)
 }
 
+// True when the UI got a sound path (NDSP with the DSP firmware, or CSND).
+bool uisound_ready(void)
+{
+	return ok;
+}
+
 // After a self-update's commit (main.c): the music is read back on the later thread.
 // Wait for that thread a bounded time and drop a read it has not started; nothing is
 // read here. uisound_exit then stops the hardware without touching ROMFS.
@@ -337,14 +343,14 @@ static void music_reload_later(bool start)
 		return;
 	back.job = (bb_later_file){ "romfs:/sfx/music.pcm", back.buf, (size_t)size, 0, flush_music };
 	if (start)
-		bb_later_read(&back.job);
+		bb_later_read(BB_JOB_MUSIC, &back.job);
 }
 // The cold start's music: its memory was made in uisound_init, the later thread reads it from here
 // (called once the first room frame is on the screen, so the SD card is the room's until then).
 void music_stream(void)
 {
 	if (back.buf && bb_later_state(&back.job) == BB_LATER_IDLE)
-		bb_later_read(&back.job);
+		bb_later_read(BB_JOB_MUSIC, &back.job);
 }
 void music_reload_step(void)
 {

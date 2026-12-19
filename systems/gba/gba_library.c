@@ -1,4 +1,5 @@
 #include "cold_code.h"
+#include "bb_names.h"
 #include "gba_saveid.h"
 #include "app_policy.h"
 #include <ctype.h>
@@ -46,7 +47,7 @@ const char *gba_error(void) __attribute__((weak));
 #define GBA_MAX 1024
 // Small (the strings on the heap): the list stays in memory through a game, so the shelf
 // has it at once after one (it was 830 B a game, given back at every game start).
-typedef struct { char *path, *title, *cover_key; char id[GBA_ID_LEN+8], code[5]; } gba_entry_t;
+typedef struct { char *path, *title; char id[GBA_ID_LEN+8], code[5]; } gba_entry_t;   /* cover key: made from the path */
 static gba_entry_t *entries;
 static int count, capacity;
 enum { PEER_CODE, PEER_NAME, PEER_SETTINGS, PEER_KEYS };
@@ -55,13 +56,21 @@ static peer_ref (*peer_refs)[GBA_MAX] BB_LATE_BSS;
 static bool peers_ready BB_LATE_BSS;
 static void build_peer_index(void);
 
+/* The cover key, "gba/<file name without its extension>": made from the path when asked, never stored per game. */
+static void cover_key_of(const char *path, char *key, size_t cap)
+{
+ const char *stem=strrchr(path,'/');stem=stem?stem+1:path;
+ snprintf(key,cap,"gba/%.250s",stem);
+ char *ext=strrchr(key,'.');if(ext)*ext=0;
+}
 // Workers borrow entries only while claimed busy; every mutation drains first.
 bool gba_cover_item(int index, bb_cover_item *out)
 {
  if(index<0 || index>=count)return false;
  gba_entry_t *g=&entries[index];
  // Output borrows stable strings; publication drains workers before mutation.
- *out=(bb_cover_item){.title=g->title,.key=g->cover_key,.code=g->code,.path=g->path};
+ out->title=g->title;out->code=g->code;out->path=g->path;
+ cover_key_of(g->path,out->made,sizeof(out->made));out->key=out->made;
  return true;
 }
 
@@ -78,10 +87,25 @@ static int copied;
 static bool was_busy;
 static u64 opened_at;
 
+/* The list's names (path and title: about 141 B a game with the "(2001) Nintendo Game Boy Advance/Games/..." folders
+ * players use) live in one area taken at the bottom of the heap at boot. A republish between boot and a game made them
+ * again there, between the bookcase's big blocks, and split the free heap for the whole game. 96 KB holds about 680
+ * such games; the rest goes to the heap (logged once). */
+#define GBA_NAMES_BYTES (96u * 1024)
+static bb_names *names BB_LATE_BSS;
+static char *keep_name(const char *s)
+{
+	char *p=bb_names_copy(names,s);
+ return p?p:strdup(s);
+}
+static void drop_name(char *p)
+{
+	if(!bb_names_owns(names,p))free(p);
+}
 static void entry_free(gba_entry_t *g)
 {
- free(g->path);free(g->title);free(g->cover_key);
- g->path=g->title=g->cover_key=NULL;
+ drop_name(g->path);drop_name(g->title);
+ g->path=g->title=NULL;
 }
 // A game starts: the list is kept (64 B a game and its strings; the same games come back from
 // the index after it, see bb_index content()). Nothing to do, and no covers' drain.
@@ -93,6 +117,8 @@ void gba_library_release(void)
 // every game after. Failure keeps the growing list.
 BB_MENU_CODE bool gba_library_boot(void)
 {
+	if (!names) names = calloc(1, sizeof *names);
+	if (names) bb_names_init(names,GBA_NAMES_BYTES,"GBA library area full: further names on the heap");   /* first: the bottom of the heap */
  if(!entries){entries=malloc(GBA_MAX*sizeof(*entries));if(entries)capacity=GBA_MAX;}
  if(!peer_refs)peer_refs=malloc(PEER_KEYS*sizeof(*peer_refs));
  return true;
@@ -110,7 +136,7 @@ static bool room_for_one(void)
 static bool sync_index(void)
 {
  bool metadata = playlog_poll_adoptions();
- unsigned generation = bb_index_generation();
+ unsigned generation = bb_index_system_generation(bb_system_by_id("gba"));
  int available = bb_index_gba_count();
  bool more = (generation != index_generation && (bb_index_complete() || available)) || (copied < available && count < GBA_MAX);
  bool settles = was_busy && bb_index_complete() && !more;
@@ -123,6 +149,7 @@ static bool sync_index(void)
  if (!covers_library_try_begin()) return false;
  if (generation != index_generation) {
   for(int i=0;i<count;i++)entry_free(&entries[i]);
+  bb_names_reset(names);   /* every name of the old list is gone: the new list refills the area */
   index_generation = generation; copied = count = 0;
   peers_ready = false;
   was_busy = true; changed = true;
@@ -135,12 +162,10 @@ static bool sync_index(void)
   memset(g,0,sizeof(*g));
   char code[5];snprintf(code,sizeof(code),"%.4s",entry.cover);strcpy(g->code,code);
   const char *stem=strrchr(path,'/');stem=stem?stem+1:path;
-  char key[256];snprintf(key,sizeof(key),"gba/%.250s",stem);
-  char *ext=strrchr(key,'.');if(ext)*ext=0;
   ui_clean_title(stem, title, sizeof(title));
   if (!title[0]) snprintf(title, sizeof(title), "Game Boy Advance");
-  g->path=strdup(path);g->title=strdup(title);g->cover_key=strdup(key);
-  if(!g->path || !g->title || !g->cover_key){entry_free(g);continue;}
+  g->path=keep_name(path);g->title=keep_name(title);
+  if(!g->path || !g->title){entry_free(g);continue;}
   snprintf(g->id,sizeof(g->id),"gba:%.*s",(int)(sizeof(g->id)-sizeof("gba:")),entry.key);
   playlog_adopt_key_later(entry.key,g->id);
   playlog_adopt_key_later(code[0]?code:g->title,g->id);
@@ -164,7 +189,7 @@ static bool sync_index(void)
 /* The list is final when the scan is complete and the published subset is sorted. */
 BB_LATE_COLD bool gba_library_final(void)
 {
- return bb_index_complete() && !was_busy && index_generation==bb_index_generation() &&
+ return bb_index_complete() && !was_busy && index_generation==bb_index_system_generation(bb_system_by_id("gba")) &&
         (count==GBA_MAX || copied>=bb_index_gba_count());
 }
 
@@ -195,7 +220,7 @@ bool gba_catalog(int row,bb_catalog_item *out)
  // Catalog reads never publish, sort, drain covers or touch the SD card.
  if(row<0 || row>=count)return false;
  gba_entry_t *g=&entries[row];
- snprintf(out->title,sizeof(out->title),"%s",g->title);
+ ui_copy_text(out->title,sizeof(out->title),g->title);
  snprintf(out->key,sizeof(out->key),"%s",g->id);
  snprintf(out->path,sizeof(out->path),"%s",g->path);
  out->cover_id=bb_system_cover_id(bb_system_by_id("gba"),row);return true;

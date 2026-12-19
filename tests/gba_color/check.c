@@ -11,11 +11,9 @@
 #include "upload.h"
 extern const uint16_t gba_cc_lut[];
 static uint16_t lut[65536],soft[65536];
-static int side;
 static unsigned notifications;
 static void changed(void){notifications++;}
-int control_side(void){return side;}
-void control_side_set(int v){side=!!v;}
+
 static void colors(void)
 {
  gba_color_table(lut,GBA_COLOR_ORIGINAL);

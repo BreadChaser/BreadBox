@@ -190,28 +190,31 @@ class Protocol(unittest.TestCase):
             self.assertEqual(dumps[0]['path'], 'sdmc:/luma/dumps/arm11/crash_dump_00000004.dmp')
             self.assertEqual(c.get(dumps[0]['path'], d / 'dump'), 4)
             self.assertEqual(sorted(e['name'] for e in c.request('logs')['entries']), ['log.1.txt', 'log.txt'])
+            for path in ('Logs/log.txt', 'log.txt'):
+                c.get('sdmc:/3ds/BreadBox/' + path, d / 'log')
+                self.assertEqual((d / 'log').read_text(), 'now\n')
             # put: atomic replace on SD; system folders require force.
             (d / 'cfg').write_bytes(b'new=2\n')
-            r = c.put(d / 'cfg', 'sdmc:/3ds/PSX3D/config.ini')
+            r = c.put(d / 'cfg', 'sdmc:/3ds/BreadBox/config.ini')
             self.assertTrue(r['replaced'])
-            c.get('sdmc:/3ds/PSX3D/config.ini', d / 'back')
+            c.get('sdmc:/3ds/BreadBox/config.ini', d / 'back')
             self.assertEqual((d / 'back').read_bytes(), b'new=2\n')
             big = d / 'state'; big.write_bytes(bytes(range(256)) * 20000)
-            self.assertFalse(c.put(big, 'sdmc:/3ds/PSX3D/recordings/New Game/1.state')['replaced'])
-            c.get('sdmc:/3ds/PSX3D/recordings/New Game/1.state', d / 'state2')
+            self.assertFalse(c.put(big, 'sdmc:/3ds/BreadBox/Dev/recordings/New Game/1.state')['replaced'])
+            c.get('sdmc:/3ds/BreadBox/Dev/recordings/New Game/1.state', d / 'state2')
             self.assertEqual((d / 'state2').read_bytes(), big.read_bytes())
-            self.assertEqual([e['name'] for e in c.request('ls sdmc:/3ds/PSX3D/recordings/New Game')['entries']],
+            self.assertEqual([e['name'] for e in c.request('ls sdmc:/3ds/BreadBox/Dev/recordings/New Game')['entries']],
                              ['1.state'])
-            for target in ('sdmc:/roms/x.bin', 'sdmc:/3ds/PSX3D/states/x.tmp'):
+            for target in ('sdmc:/roms/x.bin', 'sdmc:/3ds/BreadBox/states/x.tmp'):
                 c.put(d / 'cfg', target)
                 c.get(target, d / 'allowed')
                 self.assertEqual((d / 'allowed').read_bytes(), b'new=2\n')
             for target in ('sdmc:/luma/config.ini', 'sdmc:/Nintendo 3DS/x',
-                           'sdmc:/3ds/PSX3D/states/../log.txt'):
+                           'sdmc:/3ds/BreadBox/states/../log.txt'):
                 with self.assertRaisesRegex(ControlError, 'write needs an SD file path'):
                     c.put(d / 'cfg', target)
             with self.assertRaisesRegex(ControlError, 'usage: put'):
-                c.request('put sdmc:/3ds/PSX3D/config.ini 4294967296')
+                c.request('put sdmc:/3ds/BreadBox/config.ini 4294967296')
             # rmdir: empty folders only, same path rules as rm; rm still refuses folders.
             c.request('mkdir sdmc:/roms/bb-rmdir-test/inner')
             c.put(d / 'cfg', 'sdmc:/roms/bb-rmdir-test/inner/f.bin')

@@ -2,8 +2,8 @@
 // (app/ui/room_light.c). A counting fake stands in for linear memory and the GPU:
 // - N loads and releases (a game launched and quit N times) and N draws (Home visited) leave memory where it started;
 // - a failure at every allocation in turn (the idle texel, the uv stream, each style's lightmap) leaves nothing of that
-//   load behind, a retry works, and a release after a failed reload frees nothing that is not owned (the review's
-//   stale-pointer case: the fake aborts on a delete of a slot that has no texture);
+//   load behind, a retry works, and a release after a failed reload frees nothing that is not owned
+//   (the fake aborts on a delete of a slot that has no texture);
 // - after the lightmapped draw, and after a release, unit 1 holds the idle texel, the combiner is the one stage and the
 //   layout the three-attribute one; a draw without a loaded room does nothing;
 // - the exit path frees the idle texel too: nothing is live.

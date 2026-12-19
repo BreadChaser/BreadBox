@@ -1,0 +1,36 @@
+{
+  "name": "doodle_store",
+  "headers": ["doodle.h", "doodle_store_io.h"],
+  "sources": ["doodle_store.c"],
+  "trampoline_ofiles": [],
+  "forbid_app_symbols": [
+    "mod_doodle_store_bind",
+    "mod_doodle_load",
+    "mod_doodle_save",
+    "mod_doodle_index_scan",
+    "mod_doodle_clear_all"
+  ],
+  "api_header": "22_doodle_store.h",
+  "export": {
+    "field": "doodle_store",
+    "type": "bb_doodle_store_api",
+    "table": "doodle_store_api",
+    "methods": [
+      "bind",
+      "set_memory",
+      "alloc",
+      "release_block",
+      "index_free",
+      "path",
+      "load",
+      "save",
+      "index_scan",
+      "index_maybe",
+      "index_count",
+      "index_note",
+      "clear_all"
+    ]
+  },
+  "runtime_inc": "22_doodle_store_runtime.inc",
+  "host_test": "22_doodle_store_test.inc"
+}

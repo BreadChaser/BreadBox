@@ -28,6 +28,14 @@ int main(int argc,char **argv)
 {
  assert(argc==2 && !chdir(argv[1]));char top[512];assert(getcwd(top,sizeof(top)));
 
+ fresh("older",true);picture_ok=true;begin_gb();
+ for(position=1;position<=3;position++)assert(bb_save_checkpoint(true));
+ hist_entry_t older[2];static uint16_t preview[256*192];
+ assert(history_list("gb-test-unique",false,older,2)==1 && older[0].thumb);
+ assert(history_picture(older,preview) && preview[96*256+128]==0x7e0);
+ strcpy(older[0].path,"game.state10.bak");assert(history_picture(older,preview));
+ assert(bb_save_end(false));bb_save_settle();assert(!chdir(top));
+
  /* A Continue point with its picture, then one whose picture cannot be taken. */
  fresh("continue",true);
  picture_ok=true;begin_gb();position=1;assert(bb_save_checkpoint(true));assert(bb_save_end(false));bb_save_settle();

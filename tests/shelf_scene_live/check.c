@@ -4,6 +4,14 @@
  * file is the shipped one. Each cell runs in its own process from a fresh boot: a fault names its cell and the rest
  * still run. A scene that is not live answers as documented in shelf_scene.c (shelf_scene_live). */
 #include "shelf_scene_internal.h"
+#include "ui_line.h"
+
+/* This harness exercises scene lifetimes without loading fonts. */
+C2D_Font ui_line_face(C2D_Font font, const char **line, float *size, float *y, char *buf)
+{
+	(void)line; (void)size; (void)y; (void)buf;
+	return font;
+}
 #include "spine_caps.h"
 #include "covers_internal.h"
 #include "spine_kept.h"
@@ -84,6 +92,7 @@ LightLock covers_list_lock;
 LightEvent covers_wake;
 atomic_bool covers_quit, covers_paused;
 bool sw_nocovers;
+bool shelf_scene_launch_settled;
 
 // ---- one shelf of eight jewel cases in the room's first cubby
 static shelf_box boxes[8];
@@ -193,7 +202,7 @@ static void ep_home_draws(int s)
 	(void)s;
 	shelf_card card = { .title = "Card", .nrows = 1 };
 	card.row[0] = (shelf_card_row){ .label = "Row", .value = "Value" };
-	shelf_scene_intro(.5f); shelf_scene_dawn(true); shelf_scene_dawn(false); shelf_scene_card(&card);
+	shelf_scene_card(&card);
 	(void)shelf_scene_line_width("A line"); shelf_scene_desk(); shelf_scene_backdrop(true); shelf_scene_backdrop(false);
 	(void)shelf_scene_category_scroll();
 }

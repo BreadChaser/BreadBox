@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <3ds.h>
 #include "bb_sd_bench.h"
+#include "bb_paths.h"
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -11,11 +12,11 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-#define TEMP "sdmc:/3ds/BreadBox/sd-throughput.tmp"
+#define TEMP BBP_SD_BENCH_FILE
 static void (*queued)(void *);
 static void *context;
 static bool cancelled,refuse,fail_write,fail_size,corrupt;
-static unsigned writers,success,failure,reports,handles,preallocated;
+static unsigned writers,success,failure,reports,handles,preallocated,small,medium,unbuf;
 static char mapped[1024];
 static const char *path(FS_Path p){snprintf(mapped,sizeof(mapped),"sdmc:%s",p.data);return mapped;}
 u64 svcGetSystemTick(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000ULL+t.tv_nsec/1000;}
@@ -26,6 +27,9 @@ void bb_writer_end(void){assert(writers==1);writers--;}
 void log_printf(const char *fmt,...){char text[512];va_list a;va_start(a,fmt);vsnprintf(text,sizeof(text),fmt,a);va_end(a);
  if(strstr(text,"sd-bench: DONE"))success++;
  if(strstr(text,"sd-bench: FAILED"))failure++;
+ if(strstr(text,"api=stdio-32k "))small++;
+ if(strstr(text,"api=stdio-64k "))medium++;
+ if(strstr(text,"api=stdio-unbuf "))unbuf++;
  if(strstr(text," bytes=")){assert(strstr(text,"ok=1"));reports++;}}
 Result FSUSER_OpenArchive(FS_Archive *a,int id,FS_Path p){(void)id;(void)p;*a=1;return 0;}
 Result FSUSER_CloseArchive(FS_Archive a){(void)a;return 0;}
@@ -40,8 +44,8 @@ Result FSFILE_Close(Handle h){assert(handles);handles--;return close(h);}
 static void once(void){assert(queued);void (*fn)(void *)=queued;void *ctx=context;queued=NULL;fn(ctx);}
 static void drain(void){unsigned n=0;while(queued){assert(++n<50000);once();}assert(!writers && !handles);}
 static void reset(void){cancelled=refuse=fail_write=fail_size=corrupt=false;assert(!queued && !writers && !handles);assert(access(TEMP,F_OK));}
-int main(void){assert(!mkdir("sdmc:",0700));assert(!mkdir("sdmc:/3ds",0700));assert(!mkdir("sdmc:/3ds/BreadBox",0700));
- assert(bb_sd_bench_start());assert(!bb_sd_bench_start());drain();assert(success==1 && failure==0 && reports==32 && preallocated==4);reset();
+int main(void){assert(!mkdir("sdmc:",0700));assert(!mkdir("sdmc:/3ds",0700));assert(!mkdir(BBP_ROOT,0700));assert(!mkdir(BBP_DEV_DIR,0700));
+ assert(bb_sd_bench_start());assert(!bb_sd_bench_start());drain();assert(success==1 && failure==0 && reports==56 && small==8 && medium==8 && unbuf==8 && preallocated==4);reset();
  FILE *f=fopen(TEMP,"wb");assert(f);assert(fputs("owned by someone else",f)>=0);assert(!fclose(f));assert(bb_sd_bench_start());drain();
  char text[40]={0};f=fopen(TEMP,"rb");assert(fread(text,1,sizeof(text),f)==21);assert(!strcmp(text,"owned by someone else"));assert(!fclose(f));assert(!unlink(TEMP));reset();
  refuse=true;assert(!bb_sd_bench_start());reset();

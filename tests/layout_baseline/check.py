@@ -44,7 +44,10 @@ def check_pinned_string_relocation(new, tmp, names, literals, string):
     text_va, text_file, _, _ = next(row for row in image['secs'] if row[3] == '.text')
     for name in names:
         address = compare.one(image, name)
-        region, = literals.reference['functions'][name]['regions']
+        # The region of the string this fixture moves (a function can bind several strings).
+        region, = [r for r in literals.reference['functions'][name]['regions']
+                   if r['length'] == len(string) and literals.bytes_at(source, compare.word(image, address + r['words'][0][0]),
+                                                                       len(string)) == string]
         (offset, addend), = region['words']
         assert addend == 0
         original = compare.word(image, address + offset)
@@ -140,8 +143,13 @@ with tempfile.TemporaryDirectory(prefix='baseline-controls-', dir=ROOT / 'artifa
     assert flipped.stdout.startswith('code     video_present_screens  1 changed words of '), flipped.stdout
     assert flipped.stdout.strip().endswith(' 1 differ'), flipped.stdout
     # Removing a required pin from the ELF must fail, independent of object names.
+    # Rename the definition itself: the linker may merge this name into the
+    # tail of a longer symbol name, so a byte search of the string table can miss it.
     missing = tmp / 'missing.elf'
-    missing.write_bytes(new.read_bytes().replace(b'\0video_present_screens\0', b'\0video_present_screenz\0'))
+    subprocess.run([compare.TOOLS + 'objcopy', '--redefine-sym', 'video_present_screens=video_present_screenz',
+                    str(new), str(missing)], check=True)
+    renamed = compare.load(str(missing))['syms']
+    assert 'video_present_screens' not in renamed and 'video_present_screenz' in renamed
     fails(run('layout', str(missing), BREADBOX_BASELINE_ELF=base), 'video_present_screens is in the baseline but gone from NEW')
     # Shifting a hot object by a full page preserves its L1 cache set, but
     # violates the shipping data layout even if all instruction bytes match.
@@ -300,7 +308,7 @@ with tempfile.TemporaryDirectory(prefix='baseline-controls-', dir=ROOT / 'artifa
         fails(run('baseline', str(altered), BREADBOX_BASELINE_ELF=base), message)
 
     # The atlas refill's data-address literals are bound to the image's measured .bss displacement (core_literals.py):
-    # its code words, its call to the pinned helper, a slot moved onto another object, and the review's attacks on
+    # its code words, its call to the pinned helper, a slot moved onto another object, and attempts to bypass
     # d1fdd375 all fail: every slot redirected into another buffer under same-name aliases, one relocation retargeted
     # to .text with the same bytes, the target object's symbol moved to .data.
     import struct

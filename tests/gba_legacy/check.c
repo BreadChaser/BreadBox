@@ -1,4 +1,6 @@
 #define _GNU_SOURCE
+#include "../common/sd_mkdir.h"
+#include "bb_paths.h"
 #include "app_policy.h"
 #include "bb_slots.h"
 #include "bb_state_disk.h"
@@ -107,10 +109,9 @@ static void note_op(const char *kind,const char *path)
  op_count++;
 }
 int __real_stat(const char *,struct stat *);
-int __real_mkdir(const char *,mode_t);
 int __real_remove(const char *);
 int __wrap_stat(const char *path,struct stat *st){note_op("stat",path);return __real_stat(path,st);}
-int __wrap_mkdir(const char *path,mode_t mode){note_op("mkdir",path);return __real_mkdir(path,mode);}
+int __wrap_mkdir(const char *path,mode_t mode){note_op("mkdir",path);return test_sd_mkdir(path,mode);}
 int __wrap_remove(const char *path){note_op("remove",path);return __real_remove(path);}
 FILE *__wrap_fopen(const char *path,const char *mode)
 {
@@ -219,7 +220,14 @@ bool gba_cart_identify(const char *path,gba_cart_id *out)
  }
  return true;
 }
+bool gba_cart_identify_cancel(const char *path,gba_cart_id *out,bool (*cancel)(void *),void *arg)
+{
+ return (!cancel || !cancel(arg)) && gba_cart_identify(path,out);
+}
+
 static unsigned peer_index(const char *path){return (unsigned)strtoul(path+4,NULL,10);}
+int gba_cart_menu_check(const char *path,gba_cart_id *out,bool launch)
+{(void)launch;return gba_cart_identify(path,out);}
 bool gba_cart_cached_for_launch(const char *path,gba_cart_id *out)
 {
  if (strncmp(path,"peer",4)) return gba_cart_identify(path,out);
@@ -238,7 +246,13 @@ bool gba_cart_catalog_header(const char *path,unsigned char header[192])
  return gba_cart_header(path,header);
 }
 bool gba_cart_header(const char *path,unsigned char header[192]){(void)path;memcpy(header,cart.header,192);return true;}
+bool gba_cart_too_large(const char *path){(void)path;return false;}
 bool gba_cart_identify_peer(const char *path,gba_cart_id *out){return gba_cart_identify(path,out);}
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+/* The folder build's proofs sample the ROM again: this fake card's ROM is the fake identity's. */
+bool gba_cart_sample_matches(const char *path,const gba_cart_id *expected)
+{gba_cart_id id;return gba_cart_identify(path,&id) && !memcmp(id.digest,expected->digest,sizeof id.digest);}
+#endif
 void gba_cart_remember(const char *path,const gba_cart_id *id){(void)id;if(!strncmp(path,"peer",4))remembered[peer_index(path)]=true;}
 static void file(const char *path,const void *data,size_t n)
 {
@@ -284,16 +298,18 @@ static void fixture(const char *id,bool whole)
 }
 static void setup(void)
 {
- const char *dirs[]={"sdmc:","sdmc:/3ds",BASE,BASE "/saves",SAVES,BASE "/states",STATES,CONFIG};
+ assert(!__real_mkdir("sdmc:",0700));
+ const char *dirs[]={"sdmc:/3ds",BASE,BASE "/saves",SAVES,BASE "/states",STATES,CONFIG};
  for(unsigned i=0;i<sizeof(dirs)/sizeof(*dirs);i++)assert(!mkdir(dirs[i],0700));
 }
-/* listed-*: each launch with the launch's folder listing, as the 3DS makes it (gba_saveid_resolve). */
+/* listed-*: each launch with the launch's folder listing and its lookup shortcut, as the 3DS makes them
+ * (gba_saveid_resolve); every write, park and check of a written name still asks the card. */
 static bool listed_launches;
 static bool launch(const char *path,char id[GBA_ID_LEN])
 {
- if (listed_launches) gba_save_scan_begin();
+ if (listed_launches) {gba_save_scan_begin();safe_startup_probe(gba_save_scan_absent);}   /* the launch's own lookups only */
  bool ok=gba_saveid_open(path,id);
- if (listed_launches) gba_save_scan_end();
+ if (listed_launches) {safe_startup_probe(NULL);gba_save_scan_end();}
  return ok;
 }
 static void test(unsigned failure,bool whole)
@@ -487,7 +503,7 @@ static void card_walk(const char *dir,const char *rel)
 {
  DIR *d=__real_opendir(dir);assert(d);
  for (struct dirent *e;(e=__real_readdir(d));) {
-  if (e->d_name[0]=='.' || !strcmp(e->d_name,"cache") || !strncmp(e->d_name,"Other ",6)) continue;
+  if (e->d_name[0]=='.' || !strcmp(e->d_name,BBP_CACHE_NAME) || !strncmp(e->d_name,"Other ",6)) continue;
   char path[1024],name[512];struct stat st;
   snprintf(path,sizeof(path),"%s/%s",dir,e->d_name);snprintf(name,sizeof(name),"%s/%s",rel,e->d_name);
   assert(!__real_stat(path,&st));
@@ -511,7 +527,7 @@ static void expect_card(const char *const *want,unsigned count)
  assert(card_files==count);
  for (unsigned i=0;i<count;i++) if (strcmp(card[i],want[i])) {fprintf(stderr,"card: %s, expected %s\n",card[i],want[i]);assert(0);}
 }
-#include "first_launch_card.h"   /* the bytes trunk 54e161321 wrote for these two launches */
+#include "first_launch_card.h"   /* the bytes the reference build wrote for these two launches */
 static void owner_bytes(unsigned char out[GBA_DIGEST_BYTES+4])
 {
  memcpy(out,cart.digest,GBA_DIGEST_BYTES);
@@ -1092,6 +1108,12 @@ int main(int argc,char **argv)
   char id[GBA_ID_LEN];operation=0;
   assert(launch("Legacy.gba",id));
   printf("%u\n",operation);
+ } else if (!strcmp(argv[1],"listed-twice")) {
+  /* Older flat saves launched twice with the listing on: the second launch writes its records again over the first
+   * ones (their .tmp stages are names the listing never saw: the card must answer for them). */
+  listed_launches=true;setup();fixture(NULL,false);
+  char id[GBA_ID_LEN];
+  for (unsigned i=0;i<2;i++) {assert(launch("Legacy.gba",id) && gba_legacy_complete(id));gba_saveid_close();}
  } else if (!strncmp(argv[1],"listed-",7)) {
   listed_launches=true;
   test((unsigned)strtoul(argv[1]+7,NULL,10),false);

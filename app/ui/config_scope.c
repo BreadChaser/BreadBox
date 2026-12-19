@@ -8,7 +8,7 @@ bb_scope_read bb_scope_read_file(const char *path, bool (*parse)(FILE *,void *),
 {
  FILE *f=safe_text_open(path,SCOPE_FILE_MAX);
  if(!f && errno==EFBIG)return BB_SCOPE_UNREADABLE;
- if(!f)return errno==ENOENT && safe_name(path,NULL)==SAFE_NAME_ABSENT ? BB_SCOPE_MISSING : BB_SCOPE_UNREADABLE;
+ if(!f)return errno==ENOENT ? BB_SCOPE_MISSING : BB_SCOPE_UNREADABLE;
  bool complete=parse(f,data) && feof(f) && !ferror(f);
  if(fclose(f) || !complete)return BB_SCOPE_PARTIAL;
  return BB_SCOPE_READ;

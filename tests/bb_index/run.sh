@@ -13,7 +13,7 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
     -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_CACHE='"index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
     $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
-    "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/check.c" \
+    "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/app/services/bb_paths.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/check.c" \
     -pthread -Wl,--wrap=usleep -Wl,--wrap=clock_gettime $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/check"
 python3 "$root/tests/bb_index/hacks.py" "$tmp" "$root"
 python3 - "$tmp" "$root" <<'PY'
@@ -47,6 +47,10 @@ deep.mkdir(parents=True);(deep/'yes.gba').write_bytes(h)
 for i in range(8300):(base/'many'/f'{i}.bin').touch()
 (base/'grow').mkdir()
 for i in range(10):(base/'grow'/f'{i}.bin').touch()
+for d in ['sysgen','bigcold','nogba']:(base/d).mkdir()
+for i in range(5):(base/'sysgen'/f'Advance-{i}.gba').write_bytes(h);(base/'sysgen'/f'PlayStation-{i}.bin').touch()
+for i in range(400):(base/'bigcold'/f'Advance-{i:03}.gba').write_bytes(h)
+for i in range(3):(base/'nogba'/f'PlayStation-{i}.bin').touch()
 (base/'collection').mkdir()
 for i in range(317):(base/'collection'/f'Advance-{i:03}.gba').write_bytes(h)
 for i in range(320):(base/'collection'/f'PlayStation-{i:03}.bin').touch()
@@ -55,15 +59,19 @@ mkdir "$tmp/visit"
 mv "$tmp/collection" "$tmp/visit/collection"
 mkdir "$tmp/visit/roms"
 (cd "$tmp/visit" && ../check collection)
+(cd "$tmp" && ./check systems)
 (cd "$tmp" && ./check)
 # A separate process must reuse disk cache, with no ROM reads.
 mv "$tmp/roms" "$tmp/hidden"
 mkdir "$tmp/roms"
 cp "$tmp/index" "$tmp/current-index"
-# The only format change is the GBA ZIP header policy. Old records can still
-# pass the stored checksum, but none may appear before the fresh scan.
-printf 'BBI6' | dd of="$tmp/index" conv=notrunc status=none
-(cd "$tmp" && ./check stale)
+# Old-format caches (BBI6, BBI7) can still pass their stored checksum,
+# but must be treated as uncached (never published before the fresh walk).
+for old_magic in BBI6 BBI7; do
+ cp "$tmp/current-index" "$tmp/index"
+ printf '%s' "$old_magic" | dd of="$tmp/index" conv=notrunc status=none
+ (cd "$tmp" && ./check stale)
+done
 mv "$tmp/current-index" "$tmp/index"
 (cd "$tmp" && ./check cached)
 rmdir "$tmp/roms"
@@ -114,7 +122,7 @@ C
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
  -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_SCAN_MS=250 -DBB_INDEX_CACHE='"slow-index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
  $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
- "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$tmp/slow.c" \
+ "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/app/services/bb_paths.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$tmp/slow.c" \
  -pthread $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/slow"
 (cd "$tmp" && ./slow)
 
@@ -136,7 +144,7 @@ fi
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
  -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_CACHE='"pending-index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
  $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
- "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/pending.c" \
+ "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/app/services/bb_paths.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/pending.c" \
  -pthread $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/pending"
 mkdir "$tmp/branch-root"
 # no thread cache: glibc then reuses freed chunks whole, the allocator state tests/bb_index/pending.c fragments on purpose
@@ -146,9 +154,55 @@ mkdir "$tmp/branch-root"
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
  -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_CACHE='"reread-index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
  $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
- "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/reread.c" \
+ "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/app/services/bb_paths.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/reread.c" \
  -pthread -Wl,--wrap=opendir -Wl,--wrap=readdir -Wl,--wrap=closedir -Wl,--wrap=lstat $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/reread"
 for scenario in metadata-error balanced-rename case-permutation allocation-sweep; do
  mkdir "$tmp/$scenario"
  (cd "$tmp/$scenario" && ../reread "$scenario")
 done
+
+# Size-trusted re-walk regression with retail-style game names (BBI8).
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
+ -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_CACHE='"trust-index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
+ $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
+ "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/app/services/bb_paths.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/trust_size.c" \
+ -pthread -Wl,--wrap=fopen -Wl,--wrap=bb_system_probe_path $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/trust_size"
+python3 - "$tmp" "$root" <<'PY'
+import sys, re, pathlib, zipfile
+base = pathlib.Path(sys.argv[1])
+source = pathlib.Path(sys.argv[2]) / 'systems/gba/gba_cart.c'
+logo = bytes(int(x, 16) for x in re.findall(r'0x[0-9a-fA-F]+', re.search(r'nintendo_logo\[156\] = \{(.*?)\};', source.read_text(), re.S)[1]))
+h = bytearray(192); h[4:160] = logo; h[0xb2] = 0x96; h[0xbd] = (-sum(h[0xa0:0xbd]) - 0x19) & 255
+gba_dir = base / 'retail/(2001) Nintendo Game Boy Advance'
+ps1_dir = base / 'retail/(1994) Sony PlayStation'
+gba_dir.mkdir(parents=True); ps1_dir.mkdir(parents=True)
+(gba_dir / 'Metroid Fusion (USA).gba').write_bytes(h + b'\x00' * 1024)
+with zipfile.ZipFile(gba_dir / 'Golden Sun (USA).zip', 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('Golden Sun (USA).gba', h + b'\x00' * 512)
+(ps1_dir / 'Crash Team Racing (USA).cue').write_text('FILE "Crash Team Racing (USA).bin" BINARY\n')
+(ps1_dir / 'Final Fantasy VII (USA) (Disc 1).cue').write_text('FILE "Final Fantasy VII (USA) (Disc 1).bin" BINARY\n')
+(base / 'valid-gba.bin').write_bytes(h + b'\x00' * 2048)
+PY
+(cd "$tmp" && ./trust_size cold)
+(cd "$tmp" && ./trust_size warm)
+printf 'BBI7' | dd of="$tmp/trust-index" conv=notrunc status=none
+(cd "$tmp" && ./trust_size old-bbi7)
+(cd "$tmp" && ./trust_size warm)
+(cd "$tmp" && ./trust_size hold-y)
+# File grew: only the grown file is re-probed, cache updates, next warm boot opens 0 files.
+printf 'extra-bytes' >> "$tmp/retail/(2001) Nintendo Game Boy Advance/Metroid Fusion (USA).gba"
+(cd "$tmp" && ./trust_size grew)
+(cd "$tmp" && ./trust_size warm)
+# File shrank to invalid header: re-probed and dropped from the list.
+printf 'bad' > "$tmp/retail/(2001) Nintendo Game Boy Advance/Metroid Fusion (USA).gba"
+(cd "$tmp" && ./trust_size shrank-invalid)
+rm "$tmp/retail/(2001) Nintendo Game Boy Advance/Metroid Fusion (USA).gba"
+# Deleted file leaves list, added retail game is probed alone.
+rm "$tmp/retail/(1994) Sony PlayStation/Final Fantasy VII (USA) (Disc 1).cue"
+cp "$tmp/valid-gba.bin" "$tmp/retail/(2001) Nintendo Game Boy Advance/Castlevania - Aria of Sorrow (USA).gba"
+(cd "$tmp" && ./trust_size deleted-and-added)
+# Renamed folder is discovered and old paths leave the list.
+mv "$tmp/retail/(2001) Nintendo Game Boy Advance" "$tmp/retail/GBA Favorites"
+(cd "$tmp" && ./trust_size renamed-folder)
+puts_ok="bb_index: size-trusted walk (warm 0 opens, BBI7 fallback, Hold-Y, grew/shrank, deleted/added, renamed folder): PASS"
+echo "$puts_ok"

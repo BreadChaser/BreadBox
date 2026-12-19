@@ -39,8 +39,25 @@ static void every_cap(const char *dir, bool at_library)
 	}
 }
 
+/* The empty Collection's notice: what happened with the folder as the row's value; no instructions of its own
+ * (the page's help rows follow it); without a folder, the two short rows trunk had. */
+static void empty_notice_checks(void)
+{
+	ui_empty_row rows[UI_EMPTY_ROWS];
+	int n = ui_empty_notice(rows, "Can't read", "sdmc:/roms/" CJK CJK CJK ".");
+	assert(n == 1 && !strcmp(rows[0].label, "Can't read") && !strcmp(rows[0].value, "sdmc:/roms/" CJK CJK CJK ".") && rows[0].keep_end);
+	n = ui_empty_notice(rows, "No games folder found.", NULL);
+	assert(n == 2 && !rows[0].value && !rows[0].keep_end && !strcmp(rows[1].label, "Folders picks one."));
+}
+
 int main(void)
 {
+	char day[24];
+	ui_format_file_day(day, 1736035200, 1736035200);
+	assert(!strcmp(day, "Jan 5"));
+	ui_format_file_day(day, 1765756800, 1797292800);
+	assert(!strcmp(day, "Dec 15 2025"));
+	empty_notice_checks();
 	assert(!strcmp(time_of(0), "< 1 min") && !strcmp(time_of(59), "< 1 min"));
 	assert(!strcmp(time_of(60), "1 min") && !strcmp(time_of(3599), "59 min"));
 	assert(!strcmp(time_of(3600), "1 h 00 min") && !strcmp(time_of(3600 + 125 * 60), "3 h 05 min"));
@@ -128,6 +145,33 @@ int main(void)
 		assert(!strcmp(ui_keys_text("SELECT+R", k, sizeof k), "Select + R") && !strcmp(ui_keys_text("L+R", k, sizeof k), "L + R"));
 		assert(!strcmp(ui_keys_text("off", k, sizeof k), "Off") && !strcmp(ui_keys_text("START+ZL", k, sizeof k), "Start + ZL"));
 	}
+	// a Home Menu shortcut's name is never empty: cleaning "(Demo)" leaves nothing, so the shelf's name is used
+	{
+		char t[64];
+		ui_shortcut_title("Mario Kart (USA).gba", "Mario Kart (USA)", "sdmc:/roms/Mario Kart (USA).gba", t, sizeof t);
+		assert(!strcmp(t, "Mario Kart"));
+		ui_shortcut_title("(Demo).gba", "(Demo)", "sdmc:/roms/(Demo).gba", t, sizeof t);
+		assert(!strcmp(t, "(Demo)"));
+		ui_shortcut_title("(Demo).gba", "", "sdmc:/roms/(Demo).gba", t, sizeof t);
+		assert(!strcmp(t, "(Demo).gba"));
+	}
+	const char *names[] = {"三国志", "한국어", "三国志 (USA) (Rev 1)", "Aé中😀.Vol.2", "Pokemon日本語", "星, The海"};
+	for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
+		char leaf[128], t[128];
+		snprintf(leaf, sizeof leaf, "%s.gba", names[i]);
+		for (size_t cap = 0; cap <= strlen(leaf) + 1; cap++) {
+			memset(t, 'x', sizeof t);
+			ui_file_title(t, cap, leaf);
+			assert(t[cap] == 'x');
+			if (cap) assert(utf8_ok(t) && !strncmp(t, names[i], strlen(t)) && strlen(t) < cap);
+			ui_clean_title(leaf, t, cap);
+			assert(t[cap] == 'x' && (!cap || utf8_ok(t)));
+		}
+	}
+	char long_name[128] = "", title[96];
+	for (int i = 0; i < 32; i++) strcat(long_name, "中");
+	ui_file_title(title, sizeof title, strcat(long_name, ".gba"));
+	assert(strlen(title) == 93 && utf8_ok(title));
 	puts("ui_format PASS");
 	return 0;
 }

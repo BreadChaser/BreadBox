@@ -334,6 +334,16 @@ static void check_motion(room_file *pf)
 	// The room's camera stays inside its endpoint bounds: no vertical arc.
 	// glides: A glides to the place in at most 700 ms, B glides back home; the home view settles
 	room_view v;
+	room_view_init(&v, NULL, ROOM_LIBRARY, -1);
+	CHECK(v.mode == ROOM_HOME && v.focus == ROOM_LIBRARY, "the list starts without a Room file");
+	room_view_go(&v, ROOM_SETTINGS);
+	room_view_step(&v, ROOM_GLIDE + .01f);
+	CHECK(room_view_arrived(&v), "the list opens Settings without a Room file");
+	room_pose empty = room_view_pose(&v);
+	CHECK(isfinite(empty.F) && empty.F > 0 && empty.conv > 0, "invalid camera with no Room file");
+	room_view_back(&v);
+	room_view_step(&v, ROOM_GLIDE + .01f);
+	CHECK(v.mode == ROOM_HOME, "the list can return Home without a Room file");
 	room_view_init(&v, pf, ROOM_CONTINUE, -1);
 	for (int i = 0; i < 120; i++) room_view_step(&v, 1 / 60.0f);
 	room_pose home = room_view_pose(&v);

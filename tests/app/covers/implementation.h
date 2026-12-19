@@ -1,20 +1,56 @@
+#include "../../../include/breadbox/covers.h"
+void video_gpu_idle(void);
 #include "../../../app/ui/covers.c"
+static bool test_storage_migration_pending;
+static bb_storage_result test_storage_migration_result = BB_STORAGE_DONE;
+static unsigned test_storage_stop_checks;
+bool bbp_storage_migration_pending(void) { return test_storage_migration_pending; }
+bb_storage_result bbp_storage_finish_background(bool (*should_stop)(void))
+{
+	if (should_stop) {
+		test_storage_stop_checks++;
+		if (should_stop()) return BB_STORAGE_PAUSED;
+	}
+	if (test_storage_migration_result == BB_STORAGE_DONE)
+		test_storage_migration_pending = false;
+	return test_storage_migration_result;
+}
 #include "../../../app/ui/covers_wait.c"
 #include "../../../app/ui/covers_match.c"
+#include "../../../app/services/covers_record.c"
 #include "../../../app/services/covers_fetch.c"
+#include "../../../modules/resident/covers_storage_migrate.c"
+#include "../../../app/services/covers_activity.c"
 #include "../../../app/services/covers_fill.c"
+#ifndef COVERS_REAL_INDEX
+#define bb_index_count(system) (0)
+#define bb_index_busy() (false)
+#endif
+#include "../../../app/services/covers_collection.c"
+#ifndef COVERS_REAL_INDEX
+#undef bb_index_count
+#undef bb_index_busy
+#endif
 #include "../../../app/ui/cover_wait.c"
 #include "../../../app/services/covers_disk.c"
 #include "../../../app/services/covers_jobs.c"
+#include "../../../app/ui/covers_generated_front.c"
+#include "../../../app/ui/box_fallback.c"
+#include "../../../modules/resident/box_fallback_strap.c"
+#include "../../../app/ui/shelf_frame.c"
 /* libpng's and zlib's allocations during a logo decode: those of this size and up refused (0: none), as on a
    console short of heap */
 static size_t logo_refuse_from;
 static void *test_logo_malloc(size_t n) { return logo_refuse_from && n >= logo_refuse_from ? NULL : malloc(n); }
 #define LOGO_MALLOC test_logo_malloc
 #include "../../../app/services/spine_logo.c"
+/* the GPU drain before a spine logo trim (platform/3ds/video.c), counted; weak: a check linking the real one wins */
+static int test_gpu_idles;
+__attribute__((weak)) void video_gpu_idle(void) { test_gpu_idles++; }
 #include "../../../app/ui/covers_spine.c"
 /* The shelf's side of the kept shelf: a check may set what the open row's boxes know. */
 static int (*test_keep_colors)(spine_kept_color *out, int cap, const struct bb_system **sys);
+bool shelf_scene_launch_settled = true;
 int shelf_scene_keep_colors(spine_kept_color *out, int cap, const struct bb_system **sys)
 {
 	*sys = NULL;

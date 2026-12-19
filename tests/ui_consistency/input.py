@@ -43,7 +43,7 @@ static u32 ui_moved(u32 keys){return keys&~KEY_A;}   /* ui.c: a move with A is t
 static struct { const flist_t *list; int n, row; bool whole; } drawn={0,0,-1,false};   /* what the last drawn frame showed */
 '''+'#include "ui_card_scroll.h"\n'+'\n'.join(function(n) for n in ['flist_dt','flist_update','flist_snap','flist_row_at','list_keys','ui_list_input',
  'ui_card_frame_step','card_update_flat','ui_list_input_wrap','card_input_flat','card_reveal_offset','ui_card_update_body',
- 'ui_card_readonly_scroll','room_card_touch','room_card_drawn','room_card_input','card_input','ui_card_input_body','ui_card_input_ends','ui_room_card_browser_input',
+ 'ui_card_readonly_scroll','room_card_touch','room_card_drawn','ui_card_mark_drawn','room_card_input','card_input','ui_card_input_body','ui_card_input_ends','ui_room_card_browser_input',
  'ui_card_update','ui_card_input'])+r'''
 /* one frame after input, as the app runs it: the update, then the draw (whose record of the lit row A acts on is
    the production room_card_drawn, called from ui_card_draw_body) */
@@ -246,6 +246,21 @@ int main(void){
   contact.held=false;
   ui_card_scroll_input(&scroll,&reader,12,0,contact);
   assert(reader.scroll==scroll.top);
+ }
+ { /* Regression: R15 Settings/Pause draw paths skip ui_card_draw() and call ui_card_mark_drawn() instead.
+      Without ui_card_mark_drawn(), Room mode masks A/Left/Right; after ui_card_mark_drawn(), all deliver cleanly. */
+  flist_t r15={0};int sel=1;
+  drawn.list=NULL;reveal=1.0f;room=true;
+  ui_card_update(&r15,sel,6);
+  assert(!(ui_card_input(&r15,6,&sel,KEY_A)&KEY_A));
+  assert(!(ui_card_input(&r15,6,&sel,KEY_LEFT)&KEY_LEFT));
+  assert(!(ui_card_input(&r15,6,&sel,KEY_RIGHT)&KEY_RIGHT));
+  ui_card_mark_drawn(&r15,6,sel);
+  assert((ui_card_input(&r15,6,&sel,KEY_A)&KEY_A)!=0);
+  assert((ui_card_input(&r15,6,&sel,KEY_LEFT)&KEY_LEFT)!=0);
+  assert((ui_card_input(&r15,6,&sel,KEY_RIGHT)&KEY_RIGHT)!=0);
+  assert((ui_card_input(&r15,6,&sel,KEY_CPAD_LEFT)&KEY_CPAD_LEFT)!=0);
+  assert((ui_card_input(&r15,6,&sel,KEY_CPAD_RIGHT)&KEY_CPAD_RIGHT)!=0);
  }
 
 }

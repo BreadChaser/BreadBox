@@ -84,6 +84,17 @@ int main(void)
 	for (int i = 0; i < 24; i++) assert(g[i] == 0x5a);
 	free(g);
 	assert(realloc(c, 0) == NULL);
+	/* realloc(NULL, n) is a first allocation: a small one from the pool, as malloc's (it went to the heap and could
+	 * pin it like any tiny block made between big ones); a big one from the heap */
+	void *volatile none = NULL;   /* a list's pointer, NULL at run time (a literal NULL is folded into malloc) */
+	void *first = realloc(none, 40), *big_first = realloc(none, 100);
+	assert(pooled(first) && !pooled(big_first));
+	free(first); free(big_first);
+	/* a kept string (a core setting) comes from the pool too: bb_smallheap_dup, not newlib's strdup */
+	char *kept = bb_smallheap_dup("pcsx_rearmed_frameskip_type"), *kept_big = bb_smallheap_dup(
+		"a value longer than the largest pool class, so it is a heap block that free() still returns correctly");
+	assert(kept && !strcmp(kept, "pcsx_rearmed_frameskip_type") && pooled(kept) && kept_big && !pooled(kept_big));
+	free(kept); free(kept_big);
 	/* heap blocks stay heap blocks, even when shrunk */
 	void *h = realloc(b, 8);
 	assert(h && !pooled(h));

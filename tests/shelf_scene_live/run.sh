@@ -13,7 +13,7 @@ for build in shipping fixtures; do
 	cc $flags -Wall -Wextra -Werror -c "$here/check.c" -o "$tmp/check.o"
 	cc $flags -w -c "$here/stubs.c" -o "$tmp/stubs.o"
 	for f in shelf_scene shelf_scene_spines shelf_scene_draw shelf_scene_title spine_caps spine_kept; do cc $flags -w -c "$src/app/ui/$f.c" -o "$tmp/$f.o"; done
-	for f in room_bbr shelf_frame; do cc $flags -w -c "$root/app/ui/$f.c" -o "$tmp/$f.o"; done
+	for f in room_bbr shelf_frame box_fallback; do cc $flags -w -c "$root/app/ui/$f.c" -o "$tmp/$f.o"; done
 	cc $flags "$tmp"/*.o -lm -o "$tmp/check-$build"
 	rm -f "$tmp"/*.o
 	echo "$build build:"

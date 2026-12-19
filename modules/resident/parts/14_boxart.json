@@ -1,0 +1,65 @@
+{
+  "name": "boxart",
+  "sources": [
+    "boxart.c"
+  ],
+  "headers": [
+    "boxart_io.h"
+  ],
+  "trampoline_ofiles": [
+    "boxart.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_boxart_serial_norm",
+    "mod_boxart_serial_from_cnf",
+    "mod_boxart_disc_serial",
+    "mod_boxart_title_key",
+    "mod_boxart_sanitize",
+    "mod_boxart_name_known",
+    "mod_boxart_candidates",
+    "mod_boxart_misses_load",
+    "mod_boxart_miss_known",
+    "mod_boxart_miss_add",
+    "mod_boxart_miss_remove",
+    "mod_boxart_misses_clear",
+    "mod_boxart_misses_save",
+    "mod_boxart_misses_free",
+    "mod_boxart_lists_boot",
+    "mod_boxart_stat_get",
+    "mod_boxart_stat_set",
+    "mod_boxart_user_get",
+    "mod_boxart_user_set",
+    "mod_boxart_user_clear"
+  ],
+  "api_header": "14_boxart.h",
+  "export": {
+    "field": "boxart",
+    "type": "bb_boxart_api",
+    "table": "boxart_api",
+    "methods": [
+      "bind",
+      "serial_norm",
+      "serial_from_cnf",
+      "disc_serial",
+      "title_key",
+      "sanitize",
+      "name_known",
+      "candidates",
+      "misses_load",
+      "miss_known",
+      "miss_add",
+      "miss_remove",
+      "misses_clear",
+      "misses_save",
+      "misses_free",
+      "lists_boot",
+      "stat_get",
+      "stat_set",
+      "user_get",
+      "user_set",
+      "user_clear"
+    ]
+  },
+  "runtime_inc": "14_boxart_runtime.inc",
+  "host_test": "14_boxart_test.inc"
+}

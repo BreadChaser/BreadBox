@@ -11,6 +11,8 @@
 #include "ui_words.h"
 #include "safefile.h"
 #include "postcard_files.h"
+#include "memory_cards.h"
+bool bb_save_continue_held;   /* the scripted board opens outside a Continue question */
 #include "../../core/libpcsxcore/psxcommon.h"
 #include "../../core/libpcsxcore/r3000a.h"
 #include "../../core/libpcsxcore/gpu.h"
@@ -35,20 +37,22 @@ bool __real_retro_unserialize(const void *data,size_t size){(void)data;(void)siz
 
 static bool ps1_head_ok(const void *h){return !strncmp(h,"STv4 PCSX",9) || !strncmp(h,"RASTATE",7);}
 safe_format_t emu_state_format(void){return (safe_format_t){PS1_STATE_SIZE,32,ps1_head_ok};}
+safe_format_t emu_prepare_state_load(void){return emu_state_format();}
 int dev_ui_take(void){return 0;}
+bool aptShouldClose(void){return false;}   /* the board leaves at once when the app is closing; the script never closes it */
 void emu_osd_alert(const char *text){(void)text;}
 bool video_snapshot(u16 *px,int w,int h){memset(px,0,(size_t)w*(size_t)h*2);return true;}
 bool C3D_TexInit(C3D_Tex *tex,u16 w,u16 h,int fmt){(void)fmt;tex->size=(u32)w*(u32)h*2;tex->data=calloc(1,tex->size);return tex->data!=NULL;}
 void C3D_TexFlush(C3D_Tex *tex){(void)tex;}
 void C3D_TexSetFilter(C3D_Tex *tex,int mag,int min){(void)tex;(void)mag;(void)min;}
 void C3D_TexDelete(C3D_Tex *tex){free(tex->data);tex->data=NULL;tex->size=0;}
-bool cards_backup_group(int card,char *group,size_t gl,char *ext,size_t el,const char **label){(void)card;(void)group;(void)gl;(void)ext;(void)el;(void)label;return false;}
-int card_saves(const void *data,size_t size){(void)data;(void)size;return 0;}
+card_list_result cards_list(card_copy_t **out,int *count){*out=NULL;*count=0;return CARD_LIST_READY;}
+int cards_copy_saves(card_copy_t *copy){(void)copy;return -1;}
 int cards_saves_now(int card){(void)card;return 0;}
-void bb_later_do(bb_later_task *t){t->fn(t->arg);t->state=BB_LATER_DONE;}
+void bb_later_do(bb_later_kind kind,bb_later_task *t){(void)kind;t->fn(t->arg);t->state=BB_LATER_DONE;}
 bool bb_later_done(bb_later_task *t){return t->state==BB_LATER_DONE;}
 void bb_continue_present_top(const char *t,C3D_Tex *tex,float w,float h,u32 s){(void)t;(void)tex;(void)w;(void)h;(void)s;}
-void bb_continue_present_card(const char *t,C3D_Tex *tex,float w,float h,u32 s,const char *sys,bool older,bool fail){(void)t;(void)tex;(void)w;(void)h;(void)s;(void)sys;(void)older;(void)fail;}
+void bb_continue_present_card(const char *t,C3D_Tex *tex,float w,float h,u32 s,const char *sys,bool older,const char *note){(void)t;(void)tex;(void)w;(void)h;(void)s;(void)sys;(void)older;(void)note;}
 const ui_button_t bb_continue_bar[4]={0};
 int bb_continue_input(u32 k,bool older){(void)k;(void)older;return 0;}
 
@@ -62,8 +66,13 @@ static void big_update(pc_view *v){(void)v;}
 #include "page_turn.h"
 #include "postcards-controller.inc"
 #include "postcards-trace.inc"
+static size_t older_bytes;
+size_t __real_fread(void *,size_t,size_t,FILE *);
+size_t __wrap_fread(void *p,size_t size,size_t n,FILE *f){
+ size_t got=__real_fread(p,size,n,f);older_bytes+=size*got;return got;
+}
 #include "ps1-slots-real.inc"
-#include "ps1-slots-view.inc"
+#include "../menu_overlay/board_host.inc"
 
 static void draw_tex(C3D_Tex *t,float x,float y,float w,float h,float z){(void)t;(void)x;(void)y;(void)w;(void)h;(void)z;}
 static void draw_preview(C3D_Tex *t,int sel,const char *empty,const char *line){(void)t;(void)sel;(void)empty;(void)line;}
@@ -74,7 +83,9 @@ static void draw_bottom(void *data)
 {
  browser_t *b=data;
  if(b->page==STATES_PAGE_SLOTS)ui_trace_postcards(&slot_view,pc_layout);
- else {int n=b->page==STATES_PAGE_RING?SLOTS:b->cards_n;int sel=b->page==STATES_PAGE_RING?b->ring_sel:b->card_sel;ui_trace_begin(b->page==STATES_PAGE_RING?"Auto-saves":"Memory cards",n,sel,(int)state_list.scroll_target);for(int i=0;i<n;i++)ui_trace_row(i,"Backup","",0);}
+ else {ui_trace_begin("Auto-saves",b->ring_n,b->ring_sel,0);
+  for(int i=0;i<b->ring_n;i++)ui_trace_row(i,state_label(i,b),state_value(i,b),0);}
+ if(b->page==STATES_PAGE_RING)ui_card_mark_drawn(&state_list,b->ring_n,b->ring_sel);   /* the real card draw marks the lit row drawn; A acts only on a row seen lit */
  ui_button_t bar[UI_BAR_MAX];ui_bar_draw(bar,states_bar(b,bar));
 }
 
@@ -121,28 +132,115 @@ static void gap_keys(char *out,size_t cap,char press,int gap)
 static bool interrupt_listing(void *unused){(void)unused;return false;}
 static void unavailable_backups(void)
 {
- browser_t b={.page=STATES_PAGE_RING};
- {bool loaded=false;ring_load(&b,"missing",&loaded);}assert(!strcmp(state_value(0,&b),"Empty"));
- release(&b);
- memset(&b,0,sizeof(b));b.page=STATES_PAGE_RING;
  history_set_checkpoint(interrupt_listing,NULL);
- {bool loaded=false;ring_load(&b,"ps1",&loaded);}
+ run_case("missing-history","..R.ab",false);
  history_set_checkpoint(NULL,NULL);
- assert(b.ring_n<0 && !strcmp(state_value(0,&b),"Unavailable"));
- ui_button_t bar[UI_BAR_MAX];int n=states_bar(&b,bar);
- for(int i=0;i<n;i++)assert(bar[i].key!=KEY_A);
- if(theme_is_room()) {
-  host_text_begin();backups_card(&b);host_text_on=false;
-  assert(host_text_find("Auto-saves")>=0 && host_text_find("Unavailable")>=0);
-  b.page=STATES_PAGE_CARDS;
-  host_text_begin();backups_card(&b);host_text_on=false;
-  assert(host_text_find("Memory cards")>=0 && host_text_find("No memory card copies yet")<0);
- }
- release(&b);
+ assert(sheet_result==BACKUP_BACK && strstr(sheet_words,"Unavailable"));
 }
+/* Undo of a save-over with a full ring, the undo target the OLDEST entry: the slot's save joins the ring, which retires the
+ * oldest, so the swap's own addition spares the target it is about to move into the slot. */
+static void swap_with_full_ring(void)
+{
+ hist_entry_t moved;char slot[64]="swap.st7",thm[64]="swap.st7.thm";
+ for(int i=0;i<HIST_RING;i++){char p[64];snprintf(p,sizeof(p),"sw-%d.st7",i);write_real_ps1_state(p,(u8)(0x30+i),1762905540u+(u32)i);assert(history_adopt("swapgroup",HIST_SAVE,".st7",p,NULL,0,NULL));}
+ write_real_ps1_state(slot,0x7F,1762990000u);
+ hist_entry_t all[HIST_RING+2];int n=history_list("swapgroup",false,all,HIST_RING+2);assert(n==HIST_RING);
+ hist_entry_t oldest=all[n-1];
+ assert(states_swap_slot(slot,thm,"swapgroup",&oldest,&moved)==1);   /* the oldest came back into the slot */
+ {FILE *f=fopen(slot,"rb");u8 head[80];assert(f && fread(head,1,80,f)==80 && head[64]==0x30);fclose(f);}
+ assert(history_list("swapgroup",false,all,HIST_RING+2)==HIST_RING && !strcmp(all[0].path,moved.path));   /* the slot's former save took its place */
+ /* a swap into a vacant slot adds nothing: nothing to spare, the ring is as it was */
+ assert(remove(slot)==0 && states_swap_slot(slot,thm,"swapgroup",&all[HIST_RING-1],&moved)==0);
+ assert(history_list("swapgroup",false,all,HIST_RING+2)==HIST_RING-1);
+}
+/* The Auto-saves list is read again when the ring can have changed while the board stays open (a postcard deleted into
+ * it, a lid closed: the sleep hook saves a Continue point whose backup joins a full ring and retires the oldest entry).
+ * Picking the last row must then give an entry that exists. */
+static hist_entry_t ring_stale_oldest;
+static aptHookFn host_apt_hook;   /* the one hook the board registers (its guard): the harness calls it as the system would */
+void aptHook(aptHookCookie *c,aptHookFn f,void *p){(void)c;(void)p;host_apt_hook=f;}
+void aptUnhook(aptHookCookie *c){(void)c;host_apt_hook=NULL;}
+static void rotate_ring_and_sleep(void)
+{
+ write_real_ps1_state("rotate.sta",0xC1,1762999800u);
+ assert(history_adopt("ps1",HIST_EXIT,".sta","rotate.sta",NULL,1762999800u,NULL));   /* the ring was full: the oldest is gone */
+ host_apt_hook(APTHOOK_ONSLEEP,NULL);                                              /* the board's guard counts the sleep */
+}
+static int stale_ring_pick(const char *keys,int first_page,hist_entry_t *picked)
+{
+ int slot=0;states_pick_t pick={.page=first_page};
+ script_quiet=true;setup("ring-stale",keys);
+ int answer=states_run(false,"ps1","Test PS1",&slot,&pick);
+ script_quiet=false;assert(answer==STATES_PAGE_RING && pick.page==answer);*picked=pick.entry;return sheet_result;
+}
+static void ring_list_follows_the_ring(void)
+{
+ hist_entry_t e[2*HIST_RING],picked;
+ for(int round=0;round<2;round++){
+  for(int i=0;i<HIST_RING;i++){char p[64];snprintf(p,sizeof(p),"rs-%d.sta",i);write_real_ps1_state(p,(u8)(0x20+i),1762905540u+(u32)i);assert(history_adopt("ps1",round?HIST_TIMER:HIST_SAVE,".sta",p,NULL,1762905540u+(u32)i,NULL));}
+  int n=history_list("ps1",false,e,2*HIST_RING);
+  assert(n==HIST_RING+round);
+  ring_stale_oldest=e[round?0:n-1];
+  if(!round){   /* a postcard deleted into the full ring, then back to Auto-saves without leaving the board */
+   write_real_ps1_state("ps1.st0",0x61,1762905600u);
+   assert(stale_ring_pick("..R.L.x...x........R...d.d.d.d.d.d.d.d.d.........a........",STATES_PAGE_SLOTS,&picked)==BACKUP_STATE);
+  } else {      /* a lid closed with the list open */
+   script_event=rotate_ring_and_sleep;
+   assert(stale_ring_pick("..R.S...d.d.d.d.d.d.d.d.d.d.........a........",STATES_PAGE_SLOTS,&picked)==BACKUP_STATE);
+   script_event=NULL;
+  }
+  assert(access(ring_stale_oldest.path,F_OK)!=0 && strcmp(picked.path,ring_stale_oldest.path) && access(picked.path,F_OK)==0);   /* the evicted row is gone from the list; the last row that exists is picked */
+ }
+}
+static bool home_point_probe(hist_entry_t *entry,bool previous,bool verify)
+{
+ (void)verify;
+ return !previous && safe_verify(entry->path,"point",5);
+}
+
+static void home_labels_match_in_backups(void)
+{
+ const char *groups[]={"ps1-home","cart-home"};
+ const char *exts[]={".sta",".state10"};
+ const hist_kind_t kinds[]={HIST_EXIT,HIST_HOME};   /* PlayStation's frozen HOME stamp is EXIT. */
+ unsigned suspended=0;
+ hist_entry_t choice;
+ char ps1_row[sizeof(sheet_words)];
+ const time_t original_now=history_fake_now;
+ history_fake_now=1762905540;
+ for(int i=0;i<2;i++){
+  assert(history_add(groups[i],kinds[i],exts[i],"point",5));
+  const backup_request request={
+   .group=groups[i],.current="no-current-home-point",.probe=home_point_probe,
+   .ps1=i==0,.choice=&choice,.suspended=&suspended
+  };
+  setup("backup-home-label","..b");
+  script_quiet=true;
+  assert(backup_open(&request)==BACKUP_BACK);
+  script_quiet=false;
+  assert(strstr(sheet_words,"Auto-saves On quit"));
+  if(i==0)snprintf(ps1_row,sizeof ps1_row,"%s",sheet_words);
+  else assert(!strcmp(ps1_row,sheet_words));
+ }
+ history_fake_now=original_now;
+ assert(ui_text_width(NULL,UI_FONT_BODY,"While playing")<=116);
+ assert(ui_text_width(NULL,UI_FONT_BODY,"On quit")<=116);
+}
+
 int main(int argc,char **argv)
 {
  assert(argc==2&&!FT_Init_FreeType(&ft));assert(!FT_New_Face(ft,getenv("PSX3D_TITLE_FONT"),0,&title_face));assert(!FT_New_Face(ft,getenv("PSX3D_BODY_FONT"),0,&body_face));config_reset_defaults();g_cfg.theme=theme_from_saved_id(argv[1]);history_set_root("history");
+ write_real_ps1_state("probe.sta.bak",0x42,1762905540u);
+ older_bytes=0;assert(ps1_older("probe",NULL)==1 && older_bytes==32+sizeof(state_trailer_t));
+ static u16 px[TW*TH];px[0]=42;
+ write_real_ps1_state("probe.sta",0x42,1762905540u);
+ assert(state_thumb_save_at("probe",STATE_AUTO,px,1762905599u));
+ assert(!remove("probe.sta"));
+ assert(!rename("probe.sta.thm","probe.sta.thm.bak"));
+ hist_entry_t backup={.path="probe.sta.bak",.when=1762905540u};
+ px[0]=0;assert(ps1_history_picture(&backup,px) && px[0]==42);
+ backup.when++;assert(!ps1_history_picture(&backup,px));
+ assert(!remove("probe.sta.bak"));
  write_real_ps1_state("ps1.st0",0x42,1762905540u);
  run_case("load","..a",false);run_case("replace-cancel","..a.b.b",true);
  /* A replace or a toss asks first; its confirm is the same button again and counts only once the question has been visible
@@ -167,19 +265,23 @@ int main(int argc,char **argv)
   int after=0;for(int i=1;i<=9;i++){snprintf(st,sizeof(st),"ps1.st%d",i);after+=access(st,F_OK)==0;}
   assert(after==before);}
  run_case("empty-save","..a",true);run_case("all-slots","..d.d.d.d.r.r.u.u.l.l.b",true);
- run_case("backup-pages","..r.d.u.r.d.u.l.l.b",false);run_case("backup-ends","..R.u.u.d.R.u.L.L.b",false);run_case("touch-slot","..t.b",true);
+ run_case("backup-pages","..r.d.u.r.d.u.l.l.b",false);run_case("backup-ends","..R.u.u.d.L.R.u.L.b",false);run_case("touch-slot","..t.b",true);
  hist_entry_t entries[4];assert(history_list("ps1",false,entries,4)==1);
  FILE *saved=fopen(entries[0].path,"rb");assert(saved);
  u8 head[68]={0};assert(fread(head,1,sizeof(head),saved)==sizeof(head));fclose(saved);
  assert(!memcmp(head,"STv4 PCSX v5.0",14) && head[64]==0x42);
+
+ ring_list_follows_the_ring();
+ swap_with_full_ring();
  unavailable_backups();
+ home_labels_match_in_backups();
  if(!theme_is_room()) {
   unsigned kept=sound;pc_view v;pc_open(&v,false,false,"Test","PS1");
   for(int i=0;i<PC_SLOTS;i++)v.card[i].used=true;
   for(int i=0;i<60;i++)pc_tick(&v,1/60.0f);
   assert(v.card[0].lift>.99f);
   float x,y,w,h,t;pc_layout(&v,0,&x,&y,&w,&h,&t);
-  fake_touch=(touchPosition){(u16)x,(u16)(y-h/2-1)};
+  fake_touch=(touchPosition){(u16)x,(u16)(y-h/2-UI_PC_LIFT_Y-2)};   /* above the lifted card, in the gap to the strip: as drawn, no card */
   u32 k=KEY_TOUCH;assert(!pc_input(&v,&k) && v.sel==0);
   fake_touch=(touchPosition){(u16)x,(u16)y};k=KEY_TOUCH;assert(pc_input(&v,&k));
   sound=kept;

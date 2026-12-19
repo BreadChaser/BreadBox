@@ -2,8 +2,11 @@
 #include "spine_finish.h"
 #include "spine_paper.h"
 #include "spine_kept.h"
+#include "spine_direction.h"
+#include "spine_recipe.h"
 #include "covers_match.h"
 #include "look_theme.h"
+#include "box_fallback.h"
 // The 0.9.5 look (A1 stock, B2 finish and light) is the default; BB_SHELF_FLAT_LOOK builds trunk's flat spines.
 #ifdef BB_SHELF_FLAT_LOOK
 #define LOOK_FN
@@ -365,12 +368,124 @@ BB_MENU_CODE static bool spine_art_draw(const spine_art *art, float cx, float mi
 	return true;
 }
 
+#ifdef BB_NES_STUDIO
+#include "resident_module.h"
+
+/* Keep the shelf atlas and GPU commands in the app. */
+
+static BB_MENU_CODE
+void upright_print(C3D_Tex *texture, float left, float bottom, float right, float top,
+               float cx, float y, float w, float h, u32 underprint)
+{
+	float x = roundf(cx - w / 2);
+	y = roundf(y);
+	const float p[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
+	float uv[4][2];
+	bb_spine_logo_uv(left, bottom, right, top, uv);
+	if (underprint) {
+		const float step = top - bottom;
+		const u32 tint[4] = {underprint, underprint, underprint, underprint};
+		for (int i = 0; i < 4; i++) uv[i][1] -= step;
+		shelf_scene_tquad(texture, p, uv, tint);
+		for (int i = 0; i < 4; i++) uv[i][1] += step;
+	}
+	const u32 white[4] = {0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff};
+	shelf_scene_tquad(texture, p, uv, white);
+}
+
+static BB_MENU_CODE
+void upright_foot(const bb_spine_recipe_api *api, const bb_system_t *system, float cx, float y, float w, float h)
+{
+	const logo_t *mark = logo_of(system);
+	if (!mark) return;
+	bb_spine_oval_layout layout;
+	if (!api->oval(mark->tex.data, mark->tex.width, mark->tex.height, mark->u, mark->v, y, w, h, &layout)) return;
+	upright_print((C3D_Tex *)&mark->tex, 0, layout.uv_bottom, mark->u, 1, cx, layout.top, layout.width, layout.length, 0);
+}
+
+static __attribute__((noinline, section(".bb_menu.text.upright_stock")))
+u32 upright_stock(const shelf_box *b, const bb_spine_recipe_api *api)
+{
+	const u32 stock = api ? api->stock(b->title, b->accent) : b->accent;
+	if (stock) return stock;
+#ifdef BB_SHELF_FLAT_LOOK
+	return clamp_lightness(placeholder(b, 1), .18f, .82f);
+#else
+	return abgr(box_stock(b, 0));
+#endif
+}
+
+static BB_MENU_CODE
+bool upright_bake(shelf_box *b, const spine_art *art, float x, float y, float w, float h)
+{
+	const bb_resident_exports *exports = bb_resident_exports_get();
+	const bb_spine_recipe_api *api = exports ? exports->spine_recipe : NULL;
+	u32 stock = upright_stock(b, api);
+	rect(x, y, w, h, stock);
+	spine_finish(x, y, w, h, SPINE_FINISH_CARTON, stock, hashc(b->key));
+	const float cx = x + w / 2;
+	if (api) upright_foot(api, b->system, cx, y, w, h);
+	const float head = y + h * .04f, room = h * .52f;
+	if (art->tex) {
+		const Tex3DS_SubTexture *sub = &art->sub;
+		const bool recipe = art->publisher == BB_SPINE_RECIPE_ART;
+		const float inset = bb_spine_title_width(w);
+		float across = w - 2, length = room, natural_length = room;
+		u32 underprint = 0;
+		if (!recipe) {
+			const float scale = fminf(2, fminf(inset / sub->height, room / sub->width));
+			across = scale * sub->height;
+			natural_length = scale * sub->width;
+			length = bb_spine_logo_length(sub->width, sub->height, scale, room, 1);
+			int paper = (54 * ch(stock, 0) + 183 * ch(stock, 1) + 19 * ch(stock, 2)) >> 8;
+			if (abs(paper - art->light) < 64) underprint = art->light >= 128 ? 0xff080808 : 0xfffffbf8;
+		}
+		if (recipe || bb_spine_logo_readable(natural_length, inset)) {
+			upright_print(art->tex, sub->left, sub->bottom, sub->right, sub->top, cx, head,
+			              fmaxf(1, roundf(across)), fmaxf(1, roundf(length)), underprint);
+			return true;
+		}
+	}
+	u32 ink = stock == 0xff100e0e ? shelf_scene_rgba(242, 240, 234, 255) : shelf_carton_ink(stock);
+	/* Long titles use smaller glyphs. Keep their thin sampled strokes
+	 * without filling the counters in the normal-size lettering. */
+	const bool thin = strlen(b->title) > 18;
+	if (thin) {
+		C2D_Flush();
+		C3D_AlphaTest(true, GPU_GEQUAL, 0x18);
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+	}
+	shelf_scene_spine_title(b->title, cx, head, head, room, w, 20, ink, 0);
+	if (thin) {
+		C2D_Flush();
+		C3D_AlphaTest(false, GPU_ALWAYS, 0);
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+	}
+	/* An unreadable cut has been handled. Rebake only if higher resolution art arrives. */
+	return art->tex != NULL;
+}
+#endif
+
 // One spine into its cell, K texels per close-up pixel. Jewel
 // cases by the game's region: North America black, PAL black or dark blue with a PAL tag
 // and a light foot band, Japan a white spine card with the product code at the foot.
 // Cartons: a real spine scan when there is one, else one solid colour from the cover's
 // dominant saturated colour. The game logo or title sits above the plain-text credit.
 // No slot numbers on any box. Called with the atlas bound.
+// Before a carton has cover colors, use the stock that its generated front prints on.
+static __attribute__((noinline, section(".bb_menu.text.carton_stock"))) u32 carton_stock(const shelf_box *b)
+{
+	if (b->accent) return b->accent;
+	const bb_package *package = box_package(b);
+	box_front_style style = box_front_choose(package ? package->fallback_front : BOX_FRONT_NONE, b->color != 0, true);
+	if (style == BOX_FRONT_CARTON) return BOX_FRONT_CHARCOAL_ABGR;
+#ifdef BB_SHELF_FLAT_LOOK
+	return clamp_lightness(placeholder(b, 1), .18f, .82f);
+#else
+	return abgr(box_stock(b, 0));
+#endif
+}
+
 LOOK_FN static bool bake(shelf_box *b, int cell, const spine_art *art)
 {
 	const bb_package *pk = b->system->package;
@@ -388,11 +503,7 @@ LOOK_FN static bool bake(shelf_box *b, int cell, const spine_art *art)
 		return false;
 	}
 	if (!cased) {
-#ifdef BB_SHELF_FLAT_LOOK
-		u32 c = b->accent ? b->accent : clamp_lightness(placeholder(b, 1), .18f, .82f);
-#else
-		u32 c = b->accent ? b->accent : abgr(box_stock(b, 0));   // A1: the system's paper until the cover is there
-#endif
+		u32 c = carton_stock(b);
 		u32 ink = shelf_carton_ink(c);   // the higher-contrast ink on this stock
 		rect(x, y, w, h, c);   // printed ink: no white wash or clipped highlight
 #ifndef BB_SHELF_FLAT_LOOK
@@ -472,6 +583,22 @@ LOOK_FN static bool bake(shelf_box *b, int cell, const spine_art *art)
 	rect(x, y + h - K, w, K, edge);
 	return printed;
 }
+
+#ifdef BB_NES_STUDIO
+static BB_MENU_CODE
+bool bake_studio_spine(shelf_box *b, int cell, const spine_art *art)
+{
+	const bb_package *package = b->system->package;
+	if (!package || !package->upright_spine) return bake(b, cell, art);
+	int x, y;
+	cell_rect(cell, &x, &y);
+	const float scale = shelf_scene_view->rows[shelf_scene_state.cell_row].s;
+	return upright_bake(b, art, x, y, spine_width(b), K * px_of(b->h, scale));
+}
+#define BAKE_SPINE bake_studio_spine
+#else
+#define BAKE_SPINE bake
+#endif
 
 static BB_MENU_CODE int add_spine_candidates(int *visible, int count, const int *extra, int n)
 {
@@ -565,7 +692,9 @@ BB_MENU_CODE void shelf_scene_bake_pending(void)
 	for (int k = 0; k < candidates && svcGetSystemTick() - start < budget; k++) {
 		shelf_box *b = &row->box[visible[k]];
 		spine_art logo = {0};
-		if (!spine_art_get(b, k, &logo) && offered < OFFERS_PER_FRAME) {
+		int painted = shelf_scene_cell_of(b);   // a drawing holds the logos' memory: a painted spine waits (covers_spine_trim)
+		if (!spine_art_get(b, k, &logo) && offered < OFFERS_PER_FRAME &&
+		    !(painted >= 0 && shelf_scene_state.cell[painted].game_logo == 2 && covers_spine_held())) {
 			spine_offer(b, k);
 			offered++;
 		}
@@ -630,7 +759,7 @@ BB_MENU_CODE void shelf_scene_bake_pending(void)
 			C2D_SceneBegin(shelf_scene_state.atlas_rt[bound]);
 			C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 		}
-		bool printed = bake(b, c, &art[i]);
+		bool printed = BAKE_SPINE(b, c, &art[i]);
 		shelf_scene_state.cell[c].game_logo = printed ? (art[i].lowres ? 1 : 2) : 0;
 		shelf_scene_state.cell[c].system = b->system;
 		shelf_scene_state.cell[c].row = b->row;

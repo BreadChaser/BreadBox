@@ -36,7 +36,7 @@ def main():
     assert re.search(r'mul r5\.xyz, lscale\.xxx, inclr\.xyz', mesh), 'room.v.pica: the mesh path must scale its colour by lscale.x'
     assert not re.search(r'\bkc\.x', vs), 'room.v.pica: the fixed 1/510 scale (kc.x) is back'
 
-    load = body(scene, 'static bool load(void)')
+    load = body(scene, 'bool load(void)')
     d = re.search(r'room_dither_set\(post \? post\[0\] : 1\)', load)
     assert d and 'room_anchor(&S.f, "post")' in load, 'load(): the dither strength must come from the post anchor'
     assert d.start() < load.index('final_pass_make();'), 'load(): the dither strength is set after the pass is made'

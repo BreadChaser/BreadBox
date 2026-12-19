@@ -28,6 +28,7 @@ static void snapshot(const char *event)
  /* The active look value is intentionally different; every other field is compared. */
  if(level(&state)->page==PAGE_CUSTOMIZE) {
   ui_trace_begin("Customize",state.count,level(&state)->selected,(int)state.list.scroll_target);
+  trace_state.card=true;
   for(int i=0;i<state.count;i++)ui_trace_row(i,state.rows[i].row.label,i?state.rows[i].row.value:"Theme",state.rows[i].row.kind==BB_ROW_HEADING);
   ui_button_t b[UI_BAR_MAX];int n=settings_bar(&state,b);for(int i=0;i<n;i++)ui_trace_button(b[i].key,b[i].label,0,0,0,0);
  }
@@ -70,6 +71,7 @@ static void touch_focus(int id)
  fake_touch=(touchPosition){UI_CARD_X+20,origin+(int)lroundf((i+0.5f-state.list.scroll)*UI_CARD_ROW)};
  key(KEY_TOUCH,"touch");
 }
+#include "game_shortcuts.inc"
 int main(int argc,char **argv)
 {
  assert(argc==2);assert(!FT_Init_FreeType(&ft));
@@ -86,12 +88,13 @@ int main(int argc,char **argv)
  key(KEY_RIGHT,"hotkey");
  assert(config_commits==commits+1);
  target(APP_SIDE);
+ int original_side=effective_rail_side();
  commits=config_commits;
  key(KEY_RIGHT,"touch-side");
- assert(config_commits==commits+1 && control_side());
+ assert(config_commits==commits+1 && config_rail_side()!=original_side);
  key(KEY_LEFT,"touch-side-back");
- assert(config_commits==commits+2 && !control_side());
- assert(contains(PSX3D_CONFIG,"touch_click_left=0\n"));
+ assert(config_commits==commits+2 && config_rail_side()==original_side);
+ assert(contains(PSX3D_CONFIG,original_side?"action_rail_side=right\n":"action_rail_side=left\n"));
  key(KEY_B,"back-settings");
 {  /* a move and A in one poll is the move only (ui_moved): a tap on another row with A on the top page: the page
      stays, nothing opens */
@@ -152,5 +155,7 @@ int main(int argc,char **argv)
  key(KEY_B,"back-settings");target(APP_COLLECTION);key(KEY_A,"collection");target(APP_IMPORT);key(KEY_A,"import");key(KEY_B,"back-settings");
  target(APP_UPDATES);key(KEY_A,"updates");target(APP_ABOUT);key(KEY_A,"about");target(APP_CREDITS);key(KEY_A,"credits");target(APP_INSTALL);key(KEY_A,"install-help");target(APP_WELCOME);key(KEY_A,"welcome");key(KEY_B,"back-settings");
  assert(!key(KEY_B,"close"));system_open(&state,NULL);free(state.rows);state.rows=NULL;active=false;
- printf("END %u file=%u\n",step,file_hash());return 0;
+ printf("END %u file=%u\n",step,file_hash());
+ game_shortcut_contract();
+ return 0;
 }

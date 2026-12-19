@@ -14,3 +14,6 @@ for mapper in mbc1 mbc1m mbc2 plain battery; do
   gzip -dc "tests/gb_cart/legacy/$mapper.state.gz" > "$work/$mapper.state"
   "$work/banking" "$mapper" "$work/$mapper.gb" "$work/$mapper.state"
 done
+"$work/banking" nt_new "$work/nt_new.gb"
+"$work/banking" nt_new_small "$work/nt_new_small.gb"
+"$work/banking" bbd "$work/bbd.gb"

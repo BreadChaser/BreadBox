@@ -89,6 +89,7 @@ static bool spine_art_get(const shelf_box *b,int rank,spine_art *art)
  return true;
 }
 static void spine_offer(const shelf_box *b,int rank){(void)b;(void)rank;}
+static bool covers_spine_held(void){return false;}   /* no drawing holds the logos' memory (tests/shelf/spine_finish.c) */
 /* The card's game logo for a spine (covers_spine_due): 0 none coming, 1 still being read, 2 uploaded, 3 low-resolution. */
 static int game_logo_due;
 static bool covers_spine_kept_color(const char *key,unsigned *color,unsigned *accent,bool *nocover){(void)key;(void)color;(void)accent;(void)nocover;return false;}
@@ -97,6 +98,7 @@ static int spine_due(const shelf_box *b){return b==logo_box?game_logo_due:0;}
 static const shelf_box *card_box;
 static bool spine_on_card(const shelf_box *b){return b->logo || b==card_box;}
 static bool bake(shelf_box *b,int c,const spine_art *art){(void)b;(void)c;bakes++;return art->tex!=NULL;}
+#define BAKE_SPINE bake   /* The scheduler uses the regular paint substitute in this fixture. */
 static void C2D_SceneBegin(int n){(void)n;}
 static void C3D_DepthTest(bool b,int a,int c){(void)b;(void)a;(void)c;}
 static void C2D_Flush(void){}

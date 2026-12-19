@@ -18,7 +18,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-VENDORED = ('core/', 'gba-core/', 'psx3d/vendor/', 'systems/gb/core/', 'systems/nes/core/', 'assets/romfs/')
+VENDORED = ('core/', 'gba-core/', 'psx3d/vendor/', 'systems/gb/core/', 'systems/nes/core/',
+            'systems/snes/core/', 'assets/romfs/')
 SELF = 'tests/repo_hygiene/'
 # Data, not notes: candidate widescreen patches the catalog points at.
 ALLOWED = ('tools/widescreen/research/',)

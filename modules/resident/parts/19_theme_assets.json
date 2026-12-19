@@ -1,0 +1,44 @@
+{
+  "name": "theme_assets",
+  "sources": [
+    "theme_assets.c"
+  ],
+  "headers": [
+    "theme_assets.h",
+    "theme_assets_io.h"
+  ],
+  "trampoline_ofiles": [
+    "theme_assets.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_theme_assets_bind",
+    "mod_theme_assets_png_probe",
+    "mod_theme_assets_wav_parse",
+    "mod_theme_assets_load",
+    "mod_theme_assets_sync_active",
+    "mod_theme_assets_load_preview",
+    "mod_theme_assets_icon_slot_by_name"
+  ],
+  "api_header": "19_theme_assets.h",
+  "export": {
+    "field": "theme_assets",
+    "type": "bb_theme_assets_api",
+    "table": "theme_assets_api",
+    "methods": [
+      "bind",
+      "model_name",
+      "sync_active",
+      "notify_theme_change",
+      "release_top",
+      "restore_top",
+      "load_preview",
+      "release_preview",
+      "shutdown",
+      "image",
+      "body_font",
+      "font_gen"
+    ]
+  },
+  "runtime_inc": "19_theme_assets_runtime.inc",
+  "host_test": "19_theme_assets_test.inc"
+}

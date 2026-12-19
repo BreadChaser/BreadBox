@@ -84,6 +84,8 @@ bool bb_index_defer_low(void (*f)(void *),void *a)
 }
 bool bb_index_cancelled(void){return close_worker;}
 bool bb_save_background_idle(void){return idle;}
+static unsigned continue_epochs;   /* Home's Continue boundary: moved once per import that published a point */
+void bb_later_continue_changed(void){continue_epochs++;}
 bool bb_session_active(void){return game_live;}
 void log_printf(const char *s,...){if(strstr(s,"retirement waiting"))cleanup_wait_logs++;if(strstr(s,"waiting for validation memory"))memory_wait_logs++;if(strstr(s,"validation memory available"))memory_ready_logs++;if(strstr(s,"deferred until next launch"))memory_deferred_logs++;}
 bool ui_postcard_failure_draw(void){return false;}
@@ -142,7 +144,7 @@ int main(void)
  assert(bb_writers_busy() && !bb_writers_try_exclusive());
  available=true;breadbox_import_poll();assert(job && !runs); // room can draw before callback
  {unsigned kinds;assert(!breadbox_import_settled(&kinds));}   /* the welcome waits for it */
- tick();assert(steps>=1 && !finished && bb_writers_busy());drain();assert(!bb_writers_busy());assert(runs==1 && finished && applies==1 && commits==1 && continued==1);
+ tick();assert(steps>=1 && !finished && bb_writers_busy());drain();assert(!bb_writers_busy());assert(runs==1 && finished && applies==1 && commits==1 && continued==1 && continue_epochs==1);
  breadbox_import_notice();assert(notices==1);assert(strstr(notice,"PSX3D: 42 copied; 0 backups"));
  assert(breadbox_import_pause() && finished);breadbox_import_resume();
  for(int i=0;i<100;i++)breadbox_import_start(true);

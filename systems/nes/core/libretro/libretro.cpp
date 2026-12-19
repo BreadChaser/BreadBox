@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include "Nes_Emu.h"
 #include "Nes_Cart.h"
+#include "Nes_Mapper.h"
+#include "../../nes_header.h"
+#include "../../nes_cheat_code.h"
 #include "nes_util.h"
 #include <stdio.h>
 #include "Data_Reader.h"
@@ -30,17 +33,13 @@
 // at the libretro API boundary (retro_game_geometry.aspect_ratio is a float).
 
 static Nes_Emu *emu;
-struct bb_nes_cheat { bool enabled; unsigned address,value; char genie[9]; };
-static bb_nes_cheat bb_cheats[20][64];
-static unsigned bb_cheat_lengths[20];
-// Original PRG permits reversible Game Genie changes, including compare codes.
-static uint8_t *bb_original_prg;
+static bb_nes_cheat_code bb_cheats[BB_NES_CHEAT_SLOTS][BB_NES_CHEAT_PARTS];
+static unsigned bb_cheat_lengths[BB_NES_CHEAT_SLOTS];
 static void bb_apply_ram_cheats() {
  if(!emu)return;
- for(unsigned i=0;i<20;i++)for(unsigned j=0;j<bb_cheat_lengths[i];j++)if(bb_cheats[i][j].enabled) {
-  unsigned a=bb_cheats[i][j].address;
-  if(a<0x2000)emu->low_mem()[a&0x7ff]=bb_cheats[i][j].value;
-
+ for(unsigned i=0;i<BB_NES_CHEAT_SLOTS;i++)for(unsigned j=0;j<bb_cheat_lengths[i];j++) {
+  const bb_nes_cheat_code &code=bb_cheats[i][j];
+  if(!code.genie[0])emu->low_mem()[code.address & (Nes_Emu::low_mem_size - 1)] = code.value;
  }
 }
 
@@ -48,6 +47,7 @@ static void bb_apply_ram_cheats() {
 // Cached result of retro_serialize_size; populated lazily on first call and
 // invalidated on every retro_load_game / retro_unload_game.
 static size_t cached_state_size = 0;
+static size_t cached_container_size = 0;
 
 static retro_video_refresh_t video_cb;
 static retro_audio_sample_t audio_cb;
@@ -78,6 +78,10 @@ static bool use_overscan;
 #else
 static bool use_overscan_v;
 static bool use_overscan_h;
+static bool full_vertical_picture()
+{
+	return use_overscan_v || (emu && emu->pal());
+}
 #endif
 static bool up_down_allowed = false;
 static bool libretro_supports_bitmasks = false;
@@ -642,10 +646,10 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
    unsigned height = Nes_Emu::image_height - (use_overscan   ? 0 : 16);
 #else
    unsigned width  = Nes_Emu::image_width  - (use_overscan_h ? 0 : 16);
-   unsigned height = Nes_Emu::image_height - (use_overscan_v ? 0 : 16);
+   unsigned height = Nes_Emu::image_height - (full_vertical_picture() ? 0 : 16);
 #endif
 
-   const retro_system_timing timing = { Nes_Emu::frame_rate, (double)audio_sample_rate };
+   const retro_system_timing timing = { emu ? emu->video_rate() : Nes_Emu::frame_rate, (double)audio_sample_rate };
    info->timing = timing;
 
    info->geometry.base_width   = width;
@@ -1398,9 +1402,9 @@ void retro_run(void)
 			   out_scanline[x] = retro_palette[in_scanline[x]];
 	   }
 
-	   video_cb(video_buffer + (use_overscan_v ? (use_overscan_h ? 0 : 8) : ((use_overscan_h ? 0 : 8) + 256 * 8)),
+	   video_cb(video_buffer + (full_vertical_picture() ? (use_overscan_h ? 0 : 8) : ((use_overscan_h ? 0 : 8) + 256 * 8)),
 		   Nes_Emu::image_width - (use_overscan_h ? 0 : 16),
-		   Nes_Emu::image_height - (use_overscan_v ? 0 : 16),
+		   Nes_Emu::image_height - (full_vertical_picture() ? 0 : 16),
 		   Nes_Emu::image_width * sizeof(uint16_t));
 #endif
    }
@@ -1442,6 +1446,8 @@ void retro_run(void)
 
 bool retro_load_game(const struct retro_game_info *info)
 {
+   if (!info || !info->data)
+      return false;
    struct retro_input_descriptor desc[] = {
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT,   "D-Pad Left" },
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,     "D-Pad Up" },
@@ -1505,7 +1511,7 @@ bool retro_load_game(const struct retro_game_info *info)
    if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt))
       return false;
 
-   free(bb_original_prg);bb_original_prg=NULL;memset(bb_cheats,0,sizeof(bb_cheats));memset(bb_cheat_lengths,0,sizeof(bb_cheat_lengths));
+   memset(bb_cheat_lengths,0,sizeof(bb_cheat_lengths));
    // Guard against a frontend that calls retro_load_game without a matching
    // retro_unload_game. The spec disallows it but well-behaved cores are
    // defensive about it anyway, since leaking the prior emu would also
@@ -1518,7 +1524,22 @@ bool retro_load_game(const struct retro_game_info *info)
    }
    cached_state_size = 0;
 
+   bb_nes_header header;
+   if (!bb_nes_header_read((const uint8_t *)info->data, info->size, info->size, &header) ||
+       !bb_nes_layout_supported(&header))
+      return false;
+   struct retro_variable region = {"quicknes_pal_hint", NULL};
+   enum bb_nes_region override_region = BB_NES_REGION_AUTO;
+   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &region) && region.value)
+   {
+      if (!strcmp(region.value, "PAL"))
+         override_region = BB_NES_REGION_PAL;
+      else if (!strcmp(region.value, "NTSC"))
+         override_region = BB_NES_REGION_NTSC;
+   }
+   bool pal = bb_nes_uses_pal(header.region, override_region, info->path);
    emu = new Nes_Emu;
+   emu->prepare_pal(pal);
    // These cache entries belong to the previous emulator instance. Reusing
    // them skips audio/impl initialization after a load/unload/load cycle.
    current_buffer = NULL;
@@ -1539,7 +1560,7 @@ bool retro_load_game(const struct retro_game_info *info)
 #endif
 
    Mem_File_Reader reader(info->data, info->size);
-   if (emu->load_ines(reader))
+   if (emu->load_ines(reader, pal))
    {
       delete emu;
       emu = NULL;
@@ -1571,7 +1592,7 @@ bool retro_load_game(const struct retro_game_info *info)
 
 void retro_unload_game(void)
 {
-   free(bb_original_prg);bb_original_prg=NULL;memset(bb_cheats,0,sizeof(bb_cheats));memset(bb_cheat_lengths,0,sizeof(bb_cheat_lengths));
+   memset(bb_cheat_lengths,0,sizeof(bb_cheat_lengths));
    if (emu)
       emu->close();
    delete emu;
@@ -1581,7 +1602,7 @@ void retro_unload_game(void)
 
 unsigned retro_get_region(void)
 {
-   return RETRO_REGION_NTSC;
+   return emu && emu->pal() ? RETRO_REGION_PAL : RETRO_REGION_NTSC;
 }
 
 bool retro_load_game_special(unsigned, const struct retro_game_info *, size_t)
@@ -1602,31 +1623,33 @@ size_t retro_serialize_size(void)
    if (emu->save_state(writer))
       return 0;
 
-   cached_state_size = writer.size();
+   // The file part, then the audio state (fixed size), so the sound goes on exactly after a load
+   cached_container_size = writer.size();
+   cached_state_size = cached_container_size + Nes_Emu::audio_state_bytes;
    return cached_state_size;
 }
 
 bool retro_serialize(void *data, size_t size)
 {
-   Mem_Writer writer(data, size);
-   bool okay = !emu->save_state(writer);
-   // Always snapshot audio buffer state. The snapshot is stored in
-   // process-local memory inside each Blip_Buffer (and friends), not in
-   // `data`, so within-session save->load round-trips now preserve audio
-   // exactly. Cross-session loads (close emulator, reopen, load file)
-   // still fall back to the fade-in path because the snapshot doesn't
-   // persist in the user buffer -- Restore is gated by an extra_valid
-   // sentinel that is false on a freshly constructed Blip_Buffer, so it
-   // becomes a no-op and the existing clear_sound_buf() fade kicks in.
-   emu->SaveAudioBufferState();
+   if (size != retro_serialize_size())
+      return false;
+   Mem_Writer writer(data, cached_container_size);
+   bool okay = !emu->save_state(writer) && writer.size() == cached_container_size;
+   if (okay)
+      emu->write_audio_state((uint8_t *)data + cached_container_size);
    return okay;
 }
 
 bool retro_unserialize(const void *data, size_t size)
 {
-   Mem_File_Reader reader(data, size);
-   bool okay = !emu->load_state(reader);
-   emu->RestoreAudioBufferState();
+   if (size != retro_serialize_size())
+      return false;
+   bool audio_valid = emu->check_audio_state((const uint8_t *)data + cached_container_size);
+   bool migrated = false;
+   Mem_File_Reader reader(data, cached_container_size);
+   bool okay = !emu->load_state(reader, audio_valid, &migrated);
+   if (okay && !migrated)
+      emu->read_audio_state((const uint8_t *)data + cached_container_size);
    return okay;
 }
 
@@ -1666,46 +1689,33 @@ size_t retro_get_memory_size(unsigned id)
 
 void retro_cheat_reset(void)
 {
- memset(bb_cheats,0,sizeof(bb_cheats));memset(bb_cheat_lengths,0,sizeof(bb_cheat_lengths));
- if(emu && bb_original_prg)memcpy((void *)emu->cart()->prg(),bb_original_prg,emu->cart()->prg_size());
- free(bb_original_prg);bb_original_prg=NULL;
+ memset(bb_cheat_lengths,0,sizeof(bb_cheat_lengths));
+ if(emu && emu->mapper())emu->mapper()->clear_game_genie();
 }
 
 void retro_cheat_set(unsigned index, bool enabled, const char *code)
 {
- if(index>=20 || !emu)return;
- memset(bb_cheats[index],0,sizeof(bb_cheats[index]));bb_cheat_lengths[index]=0;
- if(enabled && code && strlen(code)<1024) {
-  char text[1024];strcpy(text,code);char *cursor=text;
-  for(unsigned j=0;cursor && j<64;j++) {
-   char *next=strchr(cursor,'+');if(next)*next++=0;
-   while(*cursor==' ')cursor++;
-   char *end=cursor+strlen(cursor);while(end>cursor && end[-1]==' ')*--end=0;
-   unsigned a,v;char tail;bb_nes_cheat &entry=bb_cheats[index][j];
-   // Raw CPU RAM writes: AAAA:VV. ROM codes use the core's Game Genie decoder.
-   if(sscanf(cursor,"%4x:%2x%c",&a,&v,&tail)==2 && a<0x2000) {
-    entry.enabled=true;entry.address=a;entry.value=v;
-   } else {
-    game_genie_patch_t patch;
-    if(strlen(cursor)<=8 && !patch.decode(cursor)) {
-     entry.enabled=true;entry.address=0x8000;strcpy(entry.genie,cursor);
+ if(index>=BB_NES_CHEAT_SLOTS || !emu || !emu->mapper())return;
+ bb_cheat_lengths[index]=enabled ? bb_nes_cheat_parse(code,bb_cheats[index]) : 0;
+ Nes_Mapper& mapper=*emu->mapper();
+ bool prepared=false;
+ // The mapper prepends patches within each page. Walk backward so later codes
+ // still take precedence when more than one code matches the same address.
+ for(unsigned i=BB_NES_CHEAT_SLOTS;i--;) {
+  for(unsigned j=bb_cheat_lengths[i];j--;) {
+   const char *genie=bb_cheats[i][j].genie;
+   game_genie_patch_t patch;
+   if(!genie[0] || patch.decode(genie))continue;
+   if(!prepared) {
+    if(!mapper.begin_game_genie()) {
+     bb_cheat_lengths[index]=0;
+     return;
     }
+    prepared=true;
    }
-   bb_cheat_lengths[index]=j+1;cursor=next;
+   mapper.add_game_genie(patch);
   }
  }
- bool genie=false;
- for(unsigned i=0;i<20;i++)for(unsigned j=0;j<bb_cheat_lengths[i];j++)
-  genie|=bb_cheats[i][j].enabled && bb_cheats[i][j].genie[0];
- if(genie && !bb_original_prg) {
-  bb_original_prg=(uint8_t *)malloc(emu->cart()->prg_size());
-  if(bb_original_prg)memcpy(bb_original_prg,emu->cart()->prg(),emu->cart()->prg_size());
- }
- if(bb_original_prg) {
-  memcpy((void *)emu->cart()->prg(),bb_original_prg,emu->cart()->prg_size());
-  for(unsigned i=0;i<20;i++)for(unsigned j=0;j<bb_cheat_lengths[i];j++)if(bb_cheats[i][j].enabled && bb_cheats[i][j].genie[0]) {
-   game_genie_patch_t patch;if(!patch.decode(bb_cheats[i][j].genie))patch.apply(*const_cast<Nes_Cart *>(emu->cart()));
-  }
-  if(!genie){free(bb_original_prg);bb_original_prg=NULL;}
- }
+ if(prepared)mapper.apply_game_genie();
+ else mapper.clear_game_genie();
 }

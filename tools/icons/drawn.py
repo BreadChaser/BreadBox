@@ -4,7 +4,7 @@
   tools/icons/drawn.py [--update [dreamstale.bin]] [--preview out.png]
 
 `start` (UI_ICON_START, start over): a bar and PLAY's triangle pointing back at it, an outline at the stroke of
-the bar glyphs (the UI mock's glyph, devtools continue-card NOTES.md: one meaning per icon, the circular arrow
+the bar glyphs (one meaning per icon: the circular arrow
 already means Rescan). Drawn as 16x16 8-bit alpha, 16x16 samples a pixel, like pack.py's masks.
 
 --update rewrites the bar glyph section of the packed file in icons.tsv order: glyphs already in it are kept by

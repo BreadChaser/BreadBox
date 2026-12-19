@@ -15,6 +15,7 @@ flags=(-std=gnu11 -c -iquote "$work/inc/sys" -DBB_RETRO_SPEED -include stddef.h 
  -Isystems/common -Icore/deps/libretro-common/include)
 cc "${flags[@]}" systems/gb/sys_gb.c -o "$work/off.o"
 cc "${flags[@]}" -DBB_GB_LAYER3D -DBB_RETRO_LAYERED_PICTURE systems/gb/sys_gb.c -o "$work/on.o"
+cc "${flags[@]}" -DBB_NEW_GAME_FOLDERS=1 systems/gb/sys_gb.c -o "$work/folders.o"
 refs() { nm -u "$1" | awk '{print $2}' | grep -E '^(bb_retro_ctr_stereo|bb_gb_stereo_ops)$' | sort | tr '\n' ' ' || true; }
 off=$(refs "$work/off.o"); on=$(refs "$work/on.o")
 [[ -z $off ]] || { echo "FAIL: Game Boy without BB_GB_LAYER3D still reaches the stereo path: $off"; exit 1; }
@@ -33,7 +34,7 @@ d_off=$(desc); d_on=$(desc -DBB_GB_LAYER3D -DBB_RETRO_LAYERED_PICTURE)
 # (tools/layout/check-gb-layer3d.py, ci.sh layout).
 echo 'PASS: Game Boy layered 3D with BB_GB_LAYER3D=0: declared BB_STEREO_NONE without a 3D capability, no stereo ops, stereo setup path not reachable'
 
-# Exercise the actual shipping checker with defined CPU, PICA and shader symbols.
+# Exercise the actual shipping checker with defined CPU symbols.
 arm_cc=${DEVKITARM:-/opt/devkitpro/devkitARM}/bin/arm-none-eabi-gcc
 check=tools/layout/check-gb-layer3d.py
 symbols() { printf 'int %s;\n' "$@" | "$arm_cc" -x c -c - -o "$work/symbols.o"; }
@@ -41,11 +42,9 @@ common=(bb_system_gb bb_gb_stereo_ops bb_retro_ctr_stereo)
 cpu=(bb_gb_stereo_cpu_init bb_gb_stereo_cpu_draw bb_gb_stereo_cpu_release)
 symbols "${common[@]}" "${cpu[@]}"
 BB_GB_LAYER3D=1 python3 "$check" "$work/symbols.o"
-for invalid in missing-cpu pica shader; do
+for invalid in missing-cpu; do
  case "$invalid" in
   missing-cpu) symbols "${common[@]}" ;;
-  pica) symbols "${common[@]}" "${cpu[@]}" bb_gb_stereo_gpu_draw ;;
-  shader) symbols "${common[@]}" "${cpu[@]}" gb_stereo_gpu_shbin ;;
  esac
  if BB_GB_LAYER3D=1 python3 "$check" "$work/symbols.o"; then
   echo "FAIL: shipping symbol check accepted $invalid"

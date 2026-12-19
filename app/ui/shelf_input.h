@@ -46,3 +46,7 @@ static inline bool shelf_hold_action(shelf_hold *s, bool held, float now)
  if (s->fired || now - s->started < 1) return false;
  s->fired = true; return true;
 }
+
+// A list rebuilt in this frame takes no row input until one frame of it has been presented: a press or tap would hit
+// the rebuilt list's clamped selection, not what the player saw. While `unseen`, only `keep` (Back) passes.
+static inline unsigned shelf_unseen_keys(bool unseen, unsigned keys, unsigned keep) { return unseen ? keys & keep : keys; }

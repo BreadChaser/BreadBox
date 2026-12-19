@@ -58,5 +58,5 @@ s=s.replace('\tdev_shutdown();',test+'\n\tdev_shutdown();')
 # Relative source includes resolve from the original directory.
 with tempfile.TemporaryDirectory() as d:
  p=Path(d);src=p/'check.c';src.write_text(s.replace('../../../',str(r)+'/'))
- cmd=['cc','-D_GNU_SOURCE','-std=gnu11','-I'+str(r/'tests/app/host/skip'),'-Wall','-Wextra','-Werror','-Wno-format-truncation','-fsanitize=address,undefined','-I'+str(r/'core/deps/libretro-common/include'),'-I'+str(r/'app/ui'),'-I'+str(r/'include/breadbox'),'-I'+str(r/'platform/3ds'),'-I'+str(r/'systems/gba'),str(src),str(r/'systems/ps1/clip.c'),str(r/'systems/ps1/benchstate.c'),str(r/'tools/input-replay/mock-core.c'),'-lz','-o',str(p/'check')]
+ cmd=['cc','-D_GNU_SOURCE','-std=gnu11','-I'+str(r/'tests/app/host/skip'),'-Wall','-Wextra','-Werror','-Wno-format-truncation','-fsanitize=address,undefined','-I'+str(r/'core/deps/libretro-common/include'),'-I'+str(r/'app/ui'),'-I'+str(r/'include/breadbox'),'-I'+str(r/'platform/3ds'),'-I'+str(r/'systems/gba'),str(src),str(r/'systems/ps1/clip.c'),str(r/'systems/ps1/benchstate.c'),str(r/'app/services/bb_paths.c'),str(r/'tools/input-replay/mock-core.c'),'-lz','-o',str(p/'check')]
  subprocess.run(cmd,check=True);subprocess.run([str(p/'check')],cwd=d,check=True)

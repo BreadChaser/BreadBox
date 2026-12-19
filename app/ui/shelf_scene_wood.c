@@ -1,5 +1,9 @@
+#ifdef __3DS__
+#pragma GCC optimize("Oz")
+#endif
 #include "cold_code.h"
 #include "shelf_scene_internal.h"
+#include "bb_paths.h"
 
 const short shelf_scene_grain_region[G_COUNT][4] = {
 	{ 0, 0, 512, 64 }, { 0, 64, 512, 32 }, { 0, 96, 512, 32 }, { 0, 128, 256, 256 }, { 256, 128, 64, 256 },
@@ -164,7 +168,7 @@ static void grain_work(void *unused)
   if(grain_job.row>=shelf_scene_grain_region[grain_job.part][3]){grain_job.part++;grain_job.row=0;}
  }
  if(grain_job.part==G_COUNT && !bb_index_cancelled()) {
-  mkdir(PSX3D_DIR "/cache",0777);
+  mkdir(BBP_SHELF_DIR,0777);
   FILE *f=fopen(GRAIN_FILE ".tmp","wb");
   if(f){bool ok=true;for(size_t at=0;ok && at<grain_job.size;at+=16384){size_t n=grain_job.size-at<16384?grain_job.size-at:16384;ok=!bb_index_cancelled() && fwrite(grain_job.buf+at,1,n,f)==n;}fclose(f);if(ok)rename(GRAIN_FILE ".tmp",GRAIN_FILE);else remove(GRAIN_FILE ".tmp");}
   grain_job.ready=true;

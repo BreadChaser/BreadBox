@@ -15,6 +15,8 @@ harness = r'''
 #include <stdio.h>
 #include <string.h>
 #define PSX3D_DIR "bb"
+#define BBP_ROOT "bb"
+#include "bb_paths.h"
 #define APP_LEGACY_PSX3D_ROOT "psx"
 static bool dev_remote, dev_bench, dev_bench_home, authorized;
 static char dev_token[96], dev_update_url[256];
@@ -49,6 +51,6 @@ with tempfile.TemporaryDirectory() as d:
     (d / 'bb').mkdir(); (d / 'psx').mkdir()
     (d / 't.c').write_text(harness)
     subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
-                    str(d / 't.c'), '-o', str(d / 't')], check=True)
+                    '-I' + str(root / 'include/breadbox'), str(d / 't.c'), '-o', str(d / 't')], check=True)
     r = subprocess.run([str(d / 't')], cwd=d)
     sys.exit(r.returncode)

@@ -71,6 +71,12 @@ protected:
 public:
 	virtual void SaveAudioBufferState() = 0;
 	virtual void RestoreAudioBufferState() = 0;
+	
+	// Audio state carried inside save states; none for buffers that do not (the effects buffer)
+	virtual unsigned long audio_state_size() const { return 0; }
+	virtual void write_audio_state( uint8_t* ) const { }
+	virtual bool check_audio_state( uint8_t const* ) const { return true; }
+	virtual void read_audio_state( uint8_t const* ) { }
 };
 
 // Uses a single buffer and outputs mono samples.
@@ -95,6 +101,10 @@ public:
 
 	virtual void SaveAudioBufferState();
 	virtual void RestoreAudioBufferState();
+	virtual unsigned long audio_state_size() const { return Blip_Buffer::audio_state_bytes; }
+	virtual void write_audio_state( uint8_t* out ) const { buf.write_audio_state( out ); }
+	virtual bool check_audio_state( uint8_t const* in ) const { return buf.check_audio_state( in ); }
+	virtual void read_audio_state( uint8_t const* in ) { buf.read_audio_state( in ); }
 };
 
 // Uses three buffers (one for center) and outputs stereo sample pairs.

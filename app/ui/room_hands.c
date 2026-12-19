@@ -203,7 +203,7 @@ static bool load_part(int part)
 	H.style_tex = 0;   // the file's one sleeve texture (the room's)
 	if (!H.vb || !H.ib || !C3D_TexInit(&H.style, H.f.tex[H.style_tex].w, H.f.tex[H.style_tex].h, GPU_RGBA5551)) return false;
 	cpu = (bb_later_task){ cpu_part, NULL, 0 };
-	bb_later_do(&cpu);
+	bb_later_do_first(&cpu);   // ahead of everything queued but progress writes (bb_save.h)
 	break;
 	}
 	case 1:   // the mesh with smooth normals and the sleeve texture, from the later thread
@@ -299,8 +299,8 @@ bool room_hands_preload_step(void)
 		hands_parsed = props_parsed = false;
 		pre.job = (bb_later_file){ HANDS_PATH, NULL, 0, 0, parse_hands };
 		pre.props = (bb_later_file){ PROPS_PATH, NULL, 0, 0, parse_props };
-		bb_later_read(&pre.job);
-		bb_later_read(&pre.props);
+		bb_later_read_first(&pre.job);   // ahead of everything queued but progress writes (bb_save.h)
+		bb_later_read_first(&pre.props);
 		return false;
 	}
 	int st = bb_later_state(&pre.props);

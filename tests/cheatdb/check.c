@@ -12,9 +12,19 @@
 #include <unistd.h>
 #include "bb_cheatdb.h"
 #include "bb_cheats.h"
+#include "bb_paths.h"
+#include "bb_snes_cheats.h"
+#include "bb_snes_cheat_menu.h"
 
 static long fail_at = -1, allocs;
 static size_t heap_now, heap_peak;
+static unsigned sd_pack_opens;
+FILE *__real_fopen(const char *, const char *);
+FILE *__wrap_fopen(const char *path, const char *mode)
+{
+	if (!strncmp(path, BBP_DATA_DIR "/", sizeof(BBP_DATA_DIR "/") - 1)) sd_pack_opens++;
+	return __real_fopen(path, mode);
+}
 typedef struct { size_t size, pad; } hdr;
 void *__real_malloc(size_t), *__real_calloc(size_t, size_t), *__real_realloc(void *, size_t);
 void __real_free(void *);
@@ -206,6 +216,117 @@ static void damaged(void)
 	assert(!bb_cheatdb_open(&db, "romfs:/cheats/bad.bbc"));
 	spit("romfs:/cheats/bad.bbc", (const unsigned char *)"", 0);
 	assert(!bb_cheatdb_open(&db, "romfs:/cheats/bad.bbc"));
+}
+
+/* The data pack (docs/data-pack.md): with none installed the list that ships is read, exactly as bb_cheatdb_open reads it; an
+ * installed section replaces it; a section that fails to open gives way to the pack before it, then to the list that ships. */
+static bool same_header(const bb_cheatdb *a, const bb_cheatdb *b)
+{
+	return a->key_len == b->key_len && a->count == b->count && a->index_offset == b->index_offset &&
+	       a->data_offset == b->data_offset && a->file_size == b->file_size;
+}
+static void pack(void)
+{
+	static unsigned char gb[1 << 16], gba[1 << 16];
+	size_t ngb = slurp("romfs:/cheats/gb.bbc", gb, sizeof(gb)), ngba = slurp("romfs:/cheats/gba.bbc", gba, sizeof(gba));
+	const char *cur_gba = BBP_DATA_CURRENT_DIR "/cheats-gba.bbc", *cur_ps1 = BBP_DATA_CURRENT_DIR "/cheats-ps1.bbc",
+	           *prev_gba = BBP_DATA_PREVIOUS_DIR "/cheats-gba.bbc";
+	bb_cheatdb db, plain;
+	size_t heap0 = heap_now;
+	assert(!mkdir(BBP_CACHE_DIR, 0777) && !mkdir(BBP_DATA_DIR, 0777));
+	assert(!mkdir(BBP_DATA_CURRENT_DIR, 0777) && !mkdir(BBP_DATA_PREVIOUS_DIR, 0777));
+
+	/* no pack: the list that ships, byte for byte the same open */
+	for (const char *name = "gba"; name; name = !strcmp(name, "gba") ? "gb" : !strcmp(name, "gb") ? "ps1" : NULL) {
+		char path[64];
+		snprintf(path, sizeof(path), "romfs:/cheats/%s.bbc", name);
+		assert(bb_cheatdb_open_list(&db, path) && bb_cheatdb_open(&plain, path));
+		assert(db.source == BB_CHEATDB_BUILTIN && same_header(&db, &plain));
+		bb_cheatdb_close(&db); bb_cheatdb_close(&plain);
+	}
+	assert(!bb_cheatdb_open_list(&db, "romfs:/cheats/missing.bbc"));
+	char longpath[400];
+	memset(longpath, 'x', sizeof(longpath)); memcpy(longpath, "romfs:/cheats/", 14); strcpy(longpath + 380, ".bbc");
+	assert(!bb_cheatdb_open_list(&db, longpath));   /* a name that does not fit the pack path: the shipped list or nothing */
+
+	/* an installed section is read in place of the list that ships, only for its own system */
+	spit(cur_gba, gb, ngb);
+	unsigned opens = sd_pack_opens;
+	assert(bb_cheatdb_open_list(&db, "romfs:/cheats/gba.bbc") && db.source == BB_CHEATDB_BUILTIN);
+	bb_cheatdb_close(&db);
+	assert(sd_pack_opens == opens);   /* a card file alone does not cause an SD probe */
+	bb_cheatdb_set_packs(BB_CHEAT_PACK_GBA | BB_CHEAT_PACK_PS1, BB_CHEAT_PACK_GBA);
+	assert(bb_cheatdb_open_list(&db, "romfs:/cheats/gba.bbc") && db.source == BB_CHEATDB_PACK && db.count == 3);
+	bb_cheatdb_close(&db);
+	assert(bb_cheatdb_open_list(&db, "romfs:/cheats/gb.bbc") && db.source == BB_CHEATDB_BUILTIN);
+	bb_cheatdb_close(&db);
+	spit(cur_ps1, gba, ngba);   /* a PlayStation list is told by its name too (here a 4-byte-key file to tell them apart) */
+	assert(bb_cheatdb_open_list(&db, "romfs:/cheats/ps1.bbc") && db.source == BB_CHEATDB_PACK && db.key_len == 4);
+	bb_cheatdb_close(&db);
+	remove(cur_ps1);
+
+	/* the cheats screen reads it: the Game Boy list's DEADBEEF game is found through a GBA path only in the pack */
+	static unsigned char key_dead[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+	bb_cheats c = {0};
+	bb_cheats_open(&c, "gba", "pack-game", cheat_reset, cheat_set, "romfs:/cheats/gba.bbc", key_dead, 20);
+	bb_cheats_enter(&c);
+	assert(bb_cheats_count(&c) == 2 && !strcmp(bb_cheats_label(&c, 1), "Game Genie"));
+	bb_cheats_close(&c);
+	remove(cur_gba);
+	bb_cheats_open(&c, "gba", "pack-game", cheat_reset, cheat_set, "romfs:/cheats/gba.bbc", key_dead, 20);
+	bb_cheats_enter(&c);
+	assert(bb_cheats_count(&c) == 0);   /* without the pack that game has no list */
+	bb_cheats_close(&c);
+
+	/* a section that does not open (cut, flipped header byte, empty, not a list) gives way: previous, then the shipped list */
+	unsigned char bad[1 << 16];
+	for (int kind = 0; kind < 4; kind++) {
+		memcpy(bad, gb, ngb);
+		size_t n = ngb;
+		if (kind == 0) n = 40;
+		if (kind == 1) bad[9] ^= 0x40;
+		if (kind == 2) n = 0;
+		if (kind == 3) { memcpy(bad, "cheats = 1\n", 11); n = 11; }
+		spit(cur_gba, bad, n);
+		spit(prev_gba, gb, ngb);
+		assert(bb_cheatdb_open_list(&db, "romfs:/cheats/gba.bbc") && db.source == BB_CHEATDB_PREVIOUS && db.count == 3);
+		bb_cheatdb_close(&db);
+		spit(prev_gba, bad, n);
+		assert(bb_cheatdb_open_list(&db, "romfs:/cheats/gba.bbc") && db.source == BB_CHEATDB_BUILTIN && db.count == 2);
+		bb_cheatdb_close(&db);
+		remove(cur_gba);
+		spit(prev_gba, gb, ngb);
+		assert(bb_cheatdb_open_list(&db, "romfs:/cheats/gba.bbc") && db.source == BB_CHEATDB_PREVIOUS && db.count == 3);
+		bb_cheatdb_close(&db);
+		remove(prev_gba);
+	}
+	/* The fallback's game is absent from ROMFS. A damaged current list first tries previous. */
+	assert(!rename("previous.bbc", prev_gba));
+	const char *const broken[] = {"short-row", "zero-row", "over-file", "over-block", "over-entries"};
+	for (unsigned i = 0; i < sizeof(broken) / sizeof(*broken); i++) {
+		char fixture[32];
+		snprintf(fixture, sizeof(fixture), "%s.bbc", broken[i]);
+		assert(!rename(fixture, cur_gba));
+		bb_cheats_open(&c, "gba", "pack-game", cheat_reset, cheat_set, "romfs:/cheats/gba.bbc", key_dead, 20);
+		bb_cheats_enter(&c);
+		assert(bb_cheats_count(&c) == 1 && !c.unavailable && !strcmp(bb_cheats_label(&c, 0), "From previous"));
+		bb_cheats_close(&c);
+	}
+	/* The current file opens but its selected table is damaged. A valid miss is not an error. */
+	remove(cur_gba);
+	assert(!rename(prev_gba, cur_gba));
+	FILE *f = fopen(cur_gba, "r+b");
+	assert(f && !fseek(f, 44, SEEK_SET));
+	int crc = fgetc(f);
+	assert(crc >= 0 && !fseek(f, 44, SEEK_SET) && fputc(crc ^ 1, f) >= 0 && !fclose(f));
+	bb_cheats_open(&c, "gba", "pack-game", cheat_reset, cheat_set, "romfs:/cheats/gba.bbc", key_dead, 20);
+	bb_cheats_enter(&c);
+	assert(!bb_cheats_count(&c) && !c.unavailable);
+	bb_cheats_close(&c);
+	remove(cur_gba);
+	bb_cheatdb_set_packs(0, 0);
+	assert(heap_now == heap0);   /* nothing is kept */
+	rmdir(BBP_DATA_CURRENT_DIR); rmdir(BBP_DATA_PREVIOUS_DIR); rmdir(BBP_DATA_DIR);
 }
 
 static unsigned char key_axve[4] = {0x11, 0x11, 0x11, 0x11};
@@ -524,12 +645,96 @@ static void glue_orders(void)
 	}
 	remove(path);
 }
+static void snes_expect_genie(const char *code, uint32_t address, uint8_t value)
+{
+	bb_snes_cheat_part parts[BB_SNES_CHEAT_PARTS];
+	assert(bb_snes_cheat_parse(code, parts) == 1);
+	if (!parts[0].substitute || parts[0].addr != address || parts[0].value != value) {
+		fprintf(stderr, "Game Genie vector %s decoded to %06X:%02X, expected %06X:%02X\n",
+			code, (unsigned)parts[0].addr, (unsigned)parts[0].value,
+			(unsigned)address, (unsigned)value);
+		abort();
+	}
+}
+
+/* Reference encoder from the Game Genie alphabet and address fields, in
+ * the opposite direction from the production decoder. */
+static void snes_genie_vector(uint32_t address, uint8_t value)
+{
+	static const char alphabet[] = "DF4709156BC8A23E";
+	uint32_t word = ((uint32_t)value << 24)
+		| ((address & 0x00000f) << 6) | ((address & 0x0000f0) << 12)
+		| ((address & 0x000300) << 6) | ((address & 0x000c00) >> 10)
+		| ((address & 0x00f000) << 8) | ((address & 0x0f0000) >> 14)
+		| ((address & 0xf00000) >> 10);
+	char code[] = "0000-0000";
+	for (unsigned i = 0; i < 8; ++i)
+		code[i + (i >= 4)] = alphabet[(word >> (28 - 4 * i)) & 15];
+	snes_expect_genie(code, address, value);
+}
+
+static void snes_genie(void)
+{
+	snes_expect_genie("C222-D4DD", 0x00d0d8, 0xad);
+	for (unsigned digit = 0; digit < 16; ++digit)
+		snes_genie_vector(0, digit * 0x11);
+	for (unsigned bit = 0; bit < 24; ++bit)
+		snes_genie_vector(UINT32_C(1) << bit, 0xad);
+}
+
+static void snes_list(void)
+{
+	bb_cheats c = {0};
+	char path[BB_CHEATS_PATH];
+	bb_cheats_open(&c, "snes", "codes", cheat_reset, cheat_set, NULL, NULL, 0);
+	assert(c.path && strlen(c.path) < sizeof(path));
+	strcpy(path, c.path);
+	bb_cheats_close(&c);
+	FILE *file = fopen(path, "wb");
+	assert(file);
+	for (unsigned i = 0; i <= BB_SNES_CHEATS_ON + 2; i++) {
+		const char *code = i == 0 || i == BB_SNES_CHEATS_ON + 2
+			? "7E0100:5A+bad" : "7E0100:5A+7E0101:5B";
+		fprintf(file, "cheat%u_desc = \"Code %u\"\ncheat%u_code = \"%s\"\ncheat%u_enable = %s\n",
+			i, i, i, code, i, i == BB_SNES_CHEATS_ON + 2 ? "false" : "true");
+	}
+	fprintf(file, "cheat%u_desc = \"Embedded NUL\"\ncheat%u_code = \"7E0100:5A",
+		BB_SNES_CHEATS_ON + 3, BB_SNES_CHEATS_ON + 3);
+	fputc(0, file);
+	fprintf(file, "+bad\"\ncheat%u_enable = true\n", BB_SNES_CHEATS_ON + 3);
+	assert(!fclose(file));
+	bb_cheats_open_snes(&c, "snes", "codes", cheat_reset, cheat_set);
+	assert(set_calls == BB_SNES_CHEATS_ON && last_index == BB_SNES_CHEATS_ON - 1);
+	assert(!strcmp(last_code, "7E0100:5A+7E0101:5B"));
+	assert(bb_cheats_snes_enabled(&c, 1) && bb_cheats_snes_enabled(&c, BB_SNES_CHEATS_ON));
+	assert(!bb_cheats_snes_enabled(&c, 0) && !strcmp(bb_cheats_snes_note(&c, 0), "Code not supported"));
+	assert(!bb_cheats_snes_enabled(&c, BB_SNES_CHEATS_ON + 1));
+	const char *limit = "Too many cheats on at once. Turn one off first.";
+	assert(!strcmp(bb_cheats_snes_note(&c, BB_SNES_CHEATS_ON + 1), limit));
+	unsigned char before[4096], after[4096];
+	size_t length = slurp(path, before, sizeof(before));
+	assert(length < sizeof(before));
+	assert(!bb_cheats_snes_toggle(&c, BB_SNES_CHEATS_ON + 1));
+	assert(!strcmp(bb_cheats_refusal(&c), limit));
+	assert(!bb_cheats_snes_enabled(&c, BB_SNES_CHEATS_ON + 1));
+	assert(set_calls == BB_SNES_CHEATS_ON);
+	assert(length == slurp(path, after, sizeof(after)) && !memcmp(before, after, length));
+	assert(!strcmp(bb_cheats_snes_note(&c, BB_SNES_CHEATS_ON + 2), "Code not supported"));
+	assert(!bb_cheats_snes_enabled(&c, BB_SNES_CHEATS_ON + 3));
+	assert(!strcmp(bb_cheats_snes_note(&c, BB_SNES_CHEATS_ON + 3), "Code not supported"));
+	assert(!bb_cheats_snes_toggle(&c, BB_SNES_CHEATS_ON + 3));
+	assert(bb_cheats_snes_toggle(&c, 1) && bb_cheats_snes_enabled(&c, BB_SNES_CHEATS_ON + 1));
+	bb_cheats_close(&c);
+	assert(!remove(path));
+}
+
 int main(void)
 {
 	fold_test();
 	mkdir("sdmc:", 0777); mkdir("sdmc:/3ds", 0777); mkdir("sdmc:/3ds/BreadBox", 0777);
 	reader();
 	damaged();
+	pack();
 	list();
 	big();
 	oom();
@@ -537,6 +742,8 @@ int main(void)
 	bundled_oom();
 	in_play();
 	glue_orders();
+	snes_genie();
+	snes_list();
 	puts("cheat lists: reader, damaged files, per-game list, heap ceilings PASS");
 	return 0;
 }

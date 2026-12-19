@@ -16,7 +16,7 @@ prog = '''#include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-#define PSX3D_COLD
+#define PSX3D_COLD_FN(name)
 ''' + ''.join(f'#define {k} {v}\n' for k, v in words.items()) + r'''
 static void log_printf(const char *f, ...) { (void)f; }
 static char said[8][96];

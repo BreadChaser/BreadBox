@@ -1,8 +1,8 @@
-# Loadable cores (the Game Boy core)
+# Loadable cores (Game Boy and NES)
 
 A core with `<id>_CORE_LOADABLE_KIB` in its `core.mk` is not linked into the app. It is linked on its own at a fixed
 address inside the executable arena, stored in RomFS as `cores/<id>.bin`, copied into the arena when one of its games
-starts and dropped when the game ends. The Game Boy core (Gambatte) is the only one.
+starts and dropped when the game ends. The release build loads both the Game Boy core (Gambatte) and the NES core this way.
 
 Why: the app has three load segments and every speed measurement on the Old 3DS is for one layout of them. Linking the
 Game Boy core into the app moved all 55 pinned core addresses (constants 52 pages, data 67-72 pages), and a whole-page
@@ -50,12 +50,12 @@ identity binds an image to its build, nobody signs it. A flag-off build is ident
 
 ## Session state in the slot
 
-The Game Boy glue's zeroed state that exists only while a game runs (the session allocator and its handle table, the
+The loadable cores' zeroed state that exists only while a game runs (the session allocator and its handle table, the
 cartridge stream, the callbacks the core was given, the runner's cheat list) is marked `BB_SESSION_BSS`
-(`include/breadbox/cold_code.h`). The link places it at the end of the core's slot (`core.mk`
-`gb_CORE_SESSION_STATE_KIB`, 16 KiB; `system-linker.py` INFO overlay `.bb_session.gb` at 0x8fc000), where every claim
-zeroes it; it takes no late zeroed room of the image. Never touch such state outside a Game Boy session: PS1 and GBA use
-that memory then. State the menus need (the Game Boy settings profile, Home's Continue cache) stays in the image.
+(`include/breadbox/cold_code.h`). The link reserves one shared slot after the largest permitted core image
+(`core.mk` `<id>_CORE_SESSION_STATE_KIB`, `system-linker.py`). Each loadable core claims enough space to include
+that slot. Every claim zeroes it. PS1 and GBA use the same physical memory during their sessions.
+State the menus use, such as settings profiles and Home's Continue cache, stays in the app image.
 
 ## Image header (`include/breadbox/core_blob.h`)
 
@@ -64,6 +64,7 @@ destructor arrays, the libretro entries in `retro-bindings.py ENTRIES` order, th
 whole image (written by `core-loadable.py` after the link). Checked before a byte runs: an image from another build
 (identity), for another address, cut, grown, larger than its room, damaged or replaced at the same size (CRC), or with
 an entry or constructor outside its code or misaligned for ARM/Thumb is refused with a notice and never run.
+With several loadable cores, the image identity also includes the system ID so another system's image is refused.
 
 ## Load and unload (`systems/gb/gb_blob.c`)
 

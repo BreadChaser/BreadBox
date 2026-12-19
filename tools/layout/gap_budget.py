@@ -1,5 +1,5 @@
 """The alignment-gap budget: how much room the gaps still have for marked menu code, constants, data and
-late zeroed state, per build kind (shipping, gb_on).
+late zeroed state, per build kind (shipping, gb_on, nes_on, folders_on).
 
 The link (tools/build/menu-layout.py) prints one line `Menu layout gaps: {json}` with, per kind, the gap
 room in total (after the unmarked code in the fixed windows), what marked definitions use and what is free.
@@ -10,14 +10,16 @@ The bookkeeping never makes two branches edit the same line:
 - Every branch that takes (or frees) room declares that draw in a file of its own,
   tools/layout/gap-budget.d/<feature>.json: {"shipping": {"text": 8512, "rodata": 280}, "gb_on": {...}}
   (bytes taken; negative frees; omitted kinds are 0). The files stay in trunk after the merge. A file without
-  "gb_on" takes its shipping draw in the Game Boy build too (the code is in both builds).
+  "gb_on" takes its shipping draw in the Game Boy build too. The NES build starts from the Game Boy
+  build, and a declaration only needs "nes_on" when its draw differs in that build. The folder layout
+  (folders_on: SD folders and Save Slots, -DBB_NEW_GAME_FOLDERS=1) starts from the NES build the same way.
 - The layout gate requires: measured free == base free - the sum of every declaration in the tree, within
   `tolerance` bytes per kind; and the measured free room above the alarm floors.
 Two branches that each add their own file rebase onto each other without a conflict and without editing a
 number again. `--summary` prints the base, every declaration and the projected free room; `merge-check`
 (tools/build/merge-to-trunk.sh) refuses a merge whose projected room would cross a fail floor.
 
-  python3 tools/layout/gap_budget.py check KIND BUILD.log   (KIND: shipping or gb_on)
+  python3 tools/layout/gap_budget.py check KIND BUILD.log   (KIND: shipping (folders_on ledger), loose (old shipping ledger), gb_on or nes_on)
   python3 tools/layout/gap_budget.py --summary | merge-check [REV]
   python3 tools/layout/gap_budget.py fixture BUILD.log PERCENT   (check.sh: growth fixture sizes)
 """
@@ -28,6 +30,9 @@ import subprocess
 import sys
 
 KINDS = ('text', 'rodata', 'data', 'late_bss')
+BUILDS = ('shipping', 'gb_on', 'nes_on', 'folders_on')
+INHERIT = {'gb_on': 'shipping', 'nes_on': 'gb_on', 'folders_on': 'nes_on'}
+PROFILES = {'shipping': 'folders_on', 'loose': 'shipping'}  # immutable historical ledger keys
 FILE = Path(__file__).with_name('gap-budget.json')
 DRAWS = Path(__file__).with_name('gap-budget.d')
 LINE = re.compile(r'^Menu layout gaps: (\{.*\})$', re.M)
@@ -39,9 +44,9 @@ def draws(folder=DRAWS):
     for path in sorted(Path(folder).glob('*.json')) if Path(folder).is_dir() else ():
         entry = json.loads(path.read_text())
         for build, sizes in entry.items():
-            if build not in ('shipping', 'gb_on') or set(sizes) - set(KINDS) or not all(
+            if build not in BUILDS or set(sizes) - set(KINDS) or not all(
                     isinstance(v, int) for v in sizes.values()):
-                raise ValueError(f'{path}: expected {{"shipping"|"gb_on": {{kind: bytes}}}} with kinds {KINDS}')
+                raise ValueError(f'{path}: expected builds {BUILDS} with kinds {KINDS}')
         found[path.stem] = entry
     return found
 
@@ -56,18 +61,22 @@ def at_revision(rev):
     return json.loads(show('tools/layout/gap-budget.json')), declared
 
 
+def resolve(build, entry):
+    """Find the recorded values for this build or its nearest baseline."""
+    while build not in entry and build in INHERIT:
+        build = INHERIT[build]
+    return entry.get(build)
+
+
 def drawn(build, declared):
-    """Bytes the declarations take in one build kind. A Game Boy build holds everything a shipping build holds, so a
-    declaration without a gb_on entry takes its shipping draw there too; a gb_on entry is that feature's whole draw in
-    the Game Boy build (the Game Boy glue itself declares only gb_on)."""
-    def draw(entry):
-        return entry.get(build, entry.get('shipping', {}) if build == 'gb_on' else {})
-    return {kind: sum(draw(entry).get(kind, 0) for entry in declared.values()) for kind in KINDS}
+    """Bytes each declaration takes in the selected build."""
+    entries = [resolve(build, entry) or {} for entry in declared.values()]
+    return {kind: sum(entry.get(kind, 0) for entry in entries) for kind in KINDS}
 
 
 def expected(build, budget, declared):
     """The free room the tree should measure: base minus every declared draw (None without a base)."""
-    base = budget['free'].get(build)
+    base = resolve(build, budget['free'])
     if base is None:
         return None
     total = drawn(build, declared)
@@ -141,7 +150,7 @@ def check(build, log_text, budget, declared=None):
     lines += [f'WARN {line}' for line in warnings] + [f'FAIL {line}' for line in failures]
     if off:
         name = feature_name()
-        mine = declared.get(name, {}).get(build, {})
+        mine = resolve(build, declared.get(name, {})) or {}
         fix = {kind: mine.get(kind, 0) - off.get(kind, 0) for kind in KINDS if mine.get(kind, 0) - off.get(kind, 0)}
         lines.append(f'FAIL gap budget {build}: measured free room differs from the declarations by {off} '
                      f'(tolerance {tolerance} B). Declare this branch\'s draw in tools/layout/gap-budget.d/{name}.json: '
@@ -153,9 +162,9 @@ def check(build, log_text, budget, declared=None):
 
 def summary(budget, declared):
     lines = [f'gap budget base {budget.get("base", "?")} (tools/layout/gap-budget.json), '
-             f'{len(declared)} declared draws (tools/layout/gap-budget.d):']
-    for build in ('shipping', 'gb_on'):
-        base = budget['free'].get(build)
+             f'{len(declared)} declared draws (tools/layout/gap-budget.d; shipping product = folders_on, loose = shipping):']
+    for build in BUILDS:
+        base = resolve(build, budget['free'])
         if base is None:
             lines.append(f'  {build}: no base yet')
             continue
@@ -163,8 +172,8 @@ def summary(budget, declared):
         for name, entry in declared.items():
             if build in entry:   # an empty gb_on entry takes nothing there (not its shipping draw)
                 lines.append(f'    {name}: takes ' + json.dumps(entry[build]))
-            elif build == 'gb_on' and entry.get('shipping'):
-                lines.append(f'    {name}: takes its shipping draw ' + json.dumps(entry['shipping']))
+            elif inherited := resolve(build, entry):
+                lines.append(f'    {name}: takes inherited draw ' + json.dumps(inherited))
         lines.append(f'  {build} projected free: ' + json.dumps(expected(build, budget, declared)))
     return '\n'.join(lines)
 
@@ -172,7 +181,7 @@ def summary(budget, declared):
 def merge_check(budget, declared):
     """Failures: a build kind whose projected free room (base minus all declarations) is under a fail floor."""
     failures = []
-    for build in ('shipping', 'gb_on'):
+    for build in BUILDS:
         want = expected(build, budget, declared)
         if want is None:
             continue
@@ -214,7 +223,7 @@ def main(argv):
         return 0
     if len(argv) != 4 or argv[1] != 'check':
         sys.exit('usage: gap_budget.py check KIND BUILD.log | --summary | merge-check [REV] | fixture BUILD.log PERCENT')
-    ok, message = check(argv[2], Path(argv[3]).read_text(errors='replace'), load())
+    ok, message = check(PROFILES.get(argv[2], argv[2]), Path(argv[3]).read_text(errors='replace'), load())
     print(message)
     return 0 if ok else 1
 

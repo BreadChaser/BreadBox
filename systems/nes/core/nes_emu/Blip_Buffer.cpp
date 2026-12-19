@@ -396,3 +396,56 @@ void Blip_Buffer::RestoreAudioBufferState()
 			        (size_t) (buffer_size_ - copy) * sizeof (buf_t_) );
 	}
 }
+
+// Audio state inside save states: little-endian length, offset, integrator, count, samples
+static void put_le( uint8_t* p, unsigned long long v, int bytes )
+{
+	for ( int i = 0; i < bytes; i++ )
+		p [i] = (uint8_t) (v >> (8 * i));
+}
+
+static unsigned long long get_le( uint8_t const* p, int bytes )
+{
+	unsigned long long v = 0;
+	for ( int i = 0; i < bytes; i++ )
+		v |= (unsigned long long) p [i] << (8 * i);
+	return v;
+}
+
+void Blip_Buffer::write_audio_state( uint8_t* out ) const
+{
+	long live = samples_avail() + (long) buffer_extra;
+	if ( live > (long) audio_state_samples )
+		live = audio_state_samples;
+	if ( live < 0 || !buffer_ )
+		live = 0;
+	put_le( out, (uint32_t) length_, 4 );
+	put_le( out + 4, offset_, 8 );
+	put_le( out + 12, (unsigned long long) (long long) reader_accum, 8 );
+	put_le( out + 20, (uint32_t) live, 4 );
+	for ( long i = 0; i < (long) audio_state_samples; i++ )
+		put_le( out + 24 + 4 * i, i < live ? (uint32_t) (int32_t) buffer_ [i] : 0, 4 );
+}
+
+bool Blip_Buffer::check_audio_state( uint8_t const* in ) const
+{
+	if ( !buffer_ || buffer_size_ < (long) audio_state_samples + (long) buffer_extra )
+		return false;
+	if ( (int) (uint32_t) get_le( in, 4 ) != length_ )
+		return false; // made with another buffer length
+	unsigned long long offset = get_le( in + 4, 8 );
+	if ( offset >= ((unsigned long long) buffer_size_ << BLIP_BUFFER_ACCURACY) )
+		return false;
+	unsigned live = (unsigned) get_le( in + 20, 4 );
+	return live <= (unsigned) audio_state_samples;
+}
+
+void Blip_Buffer::read_audio_state( uint8_t const* in )
+{
+	offset_ = (blip_resampled_time_t) get_le( in + 4, 8 );
+	reader_accum = (long) (long long) get_le( in + 12, 8 );
+	unsigned live = (unsigned) get_le( in + 20, 4 );
+	memset( buffer_, 0, (size_t) buffer_size_ * sizeof (buf_t_) );
+	for ( unsigned i = 0; i < live; i++ )
+		buffer_ [i] = (buf_t_) (int32_t) (uint32_t) get_le( in + 24 + 4 * i, 4 );
+}

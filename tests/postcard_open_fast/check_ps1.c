@@ -22,6 +22,7 @@
  *     fd1876ad, probe_ps1_swap.c, cases A-G.) */
 #define BB_MENU_SCRIPT
 #include "postcards.h"
+#include "bb_loading.h"
 #include "theme.h"
 #include "ui_list.h"
 #include "ui_motion.h"
@@ -34,6 +35,9 @@
 #include "safefile.h"
 #include "postcard_files.h"
 #include "history.h"
+#include "memory_cards.h"
+#include "cold_code.h"
+#include "app_paths.h"
 #include "app_input.h"
 #include "uisound.h"
 #include "ui_card_slide.h"
@@ -76,6 +80,7 @@ static struct {
 	bool fail_opendir;
 } io;
 static void io_reset(void) { memset(&io, 0, sizeof(io)); }
+static bool fail_card_listing_once, room_layout;
 static bool ends_with(const char *s, const char *suf)
 {
 	size_t ls = strlen(s), lf = strlen(suf);
@@ -84,6 +89,11 @@ static bool ends_with(const char *s, const char *suf)
 DIR *__wrap_opendir(const char *p)
 {
 	__atomic_add_fetch(&io.opendir_calls, 1, __ATOMIC_RELAXED);
+	if (fail_card_listing_once && ends_with(p, "cards-gameA")) {
+		fail_card_listing_once = false;
+		errno = EIO;
+		return NULL;
+	}
 	if (io.fail_opendir) { errno = EIO; return NULL; }
 	return __real_opendir(p);
 }
@@ -102,7 +112,7 @@ int __wrap_stat(const char *p, struct stat *st)
 {
 	__atomic_add_fetch(&io.stat_calls, 1, __ATOMIC_RELAXED);
 	pace_main_io();
-	pace_slow_io(p);
+	pace_count_io(p);
 	if (io.fail_stat[0] && ends_with(p, io.fail_stat)) { errno = EIO; return -1; }
 	return __real_stat(p, st);
 }
@@ -110,7 +120,7 @@ FILE *__wrap_fopen(const char *p, const char *m)
 {
 	__atomic_add_fetch(&io.fopen_calls, 1, __ATOMIC_RELAXED);
 	pace_main_io();
-	pace_slow_io(p);
+	pace_count_io(p);
 	if (__atomic_load_n(&fopen_hook, __ATOMIC_ACQUIRE)) {
 		void (*h)(const char *, const char *) = __atomic_exchange_n(&fopen_hook, NULL, __ATOMIC_ACQ_REL);
 		if (h) h(p, m);
@@ -134,9 +144,14 @@ bool __real_retro_unserialize(const void *data, size_t size) { (void)data; (void
 void log_printf(const char *fmt, ...) { (void)fmt; }
 static const theme_t dummy_theme = {0};
 const theme_t *theme(void) { return &dummy_theme; }
-bool theme_is_room(void) { return false; }
-bool aptMainLoop(void) { return pace_apt_loop(); }
-bool gspHasGpuRight(void) { return true; }
+bool theme_is_room(void) { return room_layout; }
+/* Section j: a dialog that ends because HOME > Close was chosen: from then on the app is closing and the GPU right is gone. */
+static bool app_closing, close_in_dialog;
+static unsigned frames_at_close, gpu_after_close;
+static void dialog_closes(void);
+bool aptMainLoop(void) { return !app_closing && pace_apt_loop(); }
+bool aptShouldClose(void) { return app_closing; }
+bool gspHasGpuRight(void) { return !app_closing; }
 size_t linearSpaceFree(void) { return 32 * 1024 * 1024; }
 static u64 fake_tick = 1000;
 static bool swap_real;   /* section a: the real hand-over code and one clock step per frame */
@@ -145,7 +160,19 @@ static bool quit_when_held;
 bool dev_tick(bool p) { (void)p; return quit_when_held && pace_held(); }
 int dev_ui_pending(void) { return 0; }
 void dev_tick_keys(void) {}
-void input_poll(void) { if (swap_real) fake_tick += SYSCLOCK_ARM11 / 60; }
+static bool loading_paused;
+static unsigned picker_pauses, paused_polls;
+void bb_loading_pause(bool pause)
+{
+	assert(pause != loading_paused);
+	loading_paused = pause;
+	if (pause) picker_pauses++;
+}
+void input_poll(void)
+{
+	if (loading_paused) paused_polls++;
+	if (swap_real) fake_tick += SYSCLOCK_ARM11 / 60;
+}
 /* app/ui/ui.c's hand-over, renamed real_* so the other sections keep their pass-through */
 u32 ui_resume_pending;
 static u32 swap_keys, swap_buffer, swap_token, swap_buffer_token, swap_buffer_tick, swap_enter_tick;
@@ -191,11 +218,11 @@ static u32 next_keys(void)
 	case 'h': held_keys = 0; return 0;
 	case 'P': if (on_put) on_put(); return 0;
 	case 'G':   /* frames go on until the reader is held at the gate (bounded) */
-		if (!pace_held() && ++gate_frames < 20000) { script_pos--; pace_sleep_us(200); }
+		if (!pace_held() && ++gate_frames < 20000) script_pos--;
 		return 0;
 	case 'U': pace_release(false); return 0;
 	case 'W':
-		if (board_view && board_view->notice && ++gate_frames < 20000) { script_pos--; pace_sleep_us(200); }
+		if (board_view && board_view->notice && ++gate_frames < 20000) script_pos--;
 		return 0;
 	case 't': touch_card = -2; return KEY_TOUCH;   /* the selection when the touch is read */
 	case 'T': { char h = script[script_pos++]; touch_card = h <= '9' ? h - '0' : h - 'a' + 10; return KEY_TOUCH; }
@@ -214,6 +241,17 @@ void hidTouchRead(touchPosition *tp)
 }
 u32 ui_moved(u32 k) { return swap_real ? real_moved(k) : k & ~KEY_A; }
 u32 ui_bar_input(const ui_button_t *b, int n, u32 k) { (void)b; (void)n; return k; }
+static bool touch_backups;
+static u32 states_bar_touch(const ui_button_t *bar, int n, bool backup, bool empty, int rows, int *sel, u32 k)
+{
+	(void)empty;
+	if (!touch_backups || !backup || !(k & KEY_TOUCH) || touch_card < 0 || touch_card >= rows)
+		return ui_bar_input(bar, n, k);
+	if (*sel == touch_card)
+		return (k & ~KEY_TOUCH) | KEY_A;
+	*sel = touch_card;
+	return k & ~KEY_TOUCH;
+}
 u32 ui_swap_keys(u32 k, u32 plays) { return swap_real ? real_swap_keys(k, plays) : k; }
 u32 ui_motion_clock(void)
 {
@@ -223,11 +261,13 @@ u32 ui_motion_clock(void)
 u32 ui_list_input(const flist_t *fl, int n, int *sel, u32 k, bool w)
 {
 	(void)fl; (void)w;
+	if (!n) return k & ~KEY_A;
 	if ((k & KEY_DOWN) && *sel + 1 < n) (*sel)++;
 	if ((k & KEY_UP) && *sel > 0) (*sel)--;
 	return k;
 }
 u32 ui_card_input_ends(const flist_t *fl, int n, int *sel, u32 k) { return ui_list_input(fl, n, sel, k, false); }
+u32 ui_card_input_from(const flist_t *fl, int n, int first, int *sel, u32 k) { return ui_list_input(fl, n, sel, *sel <= first ? k & ~KEY_UP : k, false); }
 u32 ui_list_input_wrap(const flist_t *fl, int n, int *sel, u32 k, bool h) { return ui_list_input(fl, n, sel, k, h); }
 void flist_update(flist_t *fl, int sel, int n, int rows) { (void)fl; (void)sel; (void)n; (void)rows; }
 void ui_card_update(flist_t *fl, int sel, int n) { (void)fl; (void)sel; (void)n; }
@@ -237,15 +277,16 @@ void sfx_play(int s) { (void)s; }
 void sfx_now(int s) { (void)s; }
 void sfx_cancel(void) {}
 void sfx_card_closes(void) {}
-void ui_confirm_ok(const char *t, const char *b, bool keep) { (void)t; (void)b; (void)keep; }
+static unsigned ok_asked;
+void ui_confirm_ok(const char *t, const char *b, bool keep) { (void)t; (void)b; (void)keep; ok_asked++; dialog_closes(); }
 static bool confirm_answer;
 static unsigned confirm_asked;
-bool ui_confirm_action(const char *t, const char *b, const char *a, bool k) { (void)t; (void)b; (void)a; (void)k; confirm_asked++; return confirm_answer; }
+bool ui_confirm_action(const char *t, const char *b, const char *a, bool k) { (void)t; (void)b; (void)a; (void)k; confirm_asked++; dialog_closes(); return app_closing ? false : confirm_answer; }
 bool ui_confirm_destructive_action(const char *t, const char *b, const char *a, bool k) { return ui_confirm_action(t, b, a, k); }
 bool video_snapshot(u16 *px, int w, int h) { memset(px, 0x33, (size_t)w * (size_t)h * 2); return true; }
-void video_gpu_idle(void) {}
-bool C3D_TexInit(C3D_Tex *tex, u16 w, u16 h, int fmt) { (void)fmt; tex->size = (u32)w * (u32)h * 2; tex->data = calloc(1, tex->size); return tex->data != NULL; }
-void C3D_TexFlush(C3D_Tex *tex) { (void)tex; }
+void video_gpu_idle(void) { gpu_after_close += app_closing; }
+bool C3D_TexInit(C3D_Tex *tex, u16 w, u16 h, int fmt) { gpu_after_close += app_closing; (void)fmt; tex->size = (u32)w * (u32)h * 2; tex->data = calloc(1, tex->size); return tex->data != NULL; }
+void C3D_TexFlush(C3D_Tex *tex) { (void)tex; gpu_after_close += app_closing; }
 void C3D_TexSetFilter(C3D_Tex *tex, int mag, int min) { (void)tex; (void)mag; (void)min; }
 void C3D_TexDelete(C3D_Tex *tex) { free(tex->data); tex->data = NULL; tex->size = 0; }
 /* One memory card group with one copy in the history (when cards_group is set). */
@@ -255,14 +296,17 @@ bool cards_backup_group(int card, char *group, size_t gl, char *ext, size_t el, 
 	if (card || !cards_group[0]) return false;
 	snprintf(group, gl, "%s", cards_group);
 	snprintf(ext, el, ".mcd");
-	*label = "Card 1";
+	*label = "Memory card 1";
 	return true;
 }
-int card_saves(const void *data, size_t size) { (void)data; (void)size; return 3; }
+#define CARDS_COLD
+#include "ps1-card-list.inc"
+static bool card_unreadable;
+int cards_copy_saves(card_copy_t *copy) { return copy->saves = card_unreadable && copy->e.kind == HIST_CARD_SESSION ? -1 : 3; }
 int cards_saves_now(int card) { (void)card; return 0; }
 bool breadbox_import_busy(void) { return false; }
 void bb_continue_present_top(const char *t, C3D_Tex *tex, float w, float h, u32 s) { (void)t; (void)tex; (void)w; (void)h; (void)s; }
-void bb_continue_present_card(const char *t, C3D_Tex *tex, float w, float h, u32 s, const char *sys, bool older, bool fail) { (void)t; (void)tex; (void)w; (void)h; (void)s; (void)sys; (void)older; (void)fail; }
+void bb_continue_present_card(const char *t, C3D_Tex *tex, float w, float h, u32 s, const char *sys, bool older, const char *note) { (void)t; (void)tex; (void)w; (void)h; (void)s; (void)sys; (void)older; (void)note; }
 const ui_button_t bb_continue_bar[4] = {0};
 int bb_continue_input(u32 k, bool older) { (void)k; (void)older; return 0; }
 static const char *last_notice;
@@ -287,6 +331,7 @@ safe_format_t emu_state_format(void)
  if (delete_format_main_only) assert(pace_on_main());
  return (safe_format_t){ PS1_STATE_SIZE, 32, ps1_head_ok };
 }
+safe_format_t emu_prepare_state_load(void) { return emu_state_format(); }
 
 #define FRAMES 64
 static unsigned frame_count;
@@ -316,9 +361,11 @@ void video_present_vsync(bool keep, void (*top)(void *), void (*bot)(void *), vo
 }
 
 #include "ps1-savestates-real.inc"
+#include "../menu_overlay/board_host.inc"
+static void dialog_closes(void) { if (close_in_dialog) { app_closing = true; frames_at_close = frame_count; } }
 
 static void (*on_present)(unsigned f);
-static bool saw_deleting_any, deleting_moved, deleting_page_changed, deleting_bar_nonzero;
+static bool saw_deleting_held, saw_deleting_any, deleting_moved, deleting_page_changed, deleting_bar_nonzero;
 static int deleting_sel_first;
 static void draw_top(void *ud)
 {
@@ -326,6 +373,7 @@ static void draw_top(void *ud)
 	if (frame_count == 0) { f0_opendir = io.opendir_calls; f0_stat = io.stat_calls; f0_fopen = io.fopen_calls; }
 	bool is_del = slot_view.notice && !strcmp(slot_view.notice, "Deleting...");
 	if (is_del) {
+		saw_deleting_held |= pace_held();
 		if (!saw_deleting_any) deleting_sel_first = b->sel;
 		else if (b->sel != deleting_sel_first) deleting_moved = true;
 		if (b->page != STATES_PAGE_SLOTS) deleting_page_changed = true;
@@ -336,7 +384,7 @@ static void draw_top(void *ud)
 		seen[frame_count] = (typeof(seen[0])){ b->sel, b->page, b->confirm && !b->confirm_delete, b->confirm && b->confirm_delete, b->slot[b->sel].used };
 	for (int i = 0; i < SLOTS; i++)
 		if (b->slot[i].tex_ok && b->slot[i].tex.data) seen_slot_px[i] = ((const u16 *)b->slot[i].tex.data)[0];
-	if (b->ring_n > 0 && b->ring[0].tex_ok && b->ring[0].tex.data) seen_ring0_px = ((const u16 *)b->ring[0].tex.data)[0];
+	if (b->ring_n > 0 && b->slot[PC_CONTINUE].tex_ok && b->slot[PC_CONTINUE].tex.data) seen_ring0_px = ((const u16 *)b->slot[PC_CONTINUE].tex.data)[0];
 	if (on_present) on_present(frame_count);
 	frame_count++;
 }
@@ -449,7 +497,7 @@ static void newest_cases(void)
 }
 
 
-/* a. The real screen hand-over (from the independent review of fd1876ad, probe_ps1_swap.c A-G). */
+/* a. The real screen hand-over. */
 static u8 read_tag(const char *game, int slot)
 {
 	char p[4400]; u8 buf[64] = {0};
@@ -581,36 +629,39 @@ static void swap_probes(void)
 }
 
 
-/* b. A slow SD card (each lookup or open of the slots' names takes 25 ms) never holds a frame: the board's own
- *    work stays small in every frame while six slots fill, in about the time their reads take in a row. */
-static int budget_slots[] = {1, 3, 5, 7, 9, 11};
-static double budget_filled_at;
+/* Keep the first slot reader inside fread through another presented frame. */
+static const int budget_slots[] = {1, 3, 5, 7, 9, 11};
+static bool budget_filled, budget_live_frame;
 static void watch_budget(unsigned f)
 {
 	(void)f;
-	if (budget_filled_at) return;
-	for (int i = 0; i < 6; i++) if (!seen_slot_px[budget_slots[i]]) return;
-	budget_filled_at = pace_now_ms();
+	if (pace_held()) {
+		assert(!seen_slot_px[budget_slots[0]]);
+		budget_live_frame = true;
+		pace_release(false);
+	}
+	for (unsigned i = 0; i < sizeof(budget_slots) / sizeof(*budget_slots); i++)
+		if (!seen_slot_px[budget_slots[i]]) return;
+	budget_filled = true;
+	script = "b"; script_pos = 0;
 }
 static void budget_ps1(void)
 {
 	char prefix[4200];
 	snprintf(prefix, sizeof(prefix), "%s/slow", dir);
 	for (int i = 0; i < 6; i++) seed("slow", budget_slots[i], (u8)(0x70 + i), (u16)(0x7100 + i), 1000 + i);
-	static char keys[1200];
-	memset(keys, '.', 1100); keys[1100] = 'b'; keys[1101] = 0;
+	static char keys[64];
+	memset(keys, '.', sizeof(keys) - 2); keys[sizeof(keys) - 2] = 'b';
 	memset(seen_slot_px, 0, sizeof(seen_slot_px));
-	budget_filled_at = 0; on_present = watch_budget;
-	pace_budget(25, "slow.st", 2);
-	double t0 = pace_now_ms();
+	budget_filled = budget_live_frame = false; on_present = watch_budget;
+	pace_count_begin("slow.st");
+	pace_gate("slow.st1.thm");
 	int s; states_pick_t pick = { .page = STATES_PAGE_SLOTS };
 	assert(run_board(false, prefix, &s, 1, keys, &pick) == -1);
-	double worst = pace_worst_ms;
 	pace_normal(); on_present = NULL;
-	double fill = budget_filled_at ? budget_filled_at - t0 : -1;
-	fprintf(stderr, "budget: worst frame work %.1f ms, six slow slots filled in %.0f ms\n", worst, fill);
-	assert(worst < 10.0);
-	assert(fill > 0 && fill < 6 * 10 * 25 * 1.5);
+	assert(budget_filled && budget_live_frame && !pace_overlaps);
+	assert(!pace_main_lookups && pace_worker_lookups > 0 && pace_worker_lookups <= 90);
+	pace_count_begin(NULL); pace_gate(NULL);
 }
 
 /* c. A direction held into its repeat across a board reopen: the one move to the newest is off. */
@@ -643,7 +694,7 @@ static void suspend_ps1(void)
 	static const APT_HookType events[] = { APTHOOK_ONSUSPEND, APTHOOK_ONSLEEP, APTHOOK_ONEXIT };
 	static const char *const names[] = { "Home", "sleep", "exit", "closing", "quit" };
 	for (int e = 0; e < 5; e++) {
-		pace_budget(0, NULL, 0);
+
 		pace_gate("susp.st5.thm");
 		unsigned runs = pace_barrier_runs;
 		if (e < 3) pace_apt_when_held = events[e];
@@ -790,7 +841,7 @@ static void fresh_ps1(void)
 	bool a3 = fresh_case("Replace", true, "....a....a...bb", 7);
 	/* In-flight case: slot disappears while its reader is held in fread; A must re-read and not hand back Load. */
 	fresh_write(0x33, 0x3333, 2000);
-	pace_budget(0, NULL, 0);
+
 	pace_gate("fresh.st2.thm");
 	gate_frames = 0; on_put = fresh_unlink;
 	int s; states_pick_t pick = { .page = STATES_PAGE_SLOTS };
@@ -805,7 +856,7 @@ static void fresh_ps1(void)
 	assert(run_board(false, fresh_prefix, &s, 2, "..a", &pick) == STATES_PAGE_SLOTS && s == 2);
 	assert(!a1 && !a2 && !a3 && !a4);
 
-	/* Same-metadata swap (reviewer recipe): legacy/raw state files with identical mtime and thumbnail. */
+	/* Same-metadata swap: legacy/raw state files with identical mtime and thumbnail. */
 	bool r1 = fresh_same_case("same-meta raw Load", false, "......a...b", 4);
 	bool r2 = fresh_same_case("same-meta raw Delete", true, "....x....x...bb", 7);
 	bool r3 = fresh_same_case("same-meta raw Replace", true, "....a....a...bb", 7);
@@ -887,7 +938,7 @@ static void fresh_ps1(void)
 	/* F3 on PS1: pressing 1st A (Replace?) on a slot currently in flight reuses the read (0 extra stat calls). */
 	copy_raw_file(sealed_p1, sealed_cur, 2000);
 	write_thm(t, 0x5555, 2000);
-	io_reset(); pace_budget(0, NULL, 0); pace_gate("fresh.st2.thm"); gate_frames = 0;
+	io_reset(); pace_gate("fresh.st2.thm"); gate_frames = 0;
 	on_put = ps1_inflight_mark;
 	assert(run_board(true, fresh_prefix, &s, 2, ".GPa..bb", &pick) == -1);
 	on_put = NULL; pace_normal(); pace_gate(NULL);
@@ -903,7 +954,7 @@ static void delete_during_read_ps1(void)
 	char prefix[4200], p[4400];
 	snprintf(prefix, sizeof(prefix), "%s/toss", dir);
 	seed("toss", 2, 0xa2, 0xa2a2, 100); seed("toss", 5, 0xa5, 0xa5a5, 200);
-	pace_budget(0, NULL, 0);
+
 	pace_gate("toss.st5.thm");
 	gate_frames = 0;
 	int s; states_pick_t pick = { .page = STATES_PAGE_SLOTS };
@@ -942,7 +993,7 @@ static void queued_ps1_delete(void)
  u32 saved;
  assert(state_probe(prefix, 2, &saved, &token, true, 0));
  pace_gate("queued-delete.st2");
- bb_later(hold_delete_queue, path);
+ bb_later(BB_JOB_STATE, hold_delete_queue, path);
  pace_wait_held();
  assert(pace_held());
  ps1_delete_job del = {0};
@@ -964,20 +1015,24 @@ static void async_delete_ps1(void)
 	seed("adel", 2, 0xb2, 0xb2b2, 100); seed("adel", 3, 0xb3, 0xb3b3, 200); seed("adel", 4, 0xb4, 0xb4b4, 300);
 	int s; states_pick_t pick = { .page = STATES_PAGE_SLOTS };
 
-	/* 1. Slow SD I/O during Delete: menu thread stays under budget, notice shown and clears. */
-	saw_deleting_any = deleting_moved = deleting_page_changed = deleting_bar_nonzero = false;
+	/* 1. Delete starts its file work off-thread and presents the busy notice before completion. */
+	saw_deleting_held = saw_deleting_any = deleting_moved = deleting_page_changed = deleting_bar_nonzero = false;
 	states_deleted = (states_deleted_t){0};
-	pace_budget(60, ".toss", 2);
+	pace_count_begin(".toss");
+	pace_gate(".toss");
 	gate_frames = 0;
-	assert(run_board(false, prefix, &s, 2, "......x..x.W..b", &pick) == -1);
+	assert(run_board(false, prefix, &s, 2, "......x..xGUW..b", &pick) == -1);
 	pace_normal();
-	assert(saw_deleting_any && !deleting_moved && !deleting_page_changed && !deleting_bar_nonzero && pace_worst_ms < 25.0);
+	assert(gate_frames < 20000 && pace_gate_done && !pace_overlaps);
+	assert(!pace_main_lookups && pace_worker_lookups > 0);
+	pace_count_begin(NULL); pace_gate(NULL);
+	assert(saw_deleting_held && saw_deleting_any && !deleting_moved && !deleting_page_changed && !deleting_bar_nonzero);
 	snprintf(p, sizeof(p), "%s.st2", prefix);
 	assert(access(p, F_OK) != 0 && states_deleted.done && states_deleted.slot == 2);
 
 	/* 2. Safe input hold while Delete is gated in flight: r/l/R/L/a/x/b all ignored until done. */
 	saw_deleting_any = deleting_moved = deleting_page_changed = deleting_bar_nonzero = false;
-	pace_budget(0, NULL, 1);
+
 	pace_gate(".toss");
 	gate_frames = 0;
 	assert(run_board(false, prefix, &s, 3, "....x..xGrlRLaxbUW..b", &pick) == -1);
@@ -992,7 +1047,7 @@ static void async_delete_ps1(void)
 	/* 3. Close/exit while Delete is gated in flight: bb_save_settle settles before returning. */
 	seed("adel", 2, 0xc2, 0xc2c2, 400);
 	states_deleted = (states_deleted_t){0};
-	pace_budget(0, NULL, 1);
+
 	pace_gate(".toss");
 	gate_frames = 0; quit_when_held = true;
 	assert(run_board(false, prefix, &s, 2, "....x..xG.....", &pick) == -1);
@@ -1003,7 +1058,7 @@ static void async_delete_ps1(void)
 	pace_gate(NULL);
 
 	/* The older system hook observes the worker already drained. */
-	pace_budget(0, NULL, 1);
+
 	pace_gate(".toss-journal/");
 	pace_apt_when_held = APTHOOK_ONSLEEP;
 	gate_frames = 0; barrier_fired_ps1 = false; pace_on_barrier = assert_toss_settled_ps1;
@@ -1036,7 +1091,7 @@ static void held_at_open_ps1(void)
  *    each read keeps its own trailer. statefile.c is built with its memcpy routed here: the first thread to
  *    copy a trailer waits until the second has copied its own, then both finish; each must still see its own
  *    sound trailer. */
-static int trailer_race, trailer_arrived;
+static int trailer_race, trailer_arrived, trailer_finished;
 static __thread int trailer_met;
 static pthread_mutex_t trailer_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t trailer_cond = PTHREAD_COND_INITIALIZER;
@@ -1047,8 +1102,9 @@ void *pace_memcpy(void *d, const void *src, size_t n)
 		trailer_met = 1;
 		pthread_mutex_lock(&trailer_lock);
 		if (++trailer_arrived == 1) {
-			struct timespec until; clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += 10;
-			while (trailer_arrived < 2 && !pthread_cond_timedwait(&trailer_cond, &trailer_lock, &until)) {}
+			while (trailer_arrived < 2 && !trailer_finished)
+				pthread_cond_wait(&trailer_cond, &trailer_lock);
+			assert(trailer_arrived == 2);
 		} else
 			pthread_cond_broadcast(&trailer_cond);
 		pthread_mutex_unlock(&trailer_lock);
@@ -1061,10 +1117,15 @@ static void *trailer_worker(void *arg)
 	struct trailer_job *j = arg;
 	if (j->seal) {
 		j->ok = state_seal(j->buf, j->size);
-		return NULL;
+	} else {
+		state_trailer_t t; bool crc_ok = false;
+		j->ok = state_trailer_read(j->buf, j->size, &crc_ok, &t) && crc_ok && t.data_len == j->want_len;
 	}
-	state_trailer_t t; bool crc_ok = false;
-	j->ok = state_trailer_read(j->buf, j->size, &crc_ok, &t) && crc_ok && t.data_len == j->want_len;
+	pthread_mutex_lock(&trailer_lock);
+	assert(trailer_met);
+	trailer_finished++;
+	pthread_cond_broadcast(&trailer_cond);
+	pthread_mutex_unlock(&trailer_lock);
 	return NULL;
 }
 static unsigned char *unsealed_state(size_t size, unsigned data_len, unsigned seed_byte)
@@ -1088,7 +1149,7 @@ static void trailer_race_ps1(void)
 	/* Case 1: two concurrent state_trailer_read calls (e.g. reader + delete) rendezvous on the trailer copy. */
 	struct trailer_job a = { sealed_state(8192, 3000, 3), 8192, 3000, false, false };
 	struct trailer_job b = { sealed_state(8192, 5000, 5), 8192, 5000, false, false };
-	trailer_arrived = 0;
+	trailer_arrived = trailer_finished = 0;
 	__atomic_store_n(&trailer_race, 1, __ATOMIC_RELEASE);
 	pthread_t ta, tb;
 	assert(!pthread_create(&ta, NULL, trailer_worker, &a));
@@ -1101,7 +1162,7 @@ static void trailer_race_ps1(void)
 	/* Case 2: board reader validating while pause autosave writer runs state_seal. */
 	struct trailer_job r = { sealed_state(8192, 3000, 3), 8192, 3000, false, false };
 	struct trailer_job s = { unsealed_state(8192, 5000, 5), 8192, 5000, true, false };
-	trailer_arrived = 0;
+	trailer_arrived = trailer_finished = 0;
 	__atomic_store_n(&trailer_race, 1, __ATOMIC_RELEASE);
 	assert(!pthread_create(&ta, NULL, trailer_worker, &r));
 	assert(!pthread_create(&tb, NULL, trailer_worker, &s));
@@ -1191,14 +1252,77 @@ static const char *only;
 static bool want(int n)
 {
 	if (!only) return true;
-	for (const char *c = only; *c; c++) if (*c == (n < 10 ? '0' + n : 'a' + n - 10)) return true;   /* sections 1-9, a */
+	for (const char *c = only; *c; c++) if (*c == (n < 10 ? '0' + n : 'a' + n - 10)) return true;   /* sections 1-9, a-j */
 	return false;
 }
 
+/* j. A nested dialog that returns because the app is closing (HOME > Close): the board goes to its cleanup at
+ * once: no frame, no picture upload, no GPU wait after the dialog. Both dialogs: Cards "Put this memory card
+ * back?" and the failed-delete notice. */
+static void close_in_dialogs_ps1(void)
+{
+	char prefix[4200], p[4400], group[600];
+	int s; states_pick_t pick = { .page = STATES_PAGE_SLOTS };
+	snprintf(prefix, sizeof(prefix), "%s/closeA", dir);
+	seed("closeA", 2, 0xd2, 0xd2d2, 1000); seed("closeA", 3, 0xd3, 0xd3d3, 1100); seed("closeA", 4, 0xd4, 0xd4d4, 1200);
+
+	/* Cards page, A on the card */
+	snprintf(group, sizeof(group), "cards-closeA");
+	snprintf(cards_group, sizeof(cards_group), "%s", group);
+	assert(history_next(group, HIST_CARD_SESSION, ".mcd", 7100, p, sizeof(p)));
+	static u8 card[128 * 1024]; memset(card, 0x5b, sizeof(card));
+	write_file(p, card, sizeof(card));
+	history_added(group, p);
+	confirm_answer = false; confirm_asked = 0;
+	assert(run_board(false, prefix, &s, 2, "Ra..........", &pick) == -1 && confirm_asked == 1);   /* the fixture reaches the dialog */
+	for (int round = 0; round < 2; round++) {
+		confirm_asked = 0; gpu_after_close = 0; app_closing = false; close_in_dialog = true;
+		assert(run_board(false, prefix, &s, 2, round ? "R.a.........." : "Ra..........", &pick) == -1);
+		assert(confirm_asked == 1 && app_closing);
+		if (frame_count != frames_at_close || gpu_after_close) {
+			fprintf(stderr, "FAIL close in Cards question: %u frames after, %u GPU calls after\n", frame_count - frames_at_close, gpu_after_close);
+			assert(0);
+		}
+		close_in_dialog = false; app_closing = false;
+	}
+	cards_group[0] = 0;
+
+	/* the failed delete: the history folder of this game is a plain file, so the archive step cannot finish */
+	char hist_dir[4400];
+	snprintf(hist_dir, sizeof(hist_dir), "%s/history/closeA", dir);
+	snprintf(p, sizeof(p), "%s/history", dir); mkdir(p, 0777);
+	{ FILE *f = fopen(hist_dir, "w"); assert(f); fputs("x", f); fclose(f); }
+	ok_asked = 0;
+	assert(run_board(false, prefix, &s, 2, "....x..x..........", &pick) == -1);
+	assert(ok_asked == 1);   /* the fixture makes the delete fail */
+	snprintf(p, sizeof(p), "%s.st2", prefix);
+	assert(access(p, F_OK) == 0);
+	ok_asked = 0; gpu_after_close = 0; close_in_dialog = true;
+	assert(run_board(false, prefix, &s, 2, "....x..x..........", &pick) == -1);
+	assert(ok_asked == 1 && app_closing);
+	if (frame_count != frames_at_close || gpu_after_close) {
+		fprintf(stderr, "FAIL close in the failed-delete notice: %u frames after, %u GPU calls after\n", frame_count - frames_at_close, gpu_after_close);
+		assert(0);
+	}
+	close_in_dialog = false; app_closing = false;
+	assert(!unlink(hist_dir));
+}
+
+#include "ps1_strip.inc"
+
+#include "button_pick.h"
 int main(int argc, char **argv)
 {
 	only = argc > 1 ? argv[1] : NULL;
 	pace_start();
+	/* Both Back and selection must unfreeze the launch clock after reading the key. */
+	hist_entry_t point = {0};
+	for (unsigned i = 0; i < 2; i++) {
+		script = i ? "a" : "b";
+		script_pos = 0;
+		assert(ps1_pick_older(&point, 1, NULL) == (i ? 0 : -1));
+		assert(!loading_paused && picker_pauses == i + 1 && paused_polls == i + 1);
+	}
 	char hist[4200], prefix[4200], prefixB[4200], p[4400];
 	assert(test_mkdtemp(dir, sizeof(dir), "bb-pof-ps1"));
 	snprintf(hist, sizeof(hist), "%s/history", dir);
@@ -1248,25 +1372,29 @@ int main(int argc, char **argv)
 	/* 5. The pause card scan. */
 	{
 		int used, free_card;
-		io_reset();
-		states_slots_scan(prefixB, &used, &free_card);   /* nothing saved: one listing, one name asked */
+		states_slots_scan(prefixB,&used,&free_card);
+  assert(used==1 && free_card==0);
+  states_slots_scan(prefix,&used,&free_card);
+  assert(used==3 && free_card==0);
+  io_reset();
+		count_postcards(prefixB, &used, &free_card);   /* nothing saved: one listing, one name asked */
 		assert(used == 0 && free_card == 0 && io.opendir_calls == 1 && io.stat_calls <= 3);
 		io_reset();
-		states_slots_scan(prefix, &used, &free_card);
+		count_postcards(prefix, &used, &free_card);
 		assert(used == 2 && free_card == 0);
 		seed("gameA", 0, 0x10, 0x1010, 1500);   /* a write shows at the next scan */
-		states_slots_scan(prefix, &used, &free_card);
+		count_postcards(prefix, &used, &free_card);
 		assert(used == 3 && free_card == 1);
 		io_reset(); snprintf(io.hide, sizeof(io.hide), "gameA.st0");   /* the listing misses slot 0 */
-		states_slots_scan(prefix, &used, &free_card);
+		count_postcards(prefix, &used, &free_card);
 		assert(free_card == 1 && used >= 3);
 		snprintf(p, sizeof(p), "%s.st0", prefix); assert(!unlink(p));
 		snprintf(p, sizeof(p), "%s.st0.thm", prefix); assert(!unlink(p));
 		io_reset(); snprintf(io.fail_stat, sizeof(io.fail_stat), "gameA.st0");   /* slot 0's name answers EIO */
-		states_slots_scan(prefix, &used, &free_card);
+		count_postcards(prefix, &used, &free_card);
 		assert(free_card == 1 && used == 3);
 		io_reset(); io.fail_opendir = true;   /* no listing: every slot by name */
-		states_slots_scan(prefix, &used, &free_card);
+		count_postcards(prefix, &used, &free_card);
 		assert(used == 2 && free_card == 0 && io.stat_calls >= SLOTS);
 		io_reset();
 		/* names in any letter case */
@@ -1289,14 +1417,23 @@ int main(int argc, char **argv)
 		snprintf(group, sizeof(group), "cards-gameA");
 		snprintf(cards_group, sizeof(cards_group), "%s", group);
 		assert(history_next(group, HIST_CARD_SESSION, ".mcd", 7000, path, sizeof(path)));
-		u8 card[16 * 128]; memset(card, 0x5a, sizeof(card));
+		static u8 card[128 * 1024]; memset(card, 0x5a, sizeof(card));
 		write_file(path, card, sizeof(card));
 		history_added(group, path);
-		confirm_answer = true; confirm_asked = 0;
-		pick = (states_pick_t){ .page = STATES_PAGE_SLOTS };
-		assert(run_board(false, prefix, &slot, 2, "RRa", &pick) == STATES_PAGE_CARDS);
-		assert(confirm_asked == 1 && pick.page == STATES_PAGE_CARDS && !strcmp(pick.entry.path, path));
-		confirm_answer = false; cards_group[0] = 0;
+  for(int room=0;room<2;room++){
+   room_layout=room;
+   fail_card_listing_once=true;
+   assert(run_board(false,prefix,&slot,2,"Rab",&pick)==-1);
+   assert(!fail_card_listing_once && sheet_result==BACKUP_BACK && strstr(sheet_words,"Unavailable"));
+   confirm_answer=true;confirm_asked=0;
+   assert(run_board(false,prefix,&slot,2,"Ra",&pick)==STATES_PAGE_CARDS);
+   assert(confirm_asked==1 && pick.page==STATES_PAGE_CARDS);
+   assert(sheet_result==BACKUP_GAME && !strcmp(pick.entry.path,path));
+  }
+  room_layout=false;card_unreadable=true;confirm_asked=0;
+  assert(run_board(false,prefix,&slot,2,"Rab",&pick)==-1 && !confirm_asked);
+  card_unreadable=false;
+  confirm_answer = false; cards_group[0] = 0;
 		pick = (states_pick_t){ .page = STATES_PAGE_SLOTS };
 	}
 
@@ -1315,17 +1452,17 @@ int main(int argc, char **argv)
 	{
 		char rp[512], rtp[540];
 		assert(history_next("gameA", HIST_TIMER, ".st0", 5000, rp, sizeof(rp)));
-		write_state(rp, 0x20); snprintf(rtp, sizeof(rtp), "%s.thm", rp); write_thm(rtp, 0x9999, 5000);
+		write_sealed_ps1_state(rp,0x20,5000,1); snprintf(rtp, sizeof(rtp), "%s.thm", rp); write_thm(rtp, 0x9999, 5000);
 		history_added("gameA", rp);
 	}
-	memset(seen_slot_px, 0, sizeof(seen_slot_px)); seen_ring0_px = 0;
+	memset(seen_slot_px, 0, sizeof(seen_slot_px)); sheet_pixel = 0;
 	io_reset();
-	assert(run_board(false, prefix, &slot, 0, "R.....L.b", &pick) == -1);
-	assert(seen[0].page == STATES_PAGE_RING && seen_ring0_px == 0x9999);
+	assert(run_board(false, prefix, &slot, 0, "R.....L........b", &pick) == -1);
+	assert(sheet_result == BACKUP_POSTCARDS && sheet_pixel == 0x9999);
 	assert(seen_slot_px[0] == 0x1111 && seen_slot_px[1] == 0x3333 && seen_slot_px[2] == 0x2222 && seen_slot_px[5] == 0x5555);
 	/* Auto-saves answers at once while slots still fill. */
 	pick = (states_pick_t){ .page = STATES_PAGE_SLOTS };
-	assert(run_board(false, prefix, &slot, 0, "Ra", &pick) == STATES_PAGE_RING && pick.page == STATES_PAGE_RING);
+	assert(run_board(false, prefix, &slot, 0, "Ra", &pick) == STATES_PAGE_RING && pick.page==STATES_PAGE_RING && sheet_result == BACKUP_STATE);
 	/* Closing mid-fill, then another game: nothing of the first shows. */
 	pick = (states_pick_t){ .page = STATES_PAGE_SLOTS };
 	assert(run_board(false, prefix, &slot, 0, "b", &pick) == -1);
@@ -1347,7 +1484,9 @@ int main(int argc, char **argv)
 	if (want(15)) delete_during_read_ps1();
 	if (want(16)) held_at_open_ps1();
 	if (want(17)) trailer_race_ps1();
-	if (want(18)) { async_delete_ps1(); queued_ps1_delete(); }
+	if (want(18)) { async_delete_ps1(); queued_ps1_delete(); held_postcard(); }
+	if (want(19)) close_in_dialogs_ps1();
+	if (want(20)) strip_tap_ps1();
 	if (want(2))
 		fault_injection();
 	puts("PASS ps1 postcard-open-fast suite");

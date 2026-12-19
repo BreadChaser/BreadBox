@@ -3,7 +3,7 @@
 #define BREADBOX_GBA_SPEED_H
 #include <stdbool.h>
 #include <stdint.h>
-enum { GBA_REWIND_OFF, GBA_REWIND_STEPPED, GBA_REWIND_END, GBA_REWIND_FAILED };
+enum { GBA_REWIND_OFF, GBA_REWIND_STEPPED, GBA_REWIND_END, GBA_REWIND_FAILED, GBA_REWIND_REFUSED };   /* REFUSED: the card did not take the game's save (its notice is up): no step, say nothing */
 #define GBA_FF_EXTRA 3   /* more frames per shown frame while fast-forwarding (PS1) */
 bool gba_speed_rewind_allowed(void);     /* New 3DS and the game's Rewind setting */
 void gba_speed_begin(uint32_t held);     /* after the game (and its Continue state) loaded */
@@ -24,6 +24,7 @@ void gba_speed_force(bool ff, bool rw);  /* dev smoke tests only */
  * -1 = failed (the game goes on from here), GBA_REWIND_RESTART = failed half-way (restart it). */
 #define GBA_PAUSE_REWIND_STEPS 18
 #define GBA_REWIND_RESTART (-2)
+#define GBA_BACK_REFUSED (-3)   /* gba_speed_back: as GBA_REWIND_REFUSED */
 void gba_speed_ff_next(void);
 int gba_speed_back(unsigned steps);
 #endif

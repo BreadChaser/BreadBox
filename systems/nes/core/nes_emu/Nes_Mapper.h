@@ -14,9 +14,12 @@
 class Blip_Buffer;
 class blip_eq_t;
 class Nes_Core;
+struct game_genie_patch_t;
 
 class Nes_Mapper {
 public:
+	// Size of the registered state block; a loaded block must have exactly this size
+	unsigned registered_state_size() const { return state_size; }
 	// Register function that creates mapper for given code.
 	typedef Nes_Mapper* (*creator_func_t)();
 	static void register_mapper( int code, creator_func_t );
@@ -28,6 +31,13 @@ public:
 	static Nes_Mapper* create( Nes_Cart const*, Nes_Core* );
 	
 	virtual ~Nes_Mapper();
+
+	// Build the list while paused, then apply it to the currently mapped PRG.
+	bool begin_game_genie();
+	void add_game_genie( game_genie_patch_t const& );
+	void apply_game_genie();
+	void clear_game_genie();
+	bool has_game_genie() const { return genie != NULL; }
 	
 	// Reset mapper to power-up state.
 	virtual void reset();
@@ -176,6 +186,9 @@ private:
 	void* state;
 	unsigned state_size;
 	Nes_Cart const* cart_;
+	struct Game_Genie;
+	Game_Genie* genie;
+	void map_prg( nes_addr_t, unsigned, uint8_t const* );
 	
 	void default_reset_state();
 };

@@ -3,6 +3,9 @@
  * length of title; this file only measures with the loaded font and draws what was decided. */
 #include "shelf_scene_internal.h"
 #include "spine_caps.h"
+#ifdef __3DS__
+#include "ui_line.h"
+#endif
 
 BB_MENU_OBJECT;
 
@@ -30,6 +33,10 @@ void shelf_scene_jewel_title(const char *title, float cx, float mid, float y0, f
 {
 	if (!shelf_scene_live() || !shelf_scene_state.text || !title || !*title) return;
 	if (spine_caps_title(title, cx, mid, y0, len, ink)) return;   // the case's own capitals; else the system font, below
+#ifdef __3DS__
+	char line[UI_LINE_BYTES];
+	ui_line_face(NULL, &title, NULL, NULL, line);
+#endif
 	shelf_frame_set set;
 	if (!shelf_frame_jewel_title_set(title, mid / K, y0 / K, len / K, w / K, JEWEL_MOST, JEWEL_LEAST, JEWEL_NARROW, JEWEL_TRACK, measure, NULL, &set)) return;
 	const shelf_frame_line *l = &set.line[0];
@@ -69,6 +76,10 @@ void shelf_scene_jewel_title(const char *title, float cx, float mid, float y0, f
 void shelf_scene_spine_title(const char *title, float cx, float mid, float y0, float len, float w, float most, u32 ink, u32 outline)
 {
 	if (!shelf_scene_live() || !shelf_scene_state.text) return;
+#ifdef __3DS__
+	char line[UI_LINE_BYTES];
+	ui_line_face(NULL, &title, NULL, NULL, line);
+#endif
 	shelf_frame_set set;
 	int lines = shelf_frame_title_set(title, mid / K, y0 / K, len / K, w / K, most, measure, NULL, &set);
 	for (int i = 0; i < lines; i++) {

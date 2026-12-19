@@ -20,6 +20,8 @@ if a.title_version is not None:
  if tv.encode(shown[0].decode())!=int(a.title_version):sys.exit(f'Title {a.title_version} is {tv.text(a.title_version)}, the ELF says {shown[0].decode()}')
 if a.title_version is not None and b'romfs:/cores/gb.bin' not in image:
  sys.exit('Releases carry Game Boy and Game Boy Color: this ELF was built with BB_EXPERIMENTAL_GB=0')
+if a.title_version is not None and b'romfs:/cores/nes.bin' not in image:
+ sys.exit('Releases carry NES: this ELF was built with BB_EXPERIMENTAL_NES=0')
 if b'BB_OLDMODE=1:' in image and not a.development_package:
  sys.exit('Old-mode instrumentation requires cia-development')
 if b'autosavetest=' in image and not a.development_package:

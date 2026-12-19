@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     '-I'+str(tmp), '-I'+str(root/'tests/app/host'), '-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'), '-I'+str(root/'systems/ps1'),
                     '-I'+str(root/'core/deps/libretro-common/include'),
                     '-DPSX3D_TEST_PRESETS="%s"' % (root/'assets/romfs/presets'), '-DPSX3D_PS1_OVERCLOCK_PRESETS',
-                    str(root/'tests/settings/navigation.c'), str(root/'tests/app/host/breadbox_stubs.c'), str(root/'systems/ps1/clip.c'), str(root/'app/ui/safefile.c'), str(root/'tools/input-replay/mock-core.c'), *flags, '-lz', '-lm', '-o', str(tmp/'check')], check=True)
+                    str(root/'tests/settings/navigation.c'), str(root/'tests/app/host/breadbox_stubs.c'), str(root/'systems/ps1/clip.c'), str(root/'app/ui/safefile.c'), str(root/'app/services/bb_paths.c'), str(root/'tools/input-replay/mock-core.c'), *flags, '-lz', '-lm', '-o', str(tmp/'check')], check=True)
     env = dict(os.environ, PSX3D_MOCKUPS=str(out),
                PSX3D_TITLE_FONT=str(root/'tests/app/host/Michroma-Regular.ttf'),
                PSX3D_BODY_FONT=str(root/'tests/fonts/DejaVuSans.ttf'))

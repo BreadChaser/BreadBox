@@ -33,6 +33,11 @@ for at in (0, 99, 116, 2047, 2048, 3071):
 assert loadable.identity(bytes(data), [(0, 2048, 0x100000, 2048), (2048, 1024, 0x200000, 8192)], 100) != a
 assert any(a) and len(a) == 16
 assert bytes(data[3072:3080]) == bytes(range(0, 8)), 'bytes outside the loaded segments stay out'
+assert loadable.image_id(a, 'gb', False) == a
+assert loadable.image_id(bytes(16), 'nes', True) == bytes(16)
+assert loadable.image_id(b'nes' + bytes(13), 'nes', True) == bytes(15) + b'\1'
+assert loadable.image_id(a, 'gb', True) != loadable.image_id(a, 'nes', True)
+assert len({loadable.image_id(a, system, True) for system in ('gb', 'nes', 'snes')}) == 3
 
 # Imports: the core's reviewed list, its session functions and the reviewed members' C library state only.
 for name in ('memcpy', 'vsnprintf', '__aeabi_uidiv', 'bb_gb_mem_malloc', 'bb_gb_mem_new_array_nothrow',
@@ -44,6 +49,10 @@ for name in ('malloc', 'free', '_Znwj', 'fopen', 'abort', 'exit', 'svcControlPro
 assert core_memory.problems(['__aeabi_atexit'])
 assert not core_memory.problems(['__aeabi_uidiv'])
 assert {'libc_a-mbstowcs.o', 'new_handler.o'} <= core_memory.STATIC_MEMBERS
+for name in ('atexit', '__aeabi_atexit', '__cxa_atexit', '__cxa_thread_atexit', '__register_exitproc'):
+    assert not loadable.importable(name, 'snes', 'snes', True), name
+    assert loadable.exit_registration_problems({name}), name
+assert not loadable.exit_registration_problems({'__libc_fini_array', '__blob_fini_start', 'free'})
 
 # The same calls under 64-bit glibc names and 32-bit glibc names (64-bit offsets and time): one verdict, one rename.
 calls64 = ['fopen', 'open', 'fseeko', 'ftello', 'ftruncate', 'lseek', 'readdir', 'stat', 'stat', 'time', 'localtime']
@@ -68,6 +77,14 @@ for i, (_, name, *_) in enumerate(bindings.ENTRIES):
     assert f'#define gbt_retro_{name} ' in text and f'bb_gb_blob->entry[{i}]' in text, name
 # (The entry count of core_blob.h is held to ENTRIES by a _Static_assert in the generated image header.)
 assert 'gbt_retro_run' in loadable.header_source('gb', 'gbt_', bytes(range(16)))
+nes = bindings.generate_session('nes', 'qnes_', loadable=True, provider='gb')
+assert 'bb_gb_mem_enter(' in nes and 'bb_nes_mem_' not in nes
+assert 'bb_session_system()==&bb_system_nes && bb_nes_blob' in nes
+assert 'bb_nes_blob->init_start' in nes and 'bb_nes_blob->entry[' in nes
+snes_text = bindings.generate('snes', 'bbfaust_', loadable=True, core_lifetime=True)
+assert '->init_start' not in snes_text and '->fini_start' not in snes_text
+assert '.activate=' not in snes_text and '.deactivate=' not in snes_text
+assert '&& !bb_exit_abandoned()' in snes_text
 # A linked core keeps its direct calls.
 linked = bindings.generate_session('gb', 'gbt_', (), True, False)
 assert 'extern void gbt_retro_run(void);' in linked and 'restore_data' in linked and 'bb_gb_blob' not in linked
@@ -150,7 +167,7 @@ off_t = strings(b'rtt=auto\0'); on_t = strings(b'xx\0rtt=auto\0')
 put(off_t, (0x8004,)); put(on_t, (0x8007,))
 assert report.explain(off_t, on_t, 0x1000, 0x1004, ([], []), ([(0x8000, 0x8009)], [(0x8000, 0x800c)]),
                       frozenset({'ui_func'}))[0] == {'pointer to moved string': 1}   # a tail merged into a longer string
-# The reviewer's case: a relocated pointer in PS1 code retargeted from one binary table to another whose first bytes are
+# A relocated pointer in PS1 code retargeted from one binary table to another whose first bytes are
 # "\x01\0" (equal as C strings): outside the string sections, and from core code, so unexplained.
 off_b = strings(b'\x01\0\x07\x08', 'ps1_func'); on_b = strings(b'\x01\0\x09\x0a\x01\0\x0b\x0c', 'ps1_func')
 off_b['secs'][-1] = off_b['secs'][-1][:3] + ('.rodata',); on_b['secs'][-1] = on_b['secs'][-1][:3] + ('.rodata',)
@@ -197,16 +214,19 @@ assert loadable.seal(bytearray(sealed)) == sealed
 print('core-blob: map parsing (members, both cross-reference row shapes) and the image seal pass')
 
 # The session-state slot of a loadable core (system-linker.py): an INFO overlay at the end of the core's arena slot,
-# size-checked, inserted only for a core that asks for one, and at most one such core.
+# size-checked, inserted only if requested, with one slot beyond all loadable images.
 linker = module('system_linker', 'system-linker.py')
 base = 'before\n    .sys.unclaimed __bb_image_end (INFO) : { }\nafter\n'
 assert linker.session_state(base, []) == base and linker.session_state(base, [('gb', 0x7b000, 0)]) == base
 placed = linker.session_state(base, [('gb', 0x7b000, 0x4000)])
 assert '.bb_session.gb ALIGN(ndrc_bss, 0x1000) + 0x7b000 (INFO)' in placed and '*(.bb_session.bss .bb_session.bss.*)' in placed
 assert 'ASSERT(SIZEOF(.bb_session.gb) <= 0x4000' in placed and placed.index('.bb_session.gb') < placed.index('.sys.unclaimed')
-try:
-    linker.session_state(base, [('gb', 0x7b000, 0x4000), ('nes', 0x7b000, 0x4000)])
-    raise AssertionError('two cores with session state were accepted')
-except ValueError:
-    pass
-print('core-blob: the session-state overlay sits at the end of the core slot, one core at most')
+multi = linker.session_state(base, [('gb', 0x7b000, 0x4000), ('nes', 0xfb000, 0x2000)])
+assert '.bb_session.shared ALIGN(ndrc_bss, 0x1000) + 0xfb000 (INFO)' in multi
+assert 'ASSERT(SIZEOF(.bb_session.shared) <= 0x4000' in multi
+assert multi.count('*(.bb_session.bss .bb_session.bss.*)') == 1
+all_three = linker.session_state(base, [('gb', 0x7b000, 0x4000), ('nes', 0xfb000, 0x2000),
+                                        ('snes', 0x3fb000, 0x4000)])
+assert '.bb_session.shared ALIGN(ndrc_bss, 0x1000) + 0x3fb000 (INFO)' in all_three
+assert all_three.count('*(.bb_session.bss .bb_session.bss.*)') == 1
+print('core-blob: the session-state overlay fits after every enabled core image')

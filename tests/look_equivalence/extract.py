@@ -3,7 +3,8 @@ from pathlib import Path
 import re
 ROOT = Path(__file__).resolve().parents[2]
 def function(source, name):
-    pattern = r'^[ \t]*(?:static[ \t]+)?(?:PSX3D_COLD[ \t]+)?(?:const[ \t]+)?[\w \t*]+\b'+name+r'\([^;{}]*\)\s*\{'
+    cold = r'(?:(?:PSX3D_COLD(?:_FN\(\w+\))?|BB_MENU_CODE)[ \t]+)?'
+    pattern = r'^[ \t]*'+cold+r'(?:static[ \t]+)?'+cold+r'(?:const[ \t]+)?[\w \t*]+\b'+name+r'\([^;{}]*\)\s*\{'
     m = re.search(pattern, source, re.M)
     assert m, name
     start = m.start()

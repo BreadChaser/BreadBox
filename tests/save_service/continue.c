@@ -12,6 +12,7 @@
 #define main legacy_check_main
 #include "check.c"
 #undef main
+#include <utime.h>
 static int file_position(const char *path)
 {
  FILE *f=fopen(path,"rb");if(!f)return -1;
@@ -55,9 +56,175 @@ static void block_state(bool on)
  if(on){assert(!mkdir("game.state10.tmp",0700));FILE *f=fopen("game.state10.tmp/x","w");assert(f);fclose(f);}
  else{assert(!unlink("game.state10.tmp/x") && !rmdir("game.state10.tmp"));}
 }
+#include "bb_postcard_launch.h"
+#include "bb_paths.h"
+#include "ui_words.h"
+#include <errno.h>
+static bool refuse_archive_write;
+static unsigned refused_archive_writes;
+size_t __real_fwrite(const void *,size_t,size_t,FILE *);
+size_t __wrap_fwrite(const void *bytes,size_t size,size_t count,FILE *file)
+{
+ if(refuse_archive_write) {
+  char fd[64],path[512];
+  snprintf(fd,sizeof(fd),"/proc/self/fd/%d",fileno(file));
+  ssize_t n=readlink(fd,path,sizeof(path)-1);
+  if(n>=0){path[n]=0;if(strstr(path,"/history/")){refused_archive_writes++;errno=ENOSPC;return 0;}}
+ }
+ return __real_fwrite(bytes,size,count,file);
+}
+static bb_postcard_launch selection;
+static bool picker_armed;
+const bb_postcard_launch *bb_card_postcards_initial(bool ps1)
+{
+ if(ps1 || !picker_armed)return NULL;
+ picker_armed=false;
+ return &selection;
+}
+bool bb_card_postcards_match(const bb_postcard_launch *pick,const char *path)
+{return !strcmp(pick->state,path);}
+#include "card-start.inc"
+
+static void postcard_start(bool archive_blocked)
+{
+ fresh_dir(archive_blocked?"postcard-full":"postcard-start");
+ two_sessions();
+ begin();position=42;assert(bb_save_state(1,true));
+ bb_slot_info info;
+ assert(bb_save_slot_info(1,&info,NULL) && info.used);
+ assert(bb_save_end(false));bb_save_settle();
+ remember();
+ unsigned char postcard[512],battery[512],rtc_on_disk[512];
+ long postcard_n=file_bytes("game.state1",postcard,sizeof(postcard));
+ long battery_n=file_bytes("battery.sav",battery,sizeof(battery));
+ long rtc_n=file_bytes("battery.rtc",rtc_on_disk,sizeof(rtc_on_disk));
+ assert(postcard_n>0 && battery_n>0 && rtc_n>0);
+ begin();
+ selection=(bb_postcard_launch){.card=1,.token.shared=info.token,.state="game.state1"};
+ picker_armed=true;
+ refuse_archive_write=archive_blocked;
+ bool ok=bb_save_state(BB_SLOT_CONTINUE,false);
+ refuse_archive_write=false;
+ assert(!picker_armed);
+ if(archive_blocked) {
+  assert(refused_archive_writes>0 && !ok && bb_save_stopped() && !bb_save_runnable());
+  assert(!strcmp(bb_save_refusal(),UI_PC_LOAD_FAILED));
+  assert(!bb_save_state_end(BB_SLOT_CONTINUE,false));
+  assert(bb_save_end(true));bb_save_settle();
+  unchanged("archive refused");
+  same_file("battery.sav",battery,battery_n,"archive refused");
+  same_file("battery.rtc",rtc_on_disk,rtc_n,"archive refused");
+  hist_entry_t entries[1];assert(!history_list("test-test-unique",false,entries,1));
+ } else {
+  assert(ok && position==42 && bb_save_runnable());
+  unchanged("postcard launch archived Continue without moving it");
+  for(position=51;position<=53;position++)assert(bb_save_state(BB_SLOT_CONTINUE,true));
+  assert(file_position("game.state10")==53 && file_position("game.state10.bak")==52);
+  assert(bb_save_end(false));bb_save_settle();
+  hist_entry_t entries[HIST_RING];
+  int count=history_list("test-test-unique",false,entries,HIST_RING);
+  /* Three normal rotations retire 98, 99 and 51 alongside the start copy. */
+  assert(count==4);
+  int start=-1;
+  for(int i=0;i<count;i++)if(entries[i].kind==HIST_START){assert(start<0);start=i;}
+  assert(start>=0 && !strcmp(entries[start].ext,".state10"));
+  same_file(entries[start].path,kept[0],kept_n[0],"three later writes");
+  assert(history_take(&entries[start],"restored.state10"));
+  same_file("restored.state10",kept[0],kept_n[0],"restored from Earlier saves");
+  assert(file_position("restored.state10")==99);
+ }
+ same_file("game.state1",postcard,postcard_n,"postcard start");
+}
+
+static int cancel_pick(const hist_entry_t *e,int n,hist_preview picture)
+{
+ assert(picture && n==2 && e[0].kind==HIST_TIMER && e[1].kind==HIST_TIMER);
+ assert(file_position(e[0].path)==32 && file_position(e[1].path)==31);
+ return -1;
+}
+static int take_first(const hist_entry_t *e,int n,hist_preview picture){cancel_pick(e,n,picture);return 0;}
 int main(int argc,char **argv)
 {
  assert(argc==2 && !chdir(argv[1]) && getcwd(top,sizeof(top)));
+ postcard_start(false);
+ postcard_start(true);
+
+ /* Between-frame poll: no capture at a question, no timer before 210 s,
+  * half a second quiet, then a forced checkpoint despite held buttons. */
+ fresh_dir("timer");begin();
+ assert(!bb_save_timer_tick(0,true));
+ assert(bb_save_runnable());
+ assert(!bb_save_timer_tick(1,false));
+ assert(!bb_save_timer_tick(210000,false));
+ assert(!bb_save_timer_tick(210499,true));
+ position=31;memset(ram,31,128);
+ assert(!bb_save_timer_tick(210500,true) && access("game.state10",F_OK));
+ assert(bb_save_flush());disk(31);
+ assert(bb_save_timer_tick(210501,true));position=32;bb_save_settle();
+ assert(file_position("game.state10")==31);
+ assert(!bb_save_timer_tick(510500,false));
+ bb_save_continue_hold(true);
+ assert(!bb_save_timer_tick(510501,false));
+ bb_save_continue_hold(false);pause_open=true;
+ assert(!bb_save_timer_tick(510502,false));
+ pause_open=false;
+ assert(bb_save_flush());
+ assert(bb_save_timer_tick(510503,false));bb_save_settle();
+ assert(file_position("game.state10")==32 && file_position("game.state10.bak")==31);
+ position=33;assert(bb_save_checkpoint(true));
+ hist_entry_t timed[HIST_RING];
+ assert(history_list("test-test-unique",false,timed,HIST_RING)==1);
+ assert(timed[0].kind==HIST_TIMER && file_position(timed[0].path)==31);
+ assert(bb_save_end(false));bb_save_settle();
+
+ begin();bb_save_continue_hold(true);remember();
+ assert(bb_save_older(NULL) && !bb_save_older(cancel_pick));unchanged("Older Back");
+ assert(bb_save_older(take_first) && position==32);
+ assert(history_list("test-test-unique",false,timed,HIST_RING)==2);
+ assert(timed[0].kind==HIST_RESTORE && file_position(timed[0].path)==33);
+ unchanged("Older loaded");assert(bb_save_end(false));bb_save_settle();
+
+ fresh_dir("old-stamp");two_sessions();begin();
+ struct utimbuf old={1700000000,1700000000};
+ assert(!utime("game.state10.bak",&old) && bb_save_time_write("game.state10",42,1700000001));
+ position=3;assert(bb_save_checkpoint(true));
+ assert(history_list("test-test-unique",false,timed,HIST_RING)==1 && timed[0].when==old.modtime);
+ assert(bb_save_end(false));bb_save_settle();
+
+ fresh_dir("causes");begin();
+ position=1;assert(bb_save_pause_take());bb_save_pause_put();bb_save_settle();bb_save_pause_over();
+ for(int i=0;i<4;i++){position++;bb_save_suspend_event(i==0,i==1);assert(bb_save_checkpoint(true));}
+ assert(history_list("test-test-unique",false,timed,HIST_RING)==3);
+ assert(timed[0].kind==HIST_SLEEP && timed[1].kind==HIST_HOME && timed[2].kind==HIST_PAUSE);
+ assert(bb_save_end(false));bb_save_settle();
+
+ fresh_dir("before-load");begin();
+ position=42;assert(bb_save_state(1,true));
+ position=55;bool undo=false;
+ assert(bb_save_state_expected(1,false,NULL,NULL,&undo) && undo && position==42);
+ assert(history_list("test-test-unique",false,timed,HIST_RING)==1);
+ assert(timed[0].kind==HIST_LOAD && file_position(timed[0].path)==55);
+ assert(bb_save_end(false));bb_save_settle();
+
+ fresh_dir("retire-retry");two_sessions();begin();remember();
+ FILE *blocked=fopen("blocked","wb");assert(blocked);fclose(blocked);
+ history_set_root("blocked");position=44;
+ assert(bb_save_checkpoint(true) && !bb_save_final_failed());
+ assert(file_position("game.state10")==44 && file_position("game.state10.bak")==98);
+ history_set_root("history");position=45;assert(bb_save_checkpoint(true));
+ assert(file_position("game.state10")==45 && file_position("game.state10.bak")==44);
+ assert(history_list("test-test-unique",false,timed,HIST_RING)==1 && file_position(timed[0].path)==98);
+ assert(bb_save_end(false));bb_save_settle();
+
+ fresh_dir("protected");begin();memset(ram,7,128);assert(bb_save_end(false));
+ begin();assert(history_list("test-test-unique",true,timed,HIST_RING)==2);
+ for(int i=0;i<2;i++){
+  memset(ram,i?255:0,128);assert(bb_save_flush());
+  assert(history_list("test-test-unique",true,timed,HIST_RING)==3+i);
+  assert(timed[0].kind==HIST_CARD_PIN && file_position(timed[0].path)==7+i);
+  memset(ram,8+i,128);assert(bb_save_flush());
+ }
+ assert(bb_save_end(false));bb_save_settle();
 
  /* 1a: pause, resume, play on, then the app dies (no HOME, no end): the pause's point is on the card */
  fresh_dir("crash");two_sessions();
@@ -97,7 +264,7 @@ int main(int argc,char **argv)
  /* 1f: pause after pause while the card is busy: the waiting one is replaced, never more than two held,
   * the final files never fill; only the newest lands */
  fresh_dir("rapid");two_sessions();
- begin();bb_later(slow_job,NULL);
+ begin();bb_later(BB_JOB_STATE,slow_job,NULL);
  for(position=1;position<=20;position++){assert(bb_save_pause_take());bb_save_pause_put();bb_save_pause_over();}
  bb_save_settle();
  assert(file_position("game.state10")==20 && file_position("game.state10.bak")==99);

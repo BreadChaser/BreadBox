@@ -17,7 +17,7 @@ static int nboxes;static struct {int nrows;} view;
 static void *boxes;
 static unsigned library_key(void){return 2;}
 static bool room_pace_return_pending(void){return false;}
-static bool restore_boxes(void){return false;}
+#define shelf_colors_restore(...) false
 static void refresh_played(void){}
 static bool library_settled(int n){(void)n;return true;}
 static bool covers_stop(void){paused=true;return !busy;}

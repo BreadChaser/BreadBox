@@ -15,8 +15,10 @@ prefix=r'''
 typedef uint8_t u8;typedef uint64_t u64;typedef uintptr_t u32;
 typedef struct {void *data;size_t size;} C3D_Tex;
 static struct {C3D_Tex grain;} shelf_scene_state;
-#define GRAIN_FILE "cache/grain"
+#define GRAIN_FILE "Cache/shelf/grain"
 #define PSX3D_DIR "."
+#define BBP_ROOT "."
+#include "bb_paths.h"
 #define G_COUNT 9
 #define BB_MENU_CODE
 #define SYSCLOCK_ARM11 1000000
@@ -35,6 +37,7 @@ static void run(void){assert(job);void (*fn)(void *)=job;job=NULL;fn(arg);}
 '''
 main=r'''
 int main(void){
+ assert(!mkdir("Cache",0777));
  shelf_scene_state.grain=(C3D_Tex){malloc(262144),262144};shelf_scene_grain_start(&shelf_scene_state.grain);
  assert(job && !regions);free(shelf_scene_state.grain.data);shelf_scene_state.grain.data=NULL;
  run();assert(regions==1 && grain_job.buf); /* worker never borrows a released texture */
@@ -54,7 +57,7 @@ int main(void){
  for(int i=0;i<9;i++)for(int row=0;row<4;row++)assert(((u8 *)shelf_scene_state.grain.data)[i*4+row]==i+1);
  /* A game launch while the grain is half made: the index drained (the job ran cancelled), and the launch
     release must not carry the buffer through the game (it split the Old's heap). The next visit redoes it. */
- unavailable=false;regions=0;remove("cache/grain");
+ unavailable=false;regions=0;remove("Cache/shelf/grain");
  shelf_scene_grain_start(&shelf_scene_state.grain);run();assert(grain_job.buf && regions==1);
  shelf_scene_grain_step();cancelled=true;run();assert(grain_job.state==0 && grain_job.buf);
  cancelled=false;shelf_scene_grain_release();
@@ -71,7 +74,7 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory() as td:
  p=Path(td);(p/'check.c').write_text(prefix+s+main)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(p/'check.c'),'-o',str(p/'check')],check=True)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'include/breadbox'),str(p/'check.c'),'-o',str(p/'check')],check=True)
  subprocess.run([str(p/'check')],cwd=p,check=True)
 
 # Exercise the real procedural renderer too: row slicing must preserve every

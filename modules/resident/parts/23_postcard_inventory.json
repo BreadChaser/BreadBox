@@ -1,0 +1,15 @@
+{
+  "name": "postcard_inventory",
+  "sources": ["postcard_inventory.c"],
+  "include_dirs": ["app/ui"],
+  "headers": ["bb_postcard_inventory.h"],
+  "api_header": "23_postcard_inventory.h",
+  "runtime_inc": "23_postcard_inventory_runtime.inc",
+  "host_test": "23_postcard_inventory_test.inc",
+  "export": {
+    "field": "postcard_inventory",
+    "type": "bb_postcard_inventory_api",
+    "table": "postcard_inventory_api",
+    "methods": ["update", "result", "leave"]
+  }
+}

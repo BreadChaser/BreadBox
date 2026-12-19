@@ -115,12 +115,12 @@ public:
 	/** Returns true if a ROM image is loaded. */
 	bool isLoaded() const;
 	
-   void saveState(void *data);
+   uint_least32_t saveState(void *data);
    /* Load a savestate previously produced by saveState. The size
     * parameter must match the buffer length so the parser can
     * reject malformed states without reading past the end of the
     * buffer. Returns true on success. */
-   bool loadState(const void *data, size_t size);
+   bool loadState(const void *data, size_t size, uint_least32_t lcdPhase = 0);
    size_t stateSize() const;
 
    void setColorCorrection(bool enable);

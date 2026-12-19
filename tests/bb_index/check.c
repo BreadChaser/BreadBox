@@ -42,11 +42,31 @@ static void until(int *value){for(int i=0;i<EVENT_WAIT_POLLS && !__atomic_load_n
  * The device waits once in threadJoin for 45 ms (bb_index.c). Linked with -Wl,--wrap=usleep (run.sh). */
 int __real_usleep(useconds_t);
 static int counting,shutdown_polls;static unsigned long shutdown_sleep_us;
+static int hold_scan_pause, scan_paused, release_scan_pause;
 int __wrap_usleep(useconds_t us)
 {
  if(__atomic_load_n(&counting,__ATOMIC_ACQUIRE) && pthread_equal(ui_thread,pthread_self())){shutdown_polls++;shutdown_sleep_us+=us;}
+ /* Park the worker at the publication point until the caller observes
+  * the intermediate state. A busy CI runner may miss a 10 ms window. */
+ if(us==10000 && !pthread_equal(ui_thread,pthread_self()) &&
+    __atomic_exchange_n(&hold_scan_pause,0,__ATOMIC_ACQ_REL)){
+  __atomic_store_n(&scan_paused,1,__ATOMIC_RELEASE);
+  while(!__atomic_load_n(&release_scan_pause,__ATOMIC_ACQUIRE))__real_usleep(1000);
+ }
  return __real_usleep(us);
 }
+static void hold_next_scan_pause(void)
+{
+ __atomic_store_n(&scan_paused,0,__ATOMIC_RELAXED);
+ __atomic_store_n(&release_scan_pause,0,__ATOMIC_RELAXED);
+ __atomic_store_n(&hold_scan_pause,1,__ATOMIC_RELEASE);
+}
+
+static void resume_scan(void)
+{
+ __atomic_store_n(&release_scan_pause,1,__ATOMIC_RELEASE);
+}
+
 static void wait_done(void)
 {
     for(int i=0;bb_index_busy() && i<SCAN_WAIT_POLLS;i++){bb_index_poll(true);usleep(10000);}
@@ -55,6 +75,7 @@ static void wait_done(void)
 #include "bb_system.h"
 extern bb_probe_result bb_ps1_probe(const bb_probe_input *,bb_entry *);
 extern unsigned test_chd_reads;
+extern unsigned bb_index_test_walks(void);
 /* Issue #1: only a readable CHD that is another console's disc is refused; one the check cannot
  * read stays listed; a bare name (folder discovery) is never opened. */
 static void chd_scan_mapping(void)
@@ -108,6 +129,38 @@ int main(int argc,char **argv)
         }
         bb_index_shutdown();printf("bb_index: %u repeated 8,300-entry scans: PASS\n",loops);return 0;
     }
+    if(argc==2 && !strcmp(argv[1],"systems")) {
+        /* One system's generation (its list rebuilds on it, copying every name again) moves exactly when that
+         * system's published games can differ from what its list holds. */
+        const bb_system_t *gba=bb_system_by_id("gba"),*ps1=bb_system_by_id("ps1");
+        assert(!bb_index_system_generation(gba) && !bb_index_system_generation(ps1));   /* no index yet */
+        bb_index_start("sysgen",false);wait_done();
+        unsigned g=bb_index_system_generation(gba),q=bb_index_system_generation(ps1);
+        assert(g && q && bb_index_gba_count()==5 && bb_index_ps1_count()==5);   /* the first scan moves both */
+        FILE *from=fopen("sysgen/Advance-0.gba","rb"),*to=fopen("sysgen/Added.gba","wb");
+        char head[192];assert(from && to && fread(head,1,192,from)==192 && fwrite(head,1,192,to)==192);
+        fclose(from);fclose(to);
+        bb_index_start("sysgen",true);wait_done();   /* a GBA game added: the PlayStation list stays */
+        assert(bb_index_gba_count()==6 && bb_index_system_generation(gba)>g && bb_index_system_generation(ps1)==q);
+        g=bb_index_system_generation(gba);
+        bb_index_start("sysgen",true);wait_done();   /* the same games again: nothing moves */
+        assert(bb_index_system_generation(gba)==g && bb_index_system_generation(ps1)==q);
+        for(int i=0;i<5;i++){char name[64];snprintf(name,sizeof(name),"sysgen/Advance-%d.gba",i);assert(!remove(name));}
+        assert(!remove("sysgen/Added.gba"));
+        bb_index_start("sysgen",true);wait_done();   /* every GBA game gone: an empty GBA list is new */
+        assert(bb_index_gba_count()==0 && bb_index_system_generation(gba)>g && bb_index_system_generation(ps1)==q);
+        /* a cold scan stopped part way (its rows were already copied), then a folder without GBA games */
+        bb_index_start("bigcold",false);
+        for(int i=0;!bb_index_gba_count() && i<EVENT_WAIT_POLLS;i++)usleep(1000);
+        assert(bb_index_gba_count()>0 && bb_index_busy());
+        unsigned seen=bb_index_system_generation(gba);
+        bb_index_shutdown();
+        bb_index_start("nogba",false);wait_done();
+        assert(bb_index_gba_count()==0 && bb_index_system_generation(gba)>seen);
+        bb_index_shutdown();
+        puts("bb_index: per-system generations: first scan, one system changed, unchanged, emptied, after a stopped scan: PASS");
+        return 0;
+    }
     char p[512]; bb_entry entry;
     if(argc==3 && !strcmp(argv[1],"list")) {   /* every GBA row a scan of argv[2] lists: path, key (tests/bb_index/hacks.py) */
         bb_index_start(argv[2],false);wait_done();
@@ -133,16 +186,30 @@ int main(int argc,char **argv)
     assert(bb_index_folder_hint("(1998) Nintendo Game Boy Color")==-1);
     if (argc == 1) {
         assert(bb_index_discover(NULL,p,sizeof(p)) && !strcmp(p,"sdmc:/roms"));
+        hold_next_scan_pause();
         bb_index_start(p,false);
-        for(int i=0;!bb_index_gba_count() && bb_index_busy() && i<EVENT_WAIT_POLLS;i++)usleep(1000);
+        until(&scan_paused);
         assert(bb_index_gba_count()>0 && bb_index_busy()); /* first-run filling */
+        resume_scan();
         wait_done();
         assert(bb_index_gba_count()==81 && bb_index_complete());
         bb_index_shutdown();
     }
     assert(bb_index_discover("missing",p,sizeof(p)) && !strcmp(p,"sdmc:/roms"));
+    if(argc==1) {
+        FILE *root_game=fopen("sdmc:/Root game.gba","wb");
+        assert(root_game && !fclose(root_game));
+        assert(bb_index_discover(NULL,p,sizeof(p)) && !strcmp(p,"sdmc:"));
+        /* On a cold boot a slow root listing must still find loose games. */
+        __atomic_store_n(&slow_card,1,__ATOMIC_RELEASE);
+        assert(bb_index_discover(NULL,p,sizeof(p)) && !strcmp(p,"sdmc:")); /* slow root */
+        __atomic_store_n(&slow_card,0,__ATOMIC_RELEASE);
+        assert(!remove("sdmc:/Root game.gba"));
+        assert(bb_index_discover("sdmc:/roms",p,sizeof(p)) && !strcmp(p,"sdmc:/roms"));
+    }
     assert(bb_index_folder_hint("GB.C")==-1);
     assert(bb_index_discover("roms",p,sizeof(p)) && !strcmp(p,"roms"));
+    if(argc>1 && !strcmp(argv[1],"cached"))hold_next_scan_pause();
     bb_index_start("roms/",false);
     if(argc>1 && !strcmp(argv[1],"stale")) {
         for(int i=0;bb_index_busy() && i<EVENT_WAIT_POLLS;i++) {
@@ -158,14 +225,21 @@ int main(int argc,char **argv)
     if(argc>1 && !strcmp(argv[1],"cached")) {
         /* A separate process shows the persisted games before validating an
          * empty directory; removed files disappear after validation. */
-        for(int i=0;!bb_index_gba_count() && bb_index_busy() && i<EVENT_WAIT_POLLS;i++)usleep(1000);
+        until(&scan_paused);
         assert(bb_index_gba_count()==3 && bb_index_busy() && bb_index_complete());
+        resume_scan();
         wait_done();assert(bb_index_gba_count()==0 && bb_index_ps1_count()==0);
         bb_index_shutdown();puts("bb_index: cached-first, background removals: ok");return 0;
     }
     wait_done();
     assert(!strcmp(bb_index_root(),"roms"));
     assert(bb_index_complete() && bb_index_status()==BB_INDEX_COMPLETE);
+    {
+        unsigned found;
+        bool cached;
+        assert(bb_index_scan_progress(p,sizeof(p),&found,&cached)==BB_INDEX_COMPLETE);
+        assert(cached && !strcmp(p,"roms") && found==(unsigned)(bb_index_gba_count()+bb_index_ps1_count()));
+    }
     assert(bb_index_defer(deferred_read,&deferred_done));
     for(int i=0;!__atomic_load_n(&deferred_done,__ATOMIC_ACQUIRE) && i<EVENT_WAIT_POLLS;i++)usleep(1000);
     assert(deferred_done);
@@ -218,12 +292,31 @@ int main(int argc,char **argv)
     __atomic_store_n(&release_hold,1,__ATOMIC_RELEASE);wait_done();
     assert(!access("index",F_OK));
     unsigned before_game=bb_index_generation();
+    unsigned walks_before_game=bb_index_test_walks();
     bb_index_shutdown();
     assert(!bb_index_busy() && !bb_index_complete() && bb_index_gba_count()==0);
     bb_index_start("roms",false); wait_done();
-    assert(bb_index_gba_count()==3);
-    // a game in between: the same games read back from the cache keep their generation
+    assert(bb_index_gba_count()==3 && bb_index_complete() && bb_index_status()==BB_INDEX_COMPLETE);
+    // a game in between: the same games read back from the cache keep their generation and skip a second full walk
     assert(bb_index_generation()==before_game);
+    assert(bb_index_test_walks()==walks_before_game);
+    // explicit Hold-Y refresh still walks
+    bb_index_start("roms",true); wait_done();
+    assert(bb_index_test_walks()==walks_before_game+1 && bb_index_status()==BB_INDEX_COMPLETE);
+    // a walk stopped before finishing must walk again on the next start
+    hold_next_scan_pause();
+    bb_index_start("roms",true);
+    until(&scan_paused);
+    bb_index_stop_request();
+    resume_scan();
+    while(!bb_index_shutdown_done())usleep(1000);
+    unsigned walks_after_cancel=bb_index_test_walks();
+    bb_index_start("roms",false); wait_done();
+    assert(bb_index_test_walks()==walks_after_cancel+1 && bb_index_status()==BB_INDEX_COMPLETE);
+    // once clean again, another game round-trip skips the walk
+    bb_index_shutdown();
+    bb_index_start("roms",false); wait_done();
+    assert(bb_index_test_walks()==walks_after_cancel+1 && bb_index_gba_count()==3);
     if(argc == 1) {
         unsigned scans=bb_index_scans();   // each finished scan is a new result (the Library tells an early stop once per scan)
         /* bb_index_counts_key: unchanged by a check that finds the same games, changed by a different list and by

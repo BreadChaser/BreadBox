@@ -351,8 +351,12 @@ void hands_sample(const hands_file *f, const hands_clip *c, float t, hands_frame
 		if (a.objects & p1.objects & b.objects & d.objects & (1u << o)) cr_pos(out->obj[o], a.obj[o], p1.obj[o], b.obj[o], d.obj[o], k);
 }
 
+// The tracks in use (the shelf's and the Home picker's): hands_free clears them, so no
+// track holds a clip of a file the menu released for a game.
+static hands_track *tracks[2];
 void hands_track_set(hands_track *k, const hands_clip *c, float t, float now)
 {
+	if (tracks[0] != k && tracks[1] != k) tracks[tracks[0] != NULL] = k;
 	if (c != k->c) {
 		k->from = k->c;
 		k->from_t = k->t;
@@ -362,13 +366,20 @@ void hands_track_set(hands_track *k, const hands_clip *c, float t, float now)
 	k->t = t;
 }
 
+// A clip of this file's table (a second guard behind hands_free clearing the tracks)
+static bool clip_in(const hands_file *f, const hands_clip *c)
+{
+	uintptr_t off = (uintptr_t)c - (uintptr_t)f->clip;
+	return c && f->clip && off < f->nclip * sizeof(*c) && off % sizeof(*c) == 0;
+}
+
 void hands_track_sample(const hands_file *f, const hands_track *k, float now, hands_frame *out)
 {
 	memset(out, 0, sizeof(*out));
-	if (!k->c) return;
+	if (!clip_in(f, k->c)) return;
 	hands_sample(f, k->c, k->t, out);
 	float u = (now - k->since) / HANDS_BLEND;
-	if (!k->from || u >= 1 || u < 0) return;
+	if (!clip_in(f, k->from) || u >= 1 || u < 0) return;
 	hands_frame a;
 	float d = hands_clip_seconds(f, k->from), ft = k->from_t + (now - k->since);   // the last clip runs on
 	if (k->from->loop) d = hands_loop_seconds(f, k->from);
@@ -596,6 +607,8 @@ bool hands_prepare_step(hands_file *f)
 void hands_free(hands_file *f)
 {
 	if (prep_file == f) prep_file = NULL;
+	for (int i = 0; i < 2; i++)
+		if (tracks[i]) memset(tracks[i], 0, sizeof(*tracks[i]));
 	free(f->rest);
 	free(f->rest_first);
 	free(f->rest_done);

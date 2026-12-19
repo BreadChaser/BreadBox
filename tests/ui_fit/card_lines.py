@@ -1,5 +1,6 @@
 """Measured card-font advances and the production card's fixed text size."""
 import json
+import slot_fonts
 from pathlib import Path
 import re
 
@@ -29,3 +30,18 @@ def validate(lines, release):
         measured = width(line, size)
         if measured > available:
             raise ValueError(f'{release}: highlight {line!r} is {measured:.1f}px; one card line allows {available:g}px (shorten it or move it under ### Details)')
+
+
+def check_dialogs():
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = Path(tmp) / 'dialog'
+        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-DBB_DIALOG_HOST',
+                        '-ffunction-sections', '-Wl,--gc-sections', '-Iinclude/breadbox', '-Iapp/ui',
+                        'tests/ui_fit/dialog.c', 'app/ui/r15_screens.c', 'modules/resident/r15_chrome.c',
+                        '-lm', '-o', exe], cwd=ROOT, check=True)
+        slot_fonts.check(exe, ROOT, FONTS["Azahar"])
+        for advances in FONTS.values():
+            subprocess.run([exe], input=' '.join(str(advances[chr(c)]) for c in range(32, 127)),
+                           text=True, check=True)

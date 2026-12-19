@@ -1,0 +1,20 @@
+{
+  "name": "spine_paper",
+  "sources": ["spine_paper.c"],
+  "trampoline_ofiles": ["spine_paper.o"],
+  "forbid_app_symbols": [
+    "mod_spine_paper",
+    "mod_spine_edge_stock",
+    "paper_of",
+    "known_sides"
+  ],
+  "api_header": "01_spine_paper.h",
+  "export": {
+    "field": "spine_paper",
+    "type": "bb_spine_paper_api",
+    "table": "spine_paper_api",
+    "methods": ["paper", "edge_stock"]
+  },
+  "runtime_inc": "01_spine_paper_runtime.inc",
+  "host_test": "01_spine_paper_test.inc"
+}

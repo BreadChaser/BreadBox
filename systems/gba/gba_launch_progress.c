@@ -1,10 +1,12 @@
 /* The "Preparing" figure of a GBA launch, from the cartridge check to the last bookkeeping write, on one scale.
  * It never goes back, and only the last step (the owner choice done, right before the core starts) draws 100%. */
+#include "bb_timing.h"
 #include "gba_saveid.h"
 #include <stdint.h>
 #ifdef __3DS__
 #include <3ds.h>
 #include "cold_code.h"
+#include "bb_loading.h"
 BB_MENU_OBJECT;
 #endif
 
@@ -12,8 +14,16 @@ static bool (*draw)(unsigned, unsigned);
 static unsigned shown;
 static bool extracted, quiet;
 
+#if defined(BB_MOVE_TIMING) && BB_MOVE_TIMING
+/* Linked in measurement builds only: the folder module is built with BB_MOVE_TIMING when the app has this symbol. */
+__attribute__((noinline)) void bb_move_timing_on(void) { __asm__ volatile(""); }
+#endif
+
 void gba_launch_progress_begin(bool (*to)(unsigned, unsigned))
 {
+#if defined(BB_MOVE_TIMING) && BB_MOVE_TIMING
+    bb_move_timing_on();
+#endif
     draw = to;
     shown = 0;
     extracted = quiet = false;
@@ -41,6 +51,7 @@ void gba_launch_progress_end(void)
 /* Draws `at` (or what was already shown, if more) and answers Close/HOME: false stops the launch. */
 static bool show(unsigned at, bool step)
 {
+    BB_TIMING("gba launch step %u\n", at);
     if (!draw) return true;
     if (quiet && step) {
 #ifdef __3DS__
@@ -55,6 +66,17 @@ static bool show(unsigned at, bool step)
     shown = at;
     bool (*to)(unsigned, unsigned) = draw;
     if (at == GBA_STEP_DONE) draw = NULL;   /* the last picture: nothing is drawn after it */
+#ifdef __3DS__
+    /* The legacy callback is pinned. Keep its APT boundary, but never
+     * restart the scale after a preflight hash or a save question. */
+    if (bb_loading_active()) {
+        if (!aptMainLoop()) return false;
+        unsigned mark = at <= GBA_STEP_CHECKED ? 170 + at * 150 / GBA_STEP_CHECKED
+                         : 320 + (at - GBA_STEP_CHECKED) * 200 / (GBA_STEP_DONE - GBA_STEP_CHECKED);
+        bb_loading_report(mark, at < GBA_STEP_CHECKED ? 320 : 520, at < GBA_STEP_CHECKED ? 1370 : 2570, false);
+        return true;
+    }
+#endif
     return to(at, GBA_STEP_DONE);
 }
 

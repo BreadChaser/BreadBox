@@ -37,6 +37,25 @@ typedef enum {
  BB_BLOB_ENTRY, BB_BLOB_CHANGED, BB_BLOB_EXEC, BB_BLOB_OPEN, BB_BLOB_CRC
 } bb_blob_status;
 
+/* Distinct identities for cores linked at the same address against one app.
+ * System IDs occupy 2–8 ASCII bytes, padded with zeros, as in core-loadable.py. */
+static inline void bb_core_blob_image_id(uint8_t out[BB_CORE_BLOB_ID_BYTES],
+                                         const uint8_t app_id[BB_CORE_BLOB_ID_BYTES], const char *id)
+{
+ memcpy(out, app_id, BB_CORE_BLOB_ID_BYTES);
+ bool stamped = false;
+ for(unsigned i = 0; i < BB_CORE_BLOB_ID_BYTES; i++)
+  stamped |= app_id[i] != 0;
+ if(!stamped)
+  return;
+ for(unsigned i = 0; i < BB_CORE_BLOB_ID_BYTES && id[i]; i++)
+  out[i] ^= (uint8_t)id[i];
+ for(unsigned i = 0; i < BB_CORE_BLOB_ID_BYTES; i++)
+  if(out[i])
+   return;
+ out[BB_CORE_BLOB_ID_BYTES - 1] = 1;
+}
+
 /* A function address in [lo, hi): ARM code is word aligned; a Thumb address has bit 0 set and is halfword aligned. */
 static inline bool bb_core_blob_code(uint32_t f, uint32_t lo, uint32_t hi)
 {
@@ -150,4 +169,9 @@ static inline bb_blob_status bb_core_blob_read(size_t (*read)(void *, void *, si
  }
  return BB_BLOB_OK;
 }
+
+/* SNES-enabled builds share one out-of-line copy across their device loaders. */
+bb_blob_status bb_core_blob_read_shared(size_t (*read)(void *, void *, size_t), void *ctx, size_t file_bytes,
+                                      unsigned char *image, uintptr_t base, size_t span,
+                                      const uint8_t id[BB_CORE_BLOB_ID_BYTES]);
 #endif

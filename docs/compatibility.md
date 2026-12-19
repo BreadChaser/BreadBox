@@ -29,7 +29,7 @@ This checks that the game starts and gets to the scene below, not speed or sound
 
 - 61 of 63 reached the scene named below.
 - 2 did not: **Gran Turismo** (hangs after its loading screen with the built-in BIOS) and **Mega Man Legends 2** (black after the intro).
-- The built-in BIOS keeps memory-card saves intact.
+- These start-up checks do not establish full playthroughs, sound or general battery-save preservation.
 
 | Game (US disc) | Reached |
 |---|---|
@@ -428,5 +428,5 @@ This checks that the game starts and gets to the scene below, not speed or sound
 
 ## Tell us what you find
 
-Open an issue with your console, the system, the game, its region and `log.txt`
+Open an issue with your console, the system, the game, its region and `Logs/log.txt`
 (see [CONTRIBUTING](../CONTRIBUTING.md)). The **Game report** form is the quickest way.

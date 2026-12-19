@@ -44,7 +44,7 @@ PSX3D_COLD void ui_value_card(const char *label, const char *value, int page)
   bar_icon(UI_ICON_RIGHT, x + UI_VALUE_CARD_PAGE_MARK_W - BAR_ICON_R, cy, BAR_ICON_R,
    p.stamp, p.paper, false);
   char number[32];snprintf(number, sizeof(number), "%d/%d", page + 1, pages);
-  ui_text_ex(NULL, x + UI_VALUE_CARD_PAGE_MARK_W, mark_y, UI_TEXT_FLOOR, p.stamp, 0, number);
+  ui_text_body(x + UI_VALUE_CARD_PAGE_MARK_W, mark_y, UI_TEXT_FLOOR, p.stamp, 0, number);
  }
  C2D_ViewRestore(&saved);
 }

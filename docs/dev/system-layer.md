@@ -19,7 +19,10 @@ A system is one `const bb_system_t` descriptor registered through
 - lifecycle: `run` owns the frame loop, `continue_available`, and optional
   `shell->capture_launch` copies index data before shutdown without file I/O;
 - saves: `save` (`bb_save_ops`: RAM battery, state and RTC through the shared save
-  service) or NULL when the system keeps its own save code (PS1 today);
+  service) or NULL when the system keeps its own save code (PS1 today).
+  In folder builds, systems with Save Slots supply `shell->slot_shared_ports`.
+  Cartridge systems use `bb_no_shared_ports`. A missing or failed lookup blocks
+  creation and copying into extra slots before any card is changed.
 - pause: `pause_rows` extend the shared pause menu (a row can be hidden or
   disabled by callbacks and carries its card icon, tone and left/right arrows);
   the Undo and quick-save slots are `BB_SLOT_UNDO` / `BB_SLOT_QUICK`;
@@ -45,7 +48,7 @@ generic. Content identity keys are `<system>:<key>` and are stable on disk.
   follow-up refactor; the current PS1 bridge is transitional.
 - Large session code remains unsplit, including `emu.c::run_game` and `main()`
   (`shelf_scene.c` and `covers.c` were split in 2026-11).
-- The developer remote is included in the build but ships disabled by default. Only `sdmc:/3ds/BreadBox/switches.txt` enables it; see [developer controls](dev-control.md).
+- `make release` compiles out the developer remote. In builds that include it, enable it in `sdmc:/3ds/BreadBox/switches.txt`; see [developer controls](dev-control.md).
 
 ## Shared runtime behavior
 

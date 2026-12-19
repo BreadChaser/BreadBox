@@ -33,19 +33,33 @@
 
 class Mapper030 : public Nes_Mapper {
 public:
-	Mapper030() { }
+	Mapper030() { register_state( state, sizeof state ); }
 
-	void reset_state() { }
+	void reset_state() { state [0] = state [1] = 0; }
 
-	void apply_mapping() { }
+	void apply_mapping()
+	{
+		if ( state [1] ) // a bank register has been written
+			bank( state [0] );
+	}
 
 	void write( nes_time_t, nes_addr_t addr, int data )
 	{
 		if ( ( addr & 0xF000 ) >= 0x8000 )
 		{
-			set_prg_bank(0x8000, bank_16k, data & 0x1F);
-			set_chr_bank(0x0000, bank_8k, (data >> 5) & 0x3);
+			state [0] = data;
+			state [1] = 1;
+			bank( data );
 		}
+	}
+
+private:
+	uint8_t state [2]; // register, written flag
+
+	void bank( int data )
+	{
+		set_prg_bank(0x8000, bank_16k, data & 0x1F);
+		set_chr_bank(0x0000, bank_8k, (data >> 5) & 0x3);
 	}
 };
 

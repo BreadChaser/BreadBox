@@ -17,9 +17,9 @@ import re, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[2]
 emu = (root / 'systems/ps1/emu.c').read_text()
-a = emu.index('\telse if (!cards_question()) {')
+a = emu.index('\telse if (!PS1_CARDS_QUESTION()) {')   # cards_question, or its folder step (ps1_launch_routes.h)
 b = emu.index('\t\treturn true;\n\t}\n', a) + len('\t\treturn true;\n\t}\n')
-early = emu[a:b].replace('\telse if', '\tif', 1)
+early = emu[a:b].replace('\telse if', '\tif', 1).replace('PS1_CARDS_QUESTION()', 'cards_question()')
 # the early exit is the one shared leave-before-play path (leave_unplayed, also Back at Continue?), verbatim
 la = emu.index('PSX3D_COLD_FN(leave_unplayed) static bool leave_unplayed(void)')
 leave = emu[la:emu.index('\n}\n', la) + 3]
@@ -35,6 +35,8 @@ prefix = r'''
 #include <string.h>
 #include <time.h>
 #include "memory_cards.h"
+#include "ps1_init_reports.h"
+unsigned reports_seen(void) { return init_reports; }
 static int asked, close_at, answers[16];   /* answer of the n-th question (1 = A) */
 static bool closed, gpu = true, restored_ok = true;
 static int trouble, backup, cards_ended, audio_ended;
@@ -69,8 +71,10 @@ const char saveid_refusal_title[] = "Could not start the game", saveid_refusal_t
 static int ok_dialogs;
 void ui_confirm_ok(const char *title, const char *msg, bool game) { (void)title; (void)msg; (void)game; ok_dialogs++; }
 void retro_unload_game(void);   /* the app's calls: the linker sends them to the guards */
+void retro_init(void);
 void retro_deinit(void);
 void video_game_end(void);
+extern bool reset_pending;
 static void config_game_end(void) {}
 static void audio_exit(void) { audio_ended++; }
 static void clip_close(void) {}
@@ -126,6 +130,15 @@ int main(void)
 	start(CARD_TROUBLE_DAMAGED, 1, 0, quit, 2);
 	assert(!cards_question() && asked == 2 && early_exit());
 	assert(cards_ended == 1 && gpu_work == 3 && unloaded == 1 && !core_initialized);
+	/* Even a core that leaves a queued reset behind cannot carry it into
+	 * a later session. Close must still avoid any GPU teardown. */
+	reset_pending = true;
+	retro_deinit();
+	assert(!reset_pending);
+	reset_pending = true;
+	assert(init_reports == 0);
+	retro_init();
+	assert(!reset_pending && init_reports == 2);
 	/* Restore fails, then Close at the question asked again */
 	static const int restore[] = { 1 };
 	restored_ok = false;
@@ -150,10 +163,12 @@ real = r'''
 #include <stdbool.h>
 extern bool gspHasGpuRight(void);
 extern int gpu_work, unloaded;
+bool reset_pending;
 void retro_unload_game(void) { assert(gspHasGpuRight()); unloaded++; gpu_work++; }
 void retro_deinit(void) { assert(gspHasGpuRight()); gpu_work++; }
 void video_game_end(void) { assert(gspHasGpuRight()); gpu_work++; }
-void retro_init(void) {}
+extern unsigned reports_seen(void);
+void retro_init(void) { assert(!reset_pending && reports_seen() == 1); }
 '''
 gba = (root / 'systems/gba/gba.c').read_text()
 ga = gba.index('#define FOREIGN_TITLE')   # the foreign-save question first, then save_damaged_ask
@@ -165,6 +180,7 @@ gba_prefix = r'''
 #include <stdio.h>
 #include <time.h>
 #include "bb_save.h"
+#include "question_text.h"
 #define PSX3D_COLD
 static int asked, close_at;
 static bool closed;
@@ -210,11 +226,11 @@ with tempfile.TemporaryDirectory() as d:
     (d / 'early.c').write_text(prefix + early + suffix)
     (d / 'gba.c').write_text(gba_prefix + ask + gba_suffix)
     flags = ['cc', '-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-             '-fsanitize=address,undefined', f'-I{root}/include/breadbox', f'-I{root}/app/ui']
+             '-fsanitize=address,undefined', f'-I{root}/tests/common', f'-I{root}/include/breadbox', f'-I{root}/app/ui']
     stub = d / 'stub'
     stub.mkdir()
     for h in ('ui.h', 'ui_format.h', 'emu.h', 'cold_code.h', 'app_paths.h'):
-        (stub / h).write_text('#include <stdbool.h>\n#include <stddef.h>\n#include <time.h>\n#define PSX3D_COLD\n#define PATH_LEN 512\n'
+        (stub / h).write_text('#include <stdbool.h>\n#include <stddef.h>\n#include <time.h>\n#define PSX3D_COLD\n#define BB_MENU_CODE\n#define PATH_LEN 512\n'
                               'bool ui_confirm_choice(const char *,const char *,const char *,const char *,bool);\nbool ui_confirm_destructive(const char *,const char *,const char *,const char *,bool);\n'
                               'void ui_confirm_ok(const char *,const char *,bool);\n'
                               'void ui_format_when(char *,size_t,time_t);\nvoid emu_osd(const char *);\nvoid emu_osd_alert(const char *);\n')

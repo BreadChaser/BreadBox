@@ -1,0 +1,15 @@
+{
+  "name": "postcard_picker",
+  "tag": 4,
+  "abi": 4,
+  "import_bytes": 132,
+  "sdk_headers": true,
+  "defines": ["__3DS__"],
+  "include_dirs": ["app/ui"],
+  "feature_sources": {"bbp_visit_owner": {"define": "BB_NEW_GAME_FOLDERS=1", "sources": []}},
+  "entry": "bb_postcard_picker_entry",
+  "max_bytes": 16384,
+  "sources": ["postcard_picker.c", "../../modules/resident/mod_libc.c"],
+  "dependencies": ["../../app/ui/older_points.inc", "../../app/ui/point_picture.inc", "../../include/breadbox/bb_point_reader.h", "../../include/breadbox/history.h", "../../app/ui/postcard_picker_overlay.h", "../../include/breadbox/postcards.h"],
+  "allowed_app_imports": []
+}

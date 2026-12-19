@@ -21,10 +21,12 @@ muts = {
  'cut after the size': ('	return good && at == 4 ? REC_VALID : REC_BAD;', '	return good && at >= 3 ? REC_VALID : REC_BAD;'),
  'any stamp': ('			good = !strcmp(line, "# BreadBox: the game these saves belong to") ||', '			good = line[0] == \'#\' ||'),
  'record bytes not compared': ('		good = n >= 0 && (size_t)n == got && !memcmp(canon, raw, got);', '		good = n >= 0;'),
- 'refusal keeps the replay': ('		clip_close();                            // a replay', '		(void)0;                            // a replay'),
- 'refusal keeps real name': ('		snprintf(cur.name, sizeof(cur.name), "%s [?]", cur.base);', '		(void)0;'),
- 'refusal not told': ('		dev_game_refused(saveid_refusal_text);   // a remote load', '		(void)0;   // a remote load'),
- 'refusal played': ('		bb_continue_went_back();                 // nothing was played', '		(void)0;                 // nothing was played'),
+ # the refusal's four steps, written twice (the release branch and the folder build's saveid_refuse): no leading
+ # indentation, so each mutant breaks both copies and either build's suite must catch it
+ 'refusal keeps the replay': ('clip_close();                            // a replay', '(void)0;                            // a replay'),
+ 'refusal keeps real name': ('snprintf(cur.name, sizeof(cur.name), "%s [?]", cur.base);', '(void)0;'),
+ 'refusal not told': ('dev_game_refused(saveid_refusal_text);   // a remote load', '(void)0;   // a remote load'),
+ 'refusal played': ('bb_continue_went_back();                 // nothing was played', '(void)0;                 // nothing was played'),
  'preflight reuses itself': ('	prepared.ready = false;   // always read afresh here', '	(void)0;'),
  'preflight cache stale': ('	bool same = prepared.ready && !strcmp(prepared.path, path) && !strcmp(prepared.base, base ? base : "");', '	bool same = prepared.ready;'),
  'unwritten record silent': ('		saveid_unrecorded = true;   // the next game', '		(void)0;   // the next game'),
@@ -52,7 +54,7 @@ muts = {
  'incomplete used': ('	if (r->incomplete) {\n		seen_bad = true;', '	if (0) {\n		seen_bad = true;'),
  'passed over refuses': ('	if (r->incomplete && r->moved)\n		rec_used(r, name);', '	if (r->incomplete)\n		rec_used(r, name);'),
  'moved .bak passed': ('	if (r->incomplete && r->moved)\n		rec_used(r, name);', '	if (0)\n		rec_used(r, name);'),
- 'backup not recovered': ('		if (b == REC_VALID) {\n			if (!rename(bak, path)) {', '		if (0) {\n			if (!rename(bak, path)) {'),
+ 'backup not recovered': ('			else if (!rename(bak, path)) {', '			else if (0) {'),
  'recovery keeps the tmp': ('				remove(tmp);\n				at = rec_parse(path, r);', '				at = rec_parse(path, r);'),
  'incomplete .bak promoted': ('		} else if (b != REC_ABSENT) {\n			at = b;', '		} else if (b != REC_ABSENT) {\n			rename(bak, path);\n			at = b;'),
  'trunk reader differs': ('		if (!strcmp(line, "size"))\n			r->size = strtoll(eq, NULL, 10);\n		else if (!strcmp(line, "first"))', '		if (!strcmp(line, "size"))\n			r->size = 0;\n		else if (!strcmp(line, "first"))'),
@@ -62,7 +64,7 @@ muts = {
 tmp = tempfile.mkdtemp()
 missed = 0
 inc = ['-Itests/app/host', '-Icore/deps/libretro-common/include', '-Iapp/ui', '-Iinclude/breadbox', '-Iplatform/3ds', '-Isystems/ps1']
-trunk_src = os.path.abspath('tests/app/saveid/saveid_reference.c')   # trunk 1b975a54's file, word for word
+trunk_src = os.path.abspath('tests/app/saveid/saveid_reference.c')   # checked-in reference implementation
 def side(name, source):
     subprocess.run(['cc', '-std=gnu11', '-g', '-O1', '-w', '-D_GNU_SOURCE', *inc, '-DSIDE=' + name, '-DSIDE_SOURCE="' + source + '"',
         '-c', 'tests/app/saveid/diff_side.c', '-o', tmp + '/' + name + '.o'], check=True)
@@ -70,7 +72,7 @@ side('trunk', trunk_src)
 subprocess.run(['cc', '-std=gnu11', '-g', '-O1', '-w', *inc, '-c', 'tests/app/saveid/differential.c', '-o', tmp + '/diff.o'], check=True)
 def differential(source):
     side('branch', source)
-    subprocess.run(['cc', '-g', tmp + '/diff.o', tmp + '/trunk.o', tmp + '/branch.o', 'app/ui/safefile.c', *inc, '-w', '-o', tmp + '/d'], check=True)
+    subprocess.run(['cc', '-g', tmp + '/diff.o', tmp + '/trunk.o', tmp + '/branch.o', 'app/ui/safefile.c', 'app/services/bb_paths.c', *inc, '-w', '-o', tmp + '/d'], check=True)
     return subprocess.run([tmp + '/d'], capture_output=True, text=True, cwd=tmp).returncode
 for name, (a, b) in muts.items():
     assert a in src, name
@@ -79,9 +81,8 @@ for name, (a, b) in muts.items():
     # the suite includes the source by its repo path: point it at the mutated copy
     check = open('tests/app/saveid/check.c').read().replace('#include "../../../systems/ps1/saveid.c"', '#include "saveid.c"')
     open(tmp + '/src/check.c', 'w').write(check)
-    r = subprocess.run(['cc', '-std=gnu11', '-w', '-g', '-I' + tmp + '/src', '-Itests/app/host',
-        '-Icore/deps/libretro-common/include', '-Iapp/ui','-Iinclude/breadbox','-Iplatform/3ds', tmp + '/src/check.c',
-        'app/ui/safefile.c', '-o', tmp + '/t'], capture_output=True, text=True)
+    r = subprocess.run(['cc', '-std=gnu11', '-w', '-g', '-I' + tmp + '/src', *inc, tmp + '/src/check.c',
+        'app/ui/safefile.c', 'app/services/bb_paths.c', '-o', tmp + '/t'], capture_output=True, text=True)
     if r.returncode:
         print(name, 'BUILD FAIL', r.stderr[:300]); missed += 1; continue
     caught = subprocess.run([tmp + '/t'], capture_output=True, text=True).returncode != 0

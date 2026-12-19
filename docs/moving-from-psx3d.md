@@ -1,7 +1,7 @@
 # Moving from PSX3D
 
-BreadBox is the successor to PSX3D. It plays everything PSX3D did, and on its
-first start it copies your PSX3D files so you can carry on where you were.
+BreadBox is the successor to PSX3D. On its first start it can copy your PSX3D files
+so you can carry on where you were.
 
 ## What happens on first start
 
@@ -20,10 +20,10 @@ A notice says how many files came over.
 It is a one-way copy. PSX3D's folder is never changed, and what you play in
 BreadBox does not go back to PSX3D. Both apps can stay installed side by side.
 
-## Save slot numbers
+## Postcard numbers
 
-PSX3D numbered its save slots from 0. BreadBox numbers postcards from 1, so PSX3D
-slot 0 is postcard 1, slot 1 is postcard 2, and so on.
+PSX3D numbered its saved states from 0. BreadBox numbers postcards from 1, so PSX3D
+state 0 is postcard 1, state 1 is postcard 2, and so on.
 
 ## When both apps have a file
 

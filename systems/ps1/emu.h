@@ -9,6 +9,7 @@ void emu_osd(const char *text);           // emu.c: short message in the game
 void emu_osd_alert(const char *text);     // ... about the player's data: unmissable
 
 safe_format_t emu_state_format(void);   // emu.c: what a good state file is
+safe_format_t emu_prepare_state_load(void);  // drain the periodic writer before reserving the read buffer
 
 const char *emu_game_title(void);
 
@@ -22,3 +23,6 @@ void emu_deinit(void);
 /* The prepared call keeps its original no-result ABI. */
 extern void covers_stop_prepared(void) __asm__("covers_stop_wait");
 bool emu_run_game(const char *path, const char *save_name, const char *title);
+bool emu_launch_failed(void);
+extern bool emu_launch_home_continue;
+extern int emu_launch_postcard;

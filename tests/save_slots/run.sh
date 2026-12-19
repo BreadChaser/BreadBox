@@ -7,6 +7,6 @@ out=$(mktemp -d);trap 'rm -rf "$out"' EXIT
 cc -std=gnu11 -g -Wall -Wextra -Werror -Wno-misleading-indentation \
  -DSAVE_WRITER_TEST -fsanitize=address,undefined -pthread \
  -Iapp/ui -Iinclude/breadbox -Iplatform/3ds -Itests/gba_saves tests/save_slots/check.c \
- app/ui/bb_save.c app/ui/postcard_files.c app/ui/bb_final.c app/ui/save_writer.c app/ui/safefile.c app/ui/history.c -lz -o "$out/check"
+ app/ui/bb_save.c app/ui/bb_later.c app/ui/older_points.c app/ui/battery_seal.c app/ui/bb_continue_read.c app/services/bb_paths.c app/ui/postcard_files.c app/ui/bb_final.c app/ui/save_writer.c app/ui/safefile.c app/ui/history.c -lz -o "$out/check"
 mkdir "$out/run";"$out/check" "$out/run"
 python3 tests/save_slots/layout.py

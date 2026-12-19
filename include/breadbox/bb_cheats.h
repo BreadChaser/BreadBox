@@ -1,5 +1,6 @@
 #ifndef BB_CHEATS_H
 #define BB_CHEATS_H
+#include "bb_progress_build.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include "bb_cheatdb.h"
@@ -13,7 +14,13 @@ struct bb_cheats_view;   /* the player's file as it is read while a cheats scree
 typedef struct {
  struct bb_cheats_view *v;                   /* NULL while a game runs: only the core holds what is on */
  uint16_t *forced;unsigned nforced;          /* rows the core was told are off though the file says on (the file could not be saved) */
- const char *db_path;uint8_t db_key[4];bool has_db;
+ const char *db_path;
+#ifdef BB_CHEAT_EXTENDED_KEY
+ union { uint8_t db_key[4];const uint8_t *db_extended_key; };
+ bool has_db,has_extended_key;
+#else
+ uint8_t db_key[4];bool has_db;
+#endif
  bb_cheatlist *list;                         /* the bundled list while the screen is open */
  char *path;                                 /* the player's file, made when a game's cheats are opened (NULL: none) */
  unsigned max_active;                        /* the core's limit of cheats on at once */
@@ -31,8 +38,23 @@ void bb_cheats_open(bb_cheats *,const char *sys,const char *key,void (*reset)(vo
 /* The same with the core's validator: a code it refuses is never switched on or added, and a refused one in the file loads off. */
 void bb_cheats_open_with(bb_cheats *,const char *sys,const char *key,void (*reset)(void),void (*set)(unsigned,bool,const char *),
  const char *db_path,const uint8_t *db_key,unsigned max_active,bool (*valid)(const char *));
+#if BB_PROGRESS_PATHS
+struct bbp_game;
+struct bbp_playthrough;
+void bb_cheats_open_game(bb_cheats *,const struct bbp_game *,void (*reset)(void),void (*set)(unsigned,bool,const char *),
+                     const char *db_path,const uint8_t *db_key,unsigned max_active,bool (*valid)(const char *));
+void bb_cheats_open_slot(bb_cheats *,const struct bbp_playthrough *,void (*reset)(void),void (*set)(unsigned,bool,const char *),
+                     const char *db_path,const uint8_t *db_key,unsigned max_active,bool (*valid)(const char *));
+#endif
 void bb_cheats_open_checked(bb_cheats *,const char *sys,const char *key,void (*reset)(void),void (*set)(unsigned,bool,const char *),
  bool (*valid)(const char *));
+#ifdef BB_CHEAT_EXTENDED_KEY
+/* The caller owns the database key for the session. The player's file still uses key. */
+struct bbp_game;
+void bb_cheats_open_attached(bb_cheats *,const struct bbp_game *,void (*reset)(void),
+ void (*set)(unsigned,bool,const char *),const char *db_path,const uint8_t db_key[16],
+ unsigned max_active,bool (*valid)(const char *));
+#endif
 #define BB_CHEATS_REFUSED_CODE "This game cannot run that code."
 void bb_cheats_close(bb_cheats *);
 /* The cheats screen opens and closes the bundled list. */

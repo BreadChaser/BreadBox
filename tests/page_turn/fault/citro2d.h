@@ -15,6 +15,7 @@ typedef struct { u32 colour; } C2D_ImageTint;
 bool C3D_TexInit(C3D_Tex *t, int w, int h, int format);
 void C3D_TexSetFilter(C3D_Tex *t, int mag, int min);
 void C3D_TexSetWrap(C3D_Tex *t, int s, int t_wrap);
+void C3D_AlphaTest(bool on, int func, int ref);
 void C3D_DepthTest(bool on, int func, int mask);
 void C2D_DrawTriangle(float x0, float y0, u32 c0, float x1, float y1, u32 c1, float x2, float y2, u32 c2, float z);
 void C2D_DrawLine(float x0, float y0, u32 c0, float x1, float y1, u32 c1, float w, float z);

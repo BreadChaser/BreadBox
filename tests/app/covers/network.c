@@ -113,6 +113,47 @@ static void *paused_fill(void *unused)
  return NULL;
 }
 
+static void *load_selected(void *unused)
+{
+ (void)unused;
+ watch_fill = true;
+ lane_work w = {.pick=0, .game=0, .filled=-1, .key=covers_name_hash(game_key)};
+ covers_lock();
+ claim_slot(&covers_lanes[0], &w);
+ LightLock_Unlock(&covers_list_lock);
+ assert(w.pick == 0);
+ lane_do(&covers_lanes[0], JOB_COVER, &w);
+ return NULL;
+}
+
+static void launch_during_transfer(void)
+{
+ covers_net_retry_at = 0;   // clear the preceding offline test's backoff
+ strcpy(game_key, "Chrono Cross (USA)");
+ covers_slots[0] = (slot_t){.game=0,.state=1,.refresh=true};
+ boxart_miss_add("Final Fantasy VII (USA)", osGetTime());
+ flush_due = 1;
+ atomic_store(&fill_receiving, false);
+ pthread_t worker;
+ assert(!pthread_create(&worker, NULL, load_selected, NULL));
+ wait_until(&fill_receiving);
+ u64 start = osGetTime();
+ assert(covers_stop_pending() != NULL);
+ assert(!pthread_join(worker, NULL));
+ assert(!covers_stop_pending() && osGetTime() - start < 500);
+ char tmp[64], cache[PATH_LEN];
+ lane_tmp(&covers_lanes[0], tmp, sizeof(tmp));
+ covers_cache_path(game_key, ".cv2", cache, sizeof(cache));
+ assert(access(tmp, F_OK) && access(cache, F_OK) && flush_due);
+ assert(covers_slots[0].state == 1 && !covers_slots[0].retry_at && !covers_slots[0].pixels);
+ FILE *retry = fopen("retry", "w");
+ assert(retry && !fclose(retry));
+ covers_resume();
+ load_selected(NULL);
+ assert(covers_slots[0].state == 2 && covers_slots[0].pixels && !access(cache, F_OK));
+ watch_fill = false;
+}
+
 int main(void)
 {
  covers_init();
@@ -147,16 +188,47 @@ int main(void)
 
  covers_lane_close(&covers_lanes[1]);
  __atomic_store_n(&covers_lanes[1].on_fill, true, __ATOMIC_RELAXED);
+ lane_work work = {.filled = 42};
+ strcpy(work.record.title, "Pokémon - FireRed Version");
+ work.item = &work.record.game;
+ covers_lock();
+ covers_lane_transfer(&covers_lanes[1], JOB_FILL, &work);
+ LightLock_Unlock(&covers_list_lock);
  assert(!pthread_create(&test_threads[1], NULL, paused_fill, NULL));
  u64 deadline = osGetTime() + 5000;
  wait_until(&fill_receiving);
  __atomic_store_n(&covers_core->fg_jobs, 1, __ATOMIC_RELAXED);
  while (!atomic_load(&receives_paused)) { assert(osGetTime() < deadline); usleep(100); }
+ bb_art_transfer progress[BB_COVER_TRANSFERS];
+ assert(covers_transfers(progress));
+ assert(progress[1].kind == BB_ART_BOX_TRANSFER && progress[1].game == 42);
+ assert(!strcmp(progress[1].title, work.record.title));
+ assert(progress[1].size == 65536 && progress[1].bytes > 0 && progress[1].bytes < progress[1].size);
+ int percent;
+ unsigned ahead;
+ bb_cover_status status;
+ covers_lock();
+ covers_slots[0] = (slot_t){.game=42,.state=1,.rank=1};
+ covers_slots[1] = (slot_t){.game=44,.state=1,.rank=2};
+ covers_slots[2] = (slot_t){.game=45,.state=1,.rank=2};
+ LightLock_Unlock(&covers_list_lock);
+ assert(covers_selected_status(42,&status,&percent,&ahead) && status==BB_COVER_GETTING && percent>=0 && percent<100);
+ assert(covers_selected_status(43,&status,&percent,&ahead) && status==BB_COVER_READY && percent==-1);
+ assert(covers_selected_status(44,&status,&percent,&ahead) && status==BB_COVER_QUEUED && ahead==0);
+ assert(covers_selected_status(45,&status,&percent,&ahead) && status==BB_COVER_QUEUED && ahead==1);
+ covers_lock();
+ assert(!covers_transfers(progress) && progress[1].bytes > 0);
+ assert(covers_selected_status(45,&status,&percent,&ahead) && status==BB_COVER_QUEUED && ahead==1);
+ assert(!covers_selected_status(99,&status,&percent,&ahead) && status==BB_COVER_QUEUED && ahead==1);
+ LightLock_Unlock(&covers_list_lock);
  assert(request(0, THUMB_URL "cover.png", &http, &aborted) == CURLE_OK && http == 200 && !aborted);
  __atomic_store_n(&covers_core->fg_jobs, 0, __ATOMIC_RELAXED);
  while (!atomic_load(&receives_resumed)) { assert(osGetTime() < deadline); usleep(100); }
  covers_paused = true;
  assert(!pthread_join(test_threads[1], NULL));
+ covers_resume();
+ launch_during_transfer();
  assert(covers_stop_wait() && covers_exit());
+ assert(!access(COVER_STATE, F_OK));   // exit persisted the history left pending at launch
  puts("PASS concurrent curl lanes, lane-local failures, one offline notice, and fill pause/resume");
 }

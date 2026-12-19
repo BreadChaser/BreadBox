@@ -18,7 +18,7 @@ static gba_cart_id expected;
 static unsigned char *resident[32];
 static unsigned blocks;
 static unsigned linear_blocks;
-static bool cached, custom_vfs;
+static bool custom_vfs;
 static bool (*show_progress)(unsigned, unsigned);
 
 static void release_resident(void)
@@ -48,7 +48,9 @@ void gba_cart_launch_begin(const char *source, const char *path, const gba_cart_
     prepared = path;
     source_path = source;
     expected = *archive;
-    cached = cache_hit;
+    /* A loose file's sampled hint is only for preparation. A ZIP's
+     * extracted bytes must still match the archive identity. */
+    if (cache_hit && !strcmp(source, path)) expected.size = 0;
     show_progress = progress;
 }
 
@@ -83,12 +85,7 @@ static BB_MENU_CODE void use_cart_vfs(void)
 
 bool gba_cart_launch_identify(const char *path, gba_cart_id *cart)
 {
-    if (cached) {
-        *cart = expected;
-        if (gba_cart_vfs_prepare_warm(path, cart->size)) use_cart_vfs();
-        log_printf("gba: cartridge identity from cache\n");
-        return true;
-    }
+    /* Hash the bytes staged for gpSP before choosing a writable save. */
     u64 start = osGetTime();
     enum { MiB = 1024*1024, HEAP_RESERVE = 3*MiB, LINEAR_RESERVE = MiB };
     unsigned heap = bb_heap_available(), linear = linearSpaceFree();

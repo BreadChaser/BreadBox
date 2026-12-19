@@ -47,7 +47,7 @@ BB_MENU_CODE void covers_fill_clear(void)
 
 BB_MENU_CODE void covers_fill_free(void)
 {
-	covers_fill_clear();
+	covers_fill_reset();
 	free(covers_core->fill_p);
 	covers_core->fill_p = NULL;
 	free(covers_hint_list);
@@ -112,7 +112,7 @@ BB_MENU_CODE static bool slot_waiting(void)
 {
 	u64 now = osGetTime();
 	for (int i = 0; i < SLOTS; i++)
-		if (covers_slots[i].state == 1 && now >= covers_slots[i].retry_at && covers_slots[i].last_used + 40 >= covers_use_clock)
+		if (covers_slots[i].state == 1 && now >= covers_slots[i].retry_at && !covers_slot_stale(&covers_slots[i]))
 			return true;
 	return false;
 }
@@ -128,11 +128,16 @@ BB_MENU_CODE static bool slot_wants(int game)
 
 // The next game of the wish list that has no small cover yet: its id, -1 none, -2 look again (the pass is
 // done in short steps so the menu's own use of the list lock is never held up for long).
+static int covers_fill_pick_collection(int lane,cover_record *record)
+ __attribute__((noipa,section(".bb_menu.text.setup_fill_collection")));
+static int covers_fill_pick_hint(fill_t *f,int lane,cover_record *record)
+ __attribute__((noipa,section(".bb_menu.text.setup_fill_hint")));
 BB_MENU_CODE int covers_fill_pick(int lane, cover_record *record)
 {
 	fill_t *f = fill;
-	if (!f || !covers_hint_n || !covers_thumbs_loaded || sw_nonet || covers_paused || covers_quit)
+	if (!f || !covers_thumbs_loaded || covers_paused || covers_quit)
 		return -1;
+	if (sw_nonet) return covers_collection_pick(lane, record);
 	u64 now = osGetTime();
 	if (now < f->hold_until || now < __atomic_load_n(&covers_net_retry_at, __ATOMIC_RELAXED))
 		return -1;
@@ -149,26 +154,8 @@ BB_MENU_CODE int covers_fill_pick(int lane, cover_record *record)
 		f->cursor = 0;
 		f->exhausted = false;
 	}
-	if (f->exhausted)
-		return -1;
-	for (int n = 0; n < 32 && f->cursor < covers_hint_n; n++, f->cursor++) {
-		int id = covers_hint_list[f->cursor];
-		u64 h;
-		const game_t *entry = cover_game(id, record);
-		if (!entry) continue;
-		h = covers_name_hash(entry->cover_key);
-		if (fill_find(h) >= 0 || covers_thumb_find(h) >= 0 || covers_inflight_has(h) || slot_wants(id))
-			continue;
-		f->busy[lane] = id + 1;
-		covers_core->inflight[lane] = h;
-		f->cursor++;
-		return id;
-	}
-	if (f->cursor >= covers_hint_n) {
-		f->exhausted = true;
-		return -1;
-	}
-	return -2;
+	if (f->exhausted) return covers_fill_pick_collection(lane,record);
+	return covers_fill_pick_hint(f,lane,record);
 }
 
 // the lane's fill job ended. retry: it did not settle (no answer, interrupted): the list is looked at again later.
@@ -185,4 +172,39 @@ BB_MENU_CODE void covers_fill_finish(int lane, bool ok, bool retry)
 	}
 	f->busy[lane] = 0;
 	covers_core->inflight[lane] = 0;
+}
+
+static int covers_fill_pick_collection(int lane,cover_record *record)
+{
+	int game=covers_collection_pick(lane,record);
+	if (game>=0) fill->busy[lane]=game+1;
+	return game;
+}
+
+BB_MENU_CODE void covers_fill_reset(void)
+{
+	covers_collection_clear();
+	covers_fill_clear();
+}
+
+static int covers_fill_pick_hint(fill_t *f,int lane,cover_record *record)
+{
+	for (int n = 0; n < 32 && f->cursor < covers_hint_n; n++, f->cursor++) {
+		int id = covers_hint_list[f->cursor];
+		u64 h;
+		const game_t *entry = cover_game(id, record);
+		if (!entry) continue;
+		h = covers_name_hash(entry->cover_key);
+		if (fill_find(h) >= 0 || covers_thumb_find(h) >= 0 || covers_inflight_has(h) || slot_wants(id))
+			continue;
+		f->busy[lane] = id + 1;
+		covers_core->inflight[lane] = h;
+		f->cursor++;
+		return id;
+	}
+	if (f->cursor >= covers_hint_n) {
+		f->exhausted = true;
+		return __atomic_load_n(&covers_core->collection_enabled,__ATOMIC_RELAXED) ? -2 : -1;
+	}
+	return -2;
 }

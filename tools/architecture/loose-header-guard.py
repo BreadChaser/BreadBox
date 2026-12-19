@@ -20,7 +20,8 @@ FILES = {'cart': 'systems/gba/gba_cart.c', 'legacy': 'systems/gba/gba_legacy.c'}
 ADOPTING = {'gba_legacy_import': 'gba_legacy_import', 'gba_legacy_replace': 'gba_legacy_replace',
             'gba_legacy_continue_peek': 'continue_search'}   # entry -> the function that must consult the predicate
 READING_ONLY = {'gba_legacy_continue_forget', 'gba_legacy_complete', 'gba_legacy_preferred',
-                'gba_legacy_save_copies_absent'}
+                'gba_legacy_save_copies_absent', 'gba_legacy_find_names',
+                'gba_legacy_claim_source', 'gba_legacy_claim_path'}
 # statements that adopt, read old families, claim, or count/check peers
 ADOPTION = ('receipt_read(', 'run_import(', 'revisit(', 'copy_family(', 'scan_families(', 'claim_family(',
             'previous_in_library(', 'gba_legacy_complete(', 'gba_saveid_preferred(', 'receipt_path(', 'safe_write(',

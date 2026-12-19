@@ -1,3 +1,5 @@
+#include "ui_format.h"
+#if !defined(BB_USE_FOLDERS_MODULE) || !BB_NEW_GAME_FOLDERS
 /* Game Boy cartridge identity. GPL-2.0-or-later. */
 #include "gb_cart.h"
 #include "core/libgambatte/src/mem/cart_support.h"
@@ -10,26 +12,28 @@
 #include "cold_code.h"
 
 /* A Game Boy file: all of it goes to the layout's gaps (docs/dev/loadable-core.md). */
+#ifdef BB_RESIDENT_MODULE_BUILD
+#include "bb_folders_shim.h"
+#else
+#ifdef __3DS__
+#include <zlib.h>
+#else
+#include "core_blob.h"
+#endif
 BB_MENU_OBJECT;
+#endif
 
-/* CRC-32 (the zlib polynomial) with a 1 KiB table built on first use: no library, and fast enough for an 8 MiB
- * cartridge on the Old 3DS. */
+/* The device already links zlib. The standalone ARM host fixtures use the
+ * blob reader's portable implementation of the same incremental CRC-32. */
 uint32_t bb_gb_crc32(uint32_t crc, const void *data, size_t bytes)
 {
- /* In the layout's data gaps, not the late zeroed state (about 3 KiB for every Game Boy file). */
- static uint32_t table[256] BB_MENU_DATA;
- if(!table[1])
-  for(uint32_t i = 0; i < 256; ++i) {
-   uint32_t c = i;
-   for(unsigned k = 0; k < 8; ++k)
-    c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-   table[i] = c;
-  }
- const uint8_t *p = data;
- crc = ~crc;
- while(bytes--)
-  crc = table[(crc ^ *p++) & 255] ^ (crc >> 8);
- return ~crc;
+#ifdef BB_RESIDENT_MODULE_BUILD
+ return bytes ? (uint32_t)crc32(crc, data, (uInt)bytes) : crc;
+#elif defined(__3DS__)
+ return bytes ? (uint32_t)crc32_z(crc, data, bytes) : crc;
+#else
+ return bb_core_blob_crc(crc, data, bytes);
+#endif
 }
 
 enum { ROM_BANK_BYTES = 16 * 1024, WINDOW_BYTES = 512, WINDOWS = 8 };
@@ -173,10 +177,17 @@ static bool fingerprint(window_reader read, void *context, uint64_t size, char k
  return true;
 }
 
+#if defined(__3DS__) || (defined(BB_RESIDENT_MODULE_BUILD) && defined(__arm__))
+#include "safefile.h"
+#define GB_READ_CANCELED() safe_read_cancelled(NULL)
+#else
+#define GB_READ_CANCELED() false
+#endif
+
 static bool read_file(void *context, uint64_t offset, uint8_t *out, size_t bytes)
 {
  FILE *file = context;
- return !fseek(file, (long)offset, SEEK_SET) && fread(out, 1, bytes, file) == bytes;
+ return !GB_READ_CANCELED() && !fseek(file, (long)offset, SEEK_SET) && !GB_READ_CANCELED() && fread(out, 1, bytes, file) == bytes;
 }
 
 static bool read_memory(void *context, uint64_t offset, uint8_t *out, size_t bytes)
@@ -263,7 +274,29 @@ bool bb_gb_storage_key_path(const char *path, char key[BB_KEY_LEN], uint32_t *cr
  return ok && bb_gb_digest_key(&d, key, crc_out);
 }
 
-static bool read_identity(const char *path, bb_content_id *id, char *error, size_t cap);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+BB_MENU_CODE void bb_gb_caption_read(const uint8_t *header,bb_gb_caption *caption)
+{
+ caption->color=(header[0x143]&0x80)!=0;
+ unsigned n=0,limit=caption->color?15:16;
+ for(unsigned i=0;i<limit && header[0x134+i];++i){
+  unsigned char c=header[0x134+i];
+  if(c>='a' && c<='z')c-='a'-'A';
+  if((c>='A' && c<='Z') || (c>='0' && c<='9'))caption->title[n++]=(char)c;
+  else if(n && caption->title[n-1]!='-')caption->title[n++]='-';
+ }
+ if(n && caption->title[n-1]=='-')n--;
+ caption->title[n]=0;
+}
+#endif
+
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+typedef bb_gb_caption progress_caption;
+#else
+typedef void progress_caption;
+#endif
+
+static bool read_identity(const char *path, bb_content_id *id, char *error, size_t cap, progress_caption *caption);
 
 bool bb_gb_stamp_read(const char *path, bb_gb_stamp *stamp)
 {
@@ -278,7 +311,7 @@ static struct {
  char path[512], listed[BB_KEY_LEN], key[BB_KEY_LEN];
  bb_gb_stamp stamp;
  uint32_t crc;
-} home;
+} home BB_MENU_BSS;
 
 /* The stamp is the one read BEFORE the bytes were hashed, so a file replaced while it was being read or played
  * never carries the old digest forward. */
@@ -292,11 +325,19 @@ void bb_gb_home_remember(const char *path, const bb_gb_stamp *before, const char
  home.stamp = *before, home.crc = crc;
 }
 
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+BB_MENU_CODE bool bb_gb_home_keys(const char *path,char key[BB_KEY_LEN],uint32_t *crc,char sampled[BB_KEY_LEN],
+ bb_gb_caption *caption,bool (*cancel)(void *),void *arg)
+#else
 bool bb_gb_home_key(const char *path, char key[BB_KEY_LEN], uint32_t *crc, bool (*cancel)(void *), void *arg)
+#endif
 {
  bb_gb_stamp stamp;
  bb_content_id listed = {0};
- if(!bb_gb_stamp_read(path, &stamp) || !read_identity(path, &listed, NULL, 0))
+#if !defined(BB_NEW_GAME_FOLDERS) || !BB_NEW_GAME_FOLDERS
+ void *caption=NULL;
+#endif
+ if(!bb_gb_stamp_read(path, &stamp) || !read_identity(path, &listed, NULL, 0, caption))
   return false;
  if(!home.key[0] || strcmp(home.path, path) || strcmp(home.listed, listed.key) ||
     home.stamp.size != stamp.size || home.stamp.mtime != stamp.mtime) {
@@ -306,27 +347,37 @@ bool bb_gb_home_key(const char *path, char key[BB_KEY_LEN], uint32_t *crc, bool 
    return false;
   bb_gb_home_remember(path, &stamp, listed.key, fresh, fresh_crc);
  }
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ if(sampled)memcpy(sampled,listed.key,BB_KEY_LEN);
+#endif
  memcpy(key, home.key, BB_KEY_LEN);
  *crc = home.crc;
  return true;
 }
+
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+bool bb_gb_home_key(const char *path,char key[BB_KEY_LEN],uint32_t *crc,bool (*cancel)(void *),void *arg)
+{
+ return bb_gb_home_keys(path,key,crc,NULL,NULL,cancel,arg);
+}
+#endif
 
 bool bb_gb_key_from_bytes(const void *rom, size_t size, char key[BB_KEY_LEN])
 {
  return rom && size >= ROM_BANK_BYTES && size <= BB_GB_ROM_MAX && fingerprint(read_memory, (void *)rom, size, key);
 }
 
-static bool read_identity(const char *path, bb_content_id *id, char *error, size_t cap)
+static bool read_identity(const char *path, bb_content_id *id, char *error, size_t cap, progress_caption *caption)
 {
- FILE *file = fopen(path, "rb");
+ FILE *file = GB_READ_CANCELED() ? NULL : fopen(path, "rb");
  if(!file) {
   snprintf(error, cap, "Could not open the cartridge.");
   return false;
  }
 
  uint8_t header[0x200];
- long size = fseek(file, 0, SEEK_END) ? -1 : ftell(file);
- size_t read = size > 0 && !fseek(file, 0, SEEK_SET) ?
+ long size = GB_READ_CANCELED() || fseek(file, 0, SEEK_END) ? -1 : ftell(file);
+ size_t read = size > 0 && !GB_READ_CANCELED() && !fseek(file, 0, SEEK_SET) && !GB_READ_CANCELED() ?
                fread(header, 1, sizeof(header), file) : 0;
  if(size < 0 || !valid_header(header, read, (uint64_t)size)) {
   snprintf(error, cap, "Invalid Game Boy cartridge.");
@@ -341,8 +392,20 @@ static bool read_identity(const char *path, bb_content_id *id, char *error, size
  }
  /* The full-content CRC is taken by the runner from the bytes it gives the core (gb_retro.c). */
  id->crc = 0;
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ if(caption)bb_gb_caption_read(header,caption);
+#else
+ (void)caption;
+#endif
  return true;
 }
+
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+BB_MENU_CODE bool bb_gb_sample(const char *path,bb_content_id *id,bb_gb_caption *caption)
+{
+ return read_identity(path,id,NULL,0,caption);
+}
+#endif
 
 bool bb_gb_accepts(const void *rom, size_t size)
 {
@@ -363,12 +426,7 @@ bool bb_gb_path_is_color(const char *path)
 /* A listed game's title is its file name without the extension. */
 void bb_gb_title_from_name(const char *name, char *title, size_t cap)
 {
- const char *dot = strrchr(name, '.');
- size_t len = dot ? (size_t)(dot - name) : strlen(name);
- if(len >= cap)
-  len = cap - 1;
- memcpy(title, name, len);
- title[len] = 0;
+ ui_file_title(title, cap, name);
 }
 
 void bb_gb_title_from_path(const char *path, char *title, size_t cap)
@@ -385,7 +443,7 @@ bb_probe_result bb_gb_probe(const bb_probe_input *in, bb_entry *out)
   * 0x150), without one only the header the registry read can. */
  bb_content_id id = {0};
  if(in->path) {
-  if(!read_identity(in->path, &id, NULL, 0))
+  if(!read_identity(in->path, &id, NULL, 0, NULL))
    return BB_PROBE_NO;
   memcpy(out->key, id.key, sizeof(out->key));
  } else if(!valid_header(in->head, in->head_len, in->size))
@@ -399,5 +457,6 @@ bool bb_gb_identify(const char *path, const bb_entry *entry, bb_content_id *id,
                    char *error, size_t cap)
 {
  (void)entry;
- return read_identity(path, id, error, cap);
+ return read_identity(path, id, error, cap, NULL);
 }
+#endif

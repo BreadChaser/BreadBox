@@ -3,13 +3,15 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+. "$root/tests/common/folder_profile.sh"
+folder_src=$(for f in $GBA_FOLDER_SRC; do printf '%s ' "$root/$f"; done)
 # The generated core table is compiled unchanged; its common.h only supplies u16.
 printf '#include <stdint.h>\ntypedef uint16_t u16;\n' > "$tmp/common.h"
 cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
  -I"$root/include/breadbox" -I"$root/app/ui" -I"$root/platform/3ds" -I"$root/systems/gba" \
  -include "$tmp/common.h" -DCOMMON_H \
- "$root/app/ui/config_scope.c" "$root/tests/gba_color/check.c" "$root/systems/gba/gba_color.c" "$root/systems/gba/gba_settings.c" \
- "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" \
+ "$root/app/ui/config_scope.c" "$root/tests/gba_color/check.c" "$root/systems/gba/gba_color.c" "$root/systems/gba/gba_settings.c" "$root/app/services/bb_paths.c" \
+ "$root/systems/gba/gba_saveid.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" $folder_src \
  "$root/gba-core/gba_cc_lut.c" -lminizip -lcrypto -lz -lm -o "$tmp/check"
 (cd "$tmp" && ./check)
 # Build the unit with the original presenter from gba.c. The surrounding

@@ -31,7 +31,7 @@ void linearFree(void *p){free(p);}
 static bool kept_failure_notice(void)
 {
  notice_scan scan;
- assert(notice_read(&scan));
+ assert(notice_read(&scan, false));
  return scan.newest>=0 && !(scan.record.flags&NOTICE_DISMISSED);
 }
 static unsigned quit_on_frame, shelf_frames;
@@ -70,6 +70,10 @@ void list_look_library_top(const shelf_view *v){shelf_scene_top(v);}
 void home_slow_banner(void){}
 void bb_update_draw_notice(void){}
 int covers_offline_frames(void){return 0;}
+int covers_list_preload_reach(void){return 0;}
+void covers_preload(int game){(void)game;}
+void bb_setup_draw_selected_cover(int game){(void)game;}
+#include "../../app/ui/shelf_presentation.c"
 #include "shelf-top.inc"
 static void retire_failure_notice(void)
 {
@@ -89,20 +93,23 @@ static void check_failure_restart(const char *exe,const char *look)
 }
 #define kind_name pause_kind_names
 #include "page_turn.h"
+void ui_question_open(void){ui_swap_enter();}
+u32 ui_question_swap_keys(u32 k,u32 m){return ui_swap_keys(k,m);}
+bool ui_question_aside(void){return bb_save_continue_aside();}
 #include "pause-controller.inc"
+int bb_older_pick(const hist_entry_t *points,int count,hist_preview picture){(void)picture;(void)points;(void)count;abort();}
 #undef kind_name
 int dev_ui_take(void){return 0;}bool sw_framelog;
 #include "postcards-trace.inc"
 time_t __wrap_time(time_t *out){time_t t=1762905540;if(out)*out=t;return t;}
 static unsigned saved_actions,loaded_actions,deleted_actions,reset_actions,control_actions,cheat_actions,setting_actions;
-static bool shown_failure,fail_continue_write,fail_numbered_write;
+static bool fail_undo_write, shown_failure,fail_continue_write,fail_numbered_write;
 static bool fail_thread, board_save_failed, close_during_write;
 static unsigned board_saving_frames;
 static bool hold_numbered_write, numbered_write_started;
 static bool bottom_continue_failure;
 static bool shown_sunlight_failure;
 static const char *sunlight_problem;
-static unsigned writes_frames;
 void *__real_malloc(size_t size);
 void *__wrap_malloc(size_t size){return fail_snapshot && size==SNAPSHOT_SIZE?NULL:__real_malloc(size);}
 int __real_pthread_create(pthread_t *,const pthread_attr_t *,void *(*)(void *),void *);
@@ -111,6 +118,7 @@ int __wrap_pthread_create(pthread_t *thread,const pthread_attr_t *attr,void *(*f
 FILE *__real_fopen(const char *,const char *);
 FILE *__wrap_fopen(const char *path,const char *mode)
 {
+ if(fail_undo_write && !strcmp(path,"game.state11.tmp") && *mode=='w'){errno=EIO;return NULL;}
  if(fail_continue_write && !strcmp(path,"game.state10.tmp") && *mode=='w'){errno=EIO;return NULL;}
  if(!strcmp(path,"game.state1.tmp") && *mode=='w'){
   if(check_snapshot_order)assert(capture_phase==2);   // the queued SD work sees a complete snapshot and picture
@@ -222,7 +230,8 @@ void bb_pause_present_card(const flist_t *list,int n,int row,void (*render)(int,
  (void)title;
  if(status && !strcmp(status,"Continue not saved"))bottom_continue_failure=true;
  if(status && sunlight_problem && !strcmp(status,sunlight_problem))shown_sunlight_failure=true;
- if(fail_continue_write && ++writes_frames==2)bb_save_settle();
+ /* The first card can draw before the Continue job is submitted. Join it on a later frame. */
+ if(fail_continue_write)bb_save_settle();
  ui_card_t card={.title="Pause",.notice=status};
  ui_card_draw(list,n,row,render,ud,&card);
  ui_bar_draw(bar,nbar);
@@ -231,24 +240,24 @@ void bb_pause_present_card(const flist_t *list,int n,int row,void (*render)(int,
 static void draw_confirm(void *data){bb_confirm_t *c=data;ui_dialog_draw(c->title,NULL,c->text,c->bar,2);}
 static void draw_continue_top(void *unused){(void)unused;}
 static void draw_continue(void *unused){(void)unused;ui_trace_begin("Continue?",1,0,0);ui_bar_draw(bb_continue_bar,3);}
-static void draw_settings(void *unused){(void)unused;}
 void bb_pause_scene_set(const char *title,void (*box)(float *),void (*game)(void *)){(void)title;(void)box;(void)game;}
 bool bb_pause_scene_top(const char *tag){(void)tag;return false;}
 bool bb_controls_ui(bb_controls *c,bool game){(void)c;(void)game;control_actions++;return false;}
 bool bb_cheats_ui(const bb_cheat_ops *c,bool game){(void)c;(void)game;cheat_actions++;return false;}
-void bb_settings_run(const bb_system_t *s,const bb_settings_context *c,void (*top)(void *),void *ud){(void)s;(void)c;(void)top;(void)ud;}
-int bb_setting(const bb_system_t *s,unsigned row){return s->setting_value?s->setting_value(row):0;}   /* the pause settings list asks which rows apply */
+static unsigned shared_settings_calls;
+void bb_settings_run(const bb_system_t *s,const bb_settings_context *c,void (*top)(void *),void *ud)
+{
+ assert(s==config.system && c->game && c->running && c->title==config.title);
+ assert(top==draw_paused_top && !ud);
+ shared_settings_calls++;
+ if(bb_settings_turn())input_poll();
+}
 void bb_last_picture_save(const char *path,const void *p,int w,int h,int stride){(void)path;(void)p;(void)w;(void)h;(void)stride;}
 uint32_t bb_heap_available(void){return 1024*1024;}
 bb_controls bb_active_controls={0};
 static uint32_t digest(const char *name){FILE *f=fopen(name,"rb");if(!f)return 0;uint32_t h=2166136261u;int c;while((c=fgetc(f))!=EOF)h=(h^(unsigned)c)*16777619u;fclose(f);return h;}
 static void outcome(int answer){printf("%u %s answer=%d slot=%u position=%u save=%u load=%u delete=%u reset=%u file=%u\n",step++,scenario,answer,state_slot,position,saved_actions,loaded_actions,deleted_actions,reset_actions,digest("game.state0"));}
 static bool fade_back;   /* the settings hand-over dims back in, as on the console */
-/* A system whose rows all apply to other games only (a Game Boy Color cartridge with nothing but Palette): its list is empty. */
-static unsigned hidden_changes,hidden_clears;
-static int hidden_value(unsigned row){(void)row;return -1;}
-static void hidden_change(unsigned row,int dir){(void)row;(void)dir;hidden_changes++;}
-static void hidden_clear(unsigned row){(void)row;hidden_clears++;}
 static void child_page(void *ud){(void)ud;}
 static bool settings_child(void){setting_actions++;for(int i=0;i<3;i++)ui_page_present(false,NULL,child_page,NULL);if(fade_back){ui_resume_pending=UI_MOTION_PHASE_WAIT<<24;script_step=SYSCLOCK_ARM11/60;}return false;}
 GbaSettings gba_settings=GBA_SETTINGS_DEFAULT;
@@ -314,7 +323,8 @@ static void postcard_exit_and_fallback(const char *exe,const char *look)
   shown_postcard_failure=false;board_saving_frames=0;numbered_write_started=false;
   setup("board-close-write-failure","..a...a.");
   assert(slots_run(true)==SLOTS_QUIT && board_saving_frames==2 && digest("game.state1")==before);
-  assert(!shown_postcard_failure && !bb_save_final_failed());
+  assert(!shown_postcard_failure && !bb_save_final_failed() && !kept_failure_notice());
+  ui_postcard_failure_sync(true);   /* the close worker's file-only step */
   check_failure_restart(exe,look);
   retire_failure_notice();
   close_during_write=fail_numbered_write=false;
@@ -357,7 +367,7 @@ int main(int argc,char **argv)
   retire_failure_notice();
   return 0;
  }
- mkdir("sdmc:",0777);mkdir("sdmc:/3ds",0777);mkdir(PSX3D_DIR,0777);
+ mkdir("sdmc:",0777);mkdir("sdmc:/3ds",0777);mkdir(PSX3D_DIR,0777);mkdir(BBP_LOGS_DIR,0777);
  static const bb_cheat_ops cheats={0};
  static const bb_system_t system={.id="test",.short_name="Test",.save=&save_ops,.controls=true,.cheats=&cheats,.pause_rows=pause_rows,.npause_rows=3};
  bb_save_config save_config={.system=&system,.key="equivalence",.state_base="game",.battery_path="battery.sav",.identity=1,.content_bytes=512,.notice=bb_pause_notice,.picture=state_picture,.picture_buffer=picture_memory};char error[256];history_set_root("history");assert(bb_save_begin(&save_config,error,sizeof(error)));
@@ -388,7 +398,7 @@ int main(int argc,char **argv)
  setup("load","..a...");position=3;outcome(slots_run(false));assert(loaded_actions==1 && position==9);
  setup("delete-cancel","..x.b.b");outcome(slots_run(false));
  setup("delete","..x...x..b");outcome(slots_run(false));assert(deleted_actions==1 && !bb_save_exists(0));
- setup("board-touch","..t.t.b");fake_touch=(touchPosition){188,38};outcome(slots_run(true));assert(saved_actions==4 && bb_save_exists(1));
+ setup("board-touch","..t.t.b");fake_touch=(touchPosition){164,83};outcome(slots_run(true));assert(saved_actions==4 && bb_save_exists(1));
  /* The board paints Saving with a queued snapshot and accepts Menu during the write.
   * A held over from the board must never activate Resume. */
  script_step=SYSCLOCK_ARM11/60;
@@ -450,6 +460,18 @@ int main(int argc,char **argv)
  pause_action(K_SETTINGS,"pause-settings","a...b...");
  pause_action(K_CONTROLS,"pause-controls","a...b...");pause_action(K_CHEATS,"pause-cheats","a...b...");
  pause_action(K_RESET,"reset-cancel","a..b..b...");assert(!reset_actions);
+ const char *systems[]={"gba","gb","nes"};
+ for(unsigned i=0;i<3;i++){
+  bb_system_t cart=system;cart.id=systems[i];config.system=&cart;
+  board_frames=0;
+  setup("pause-y-load","....y.....b....b...");
+  assert(!bb_pause_run() && board_frames && !slots.saving);
+  fail_undo_write=true;
+  pause_action(K_RESET,"reset-no-undo","a....a....b...");
+  assert(!reset_actions && !strcmp(notice,quick_failed));
+  fail_undo_write=false;
+  config.system=&system;
+ }
  pause_action(K_RESET,"reset-confirm","a....a...");assert(reset_actions==1);
  {const unsigned loads=loaded_actions;undo_card_up=true;pause_action(K_UNDO,"undo-reset","a...");undo_card_up=false;
   assert(loaded_actions==loads+1 && !undo_ready);}
@@ -465,17 +487,16 @@ int main(int argc,char **argv)
   }
   script_step=slow;}
  setup("continue-over-confirm","..x....a...");outcome(bb_pause_prompt());
- {  /* the pause settings list with no row for this game: X, A, Left and Right touch no row (index -1 never reaches the system) */
-  static const char *const values[]={"Gray","Green"};
-  static const bb_setting_desc rows[2]={{.key="a",.label="A",.values=values,.kind=BB_SET_CHOICE,.models=BB_MODEL_ALL,.nvalues=2},
-   {.key="b",.label="B",.values=values,.kind=BB_SET_CHOICE,.models=BB_MODEL_ALL,.nvalues=2}};
-  static bb_system_t hidden;hidden=system;hidden.settings=rows;hidden.nsettings=2;hidden.setting_value=hidden_value;
-  hidden.setting_change=hidden_change;hidden.setting_clear=hidden_clear;
+ { /* A descriptor system uses the same running settings page as a model. */
+  bb_system_t hidden=system;hidden.settings_model=NULL;
   const bb_system_t *kept_system=config.system;bool (*kept_settings)(void)=config.settings;
   config.system=&hidden;config.settings=NULL;
-  setup("hidden-rows","..x.a.l.r.d.u.b...");outcome(settings_run());
-  assert(hidden_changes==0 && hidden_clears==0 && settings_shown()==0 && setting_row_at(0)<0);
-  assert(!strcmp(setting_label(0,NULL),"") && !strcmp(setting_value(0,NULL),""));
+  setup("settings-without-gpu","a");
+  take_gpu_on_poll=true;
+  assert(settings_run() && !frame && host_gpu_lost);
+  host_gpu_lost=false;
+  setup("shared-settings","...");
+  assert(!settings_run() && shared_settings_calls==2);
   config.system=kept_system;config.settings=kept_settings;}
  for(int model=0;model<2;model++) {
   g_new3ds=model;gba_settings_solar_game=true;
@@ -498,6 +519,9 @@ int main(int argc,char **argv)
  sunlight_problem=NULL;
  assert(bb_save_end(false));bb_save_settle();
  assert(bb_save_begin(&save_config,error,sizeof(error)));
+ /* Complete the new session's first battery flush before the scripted Pause polls.
+  * The busy-writer wait is covered by tests/save_service/pause_flush.c. */
+ assert(bb_save_flush());
  bb_pause_begin(&pc);
  position=23;assert(bb_save_state(BB_SLOT_CONTINUE,true));
  uint32_t older=digest("game.state10");assert(older);
@@ -509,7 +533,7 @@ int main(int argc,char **argv)
  bb_save_settle();
  assert(!shown_failure && digest("game.state10")!=older);
  position=0;assert(bb_save_state(BB_SLOT_CONTINUE,false) && position==71);
- older=digest("game.state10");position=72;writes_frames=0;shown_failure=false;fail_continue_write=true;
+ older=digest("game.state10");position=72;shown_failure=false;fail_continue_write=true;
  setup("pause-write-error","......b...");assert(!bb_pause_run());bb_save_settle();
  assert(shown_failure && !bottom_continue_failure && digest("game.state10")==older && bb_save_final_failed());
  fail_continue_write=false;assert(bb_save_final_retry());
@@ -527,7 +551,7 @@ int main(int argc,char **argv)
  if(theme_is_room()) {   /* the list looks keep trunk's rule here (fix/same-frame-move-and-accept) */
   const int model=g_new3ds;const bool solar=gba_settings_solar_game;
   const bool kept_undo=undo_ready,kept_undo_delete=undo_delete;
-  g_new3ds=0;gba_settings_solar_game=false;undo_ready=undo_delete=false;rows_build();   /* no Undo: the reviewer's nine rows */
+  g_new3ds=0;gba_settings_solar_game=false;undo_ready=undo_delete=false;rows_build();   /* no Undo: nine rows */
   assert(nitems==9);
   int ff=-1;for(int i=0;i<nitems;i++)if(items[i].kind==K_SYSTEM)ff=i;
   assert(ff>=4 && ff==nitems-1 && nitems>=9);   /* Reset sits above Quit: Fast forward is the last row */
@@ -542,9 +566,9 @@ int main(int argc,char **argv)
   strcpy(keys,"....................");for(int i=0;i<ff;i++)strcat(keys,"d");strcat(keys,"..............a..........");
   before=fast_forwards;setup("pause-60hz-then-a",keys);bb_pause_run();
   assert(fast_forwards==before+1);
-  /* the reviewer's reveal path: up, up, down, down, up to the last row (Fast forward) during the slide-in, then A
+  /* up, up, down, down, up to the last row (Fast forward) during the slide-in, then A
      alone: it acts */
-  static const char *const reveal_paths[]={   /* as the reviewer sent it, and the same moves earlier in the slide-in */
+  static const char *const reveal_paths[]={   /* the same moves at different points in the slide-in */
    ".......u.ud.dua..............................b..........b..........",
    ".....u.ud.dua..............................b..........b..........",
    "...u.ud.dua..............................b..........b.........."};   /* earlier still the row is under the bar */
@@ -569,10 +593,14 @@ int main(int argc,char **argv)
  setup("pause-quit-a-quarter-second-after-moving",quick);assert(bb_pause_run() && script[frame] && strstr(last_trace,"\"screen\":\"Covered\""));
  unsigned resets_before=reset_actions;
  setup("pause-reset-a-quarter-second-after-moving",rquick);assert(!bb_pause_run() && script[frame] && reset_actions==resets_before+1);
+ /* Reset offers Undo. The earlier Toss may already have aged out of the ring. */
+ rows_build();quit_row=-1;
+ for(int i=0;i<nitems;i++)if(items[i].kind==K_QUIT)quit_row=i;
+ assert(quit_row>0 && quit_row<6);
  script_touch=drawn_row_touch;touch_row=quit_row;   /* taps land on Quit where the last frame drew it */
  setup("pause-quit-tap-then-tap",".." "tt....");assert(bb_pause_run() && script[frame]);
  /* A press that closes the card keeps its row: A on Resume, then a tap on Quit or Down while it fades out.
-  * Nothing is taken once the card is closing (review of 6efe76a2, finding 1). */
+  * Nothing is taken once the card is closing. */
  setup("pause-resume-then-tap-quit","..at....");assert(!bb_pause_run() && script[frame]);
  touch_row=-1;script_touch=NULL;
  setup("pause-resume-then-down","..ad....");assert(!bb_pause_run() && script[frame]);
@@ -600,11 +628,16 @@ int main(int argc,char **argv)
   script_step=SYSCLOCK_ARM11/60;board_frames=0;
   setup("pause-fade-a-then-down",".ad..............................b..........");outcome(bb_pause_run());
   assert(board_frames==0);
-  /* A+Y on Resume (its hand-over starts), then Down before it ends: the hand-over is called off, Save never opens */
-  board_frames=0;setup("pause-ay-then-down","..........Zd..............................b..........");outcome(bb_pause_run());
+  /* A on Resume (its hand-over starts), then Down before it ends: the hand-over is called off, Save never opens */
+  board_frames=0;setup("pause-a-then-down","..........ad..............................b..........");outcome(bb_pause_run());
   assert(board_frames==0);
   script_step=SYSCLOCK_ARM11/4;undo_ready=kept_undo;undo_delete=kept_undo_delete;rows_build();
  }
  pause_action(K_QUIT,"pause-quit","a...");
  assert(bb_save_end(false));bb_save_settle();return 0;
 }
+
+#include "backup_sheet.h"
+backup_result backup_open(const backup_request *r){if(!r)return BACKUP_READY;assert(!r->ps1);return BACKUP_POSTCARDS;}
+bool bb_save_restore_backup(bool game,const hist_entry_t *choice)
+{ assert(choice->path[0]);return false; }

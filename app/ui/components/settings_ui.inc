@@ -2,8 +2,8 @@
 static void card_row(int index,void *ud,ui_card_row_t *out)
 {
  settings_state *s=ud;bb_settings_row *r=&s->rows[index].row;bool head=r->kind==BB_ROW_HEADING;
- *out=(ui_card_row_t){.label=r->label,.value=head?NULL:r->value,.source=r->source,.tone=UI_TONE_SOFT,
-  .heading=head,.arrows=r->kind==BB_ROW_VALUE};
+ *out=(ui_card_row_t){.label=r->label,.value=head?NULL:shown_value(&s->rows[index]),.source=r->source,.tone=UI_TONE_SOFT,
+  .heading=head,.arrows=row_in_place(r)};
 }
 /* The card's frame: the current page's title on the red rule (a game's own Settings: the game). */
 static void settings_card(settings_state *s,ui_card_t *card)
@@ -11,13 +11,39 @@ static void settings_card(settings_state *s,ui_card_t *card)
  *card=(ui_card_t){.eyebrow=s->context.game?"THIS GAME":"SETTINGS",.title=page_title(s),
   .notice=s->count && *s->rows[level(s)->selected].row.notice?s->rows[level(s)->selected].row.notice:""};   /* a real notice only */
 }
+static inline r15_row_view settings_screen_row(const settings_state *s,int i)
+{
+ const bb_settings_row *r=&s->rows[i].row;
+ if(r->id==APP_FORWARDER)return bb_forwarder_shortcut_row(BB_CARD_SHORTCUT_NEW);
+ const bool head=r->kind==BB_ROW_HEADING;
+ return (r15_row_view){r->label,head?NULL:shown_value(&s->rows[i]),head,r->read_only,false};
+}
 static BB_MENU_CODE void draw_bottom(void *ud)
 {
  settings_state *s=ud;settings_level *l=level(s);
+#if R15_SAVE_SLOTS
+ settings_save_slots_value(s);
+#endif
  ui_card_t card;settings_card(s,&card);
  if(!s->context.running)doodle_page_next();   /* the page's own drawing, under its rows (doodle.h) */
+#ifdef __3DS__
+ r15_row_view r15_rows[SETTINGS_ROWS];
+ int count=s->count>SETTINGS_ROWS?SETTINGS_ROWS:s->count;
+ for(int i=R15_ZERO;i<count;i++) {
+  r15_rows[i]=settings_screen_row(s,i);
+ }
+ const bb_settings_row *f=count>R15_ZERO?&s->rows[l->selected].row:NULL;
+ const char *primary=primary_label(f);
+ int scroll=l->selected>=R15_SETTINGS_VISIBLE_ROWS?l->selected-R15_SETTINGS_VISIBLE_ROWS+R15_ONE:R15_ZERO;
+ r15_draw_settings_screen(card.title,card.eyebrow,primary,f && !f->read_only && f->can_clear,
+                          s->context.game?"Inherit":"Default",reset_scope(s),
+                          r15_rows,count,scroll,l->selected);
+ ui_card_mark_drawn(&s->list,s->count,l->selected);
+ doodle_layer(UI_CARD_Z_DOODLE_R15);   /* the page's drawing and the pencil, over the Round 15 screen (doodle.h) */
+#else
  ui_card_draw(&s->list,s->count,l->selected,card_row,s,&card);
  ui_button_t bar[UI_BAR_MAX];int nbar=settings_bar(s,bar);ui_bar_draw(bar,nbar);
+#endif
 }
 /* Where you are, on the oscilloscope's glass in the room: "Settings", "Customize", "PlayStation · Picture"
    (on a system's list, the section of the focused row: its heading may have scrolled away). With short names
@@ -39,6 +65,37 @@ static const char *settings_path_fit(settings_state *s,float gw)
  const char *path=settings_path(s,false);
  return ui_text_width(NULL,UI_FONT_CONTEXT,path)<=gw?path:settings_path(s,true);
 }
+BB_MENU_CODE static void settings_tag_row(settings_state *s)
+{
+ const bb_settings_row *focus=&s->rows[level(s)->selected].row;
+ ui_card_row_t r,drawn;card_row(level(s)->selected,s,&drawn);r=drawn;r.value=focus->value;   /* the slip says the value alone, not its ">" */
+ ui_desc_t desc={.lines=s->desc_lines,.typed=s->desc_typed,.note=s->desc_note};
+ char sentence[UI_SETTINGS_DESC_CAP];
+ if(focus->describe_long_value){
+  /* Keep the BIOS description visible when the name fits on its own line. */
+  desc.text=row_tag_text(focus,sentence,sizeof(sentence));
+  if(ui_card_row_cut(&drawn)){
+   if(desc.text && r.value && ui_text_width(NULL,UI_FONT_CONTEXT,r.value)<=UI_VALUE_CARD_W-UI_VALUE_CARD_PAD*UI_LOOK_TWO)desc.type=r.value;
+   else {desc.text=NULL;ui_desc_box(&desc);ui_value_card(r.label,r.value,s->value_page);return;}
+  }
+ }else{
+  if(ui_card_row_cut(&drawn)){ui_desc_box(&desc);ui_value_card(r.label,r.value,s->value_page);return;}
+  desc.text=row_tag_text(focus,sentence,sizeof(sentence));desc.type=focus->tag_note;
+ }
+ desc.cost=bb_text_cost(focus->desc_key,focus->value,g_new3ds,&desc.cost_text);
+ ui_desc_box(&desc);
+}
+/* The lit choice's description on the slip, as the row's own box says it (a picker over a row without text: nothing). */
+BB_MENU_CODE static void picker_tag(settings_state *s)
+{
+ const value_picker *p=s->picker;
+ const char *key=p->desc_key && p->desc_key(s->pick_selected,p->ud)?p->desc_key(s->pick_selected,p->ud):p->key;
+ if(!key)return;
+ bb_settings_row row={.desc_key=key,.value=p->label(s->pick_selected,p->ud),.kind=BB_ROW_VALUE};
+ char sentence[UI_SETTINGS_DESC_CAP];
+ ui_desc_t desc={.text=row_tag_text(&row,sentence,sizeof(sentence)),.lines=s->pick_lines};
+ ui_desc_box(&desc);
+}
 BB_MENU_CODE static void settings_tag(void *ud)
 {
  settings_state *s=ud;
@@ -49,8 +106,7 @@ BB_MENU_CODE static void settings_tag(void *ud)
   const char *path=settings_path_fit(s,gw);
   float size=UI_SETTINGS_SCOPE_SIZE,sw=ui_text_width(NULL,size,path);
   if(sw>gw)size=fmaxf(UI_FONT_CONTEXT,size*gw/sw);
-  const float lifted=s->desc_lines?ui_desc_height(s->desc_lines,UI_DESC_EXTRA(s->desc_typed,s->desc_note)):UI_LOOK_ZERO;   /* the scene is raised: so is its glass label */
-  ui_text_ex(NULL,gx,gy-size*15-lifted,size,
+  ui_text_ex(NULL,gx,gy-size*15,size,
    theme_alpha(UI_COLOR_SCOPE_PHOSPHOR,(int)(255*s->scene_visibility)),C2D_AlignCenter,
    ui_fit(path,size,gw));
  }
@@ -58,23 +114,37 @@ BB_MENU_CODE static void settings_tag(void *ud)
     description in the box along the foot (START and the old Help row are gone: the description is the one place a
     setting is explained). A row the card cuts ("...": a long folder, a key combo) shows its whole text on the paper slip. */
  if(s->context.game && !s->context.running){ui_tag_t tag={.title=s->title};ui_tag(&tag,UI_SETTINGS_TAG_X,UI_SETTINGS_TAG_Y);}
- if(s->count<=0)return;
- const bb_settings_row *focus=&s->rows[level(s)->selected].row;
- ui_card_row_t r;card_row(level(s)->selected,s,&r);
- ui_desc_t desc={.lines=s->desc_lines,.typed=s->desc_typed,.note=s->desc_note};
- char sentence[UI_SETTINGS_DESC_CAP];
- if(ui_card_row_cut(&r)){ui_desc_box(&desc);ui_value_card(r.label,r.value,s->value_page);return;}
- desc.text=row_tag_text(focus,sentence,sizeof(sentence));desc.type=focus->tag_note;
- desc.cost=bb_text_cost(focus->desc_key,focus->value,g_new3ds,&desc.cost_text);   /* a value that costs speed: the highlighted note */
- ui_desc_box(&desc);
+ if(s->picker)picker_tag(s);
+ else if(s->count>0)settings_tag_row(s);
 }
 static void draw_top(void *ud)
 {
  settings_state *s=ud;
- ui_top_raise(s->desc_lines?ui_desc_height(s->desc_lines,UI_DESC_EXTRA(s->desc_typed,s->desc_note)):UI_LOOK_ZERO);   /* the picture clears the box */
  ui_destination_draw_top(s->scene?s->scene:&s->backdrop,settings_tag,s);
- ui_top_raise(UI_LOOK_ZERO);
 }
+/* The picker's card: every choice, the saved one marked "Active", Cancel / Select (/ Default) along the foot. */
+static const char *picker_name(int i,void *ud){settings_state *s=ud;return s->picker->label(i,s->picker->ud);}
+static const char *picker_mark(int i,void *ud){settings_state *s=ud;return i==s->picker->current?"Active":NULL;}
+#ifdef __3DS__
+static void picker_r15_row(int i,void *ud,r15_row_view *out)
+{*out=(r15_row_view){.label=picker_name(i,ud),.value=picker_mark(i,ud),.accent_value=true};}
+#else
+static void picker_card_row(int i,void *ud,ui_card_row_t *out)
+{*out=(ui_card_row_t){.label=picker_name(i,ud),.value=picker_mark(i,ud),.tone=UI_TONE_SOFT};}
+#endif
+static void picker_bottom(void *ud)
+{
+ settings_state *s=ud;const value_picker *p=s->picker;
+ ui_button_t bar[PICKER_BAR_MAX];int n=picker_bar(p,bar);
+#ifdef __3DS__
+ r15_bar_card_draw_cb_max(&s->pick_list,p->title,"SETTINGS",NULL,p->count,s->pick_selected,R15_ZERO,picker_r15_row,s,bar,n);
+#else
+ const ui_card_t card={.eyebrow="SETTINGS",.title=p->title};
+ ui_card_draw(&s->pick_list,p->count,s->pick_selected,picker_card_row,s,&card);
+ ui_bar_draw(bar,n);
+#endif
+}
+static void settings_picker_present(settings_state *s){ui_begin();ui_page_present(false,draw_top,picker_bottom,s);}
 static void appearance_bottom(void *ud)
 {
  settings_state *s=ud;theme_picker_draw(s->appearance_list,s->appearance_selected,s->appearance_previous);

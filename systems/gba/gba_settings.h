@@ -20,6 +20,9 @@ void gba_settings_load(void);
 bool gba_settings_save(void);
 const char *gba_settings_problem(void);
 void gba_settings_for_identity(const char *path, const char *identity);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+void gba_settings_for_progress(const char *path,const char *identity,const char *folder);
+#endif
 void gba_settings_for_game(const char *path);
 void gba_settings_clear(int row);
 const char *gba_settings_source(int row);

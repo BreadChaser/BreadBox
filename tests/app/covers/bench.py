@@ -76,7 +76,7 @@ def run(args):
     prof = dict(PROFILES[args.profile])
     for k in ('handshake_ms', 'rtt_ms', 'kbps', 'decode_ms'):
         if getattr(args, k) is not None: prof[k] = getattr(args, k)
-    work = Path(args.dir).resolve() if args.dir else Path(tempfile.mkdtemp(prefix='bench-', dir=os.path.expanduser('~/.cache/bb-scratch/covers-fast')))
+    work = Path(args.dir).resolve() if args.dir else Path(tempfile.mkdtemp(prefix='bench-'))
     work.mkdir(parents=True, exist_ok=True)
     stats = Stats(); png = make_png(args.png_side)
     servers = []
@@ -93,8 +93,8 @@ def run(args):
     extra = ['-DBENCH_HINT'] if args.hint else []
     cmd = ['cc', '-std=gnu11', '-O2', '-pthread', '-I' + str(ROOT / 'tests/app/host/skip'), '-I' + str(ROOT / 'app/ui'), '-I' + str(ROOT / 'include/breadbox'), '-I' + str(ROOT / 'platform/3ds'),
            '-Wall', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-unused-but-set-variable', '-Wno-deprecated-declarations', '-Wno-format-truncation', f'-DBOXART_DIR="{work}/table"', f'-DBB_THUMB_ROOT="http://127.0.0.1:{ports["p"]}/"',
-           f'-DBB_THUMB_ROOT2="http://127.0.0.1:{ports["s"]}/"', f'-DTHUMB_URL="http://127.0.0.1:{ports["p"]}/"', *extra, str(ROOT / 'tests/app/covers/bench.c'), str(ROOT / 'app/ui/covers_png.c'),
-           str(ROOT / 'app/ui/covers_pack.c'), str(ROOT / 'app/ui/boxart.c'), str(ROOT / 'app/ui/safefile.c'), *args.extra_src, '-lm', '-lz',
+           f'-DBB_THUMB_ROOT2="http://127.0.0.1:{ports["s"]}/"', f'-DTHUMB_URL="http://127.0.0.1:{ports["p"]}/"', *extra, str(ROOT / 'tests/app/covers/bench.c'), str(ROOT / 'app/services/bb_dns.c'), str(ROOT / 'app/ui/covers_png.c'),
+           str(ROOT / 'app/ui/covers_pack.c'), str(ROOT / 'app/ui/boxart.c'), str(ROOT / 'app/ui/bb_names.c'), str(ROOT / 'app/ui/safefile.c'), *args.extra_src, '-lm', '-lz',
            '-Wl,--wrap=curl_multi_poll,--wrap=covers_png_decode,--wrap=covers_pack', *libs, '-o', str(binp)]
     subprocess.run(cmd, check=True)
     (work / 'table').mkdir(exist_ok=True)

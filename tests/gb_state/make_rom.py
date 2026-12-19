@@ -38,6 +38,20 @@ class Asm:
         return bytes(self.out)
 
 
+def lcd_off_program():
+    a = Asm(0x150)
+    a.b('f3 31 fe df')  # DI / LD SP,$DFFE
+    a.io(0x40, 0)
+    a.b('3e 0a ea 00 00')  # Enable MBC1 battery RAM.
+    a.label('restart')
+    a.b('21 00 a0')  # Start walking the battery at $A000.
+    a.label('fill')
+    a.b('34 23 7c fe c0')  # Increment SRAM, advance HL and check for $C000.
+    a.jr(0x20, 'fill')
+    a.jr(0x18, 'restart')
+    return a.done()
+
+
 def program(color, ultrasonic, rtc, period):
     a = Asm(0x150)
     a.b('f3 31 fe df')                            # DI / LD SP,$DFFE
@@ -85,14 +99,14 @@ def program(color, ultrasonic, rtc, period):
     return a.done()
 
 
-def cartridge(color, ultrasonic, rtc, period):
+def cartridge(color, ultrasonic, rtc, period, lcd_off_save):
     rom = bytearray(32 * 1024)
     rom[0x100:0x104] = bytes.fromhex('00 c3 50 01')   # NOP, JP $0150
     rom[0x134:0x13e] = b'BB STATE  '
     rom[0x143] = 0xc0 if color else 0
     rom[0x147:0x14a] = bytes([0x10 if rtc else 0x03, 0, 2])   # MBC3+timer+RAM+battery, or MBC1+RAM+battery
     rom[0x14d] = (-sum(rom[0x134:0x14d]) - 25) & 255
-    code = program(color, ultrasonic, rtc, period)
+    code = lcd_off_program() if lcd_off_save else program(color, ultrasonic, rtc, period)
     rom[0x150:0x150 + len(code)] = code
     checksum = sum(rom) - rom[0x14e] - rom[0x14f]
     rom[0x14e:0x150] = (checksum & 0xffff).to_bytes(2, 'big')
@@ -105,9 +119,10 @@ def main():
     p.add_argument('--color', action='store_true')
     p.add_argument('--ultrasonic', action='store_true')
     p.add_argument('--rtc', action='store_true')
+    p.add_argument('--lcd-off-save', action='store_true')
     p.add_argument('--lcd-period', type=int, default=64, choices=(16, 32, 64, 128))
     args = p.parse_args()
-    Path(args.out).write_bytes(cartridge(args.color, args.ultrasonic, args.rtc, args.lcd_period))
+    Path(args.out).write_bytes(cartridge(args.color, args.ultrasonic, args.rtc, args.lcd_period, args.lcd_off_save))
 
 
 if __name__ == '__main__':

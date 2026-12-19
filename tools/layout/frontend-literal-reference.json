@@ -1,17 +1,108 @@
 {
-  "commit": "e4318a5a388c55b9372ca4225ee9846fbd138df4",
-  "elf_sha256": "ef3c4e6d14fc20027b0975b02fe673ed617d67850a573f4e34b8f47d54f23fca",
+  "commit": "c481f225c0999295280403a42bb331ed816d9ac1",
+  "elf_sha256": "4a05d23b02d4c5b627ccec78f4fdf021e1d4f873d1d974a157272f6130d52f98",
   "functions": {
+    "audio_capture_start": {
+      "fingerprint": "1a689d4752883e3689e1604d3f33836b8ab7ae35ade5cfc6b05793acedd258fb",
+      "regions": [],
+      "scalars": [
+        {
+          "word": 5292000,
+          "legacy_symbol": [
+            "status_json",
+            11528
+          ],
+          "offsets": [
+            288
+          ]
+        },
+        {
+          "word": 4581760,
+          "legacy_symbol": [
+            "list_look_home_top",
+            16
+          ],
+          "offsets": [
+            292
+          ]
+        },
+        {
+          "word": 1145440,
+          "legacy_symbol": [
+            "psxBios_puts",
+            32
+          ],
+          "offsets": [
+            296
+          ]
+        }
+      ]
+    },
     "game_apt": {
-      "fingerprint": "35edb9db84dcf4993df422ff4d1f97fa3a15a218fc15560bdb82c0e79f2b74ba",
+      "fingerprint": "620ed3e9353b17e6532ea5c829a236926a66641577dfc3cbfd1350b6a9f61f49",
       "regions": [
         {
-          "address": 5053588,
+          "address": 4993564,
+          "length": 6,
+          "sha256": "720d4cd786150e6b352215f795a86f20e5cdcf3b8156099562b1d124e471c1b0",
+          "words": [
+            [
+              728,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4993224,
+          "length": 7,
+          "sha256": "40b0ebc7710ffe4f5301807a933d26801c9cb51c00b0b4208049ed9e7a69184e",
+          "words": [
+            [
+              732,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4993572,
+          "length": 32,
+          "sha256": "6eb5349844af8255bc4948efb11c3158b517dcb9cde82071afdb58cb4494196d",
+          "words": [
+            [
+              736,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 5044728,
           "length": 8,
           "sha256": "29ba7128b7d48325cfc1018afc03e1aa2e2ba5ac56101b6d6e6dd71cc9a9f57f",
           "words": [
             [
               744,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4993520,
+          "length": 5,
+          "sha256": "2228c554f5edf702073719a1d8510f851046c7d395a66083fe0dd07ca2794179",
+          "words": [
+            [
+              752,
+              0
+            ]
+          ]
+        },
+        {
+          "address": 4993528,
+          "length": 33,
+          "sha256": "c4487fe8b3f8a0021e759c05541b6b07bf6c3d062a97d3e553adbe504807a228",
+          "words": [
+            [
+              756,
               0
             ]
           ]

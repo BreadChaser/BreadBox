@@ -10,6 +10,15 @@ bool bb_pause_scene_top(const char *tag){(void)tag;return false;}
 bool bb_settings_child_top(void){return false;}
 bool bb_settings_child_tag_visible(void){return false;}
 #include "page_turn.h"
+#include "settings_turn.h"
+bool aptShouldClose(void){return !script[frame];}
+#if BB_PROGRESS_PATHS
+/* The folder build looks up a system's game folders by its id: this fake card has none. */
+const bb_system_t *bb_system_by_id(const char *id){(void)id;return NULL;}
+#endif
+/* the Controls screen is an overlay: its flow is host-tested in tests/control_view */
+#include "controls_screen.h"
+bool bb_controls_screen_open(bb_controls_diagram_request *r,bool game){(void)r;(void)game;return false;}
 #include "features-controller.inc"
 #include "../../app/ui/components/features.inc"
 static unsigned toggled,added;
@@ -28,16 +37,13 @@ int main(int argc,char **argv)
  int first_row=theme_is_room()?UI_ROOM_CARD_ROWS_Y+UI_CARD_ROW/2:UI_CARD_ROWS_Y+UI_CARD_ROW/2;
  mkdir("sdmc:",0700);mkdir("sdmc:/3ds",0700);mkdir(PSX3D_DIR,0700);
  for(int model=0;model<2;model++)for(int game=0;game<2;game++) {
-  g_new3ds=model;bb_controls c;bb_controls_device_open(&c,"gba",game?"test":NULL,true);
-  char keys[128]="..r.l.a.x.d.r.d.r.";
-  for(unsigned row=3;row<bb_controls_rows_shown(&c);row++)strcat(keys,"d.");
-  strcat(keys,"..x.b");
-  setup("bindings",keys);int answer=bb_controls_ui(&c,game);caller_frames();
-  printf("%u bindings result=%d file=%u overrides=%u",step++,answer,file_hash(game?c.profile.game_path:c.profile.system_path),c.profile.overrides);
-  for(unsigned i=0;i<c.profile.count;i++)printf("/%d",c.profile.value[i]);puts("");
-  setup("bindings-touch","......t.t.b");fake_touch=(touchPosition){100,first_row};answer=bb_controls_ui(&c,game);caller_frames();
-  printf("%u touch-bindings result=%d file=%u\n",step++,answer,file_hash(game?c.profile.game_path:c.profile.system_path));
+  g_new3ds=model;int answer;
   bb_cheat_ops ops={count_codes,code_name,code_value,toggle_code,add_code};
+  setup("cheats-without-gpu","a");
+  unsigned old_toggled=toggled;
+  take_gpu_on_poll=true;
+  assert(bb_cheats_ui(&ops,game) && !frame && host_gpu_lost && toggled==old_toggled);
+  host_gpu_lost=false;
   setup("cheats","..a.d.r.l.d.a.x.u.a.b");answer=bb_cheats_ui(&ops,game);caller_frames();
   printf("%u cheats result=%d toggle=%u add=%u enabled=%d/%d\n",step++,answer,toggled,added,enabled[0],enabled[1]);
   setup("cheats-touch","..t.t.b");fake_touch=(touchPosition){100,first_row};answer=bb_cheats_ui(&ops,game);caller_frames();

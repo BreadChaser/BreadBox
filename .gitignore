@@ -2,6 +2,7 @@
 *.elf
 *.smdh
 *.map
+*.modules.json
 assets/romfs/gfx/
 *.cia
 
@@ -17,6 +18,7 @@ assets/romfs/gfx/
 /artifacts/
 
 /build/3ds/build-breadbox/
+/build/3ds/forwarder/
 
 __pycache__/
 *.pyc
@@ -58,3 +60,5 @@ REVIEW*.md
 /.layout-gate.jsonl
 /.trunk-pending.jsonl
 assets/romfs/cores/
+assets/romfs/modules/
+assets/romfs/overlays/

@@ -19,6 +19,7 @@ from extract import function
 probe = function((root / 'systems/gba/sys_gba.c').read_text(), 'continue_preview')
 harness = r'''
 #define _GNU_SOURCE
+#include "sd_mkdir.h"
 #include "bb_system.h"
 #include "gba_cart.h"
 #include "gba_saveid.h"
@@ -72,7 +73,8 @@ static void clear(const char *name)
 static bool cancel_now(void *arg) { (void)arg; return true; }
 int main(void)
 {
-    const char *dirs[] = {"sdmc:", "sdmc:/3ds", APP_SD_ROOT, APP_SD_ROOT "/saves", APP_SD_ROOT "/saves/gba",
+    assert(!__real_mkdir("sdmc:", 0700));
+    const char *dirs[] = {"sdmc:/3ds", APP_SD_ROOT, APP_SD_ROOT "/saves", APP_SD_ROOT "/saves/gba",
         APP_SD_ROOT "/states", APP_SD_ROOT "/states/gba", APP_SD_ROOT "/config", "roms"};
     for (unsigned i = 0; i < sizeof(dirs) / sizeof(*dirs); i++) assert(!mkdir(dirs[i], 0700));
     FILE *h = fopen("header", "rb"); assert(h && fread(rom, 1, 192, h) == 192 && !fclose(h));
@@ -154,7 +156,56 @@ with tempfile.TemporaryDirectory() as tmp:
     header = bytearray(192); header[4:160] = logo
     (tmp / 'header').write_bytes(header)
     inc = [f'-I{root}/{d}' for d in ('include/breadbox', 'app/ui', 'platform/3ds', 'systems/gba', 'core/deps/libretro-common/include')]
-    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined', '-g', *inc,
-                    str(tmp / 'home.c'), *(str(root / f) for f in ('systems/gba/gba_cart.c', 'systems/gba/gba_saveid.c',
-                    'systems/gba/gba_legacy.c', 'systems/gba/gba_save_scan.c', 'app/ui/safefile.c')), '-lminizip', '-lz', '-o', str(tmp / 'home')], check=True)
+    # the 0.9.5 layout's build, named so (a folder-profile run builds both: tools/build/host-profile-cc.sh)
+    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined', '-g', '-DBB_NEW_GAME_FOLDERS=0', *inc,
+                    str(tmp / 'home.c'), f'-I{root}/tests/common', str(root / 'tests/common/sd_mkdir.c'), '-Wl,--wrap=mkdir',
+                    *(str(root / f) for f in ('systems/gba/gba_cart.c', 'systems/gba/gba_saveid.c',
+                    'systems/gba/gba_legacy.c', 'systems/gba/gba_save_scan.c', 'app/ui/safefile.c', 'app/services/bb_paths.c')), '-lminizip', '-lz', '-o', str(tmp / 'home')], check=True)
     subprocess.run([str(tmp / 'home')], cwd=tmp, check=True)
+
+# New game folders: a cartridge whose identity cannot be known now shows no Continue (the launch decides where its
+# progress is), even with an old Continue point on the card.
+folders_harness = r'''
+#define _GNU_SOURCE
+#include "bb_system.h"
+#include "gba_cart.h"
+#include "gba_saveid.h"
+#include "bb_progress_owner.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <zlib.h>
+typedef uint32_t u32;
+const bb_system_t bb_system_gba = {.id = "gba"};
+static int legacy_peeks, routes;
+bool gba_cart_cached(const char *path, gba_cart_id *id) { (void)path; (void)id; return false; }
+bool gba_cart_identify_cancel(const char *path, gba_cart_id *id, bool (*cancel)(void *), void *arg)
+{ (void)path; (void)id; (void)cancel; (void)arg; return false; }
+bool gba_legacy_continue_peek(const char *path, uint32_t *saved, bool (*cancel)(void *), void *arg)
+{ (void)path; (void)cancel; (void)arg; legacy_peeks++; if (saved) *saved = 5; return true; }
+bbp_route_result gba_saveid_progress_route(const char *path, const struct gba_cart_id *c, char *folder, size_t cap, bool create)
+{ (void)path; (void)c; (void)folder; (void)cap; (void)create; routes++; return BBP_ROUTE_LEGACY; }
+void gba_saveid_key(const struct gba_cart_id *c, char id[GBA_ID_LEN]) { (void)c; id[0] = 0; }
+void gba_saveid_continue_key(const struct gba_cart_id *c, char id[GBA_ID_LEN]) { (void)c; id[0] = 0; }
+bool bb_save_continue_peek(const bb_system_t *s, const bb_content_id *id, const unsigned char *owner, uint32_t bytes,
+    uint32_t *saved, bool (*cancel)(void *), void *arg)
+{ (void)s; (void)id; (void)owner; (void)bytes; (void)saved; (void)cancel; (void)arg; return true; }
+bool bb_save_continue_peek_at(const bb_system_t *s, const bb_content_id *id, const char *dir, const unsigned char *owner,
+    uint32_t bytes, uint32_t *saved, bool (*cancel)(void *), void *arg)
+{ (void)s; (void)id; (void)dir; (void)owner; (void)bytes; (void)saved; (void)cancel; (void)arg; return true; }
+''' + probe + r'''
+int main(void)
+{
+    uint32_t saved = 0;
+    assert(!continue_preview("roms/Unknown.gba", &saved, NULL, NULL) && legacy_peeks == 0 && routes == 0);
+    puts("PASS Home shows no GBA Continue while the cartridge's identity is unknown (new game folders)");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    (tmp / 'home_folders.c').write_text(folders_harness)
+    inc = [f'-I{root}/{d}' for d in ('include/breadbox', 'app/ui', 'platform/3ds', 'systems/gba', 'core/deps/libretro-common/include')]
+    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined', '-g',
+                    '-DBB_NEW_GAME_FOLDERS=1', '-DBB_MENU_CODE=', *inc, str(tmp / 'home_folders.c'), '-lz', '-o', str(tmp / 'home_folders')], check=True)
+    subprocess.run([str(tmp / 'home_folders')], cwd=tmp, check=True)

@@ -2,6 +2,7 @@
 #include "gba_settings.h"
 #include "game_palette.h"
 #include "cold_code.h"
+#include "play_panel.h"
 #include <stddef.h>
 static ui_play_controls panel;
 static bool contact_pending=true;
@@ -85,6 +86,13 @@ unsigned gba_touch_dispatch(input_contact_t contact)
 BB_MENU_CODE void gba_touch_begin_from_input(uint32_t keys[16],uint32_t *ta,uint32_t *tb,bool newer,bool rewind)
 {
  gba_touch_begin(keys,ta,tb,newer,rewind);
+ /* All styles share the Faster and optional Rewind slots. Neither sends
+  * a game key. Only Detailed keeps the original touch-to-pause panel. */
+ if(!GBA_TOUCH_BUTTONS && gba_touch_settings.fps!=2 && play_panel_pen(newer)) {   /* "Detailed" draws the original panel */
+  panel.layout.slots[4]=(ui_play_slot){.label="",.visible=true,.action=PLAY_ACTION_FF_TOGGLE};
+  panel.layout.slots[5]=(ui_play_slot){.label="",.visible=rewind,.action=PLAY_ACTION_REWIND_HOLD};
+  panel.dirty=true;
+ }
  /* The menu already sampled the release. Accept a new tap on the first game poll. */
  panel.blocked=input_contact().held;
 }

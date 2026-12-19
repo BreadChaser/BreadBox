@@ -10,6 +10,22 @@
 # Usage: source the host tooling environment; make; bash tools/layout/check.sh [keep-dir]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+copy_inputs() {
+	local dest=$1
+	mkdir -p "$dest"
+	# Copy the complete build-tool and app directories so recursive Makefiles
+	# and script imports get the same inputs as the shipping tree.
+	tar -C "$ROOT" --exclude=build/3ds/build-breadbox --exclude='build/3ds/BreadBox.*' \
+		--exclude=assets/romfs/gfx --exclude=assets/romfs/modules \
+		--exclude=assets/romfs/overlays -cf - Makefile app platform include assets build/3ds \
+		psx3d/vendor apps systems modules overlays tools \
+		tests/forwarder/stub_acl.py | tar -C "$dest" -xf -
+}
+if [[ ${1:-} == --copy-inputs ]]; then
+	copy_inputs "${2:?fixture directory required}"
+	exit
+fi
+
 [ -f "$ROOT/core/pcsx_rearmed_libretro_ctr.a" ] || { echo "build the core first (make)"; exit 2; }
 name=BreadBox
 objdir=build-breadbox
@@ -28,7 +44,7 @@ build() { # build <name> [extra C source] [shrink]: fixture builds run with the 
 	local dir=$WORK/$1 alarm=1
 	[ -z "${2:-}" ] || alarm=0
 	rm -rf "$dir"; mkdir -p "$dir"
-	tar -C "$ROOT" --exclude=build/3ds/build-breadbox --exclude='build/3ds/BreadBox.*' --exclude=assets/romfs/gfx -cf - app platform include assets build/3ds psx3d/vendor apps systems tools/build/systems-table.py tools/build/menu-layout.py tools/build/core-loadable.py tools/build/coremk.py tools/build/core_memory.py tools/build/retro-bindings.py tools/layout/gap_budget.py tools/layout/gap-budget.json | tar -C "$dir" -xf -
+	copy_inputs "$dir"
 	# Regenerate textures in the probe, but use the same release notes as the shipping app.
 	mkdir -p "$dir/assets/romfs/gfx"
 	cp "$ROOT/assets/romfs/gfx/whatsnew.txt" "$dir/assets/romfs/gfx/"
@@ -127,6 +143,7 @@ if "$NM" --defined-only "$base" | awk '$NF == "copysignf" {found=1} END {exit !f
 	status=1
 fi
 python3 "$ROOT/tools/layout/check-data-pins.py" "$base" "$grown" "$libm" || status=1
+python3 "$ROOT/tools/layout/check-menu-overlays.py" --reference "$base" "$grown" || status=1
 echo "== frontend grown (code, constants, data, bss)"
 python3 "$ROOT/tools/layout/compare.py" --exact-core-data "$base" "$grown" || status=1
 python3 "$ROOT/tools/layout/check-pinned.py" "$base" "$grown" "$WORK/grown/build/3ds/$objdir" || status=1
@@ -165,6 +182,21 @@ elif ! grep -q 'fixed layout window bss' "$WORK/grown/overflow.log" || ! grep -q
 	status=1
 else
 	echo 'zeroed-state window overflow refused, naming layout_zeroed_overflow, as it must be'
+fi
+
+# Grown past the initialized-data window by an unmarked initialized variable: the link must stop and name the window.
+printf '%s\n' '// Layout check only.' 'int layout_sysdata_overflow[262144] = {1};' \
+	'__attribute__((constructor)) static void layout_overflow(void) { __asm__ volatile("" :: "r"(layout_sysdata_overflow)); }' \
+	> "$WORK/grown/app/ui/aaa_layout_grow.c"
+if BB_GAP_ALARM=0 make -s -j"${BB_BUILD_JOBS:-3}" -C "$WORK/grown/build/3ds" > "$WORK/grown/overflow-data.log" 2>&1; then
+	echo 'FAIL a 1 MiB unmarked initialized variable linked: the initialized-data window must stop it' >&2
+	status=1
+elif ! grep -q 'fixed layout window sysdata' "$WORK/grown/overflow-data.log" || ! grep -q 'layout_sysdata_overflow' "$WORK/grown/overflow-data.log"; then
+	echo 'FAIL the initialized-data overflow did not stop with the sysdata window message naming the variable:' >&2
+	tail -8 "$WORK/grown/overflow-data.log" >&2
+	status=1
+else
+	echo 'initialized-data window overflow refused, naming layout_sysdata_overflow, as it must be'
 fi
 
 exit $status

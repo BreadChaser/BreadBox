@@ -11,13 +11,18 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/app/ui" -I"$root/include/breadbox" -I
 	"$here/shell.c" "$here/stubs.c" "$here/sys_snes_example.c" "$tmp/systems_table.c"
 "$tmp/shell"
 python3 "$root/tools/build/systems-table.py" "$tmp/systems_table.c" ps1 gba
-cc -std=c11 -Wall -Wextra -Werror -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/gba" -o "$tmp/session" \
- "$here/session.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$tmp/systems_table.c"
+cc -std=c11 -Wall -Wextra -Werror -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/gba" -o "$tmp/session" \
+ "$here/session.c" "$root/platform/3ds/bb_launch_budget.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$tmp/systems_table.c"
 "$tmp/session"
 
 # The real production scanner and routing/session controller compile with the
 # extra adapter; no stand-in shell provides those services.
 python3 "$here/real-shell.py"
+
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+ -I"$root/tests/app/host" -I"$root/include/breadbox" -I"$root/systems/ps1" \
+ "$here/ps1_continue.c" -o "$tmp/ps1_continue"
+"$tmp/ps1_continue"
 
 python3 "$here/continue.py"
 

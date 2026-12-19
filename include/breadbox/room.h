@@ -162,6 +162,10 @@ typedef struct {
 // style, the cubby's wood back, a "star a game" card, decor; and the brass plate.
 #define ROOM_SHELF_W 256
 #define ROOM_SHELF_H 512
+// Where the far view draws a filled cubby's picture of its boxes and its bookend: just in front of the real boxes'
+// spines (UI_SHELF_SPINE_Z_MM), so the far view and the close-up agree on how deep the boxes stand.
+#define ROOM_FAR_BOXES_Z (UI_SHELF_SPINE_Z_MM + 1)
+#define ROOM_FAR_BOOKEND_Z (UI_SHELF_SPINE_Z_MM + 3)
 // Which cubby each section fills: one cubby of the
 // 24 per system, never shared, never more than one, from the top left: Favorites, then the
 // systems newest first; a system with more boxes than its cubby holds slides them behind its
@@ -272,6 +276,7 @@ void room_hands_prepare_ms(float ms);  // how long a call may work on the rests 
 #include "hands.h"
 bool room_scene_open(void);              // romfs room file + textures, once; false: no room
 const room_file *room_scene_file(void);
+const room_file *room_scene_camera_file(void);   // the camera may refer to the empty scene before it loads
 const room_case_plan *room_scene_case_plan(void);   // which cubbies the Library's sections fill (NULL: none yet)
 void room_scene_library(void);           // the bookcase's far view from the registry
 void room_scene_library_follow(bool now); // every frame: made again when the library has changed and settled
@@ -320,6 +325,8 @@ void room_scene_exit(void);      // at the app's exit, with the GPU: the room an
 // the file's first). Cheap to call every frame: a change only picks the style's colour buffer, atlas and probes
 // (all made at load) and relights the case and the walls.
 void room_scene_style(const char *id);
+void room_scene_set_path(const char *path);
+bool room_scene_path_differs(const char *path);
 
 // room_hands.c: the hands and the case they hold (hands.h clips)
 typedef struct {

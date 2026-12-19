@@ -6,7 +6,27 @@
 #include "ui.h"
 #include "ui_fit.h"
 #include "ui_prose.h"
+#include "ui_font.h"
 #include "cold_code.h"
+
+/* The one UI face (ui_font.h ui_face_body_place): the theme's body font, or the system font when it is Clean. */
+void ui_text_body(float x, float y, float size, u32 color, u32 flags, const char *s)
+{
+	const void *face = ui_face_body_place(&size, &y);
+	ui_text_ex((C2D_Font)face, x, y, size, color, flags, s);
+}
+float ui_body_width(float size, const char *s)
+{
+	float y = UI_LOOK_ZERO;
+	const void *face = ui_face_body_place(&size, &y);
+	return ui_text_width((C2D_Font)face, size, s);
+}
+const char *ui_fit_body(const char *s, float size, float width)
+{
+	float y = UI_LOOK_ZERO;
+	const void *face = ui_face_body_place(&size, &y);
+	return ui_fit_ex((C2D_Font)face, s, size, size, width, NULL);
+}
 
 static ui_prose_t kept[2];
 static unsigned kept_next;
@@ -66,8 +86,10 @@ static unsigned wrap_next BB_LATE_BSS;
 BB_MENU_CODE static const ui_wrap_kept_t *wrap_find(const char *s, float size, float width)
 {
 	if (strlen(s) >= WRAP_KEPT_BYTES) return NULL;
+	uint32_t gen;
+	const void *face = ui_face_body_key(&gen);   /* the breaks belong to the face they were measured in */
 	for (unsigned i = UI_LOOK_ZERO; i < WRAP_KEPT_TEXTS; i++)
-		if (wrap_kept[i] && wrap_kept[i]->used && wrap_kept[i]->size == size && wrap_kept[i]->width == width && !strcmp(wrap_kept[i]->text, s)) return wrap_kept[i];
+		if (wrap_kept[i] && wrap_kept[i]->used && wrap_kept[i]->size == size && wrap_kept[i]->width == width && wrap_kept[i]->face == face && wrap_kept[i]->gen == gen && !strcmp(wrap_kept[i]->text, s)) return wrap_kept[i];
 	ui_wrap_kept_t **at = &wrap_kept[wrap_next++ % WRAP_KEPT_TEXTS];
 	if (!*at && !(*at = malloc(sizeof(**at)))) return NULL;
 	ui_wrap_kept_t *k = *at;
@@ -75,6 +97,8 @@ BB_MENU_CODE static const ui_wrap_kept_t *wrap_find(const char *s, float size, f
 	snprintf(k->text, sizeof(k->text), "%s", s);
 	k->size = size;
 	k->width = width;
+	k->face = face;
+	k->gen = gen;
 	k->n = ui_wrap_raw(k->text, size, width, UI_LOOK_ZERO, UI_LOOK_ZERO, UI_LOOK_ZERO, UI_LOOK_ZERO, UI_LOOK_ZERO, UI_LOOK_ZERO, k);
 	k->used = k->n <= WRAP_KEPT_LINES;   // more lines than kept: wrapped as drawn
 	return k->used ? k : NULL;
@@ -92,7 +116,7 @@ BB_MENU_CODE int ui_wrap_text(const char *s, float size, float width, float x, f
 	char line[WRAP_LINE_BYTES];
 	for (int i = first; i < first + count && i < k->n; i++) {
 		ui_fit_copy(line, sizeof(line), k->text + k->at[i], k->len[i]);
-		ui_text_ex(NULL, x, y + (i - first) * step, size, color, UI_LOOK_ZERO, line);
+		ui_text_body(x, y + (i - first) * step, size, color, UI_LOOK_ZERO, line);
 	}
 	return k->n;
 }

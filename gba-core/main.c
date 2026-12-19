@@ -132,7 +132,11 @@ void init_main(void)
 #endif
   {
     init_dynarec_caches();
+#ifdef ARM_ARCH
+    init_emitter_with_sram(gamepak_must_swap());
+#else
     init_emitter(gamepak_must_swap());
+#endif
   }
 #endif
 }

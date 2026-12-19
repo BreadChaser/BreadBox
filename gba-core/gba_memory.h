@@ -312,6 +312,8 @@ float rumble_active_pct();
 /* EDIT: Shouldn't this be extern ?! */
 extern const u32 def_seq_cycles[16][2];
 void reload_timing_info(void);
+void reload_cart_timing(void);
+void reload_state_timing(void);
 /* Cycles can change depending on WAITCNT */
 extern u8 ws_cyc_seq[16][2];
 extern u8 ws_cyc_nseq[16][2];

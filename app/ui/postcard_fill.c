@@ -16,11 +16,21 @@ BB_MENU_OBJECT;
 #include "writer_sdk.h"
 static bool g_new3ds;
 #endif
+#if defined(__3DS__) || defined(BB_SAVE_CLOSE_TEST)
+#include "bb_platform.h"
+#include "safefile.h"
+#endif
 
 static void fill_main(void *arg)
 {
 	pc_fill_job *job = arg;
+#if defined(__3DS__) || defined(BB_SAVE_CLOSE_TEST)
+	safe_track_job(SAFE_WRITER_POSTCARD,true);
+#endif
 	job->read(job);
+#if defined(__3DS__) || defined(BB_SAVE_CLOSE_TEST)
+	safe_track_job(SAFE_WRITER_POSTCARD,false);
+#endif
 	__atomic_store_n(&job->finished, 1, __ATOMIC_RELEASE);
 }
 
@@ -38,7 +48,11 @@ static void fill_join(pc_fill_job *job)
 {
 	if (!job->thread)
 		return;
-	threadJoin((Thread)job->thread, U64_MAX);
+#if defined(__3DS__) || defined(BB_SAVE_CLOSE_TEST)
+	bb_platform_join_save((Thread)job->thread);
+#else
+	threadJoin((Thread)job->thread,U64_MAX);
+#endif
 	threadFree((Thread)job->thread);
 	job->thread = 0;
 }

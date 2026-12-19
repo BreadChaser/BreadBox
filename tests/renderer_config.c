@@ -11,6 +11,8 @@
 #include "app_input.h"
 #include "presets.h"
 #include "app_main.h"
+#include <stdint.h>
+bool bb_save_settle_timeout(uint64_t timeout) { (void)timeout; return true; }   /* gamecfg.c: its writes run at once here */
 #include "bb_controls.h"
 #include "bb_settings.h"
 #include <assert.h>
@@ -23,7 +25,8 @@ int g_syscore_pct;
 char sw_cdra[8], sw_clock[8], sw_opt[8][48];
 void log_printf(const char *fmt, ...) { (void)fmt; }
 /* the settings file's writer thread: here, at once */
-void bb_later(void (*fn)(void *), void *arg) { fn(arg); }
+void bb_later(int kind, void (*fn)(void *), void *arg) { (void)kind; fn(arg); }
+bool bb_later_try(int kind,void (*fn)(void *),void *arg){bb_later(kind,fn,arg);return true;}
 void bb_save_settle(void) {}
 static int maps[INPUT_REMAP_N], hotkeys[INPUT_HOTKEY_N];
 static unsigned config_writes;
@@ -40,13 +43,13 @@ int __wrap_rename(const char *from, const char *to)
 
 const bb_system_t *bb_system_by_id(const char *id)
 {
- static const bb_system_t gb = {.fast_forward=true,.rewind=true};
+ static const bb_system_t gb = {.controls=true,.fast_forward=true,.rewind=true};
  return !strcmp(id,"gb") ? &gb : NULL;
 }
 
 void input_map_reset(void) { memset(maps, 0, sizeof(maps)); }
 int input_map_raw(int i) { return maps[i]; }
-int input_map_factory(int i) { return 0; }
+int input_map_factory(int i) { (void)i; return 0; }
 void input_map_set(int i,int v) { maps[i]=v; }
 const char *input_map_key_name(int i) { static char key[16]; snprintf(key,sizeof(key),"test%d",i); return key; }
 int input_hotkey_factory(int i) { return i ? 4 : 1; }
@@ -98,6 +101,7 @@ static void shared_hotkey_writes(void)
  config_game_begin("test");
  assert(input_hotkey_get(0)==0 && bb_settings_hotkey_get(0)==1);
  bb_controls_open(&controls,"gb","test",BB_OLD,keys,false);
+ assert(bb_controls_hotkey(&controls,BB_CONTROL_PAUSE)==keys[2]);  /* X is taken, so Faster must skip to Y. */
 
  config_writes=0;
  assert(bb_controls_change(&controls,BB_CONTROL_FF_ROW,1));

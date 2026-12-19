@@ -49,7 +49,7 @@ static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id
 	return held >> (id % 16) & 1;
 }
 
-typedef struct { uint32_t picture, sound, ram; unsigned long samples; bool drew_picture; } trace;
+typedef struct { uint32_t picture, sound, ram, battery; unsigned long samples; bool drew_picture; } trace;
 
 static trace step(void)
 {
@@ -58,7 +58,11 @@ static trace step(void)
 	size_t n = retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
 	const void *ram = retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
 	assert(n && ram);
-	return (trace){picture, sound, fnv(2166136261u, ram, n), samples, drew_picture};
+	size_t battery_size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+	const void *battery = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+	assert(!battery_size || battery);
+	return (trace){picture, sound, fnv(2166136261u, ram, n),
+	               fnv(2166136261u, battery, battery_size), samples, drew_picture};
 }
 
 static void *rom;
@@ -96,27 +100,59 @@ static void rejects_bad_tail(void *state, size_t size)
 	memcpy(samples, &original, sizeof(original));
 }
 
+/* check ROM            : one process, the game unloaded and loaded again for each state
+ * check ROM save PREFIX: plays straight, writes the states and the trace of every frame to PREFIX.*
+ * check ROM load PREFIX: a fresh process: loads the game and one state at a time, continues, compares with the trace */
 int main(int argc, char **argv)
 {
-	assert(argc == 2);
+	assert(argc == 2 || argc == 4);
+	const char *mode = argc == 4 ? argv[2] : "", *prefix = argc == 4 ? argv[3] : "";
+	bool fresh = !strcmp(mode, "load");
+	char name[4096];
 	rom_path = argv[1];
 	FILE *f = fopen(rom_path, "rb"); assert(f);
 	fseek(f, 0, SEEK_END); rom_size = (size_t)ftell(f); rewind(f);
 	rom = malloc(rom_size); assert(rom && fread(rom, 1, rom_size, f) == rom_size); fclose(f);
 	retro_set_environment(environment); retro_set_video_refresh(video); retro_set_audio_sample_batch(audio);
 	retro_set_input_poll(poll); retro_set_input_state(input); retro_init();
-	load();
 	trace *full = calloc(LAST + 1, sizeof(*full));
 	void *state[SAVES];
-	size_t size = retro_serialize_size();
+	size_t size = fresh ? 0 : (load(), retro_serialize_size());
 	unsigned dupes = 0;
-	for (frame = 1; frame <= LAST; frame++) {
-		full[frame] = step();
-		dupes += !full[frame].drew_picture;
-		for (int s = 0; s < SAVES; s++)
-			if (frame == save_at[s]) { state[s] = malloc(size); assert(state[s] && retro_serialize(state[s], size)); }
+	if (fresh) {   /* the straight run's trace and states came from another process */
+		snprintf(name, sizeof name, "%s.trace", prefix);
+		FILE *t = fopen(name, "rb");
+		assert(t && fread(&size, sizeof size, 1, t) == 1 && fread(full, sizeof(*full), LAST + 1, t) == LAST + 1);
+		fclose(t);
+		for (int s = 0; s < SAVES; s++) {
+			snprintf(name, sizeof name, "%s.state%d", prefix, s);
+			t = fopen(name, "rb");
+			state[s] = malloc(size);
+			assert(t && state[s] && fread(state[s], 1, size, t) == size);
+			fclose(t);
+		}
+	} else {
+		for (frame = 1; frame <= LAST; frame++) {
+			full[frame] = step();
+			dupes += !full[frame].drew_picture;
+			for (int s = 0; s < SAVES; s++)
+				if (frame == save_at[s]) { state[s] = malloc(size); assert(state[s] && retro_serialize(state[s], size)); }
+		}
+		retro_unload_game();
 	}
-	retro_unload_game();
+	if (!strcmp(mode, "save")) {
+		snprintf(name, sizeof name, "%s.trace", prefix);
+		FILE *t = fopen(name, "wb");
+		assert(t && fwrite(&size, sizeof size, 1, t) == 1 && fwrite(full, sizeof(*full), LAST + 1, t) == LAST + 1);
+		fclose(t);
+		for (int s = 0; s < SAVES; s++) {
+			snprintf(name, sizeof name, "%s.state%d", prefix, s);
+			t = fopen(name, "wb");
+			assert(t && fwrite(state[s], 1, size, t) == size);
+			fclose(t);
+		}
+		return 0;
+	}
 	for (int s = 0; s < SAVES; s++) {
 		load();
 		assert(retro_unserialize(state[s], size));
@@ -126,10 +162,12 @@ int main(int argc, char **argv)
 			trace t = step();
 			const trace *want = &full[frame];
 			if (t.picture != want->picture || t.sound != want->sound || t.ram != want->ram ||
-			    t.samples != want->samples || t.drew_picture != want->drew_picture) {
-				printf("FAIL %s: state of frame %u, frame %u differs:%s%s%s%s%s\n", rom_path, save_at[s], frame,
+			    t.battery != want->battery || t.samples != want->samples ||
+			    t.drew_picture != want->drew_picture) {
+				printf("FAIL %s: state of frame %u, frame %u differs:%s%s%s%s%s%s\n", rom_path, save_at[s], frame,
 				       t.picture != want->picture ? " picture" : "", t.sound != want->sound ? " sound" : "",
-				       t.ram != want->ram ? " work RAM" : "", t.samples != want->samples ? " sample count" : "",
+				       t.ram != want->ram ? " work RAM" : "", t.battery != want->battery ? " battery RAM" : "",
+			       t.samples != want->samples ? " sample count" : "",
 				       t.drew_picture != want->drew_picture ? " repeated frame" : "");
 				return 1;
 			}
@@ -138,8 +176,8 @@ int main(int argc, char **argv)
 		free(state[s]);
 	}
 	retro_deinit();
-	printf("%s: states of frames 600/1800/3600 continue 6,000 frames identical (pictures, sound, work RAM; %u still frames)\n",
-	       rom_path, dupes);
+	printf("%s: states of frames 600/1800/3600 continue 6,000 frames identical%s (pictures, sound, work RAM; %u still frames)\n",
+	       rom_path, fresh ? " in a fresh process" : "", dupes);
 	free(full); free(rom);
 	return 0;
 }

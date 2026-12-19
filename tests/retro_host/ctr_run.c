@@ -7,13 +7,26 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../../systems/common/retro_ctr.c"
+#include "bb_profile.h"
+#include <sys/stat.h>
+
+static unsigned milestone;
+void bb_loading_tick(bool cancel) { assert(!cancel); }
+void bb_loading_report(unsigned at, unsigned ceiling, unsigned ms, bool cancel)
+{
+ assert(!cancel && ms && at < ceiling);
+ assert(at == 340 || at == milestone);
+ milestone = ceiling;
+}
 
 /* ---- counters: every take has its give ---- */
 static struct { int linear, save, apt, playlog, cheats, dev_game, textures, core_loaded; } open_now;
 static bool texture_ok = true, rights = true, core_fails_in_play, core_fails_after_loop, made_continue;
 static unsigned loop_frames, loop_limit, frames_run, texture_inits, texture_deletes;
-static unsigned battery_notices, timing_samples;
+static unsigned battery_notices, timing_samples, card_notices;
+static bool card_notice_in_play;
 static bool simulate_battery_failure, abort_rewind, poisoned, check_timing;
+static bool continue_bad, continue_stopped;
 
 
 void *linearAlloc(size_t n) { open_now.linear++; return calloc(1, n); }
@@ -68,7 +81,18 @@ void C3D_TexDelete(C3D_Tex *t)
 void C3D_TexSetFilter(C3D_Tex *t, int a, int b) { (void)t; (void)a; (void)b; }
 void C3D_TexSetWrap(C3D_Tex *t, int a, int b) { (void)t; (void)a; (void)b; }
 void C2D_Prepare(void) {}
-void C2D_DrawImageAt(C2D_Image i, float x, float y, float z, const C2D_ImageTint *t, float sx, float sy) { if(i.tex != &texture)stereo_draws++; (void)x; (void)y; (void)z; (void)t; (void)sx; (void)sy; }
+#ifdef BB_RETRO_LAYERED_PICTURE
+extern int ui_eye;
+static C3D_Tex *drawn[3];   /* the texture the last draw used for the left eye (0), the flat view (1), the right eye (2) */
+#endif
+void C2D_DrawImageAt(C2D_Image i, float x, float y, float z, const C2D_ImageTint *t, float sx, float sy)
+{
+ if(i.tex != &texture)stereo_draws++;
+#ifdef BB_RETRO_LAYERED_PICTURE
+ drawn[ui_eye + 1] = i.tex;
+#endif
+ (void)x; (void)y; (void)z; (void)t; (void)sx; (void)sy;
+}
 /* The GPU frame: upload_now opens it, a present or video_hold (the frame boundary) closes it. */
 static bool in_frame;
 static unsigned frame_begins;
@@ -92,6 +116,8 @@ void video_present(bool a, void (*draw)(void *), void (*b)(void *), void *c)
  draw(NULL);
 #ifdef BB_RETRO_LAYERED_PICTURE
  if(ui_wants_3d){
+  ui_eye = -1;   /* each eye draws its own texture, never the flat picture */
+  draw(NULL);
   ui_eye = 1;
   draw(NULL);
   ui_eye = 0;
@@ -109,6 +135,8 @@ void ui_speed_badge(int dir) { (void)dir; }
 void ui_game_notice(const char *text, bool alert)
 {
  (void)alert;
+ if(!strcmp(text, "Not saved. Check the SD card."))
+  card_notices++;
  if(!strcmp(text, "Could not save. Check the SD card before quitting."))
   battery_notices++;
 }
@@ -134,19 +162,30 @@ bool ui_wants_3d;
 #endif
 bool g_new3ds = true;
 bool sw_nosound = true;
-bool audio_init(double rate) { (void)rate; return false; }
-void audio_exit(void) {}
-void audio_pause(bool p) { (void)p; }
-size_t audio_write(const int16_t *p, size_t n) { (void)p; return n; }
+static bool device_open, device_paused;
+static unsigned audible;
+static bb_profile cart;
+bool audio_init(double rate) { assert(!device_open && rate == 32768); device_open = true; device_paused = false; return true; }
+void audio_exit(void) { assert(device_open); device_open = false; }
+void audio_pause(bool p) { assert(device_open); device_paused = p; }
+size_t audio_write(const int16_t *p, size_t n)
+{
+ assert(device_open && !device_paused && n == 1 && p[0] && p[1]);
+ audible++;
+ return n;
+}
 void audio_stats(char *s, size_t n) { snprintf(s, n, "audio"); }
 void input_poll(void) {}
 u32 input_keys_held(void) { return 0; }
 u32 input_keys_down(void) { return 0; }
 bb_controls bb_active_controls;
 void bb_controls_device_open(bb_controls *c, const char *s, const char *k, bool b) { (void)c; (void)s; (void)k; (void)b; }
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+void bb_controls_device_open_game(bb_controls *c, const bbp_game *g, bool b) { bb_controls_device_open(c, g->system, g->key, b); }
+#endif
 void bb_controls_map(const bb_controls *c, uint32_t out[16], uint32_t *a, uint32_t *b) { (void)c; (void)out; *a = *b = 0; }
 unsigned bb_controls_actions(const bb_controls *c, uint32_t h, uint32_t d, uint32_t *out) { (void)c; (void)h; (void)d; (void)out; if(quick_load_once && frames_run == 3) { quick_load_once = false; return 4; } return 0; }
-int bb_setting(const bb_system_t *s, unsigned i) { (void)s; (void)i; return 1; }
+int bb_setting(const bb_system_t *s, unsigned i) { (void)s; return i < cart.count ? cart.value[i] : 1; }
 /* Cheats: three saved as on when fake_cheats is set; the core refuses the ones refused_script names, call by call. */
 static bool fake_cheats;
 static uint32_t refused_script[4];
@@ -171,6 +210,14 @@ void bb_cheats_open(bb_cheats *c, const char *s, const char *k, void (*r)(void),
 {
  bb_cheats_open_with(c, s, k, r, set, db_path, db_key, max_active, NULL);
 }
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+/* The folder build opens cheats by the game (its folder): the same fake, keyed as before. */
+void bb_cheats_open_game(bb_cheats *c, const struct bbp_game *g, void (*r)(void), void (*set)(unsigned, bool, const char *),
+                         const char *db_path, const uint8_t *db_key, unsigned max_active, bool (*valid)(const char *))
+{
+ bb_cheats_open_with(c, g->system, g->key, r, set, db_path, db_key, max_active, valid);
+}
+#endif
 unsigned bb_cheats_count(const bb_cheats *c) { (void)c; return fake_count; }
 const char *bb_cheats_label(bb_cheats *c, unsigned i) { static const char *const names[3] = {"One", "Two", "Three"}; (void)c; return names[i]; }
 bool bb_cheats_enabled(const bb_cheats *c, unsigned i) { (void)c; return fake_on[i]; }
@@ -193,11 +240,11 @@ void bb_cheats_apply(bb_cheats *c) { (void)c; cheat_applies++; }
 uint32_t bb_core_cheats_refused(void) { return refused_calls < 4 && refused_script[refused_calls] ? refused_script[refused_calls++] : 0; }
 const char *bb_cheats_keyboard(bb_cheats *c) { (void)c; return NULL; }
 void playlog_begin(const char *m) { (void)m; open_now.playlog++; }
-void playlog_end(void) { open_now.playlog--; }
+void playlog_end(void) { if (open_now.playlog) open_now.playlog--; }
 void playlog_pause(bool p) { (void)p; }
 u32 playlog_played(void) { return 0; }
 void home_note_game(const char *a, const char *b, const char *c, const char *d) { (void)a; (void)b; (void)c; (void)d; }
-void dev_game_started(const char *p, bool s) { (void)p; (void)s; open_now.dev_game++; }
+void dev_game_started(const char *p, bool s) { (void)p; (void)s; assert(milestone == 960); open_now.dev_game++; }
 void dev_game_ended(bool s) { (void)s; open_now.dev_game--; }
 void dev_system_sample(const char *a, double b, unsigned c, unsigned d, unsigned e, double f, double g, const char *h, double i, const char *j)
 {
@@ -251,15 +298,22 @@ bool bb_save_begin(const bb_save_config *c, char *e, size_t n)
    return false;
   }
  }
- open_now.save++; poisoned = false; return true;
+ open_now.save++; poisoned = continue_stopped = false; return true;
 }
 /* Like the real one: the Continue point takes the newest picture (bb_save_state_end -> state_take -> picture). */
 bool bb_save_end(bool make_continue) { if(make_continue) take_picture(); made_continue = make_continue; open_now.save--; return !poisoned; }
-bool bb_save_runnable(void) { return !poisoned; }
+const char bb_save_continue_failed[] = "Could not load Continue. Your Continue point and saves are kept.";
+bool bb_save_stopped(void) { return continue_stopped; }
+bool bb_save_take_stopped(void) { bool was = continue_stopped; continue_stopped = false; return was; }
+bool bb_save_runnable(void) { return !poisoned && !continue_stopped; }
 void bb_save_invalidate(void) { poisoned = true; }
 bool bb_save_failed(void) { return simulate_battery_failure && frames_run >= 2; }
-bool bb_save_exists(unsigned slot) { (void)slot; return false; }
-bool bb_save_state(unsigned slot, bool save) { (void)slot; (void)save; return true; }
+bool bb_save_continue_present(unsigned slot) { (void)slot; return false; }
+bool bb_save_state(unsigned slot, bool save)
+{
+ if(continue_bad && slot == BB_SLOT_CONTINUE && !save)continue_stopped = true;
+ return !continue_stopped;
+}
 bool bb_save_queue(void) { return true; }
 /* Entry points that take the newest picture between frames: a postcard (picture), a quick save or the pause card
  * (flush_picture), HOME/sleep (the APT hook's checkpoint takes the picture). */
@@ -299,7 +353,8 @@ static void deactivate(void) {}
 static void set_env(retro_environment_t cb) { env = cb; }
 static void set_video(retro_video_refresh_t cb) { video = cb; }
 static void set_sample(retro_audio_sample_t cb) { (void)cb; }
-static void set_batch(retro_audio_sample_batch_t cb) { (void)cb; }
+static retro_audio_sample_batch_t samples;
+static void set_batch(retro_audio_sample_batch_t cb) { samples = cb; }
 static void set_poll(retro_input_poll_t cb) { (void)cb; }
 static void set_input(retro_input_state_t cb) { (void)cb; }
 static void nothing(void) {}
@@ -307,7 +362,14 @@ static void info(struct retro_system_info *i) { memset(i, 0, sizeof(*i)); i->nee
 static void av(struct retro_system_av_info *a) { *a = (struct retro_system_av_info){.geometry = {160, 144, 160, 144, 160.f / 144}, .timing = {60, 32768}}; }
 static bool load(const struct retro_game_info *g) { (void)g; open_now.core_loaded++; return true; }
 static void unload(void) { open_now.core_loaded--; }
-static void run_frame(void) { static uint16_t picture[160 * 144]; video(picture, 160, 144, 320); frames_run++; }
+static void run_frame(void)
+{
+ static uint16_t picture[160 * 144];
+ video(picture, 160, 144, 320);
+ assert(samples((int16_t[]){17, -17}, 1) == 1);
+ frames_run++;
+ if(card_notice_in_play && frames_run == 3)save_config->notice("Not saved. Check the SD card.");   /* the save service says so (a rewind from the Pause card, an autosave) */
+}
 static void *memory(unsigned id) { (void)id; return NULL; }
 static size_t memory_size(unsigned id) { (void)id; return 0; }
 static size_t core_state_size(void) { return 0; }
@@ -328,7 +390,8 @@ int ui_eye;
 void bb_session_set_stereo(bool on) { (void)on; }
 static unsigned prepares, releases, normal_prepares, pair_uploads, pause_calls, resume_calls;
 static bool pair_available;
-static C3D_Tex second_eye;
+static C3D_Tex left_eye, right_eye;
+static bool eyes_missing;   /* the adapter has no eye texture to give */
 static void s_disarm(void) {}
 static void s_prepare(bool normal, bool screen) { (void)screen; assert(!in_frame); prepares++; normal_prepares += normal; }
 static bool s_upload(unsigned w, unsigned h, unsigned tw, unsigned th, bool f)
@@ -339,7 +402,7 @@ static bool s_upload(unsigned w, unsigned h, unsigned tw, unsigned th, bool f)
  if(close_point == CLOSE_RIGHT_UPLOAD && frames_run == 1)closing = true;
  return pair_available;
 }
-static void *s_texture(void) { return &second_eye; }
+static void *s_texture(bool right) { return eyes_missing ? NULL : right ? (void *)&right_eye : (void *)&left_eye; }
 static void s_measure(uint64_t c, uint64_t unshown, bool shown, bool layered)
 { assert(unshown <= c); (void)shown; (void)layered; }
 static void s_pause(bool paused) { if(paused)++pause_calls; else ++resume_calls; }
@@ -348,19 +411,20 @@ static void s_release(void) { assert(!in_frame); releases++; }
 static const bb_retro_stereo_ops fake_stereo = {.disarm = s_disarm, .prepare = s_prepare, .upload = s_upload, .texture = s_texture,
  .measure = s_measure, .pause = s_pause, .report = s_report, .release = s_release};
 #endif
-static const bb_system_t fake_system = {.id = "fake"};
+static bb_system_t fake_system = {.id = "fake"};
 
 static bb_run_result session(char *error, size_t cap, unsigned limit)
 {
- bb_retro_desc desc = {.system = &fake_system, .core = &core, .ext = &extension, .defer_skipped = skip_alternate, .big_content_rules = true, .screen_size = 1, .common_settings = false, .max_width = 256, .max_height = 256};
+ bb_retro_desc desc = {.system = &fake_system, .core = &core, .ext = &extension, .defer_skipped = skip_alternate, .big_content_rules = true, .screen_size = 1, .common_settings = cart.count != 0, .max_width = 256, .max_height = 256};
  static bb_launch launch;
  static bb_entry entry;
  memset(&launch, 0, sizeof(launch)), memset(&entry, 0, sizeof(entry));
- launch.path = "fake.gb", launch.slot = -1, launch.entry = &entry;
+ launch.path = "fake.gb", launch.slot = -1, launch.entry = &entry, launch.resume = continue_bad;
  snprintf(launch.id.key, sizeof(launch.id.key), "GB3-TEST");
  snprintf(entry.title, sizeof(entry.title), "Fake");
  loop_frames = 0, loop_limit = limit, frames_run = 0, texture_inits = texture_deletes = 0;
  bb_retro_ctr_speed(&(bb_retro_speed){.fast_forward = abort_rewind || ff_on});
+ milestone = 0;
  return bb_retro_ctr_run(&launch, &desc, error, cap);
 }
 
@@ -373,10 +437,53 @@ static void everything_given_back(const char *what)
  }
 }
 
+/* A new session must not inherit a speed mute. The third row belongs to
+ * the system and its zero value must not gate audio. */
+static void sound_start(const char *id, bool game)
+{
+ static const bb_setting_desc schema[] = {
+  {.key="screen_size", .kind=BB_SET_CHOICE, .nvalues=3, .def={1,1}},
+  {.key="filter", .kind=BB_SET_TOGGLE},
+  {.key="rewind", .kind=BB_SET_TOGGLE}
+ };
+ fake_system.id = id;
+ bb_profile_open(&cart, id, "settings", "CART", schema, 3, BB_NEW);
+ const char *path = game ? cart.game_path : cart.system_path;
+ FILE *f = fopen(path, "w");
+ assert(f && fputs("audio=0\nfilter=1\n", f) >= 0 && !fclose(f));
+ bb_profile_open(&cart, id, "settings", "CART", schema, 3, BB_NEW);
+ assert(cart.value[1] && !cart.value[2]);
+ char error[160] = {0};
+ sw_nosound = false;
+ audible = 0;
+ ff_on = true;
+ assert(session(error, sizeof error, 3) == BB_RUN_QUIT && frames_run && !audible && !device_open);
+ ff_on = false;
+ assert(session(error, sizeof error, 1) == BB_RUN_QUIT && frames_run == 1);
+ assert(audible == 1 && !device_open);
+ f = fopen(path, "r");
+ char saved[48] = {0};
+ assert(f && fread(saved, 1, sizeof saved - 1, f) == strlen("audio=0\nfilter=1\n") && !fclose(f));
+ assert(!strcmp(saved, "audio=0\nfilter=1\n") && !remove(path));
+ sw_nosound = true;
+ cart.count = 0;
+ fake_system.id = "fake";
+}
+
 int main(void)
 {
  char error[160];
  static const char message[] = "Could not start the game\nCould not fit the cartridge in memory.";
+
+ continue_bad = true;error[0] = 0;
+ bb_run_result refused = session(error, sizeof(error), 10);
+ assert(!frames_run);
+ assert(!made_continue);
+ assert(refused == BB_RUN_FAILED);
+ assert(!strcmp(error, bb_save_continue_failed));
+ assert(!continue_stopped);
+ everything_given_back("damaged Continue");
+ continue_bad = false;
 
  /* control: a normal session of 60 frames ends as a quit, the texture was made once and given back */
  error[0] = 0;
@@ -387,12 +494,29 @@ int main(void)
  assert(timing_samples > 0);
  check_timing = false;
 
+ mkdir("sdmc:", 0700);
+ mkdir("sdmc:/3ds", 0700);
+ mkdir("sdmc:/3ds/BreadBox", 0700);
+ for(unsigned scope = 0; scope < 2; scope++) {
+  sound_start("nes", scope);
+  sound_start("gb", scope);
+ }
+
  simulate_battery_failure = true;
  battery_notices = 0;
  assert(session(error, sizeof(error), 300) == BB_RUN_QUIT);
  assert(battery_notices > 0 && battery_notices < 180);
  simulate_battery_failure = false;
  everything_given_back("battery warning");
+
+ /* the save service's own error line reaches the game screen, not only the Pause card (which may close at once) */
+ card_notice_in_play = true;
+ card_notices = 0;
+ last_notice[0] = 0;
+ assert(session(error, sizeof(error), 30) == BB_RUN_QUIT);
+ assert(card_notices > 0 && !strcmp(last_notice, "Not saved. Check the SD card."));
+ card_notice_in_play = false;
+ everything_given_back("card notice");
 
  abort_rewind = true;
  assert(session(error, sizeof(error), 10) == BB_RUN_FAILED);
@@ -530,10 +654,23 @@ int main(void)
   assert(session(error, sizeof(error), 40) == BB_RUN_QUIT);
   assert(closing && !gpu_after_close && !in_frame && !abandoned);
   assert(pair_uploads == (point == CLOSE_LEFT_FLUSH ? 1u : 2u));
-  assert(present_calls == 1 && stereo_draws == present_calls);
+  assert(present_calls == 1 && stereo_draws == 2 * present_calls);
   everything_given_back("active close during a paired frame");
   closing = false;
  }
+ /* Each eye draws its own texture: left the left one, right the right one, the flat view (no 3D) the flat picture. */
+ close_point = CLOSE_NONE;
+ drawn[0] = drawn[1] = drawn[2] = NULL;
+ assert(session(error, sizeof(error), 40) == BB_RUN_QUIT && !error[0]);
+ assert(drawn[0] == &left_eye && drawn[2] == &right_eye && drawn[1] == &texture);
+ everything_given_back("eye routing");
+ /* An adapter with no texture for an eye falls back to the flat picture, never a missing one. */
+ eyes_missing = true;
+ drawn[0] = drawn[1] = drawn[2] = NULL;
+ assert(session(error, sizeof(error), 40) == BB_RUN_QUIT && !error[0]);
+ assert(drawn[0] == &texture && drawn[1] == &texture && drawn[2] == &texture);
+ eyes_missing = false;
+ everything_given_back("eye textures missing");
  /* The last submitted pair still has a reader when close arrives. Its
   * memory belongs to process teardown until GPU completion is known. */
  close_point = CLOSE_NONE;

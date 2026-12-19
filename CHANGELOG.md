@@ -2,6 +2,58 @@
 
 What changed in each release, newest first. The first block lists short in-app highlights, one point per line. Longer release notes follow under Details.
 
+## v0.9.6 (public beta)
+
+- Games on your HOME Menu
+- NES games
+- Three Save Slots per game
+- Import saves from SD
+- Backups on every system
+- Play from a postcard
+- Any button, any action
+- Turbo checkbox
+- Big libraries open faster
+- Chinese & Japanese names
+- FPS and game speed
+- One loading card
+- Quick Save and Quick Load
+- New bottom controls
+- Themes, papers and fonts
+- Faster saves on Old 3DS
+
+### Details
+
+- Add a game to your HOME Menu with its own art, 3D case and sound.
+- The HOME Menu shortcut screen opens right away while BreadBox checks for an existing shortcut.
+- BreadBox starts faster when you have a large collection.
+- Chinese and Japanese game names now appear in your collection.
+- Turn on the FPS counter to see frames per second and game speed while you play.
+- Every game starts with its name and one progress bar. Press B while Cancel is shown to stop loading.
+- Game Boy and NES game cards now offer the same Options as the other systems.
+- On every system, press Y in Pause to open Load.
+- Choose Reset game in Pause to start over, then Undo to go back.
+- Each game folder has three Save Slots.
+- PlayStation saves move during Setup or first start.
+- GBA saves move after the first session.
+- BreadBox keeps old save files on your SD card; some games keep using them.
+- Import a save from SD right from a game's card, even before you play it. BreadBox scans common 3DS save folders and `/3ds/BreadBox/Saves/Import`, or lets you browse your SD card.
+- Imports default to Slot 1 when empty, or can replace an occupied slot while keeping the previous save in Earlier saves.
+- The original save file stays on your SD card.
+- Earlier saves put back removed slots and older saves.
+- Pause offers Undo for saves; PlayStation Pause also has Redo.
+- The postcard board is the same on every system: Save has Postcards, and Load has Postcards and one Backups page (press R) with Auto-saves and Game saves.
+- Putting back a Game save asks first, and BreadBox keeps a copy of what you had.
+- Start a game from one of its postcards on the game card.
+- Pause → Controls shows your 3DS and what each button does.
+- On any system, select a button and press A to choose any action from the list beside it.
+- Press Y or tap the Turbo checkbox at the bottom of the list to turn Turbo on or off.
+- Reset restores buttons and touch controls but keeps shared hotkeys.
+- Assign Quick Save and Quick Load to buttons or hotkeys. Undo in Pause takes back a Quick Load.
+- Room, Simple and PSX3D menus and PlayStation Pause now show controls on the bottom screen.
+- Mix and match themes, papers, fonts and icon packs.
+- Old 3DS: pause saves take about 5 seconds instead of 29; Quit takes about 3 instead of 12.
+- Metroid Fusion starts in about 10.5 seconds instead of 13.7 on Old 3DS.
+
 ## v0.9.5 (public beta)
 
 - Game Boy / Color games
@@ -86,6 +138,7 @@ What changed in each release, newest first. The first block lists short in-app h
 - Updates ask first, keep your accepted download when you close, and explain delays.
 - Read What's new after updating or from Settings > Updates; room notices sit along the top screen's bottom edge.
 - Pick a theme in Settings > Customize > Theme.
+- L and R turn a box taken out of the Collection. Tap a slot number or open Save slots to choose a slot.
 - L and R jump through a game list by letter.
 - GBA adds color, filter and LCD ghosting options; New 3DS disc reading gives games more time for sound.
 - Game starts stop waiting on stalled background work; Help explains bringing saves from other emulators.

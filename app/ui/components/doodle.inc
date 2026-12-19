@@ -17,6 +17,7 @@ static PSX3D_COLD void pencil_shape(float cx, float cy, float len, u32 ink, u32 
  C2D_DrawLine(bx+nx*h,by+ny*h,band,bx-nx*h,by-ny*h,band,UI_DOODLE_PEN_BAND_W,z+UI_Z_STEP);
 }
 
+#ifndef __3DS__
 // The eraser: a block along the slant, the half that rubs filled, the sleeve drawn round.
 static PSX3D_COLD void eraser_shape(float cx, float cy, u32 ink, float z)
 {
@@ -40,34 +41,47 @@ static PSX3D_COLD void undo_shape(float cx, float cy, u32 ink, float z)
  }
  C2D_DrawTriangle(cx-r-h,cy,ink,cx-r+h,cy,ink,cx-r,cy+h*UI_LOOK_TWO,ink,z);
 }
+#endif
 
 static const Tex3DS_SubTexture layer_sub[UI_LOOK_TWO]={
  {UI_DOODLE_TILE_W,BAR_TOP,UI_LOOK_ZERO,UI_LOOK_ONE,UI_LOOK_ONE,UI_DOODLE_TEX_BOTTOM},
  {UI_DOODLE_TILE2_W,BAR_TOP,UI_LOOK_ZERO,UI_LOOK_ONE,UI_LOOK_ONE,UI_DOODLE_TEX_BOTTOM}};
 
-PSX3D_COLD void doodle_layer(void)
+PSX3D_COLD void doodle_layer(float ink_z)
 {
  if(!take_page())return;
+ u32 ink,paper_col;
+ const bool room=theme_is_room();
+#ifdef __3DS__
+ const bb_theme_pack *pack=theme_pack_active();
+ if(pack){ink=pack->colors.ink;paper_col=pack->colors.surface;}
+ else{paper_t p;ui_card_paper(&p);ink=p.ink;paper_col=p.paper;}
+#else
  paper_t p;
  ui_card_paper(&p);
- const bool room=theme_is_room();
+ ink=p.ink;
+ paper_col=p.paper;
+#endif
  if(S.tex_ok && S.has_ink) {   /* colour only: its clear texels must not hide what is drawn later under its depth */
   C2D_Flush();
+  C3D_AlphaTest(false,GPU_ALWAYS,UI_LOOK_ZERO);
   C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
   C2D_ImageTint tint;
-  C2D_PlainImageTint(&tint,theme_alpha(p.ink,room?UI_DOODLE_ALPHA_ROOM:UI_DOODLE_ALPHA_LIST),UI_LOOK_ONE);
-  C2D_DrawImageAt((C2D_Image){&S.tex[UI_LOOK_ZERO],&layer_sub[UI_LOOK_ZERO]},UI_LOOK_ZERO,UI_LOOK_ZERO,UI_CARD_Z_DOODLE,&tint,UI_LOOK_ONE,UI_LOOK_ONE);
-  C2D_DrawImageAt((C2D_Image){&S.tex[UI_LOOK_ONE],&layer_sub[UI_LOOK_ONE]},UI_DOODLE_TILE_W,UI_LOOK_ZERO,UI_CARD_Z_DOODLE,&tint,UI_LOOK_ONE,UI_LOOK_ONE);
+  C2D_PlainImageTint(&tint,theme_alpha(ink,room?UI_DOODLE_ALPHA_ROOM:UI_DOODLE_ALPHA_LIST),UI_LOOK_ONE);
+  C2D_DrawImageAt((C2D_Image){&S.tex[UI_LOOK_ZERO],&layer_sub[UI_LOOK_ZERO]},UI_LOOK_ZERO,UI_LOOK_ZERO,ink_z,&tint,UI_LOOK_ONE,UI_LOOK_ONE);
+  C2D_DrawImageAt((C2D_Image){&S.tex[UI_LOOK_ONE],&layer_sub[UI_LOOK_ONE]},UI_DOODLE_TILE_W,UI_LOOK_ZERO,ink_z,&tint,UI_LOOK_ONE,UI_LOOK_ONE);
   C2D_Flush();
   C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
  }
- const float cx=UI_DOODLE_PEN_CX,cy=UI_DOODLE_PEN_CY,t=UI_DOODLE_PEN_TILE;
+ float cx,cy;
+ doodle_pencil_pos(&cx,&cy);
+ const float t=UI_DOODLE_PEN_TILE;
  if(S.editing) {   // drawing: the pencil is in use, a dark tile with the paper's pencil
-  C2D_DrawRectSolid(cx-t,cy-t,UI_Z_TEXT,t*UI_LOOK_TWO,t*UI_LOOK_TWO,p.ink);
-  pencil_shape(cx,cy,UI_DOODLE_PEN_SIZE,p.paper,theme_alpha(p.paper,UI_DOODLE_PEN_WOOD),p.ink,UI_Z_TEXT+UI_Z_STEP);
+  C2D_DrawRectSolid(cx-t,cy-t,UI_Z_TEXT,t*UI_LOOK_TWO,t*UI_LOOK_TWO,ink);
+  pencil_shape(cx,cy,UI_DOODLE_PEN_SIZE,paper_col,theme_alpha(paper_col,UI_DOODLE_PEN_WOOD),ink,UI_Z_TEXT+UI_Z_STEP);
  } else {
-  const u32 grey=theme_alpha(p.ink,UI_DOODLE_PEN_ALPHA);
-  pencil_shape(cx,cy,UI_DOODLE_PEN_SIZE,grey,theme_alpha(p.ink,UI_DOODLE_PEN_WOOD*UI_DOODLE_PEN_ALPHA/UI_ALPHA_OPAQUE),p.paper,UI_Z_TEXT);
+  const u32 grey=theme_alpha(ink,UI_DOODLE_PEN_ALPHA);
+  pencil_shape(cx,cy,UI_DOODLE_PEN_SIZE,grey,theme_alpha(ink,UI_DOODLE_PEN_WOOD*UI_DOODLE_PEN_ALPHA/UI_ALPHA_OPAQUE),paper_col,UI_Z_TEXT);
  }
 }
 
@@ -75,6 +89,14 @@ PSX3D_COLD void doodle_layer(void)
 // drawn over the page's own bar, so it goes in order, not by depth.
 static PSX3D_COLD void tray_draw(int tool)
 {
+#ifdef __3DS__
+ int dt=tool==TRAY_SHARP?R15_DOODLE_TOOL_FINE:tool==TRAY_ERASER?R15_DOODLE_TOOL_ERASER:R15_DOODLE_TOOL_SOFT;
+ C2D_Flush();
+ C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+ r15_draw_doodle_screen(dt,state_p && S.d && !doodle_empty(S.d),state_p && S.has_ink,false);
+ C2D_Flush();
+ C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+#else
  static const ui_button_t tabs[TRAY_TABS]={{UI_LOOK_ZERO,"Soft",UI_ICON_NONE,false},{UI_LOOK_ZERO,"Sharp",UI_ICON_NONE,false},
   {UI_LOOK_ZERO,"Eraser",UI_ICON_NONE,false},{KEY_Y,"Undo",UI_ICON_NONE,false},{KEY_B,"Done",UI_ICON_CHECK,false}};
  const theme_t *th=theme();
@@ -96,4 +118,5 @@ static PSX3D_COLD void tray_draw(int tool)
  undo_shape(ux,y,theme_row(th,UI_DOODLE_TRAY_DIM,UI_ALPHA_OPAQUE),UI_Z_TEXT);
  C2D_Flush();
  C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+#endif
 }

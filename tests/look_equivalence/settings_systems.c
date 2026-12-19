@@ -1,3 +1,4 @@
+#include "../common/controls_screen_stub.h"
 /* Production system adapters and Settings shell, including scoped file writes. */
 #define APP_BREADBOX
 #define HOST_CUSTOM_SESSION
@@ -10,6 +11,7 @@
 #include "../../app/ui/ui_trace.c"
 #include "list-scroll.inc"
 #include "bb_registry.h"
+void bb_background_work_open(void (*top)(void *),void *context){assert(top && context);}
 bool cheats_widescreen(bool on){(void)on;return ws_available();}
 bool ws_load(const char *p,const char *s,uint32_t h,int c){(void)p;(void)s;(void)h;(void)c;return false;}
 bool rewind_active(void){return false;}bool rewind_start(void){return false;}void rewind_stop(void){}
@@ -32,7 +34,18 @@ static unsigned children;
 bool bb_cheats_ui(const bb_cheat_ops *o,bool b){(void)o;(void)b;children++;return false;}
 #include "../../app/ui/theme_picker.c"
 #include "../../systems/ps1/ps1_settings_ui.c"
+bool aptShouldClose(void){return false;}
+#include "menu_look.h"
+bool menu_look_apply(int index, menu_look_mode mode)
+{
+ if(mode==MENU_LOOK_SELECT)theme_select(index);else theme_show(index);
+ return true;
+}
+void menu_look_room_notice(void){assert(0);}
 #include "../../app/settings/settings_ui.c"
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+void ui_menu_read_frame(const char *title, void (*top)(void *), void *ud){(void)title;(void)top;(void)ud;assert(0);}
+#endif
 static const bb_system_t ps1={.id="ps1",.name="PlayStation",.short_name="PS1",.settings_model=&bb_ps1_settings};
 extern const bb_settings_ops bb_gba_settings;
 static const bb_system_t gba={.id="gba",.name="Game Boy Advance",.short_name="GBA",.settings_model=&bb_gba_settings};
@@ -61,6 +74,14 @@ static void key(u32 k,const char *event)
  assert(settings_act(&state,settings_keys(&state),NULL,&resume));assert(!resume);
  settle_selection();observe(event);
 }
+/* A tap on the lit row of 4 or more choices opens its card (B is already held, so it closes on its first frame). */
+static void picker_tap(void)
+{
+ fake_down=KEY_TOUCH;fake_held=host_menu_key=0;input_poll();bool resume=false;
+ u32 k=settings_keys(&state);
+ host_menu_key=KEY_B;assert(settings_act(&state,k,NULL,&resume));host_menu_key=0;assert(!resume);
+ settle_selection();observe("touch-picker");
+}
 static void page(void)
 {
  for(int i=0;i<state.count;i++) {
@@ -71,7 +92,7 @@ static void page(void)
    if(state.rows[i].row.can_clear)key(KEY_X,"default");
    int origin=theme_is_room()?UI_ROOM_CARD_ROWS_Y:UI_CARD_ROWS_Y;
    fake_touch=(touchPosition){UI_CARD_X+20,origin+(int)lroundf((i+0.5f-state.list.scroll)*UI_CARD_ROW)};
-   key(KEY_TOUCH,"touch-value");
+   if(row_picker(&state.rows[i].row))picker_tap();else key(KEY_TOUCH,"touch-value");
   }
  }
  key(KEY_L,"previous-section");key(KEY_R,"next-section");

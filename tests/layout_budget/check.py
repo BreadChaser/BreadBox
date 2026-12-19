@@ -14,6 +14,7 @@ log = 'linking BreadBox.elf\nMenu layout gaps: {"stale": 1}\n' + g.gaps_line(roo
 assert g.parse(log) == room and g.parse('no packing here\n') is None
 budget = copy.deepcopy(g.load())
 assert set(budget["alarm"]) == set(g.KINDS) and all(0 <= v["fail"] < v["warn"] for v in budget["alarm"].values())
+assert g.PROFILES == {'shipping': 'folders_on', 'loose': 'shipping'}
 assert set(budget['free']) == {'shipping', 'gb_on'}
 record = {k: v['free'] for k, v in room.items()}
 
@@ -32,6 +33,11 @@ over = {**both, 'bg-scan': {'shipping': {'text': 20000, 'late_bss': 40}}}   # de
 assert not g.check('shipping', log, budget, over)[0]
 # A Game Boy build holds the shipping code: bg-scan (shipping only) takes its draw there too; covers says its own.
 assert g.drawn('gb_on', both) == {'text': 8192 + 9, 'rodata': 0, 'data': 0, 'late_bss': 40}
+# The folder layout starts from the NES build (which starts from the Game Boy one) and adds its own draw.
+assert g.drawn('folders_on', both) == g.drawn('nes_on', both) == g.drawn('gb_on', both)
+folders = {**both, 'folders': {'folders_on': {'text': 7000, 'data': -1000}}}
+assert g.drawn('folders_on', folders) == {'text': 8192 + 9 + 7000, 'rodata': 0, 'data': -1000, 'late_bss': 40}
+assert g.drawn('nes_on', folders) == g.drawn('nes_on', both)
 assert g.expected('shipping', budget, both) == record
 nobase = copy.deepcopy(budget)
 nobase['free']['shipping'] = None

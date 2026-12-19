@@ -51,9 +51,11 @@ static void use_cart(const char *path)
  if(!f||!cart_len||fclose(f)){fprintf(stderr,"cart %s\n",path);exit(2);}
 }
 static volatile uint32_t *counter;
+static uint32_t launch_choice;
 static void start(const char *option,const char *dir)
 {
  bios=option;system_dir=dir;gba_state_bios_folder(dir);gba_state_bios_session();
+ gba_state_bios_request(launch_choice);
  retro_set_environment(env);retro_set_video_refresh(video);retro_set_audio_sample_batch(audio);
  retro_set_audio_sample(sample);retro_set_input_poll(poll);retro_set_input_state(input);
  retro_init();
@@ -63,6 +65,50 @@ static void start(const char *option,const char *dir)
  retro_set_run_guard(guard);
 }
 static void stop(void){retro_unload_game();retro_deinit();}
+static const char *replace_at_open,*replacement;
+FILE *__real_fopen(const char *,const char *);
+FILE *__wrap_fopen(const char *path,const char *mode)
+{
+ if(replace_at_open && !strcmp(path,replace_at_open)){
+  if(rename(replacement,path))abort();
+  replace_at_open=NULL;
+ }
+ return __real_fopen(path,mode);
+}
+static void write_bios(const char *path,const unsigned char *bytes,size_t n)
+{
+ FILE *f=fopen(path,"wb");
+ if(!f || fwrite(bytes,1,n,f)!=n || fclose(f))abort();
+}
+static void bad_bios_launches(const char *a,const char *root)
+{
+ unsigned char image[GBA_BIOS_SIZE+1];
+ char path[600],next[600];
+ snprintf(path,sizeof(path),"%s/gba_bios.bin",a);
+ FILE *f=fopen(path,"rb");
+ if(!f || fread(image,1,GBA_BIOS_SIZE,f)!=GBA_BIOS_SIZE || fclose(f) || image[0]!=0x18)abort();
+ start("official",a);
+ launch_choice=gba_state_bios_file_crc();
+ if(!launch_choice)abort();
+ stop();
+ snprintf(path,sizeof(path),"%s/bad/gba_bios.bin",root);
+ snprintf(next,sizeof(next),"%s/bad/replacement",root);
+ image[GBA_BIOS_SIZE]=0;
+ for(unsigned i=0;i<3;i++){
+  write_bios(path,image,i==0?1:i==1?sizeof(image):GBA_BIOS_SIZE);
+  if(i==2){
+   image[GBA_BIOS_SIZE-1]^=1;
+   write_bios(next,image,GBA_BIOS_SIZE);
+   replace_at_open=path;replacement=next;
+  }
+  char dir[600];snprintf(dir,sizeof(dir),"%s/bad",root);
+  start("auto",dir);
+  if(!gba_state_bios_launch_failed() || gba_state_bios_file_crc() || replace_at_open)abort();
+  stop();
+ }
+ launch_choice=0;
+ puts("PASS: gpSP uses Built-in before the first frame for a one-byte BIOS, oversized BIOS, and BIOS replaced at open");
+}
 /* Frames counted by the cart over n frames; a frame stopped by the guard counts as frozen (returns -1). */
 static int frames(unsigned n)
 {
@@ -99,16 +145,19 @@ static saved_t save(const char *option,const char *dir,unsigned irq_wait_mode)
  stop();
  return s;
 }
-static void apply_state(const void *state,gba_state_bios_verdict v)
+static void apply_state(const void *state)
 {
+ const char *why;
+ gba_state_bios_verdict v=gba_state_bios_check(state,size,&why);
+ if(v==GBA_STATE_BIOS_REFUSE || why)abort();
  if(!retro_unserialize(state,size)){fprintf(stderr,"unserialize\n");exit(4);}
  if(!gba_state_bios_switch(v)){fprintf(stderr,"switch\n");exit(4);}
 }
 /* Into the running session, as the app's load does (check, load, switch); the verdict and the reason. */
 static gba_state_bios_verdict load_into(const void *state,const char **why)
 {
- gba_state_bios_verdict v=gba_state_bios_check(state,size,why);
- if(v!=GBA_STATE_BIOS_REFUSE)apply_state(state,v);
+ gba_state_bios_verdict v=gba_state_bios_prepare(state,size,why);
+ if(v!=GBA_STATE_BIOS_REFUSE)apply_state(state);
  return v;
 }
 static void expect(const char *what,gba_state_bios_verdict v,gba_state_bios_verdict want,long count,long want_count,const char *why)
@@ -123,8 +172,8 @@ static bool any_count;
 static void into(const char *what,const char *option,const char *dir,saved_t s,gba_state_bios_verdict want)
 {
  start(option,dir);frames(30);
- const char *why;gba_state_bios_verdict v=gba_state_bios_check(s.state,size,&why);
- if(v==want && v!=GBA_STATE_BIOS_REFUSE)apply_state(s.state,v);
+ const char *why;gba_state_bios_verdict v=gba_state_bios_prepare(s.state,size,&why);
+ if(v==want && v!=GBA_STATE_BIOS_REFUSE)apply_state(s.state);
  uint32_t own=counter[0];int ran=frames(60);
  long count=ran<0?-1:(long)counter[0];
  long want_count=want!=GBA_STATE_BIOS_REFUSE?(long)s.after:any_count?(count>(long)own?count:-2):(long)own+60;
@@ -150,7 +199,7 @@ static void stub_refusals(saved_t interrupted,const char *none)
   if(reg[15]==0x128 || reg[15]==0x13c){reg[13]=0x03007fa0;reg[14]=0x1b8;}
   if(!retro_serialize(state,size))exit(3);
   const char *why;
-  gba_state_bios_verdict verdict=gba_state_bios_check(state,size,&why);
+  gba_state_bios_verdict verdict=gba_state_bios_prepare(state,size,&why);
   char label[72];
   snprintf(label,sizeof(label),"older state in IRQ stub at %03x after interrupting Halt",(unsigned)pcs[i]);
   expect(label,verdict,GBA_STATE_BIOS_REFUSE,0,0,why);
@@ -165,9 +214,11 @@ int main(int argc,char **argv)
  setvbuf(stdout,NULL,_IONBF,0);
  use_cart(argv[1]);
  drc=atoi(argv[3])?"enabled":"disabled";
- static char a[512],b[512],r[512],none[512];
+ static char a[512],b[512],r[512],none[512],oversized[512];
  snprintf(a,sizeof(a),"%s/a",argv[2]);snprintf(b,sizeof(b),"%s/b",argv[2]);snprintf(r,sizeof(r),"%s/r",argv[2]);
  snprintf(none,sizeof(none),"%s/empty",argv[2]);
+ snprintf(oversized,sizeof(oversized),"%s/oversized",argv[2]);
+ bad_bios_launches(a,argv[2]);
  saved_t sa=save("official",a,0),si=save("builtin",none,0);
  /* Without the check (every build before it), interpreter only: the recompiler can spin in translated code there
   * without ever reaching the frame guard. */
@@ -182,6 +233,7 @@ int main(int argc,char **argv)
  into("file-A state, file A here (same BIOS)","official",a,sa,LOAD);
  into("file-A state, no BIOS file (built-in session)","builtin",none,sa,REFUSE);
  into("file-A state, file B here","official",b,sa,REFUSE);
+ into("file-A state, oversized copy on the card","builtin",oversized,sa,REFUSE);
  into("file-A state, built-in session, file A on the card","builtin",a,sa,FILE_);
  into("built-in state, file A session","official",a,si,BUILTIN);
  /* Undo after a switch: load the built-in state into a file-A session, then the file-A state again */
@@ -198,7 +250,7 @@ int main(int argc,char **argv)
  /* States made before stamps (0.9.4): halted inside the BIOS */
  into("older built-in state, file A session","official",a,unstamped(si),BUILTIN);
  into("older file-A state, built-in session","builtin",none,unstamped(sa),REFUSE);
- into("older file-A state, file A session","official",a,unstamped(sa),LOAD);
+ into("older file-A state, file A here","official",a,unstamped(sa),LOAD);
  into("older built-in state, built-in session","builtin",none,unstamped(si),LOAD);
  /* States made with the retail BIOS (its stand-in), loaded where it is not: translated to the built-in BIOS, the game
   * counts on exactly as the run that made the state; a state inside a BIOS routine is refused. The state's bytes are

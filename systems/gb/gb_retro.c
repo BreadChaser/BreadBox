@@ -81,6 +81,15 @@ static struct {
  unsigned char head[HEAD_BYTES];
  bool have_head, body;
 } stream BB_SESSION_BSS;   /* session-only (opened by the launch, closed by its release): the core's arena slot */
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+BB_MENU_CODE bool bb_gb_loaded_caption(bb_gb_caption *caption)
+{
+ if(!stream.have_head)return false;
+ bb_gb_caption_read(stream.head,caption);
+ return true;
+}
+#endif
+
 static void stream_close(void)
 {
  if(stream.opened)
@@ -208,6 +217,10 @@ static bool prepare(const struct retro_game_info *game)
   * only between the fingerprint windows still has a family of its own. The library key stays the entry's. */
  memcpy(session->id.key, storage, sizeof(session->id.key));
  session->id.crc = crc;
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ memcpy(stream.head,game->data,sizeof stream.head);
+ stream.have_head=true;
+#endif
  return true;
 }
 

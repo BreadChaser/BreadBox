@@ -56,3 +56,7 @@ setting (Gray = black and white by default, Green, Pocket) selects the core opti
   `src/mem/cart_support.h`, included by `cartridge.cpp` (which loads with them) and by the launcher in
   `systems/gb/gb_cart.c` (which lists with them). A host test loads all 256 type bytes and a Sachen dump through the
   real core and requires the launcher to agree.
+- NT New and BBD cartridges use their own banking rules. Header and logo signatures
+  follow mGBA cartridge detection. NT New maps two separate 8 KiB banks, and BBD
+  can permute ROM address and data lines. Generated cartridges in tests/gb_cart
+  exercise both mappers and their save states.

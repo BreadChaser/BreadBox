@@ -4,13 +4,17 @@
 #include "shelf.h"
 #include "ui_trace_views.h"
 #include "breadbox_import.h"
+#include "games_dir.h"
 bool ui_wants_plain;
 static room_view room;
 static bool room_quit_on,welcome_live=true;static unsigned quit_tick;
 static float room_intro=1,clock_s;
 static unsigned imported;
 int bb_system_total(void){return 27;}
+void home_welcome_collection_poll(void){}
 bool bb_index_complete(void){return true;}
+bool bb_welcome_pending(void){return bb_welcome_due();}   /* the first-run gate (first_run.c) is not part of this controller */
+bool bb_whatsnew_waiting(void){return false;}   /* the notes card is not part of this controller */
 bool breadbox_import_settled(unsigned *kinds){*kinds=imported;return true;}
 void breadbox_import_notice_quiet(void){}
 void shelf_library_changed(void){}
@@ -20,9 +24,11 @@ static void room_plain(bool on){ui_wants_plain=on;}
 void music_update(void){}
 int video_ui_steps(void){return 1;}
 static void present_with(void (*bottom)(void *)){page_turn_host_frame((const void *)bottom);bottom(NULL);host_script_present();}   /* the page presenter: the host recorder sees the frame */
+bool shelf_scene_prepare(void){return true;}
 float shelf_scene_line_width(const char *text){return ui_text_width(NULL,UI_LIST_TEXT,text);}
 void shelf_scene_card(const shelf_card *card){for(int i=0;i<card->nrows;i++)ui_trace_row(i,card->row[i].label,card->row[i].value,0);}
 #include "page_turn.h"
+#include "welcome_card.h"
 #include "welcome-controller.inc"
 static void outcome(int answer){printf("%u %s result=%d page=%d resume=%d focus=%d welcome=%d sound=%u\n",step++,scenario,answer,welcome_page,welcome_resume,room.focus,config_welcome,sound);}
 int main(int argc,char **argv)

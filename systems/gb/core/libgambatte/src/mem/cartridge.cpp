@@ -19,6 +19,7 @@
 #include "cartridge.h"
 #include "../savestate.h"
 #include "cart_support.h"
+#include <array>
 #include <cstring>
 #include <string.h>
 #include <algorithm>
@@ -655,12 +656,15 @@ namespace gambatte
       unsigned char rambank;
       bool enableRam;
       bool hasRumble;
-      static unsigned adjustedRombank(const unsigned bank) { return bank; }
+      protected:
+      unsigned selectedRomBank() const { return rombank & (rombanks(memptrs) - 1); }
+
+      private:
       void setRambank() const {
          memptrs.setRambank(enableRam ? MemPtrs::READ_EN | MemPtrs::WRITE_EN : 0,
                rambank & (rambanks(memptrs) - 1));
       }
-      void setRombank() const { memptrs.setRombank(adjustedRombank(rombank) & (rombanks(memptrs) - 1));}
+      void setRombank() const { memptrs.setRombank(selectedRomBank());}
       public:
       explicit Mbc5(MemPtrs &memptrs, bool rumble)
          : memptrs(memptrs),
@@ -711,6 +715,158 @@ namespace gambatte
          enableRam = ss.enableRam;
          setRambank();
          setRombank();
+      }
+   };
+
+   static bool isNtNew(const unsigned char *rom) {
+      switch (cartSignature(rom + 0x100, 0x50)) {
+         case 0xB289D95Au: case 0x688D6713u: case 0x8931A272u: case 0x79083C6Bu:
+         case 0x0C5047EEu: case 0x8AC634B7u: case 0x8628A287u: case 0xBC75D7B8u:
+         case 0xFF0B60CCu: case 0x14A992A6u:
+            return true;
+         default:
+            return false;
+      }
+   }
+
+   // NT New starts as MBC5. A write to $14xx splits the switchable
+   // window into two independently selected 8 KiB banks.
+   class MbcNtNew final : public Mbc5 {
+      MemPtrs &memory;
+      unsigned short banks[2] = {2, 3};
+      bool split = false;
+      bool fullBankWrite = false;
+
+      void map(unsigned half, unsigned bank) {
+         bank &= rombanks(memory) * 2 - 1;
+         memory.setRomHalf(half, bank);
+         banks[half] = bank;
+      }
+
+      public:
+      explicit MbcNtNew(MemPtrs &memory) : Mbc5(memory, false), memory(memory) {}
+
+      void romWrite(unsigned address, unsigned data) override {
+         if ((address >> 8) == 0x14) {
+            if (!split) {
+               split = true;
+               map(0, selectedRomBank() * 2);
+               map(1, 3);
+               fullBankWrite = true;
+            }
+            return;
+         }
+         if (split && address >= 0x2000 && address < 0x2800) {
+            unsigned bank = std::max(data, 2u) & (rombanks(memory) * 2 - 1);
+            const unsigned half = address >> 10 & 1;
+            map(half, bank ? bank : 1);
+            if (!half)
+               fullBankWrite = false;
+            return;
+         }
+         if (split && address >= 0x2800 && address < 0x4000) {
+            const unsigned current = banks[0] >> (fullBankWrite ? 1 : 0);
+            const unsigned bank = address < 0x3000 ? (current & 0x100) | data
+                                                    : (current & 0xFF) | ((data & 1) << 8);
+            map(0, (bank & (rombanks(memory) - 1)) * 2);
+            fullBankWrite = true;
+            return;
+         }
+         Mbc5::romWrite(address, data);
+      }
+
+      void saveState(SaveState::Mem &state) const override {
+         Mbc5::saveState(state);
+         // These mapper-only slots are unused by MBC5. Keep old postcards readable.
+         state.rambankMode = split;
+         if (split) {
+            state.rombank = banks[0] | (fullBankWrite ? 0x8000 : 0);
+            state.sachenOuterMask = banks[1];
+         }
+      }
+
+      void loadState(const SaveState::Mem &state) override {
+         Mbc5::loadState(state);
+         split = state.rambankMode;
+         fullBankWrite = (state.rombank & 0x8000) != 0;
+         if (split) {
+            const unsigned mask = rombanks(memory) * 2 - 1;
+            map(0, state.rombank & mask);
+            map(1, std::max(state.sachenOuterMask & mask, 1u));
+         }
+      }
+   };
+
+   static bool isBbd(const unsigned char *rom, unsigned size) {
+      if (size < 0x8000 || rom[0x7FFF] == 1)
+         return false;
+      const unsigned signature = cartSignature(rom + 0x184, 0x30);
+      return signature == 0xC7D8C1DFu || signature == 0x6D1EA662u;
+   }
+
+   // BBD changes the ROM address and data line wiring independently. The
+   // secondary logo signatures and known wiring modes follow mGBA's BBD mapper.
+   class MbcBbd final : public Mbc5 {
+      MemPtrs &memory;
+      unsigned char dataMode = 0;
+      unsigned char bankMode = 0;
+
+      static constexpr unsigned reorder(unsigned value, const unsigned (&lines)[8]) {
+         unsigned result = 0;
+         for (unsigned output = 0; output < 8; ++output)
+            result |= (value >> lines[output] & 1) << output;
+         return result;
+      }
+
+      static constexpr std::array<unsigned char, 256> dataTable(const unsigned (&lines)[8]) {
+         std::array<unsigned char, 256> table{};
+         for (unsigned i = 0; i < table.size(); ++i)
+            table[i] = reorder(i, lines);
+         return table;
+      }
+
+      void setDataMode(unsigned data) {
+         static constexpr auto mode4 = dataTable({0, 5, 1, 3, 4, 2, 6, 7});
+         static constexpr auto mode5 = dataTable({0, 4, 2, 3, 1, 5, 6, 7});
+         static constexpr auto mode7 = dataTable({0, 1, 5, 3, 4, 2, 6, 7});
+         dataMode = data & 7;
+         const unsigned char *table = 0;
+         switch (dataMode) {
+            case 4: table = mode4.data(); break;
+            case 5: table = mode5.data(); break;
+            case 7: table = mode7.data(); break;
+         }
+         memory.setRomDataTransform(table);
+      }
+
+      public:
+      explicit MbcBbd(MemPtrs &memory) : Mbc5(memory, false), memory(memory) {}
+
+      void romWrite(unsigned address, unsigned data) override {
+         switch (address & 0xF0FF) {
+            case 0x2000:
+               if (bankMode == 3)
+                  data = reorder(data, {3, 4, 2, 0, 1, 5, 6, 7});
+               else if (bankMode == 5)
+                  data = reorder(data, {1, 2, 3, 4, 0, 5, 6, 7});
+               break;
+            case 0x2001: setDataMode(data); break;
+            case 0x2080: bankMode = data & 7; break;
+         }
+         // Mode writes also update the MBC5 bank, as in mGBA and hhugboy.
+         Mbc5::romWrite(address, data);
+      }
+
+      void saveState(SaveState::Mem &state) const override {
+         Mbc5::saveState(state);
+         // This mapper-only slot is unused by MBC5. Keep old postcards readable.
+         state.sachenOuterMask = dataMode | bankMode << 3;
+      }
+
+      void loadState(const SaveState::Mem &state) override {
+         Mbc5::loadState(state);
+         bankMode = state.sachenOuterMask >> 3 & 7;
+         setDataMode(state.sachenOuterMask);
       }
    };
 
@@ -957,7 +1113,15 @@ namespace gambatte
             break;
          case MBC2: mbc.reset(new Mbc2(memptrs_)); break;
          case MBC3: mbc.reset(new Mbc3(memptrs_, hasRtc(memptrs_.romdata()[0x147]) ? &rtc_ : 0)); break;
-         case MBC5: mbc.reset(new Mbc5(memptrs_, rumble)); break;
+         case MBC5:
+            // Header signatures from mGBA's NT New cartridge overrides.
+            if (isNtNew(memptrs_.romdata()))
+               mbc.reset(new MbcNtNew(memptrs_));
+            else if (isBbd(memptrs_.romdata(), romsize))
+               mbc.reset(new MbcBbd(memptrs_));
+            else
+               mbc.reset(new Mbc5(memptrs_, rumble));
+            break;
          case HUC1: mbc.reset(new HuC1(memptrs_)); break;
          case HUC3:
             huc3_.set(true);

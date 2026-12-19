@@ -2,6 +2,18 @@
   "trunk": "ce83f85f9660f2b97628b12b106361f64c59061a",
   "elf_sha256": "84e83c450c1ea74cc2241b46a861f56c76d8db07927595bc33ce22b5229729df",
   "functions": {
+    "save_foreign_ask.isra.0": {
+      "fingerprint": "c7d75c9da669f7474c4f7eea14cec6e330b11bc9686a68603d87ad0e4b64e803",
+      "regions": [
+        {"address": 5001076, "length": 7, "sha256": "5d63844e4a9775970dae00cd9eba6bfd75dc2f237c2b0c538f5c02219971d766", "words": [[148, 0]]},
+        {"address": 5001084, "length": 12, "sha256": "aec00cdad5db15b2b4e5191cc34334039fe12d29e0025d51102c78e87257a432", "words": [[152, 0]]},
+        {"address": 5053620, "length": 5, "sha256": "b6238c9e719608fe7b85a6ab37d918e248681d1e2d0828c260f8a1bb4b7e9db8", "words": [[156, 0]]},
+        {"address": 5000964, "length": 15, "sha256": "0ceb4b3db600653f5fdc0b1131e30bbaef0210decbe88ece027c2bdfe288d904", "words": [[160, 0]]},
+        {"address": 5000980, "length": 33, "sha256": "5242a70b5f242782aba160fe5d1ce087bdf7a4c84624a523cc25b21ba0d6f3ad", "words": [[164, 0]]},
+        {"address": 5001096, "length": 21, "sha256": "d5c7fd846ebcb2f9e1b1f270eb7994b5dd04b07206a3e0f9ad4be934c671e37d", "words": [[168, 0]]},
+        {"address": 5001016, "length": 57, "sha256": "eafaefe215abd9a5a897821faed563ca3e86723f7b043ed8611324ae24b0bc2b", "words": [[172, 0]]}
+      ]
+    },
     "save_damaged_ask": {
       "fingerprint": "2a7b41ae7e3803d5be8647ee57ddb86915a70f0357468096365c4016a4b77c2b",
       "regions": [
@@ -48,7 +60,7 @@
       ]
     },
     "gpsp_retro_load_game": {
-      "fingerprint": "0f320e541ad97728e0f61d463715de599b7685f06b8fc61565466d18bd6531cc",
+      "fingerprint": "9bedf08583a46565d18b429fff8c5159863c32f2dc8bdcf66eacb327fd0cc463",
       "regions": [
         {
           "address": 4998924,
@@ -836,8 +848,23 @@
       ],
       "scalars": []
     },
+    "gpsp_gba_load_state": {
+      "fingerprint": "6911b27515dfa4981719ea1b9c55313d70aad41d1fd8ec2f12a9d97e20c93f71",
+      "regions": [
+        {
+          "address": 5397512,
+          "length": 25,
+          "sha256": "f0c30ae3aaf462f037c8876852f886c9de16129d7352dfaf3f72c5a88f2536ef",
+          "words": [
+            [416, 0],
+            [424, 12]
+          ]
+        }
+      ],
+      "scalars": []
+    },
     "gpsp_write_io_register16": {
-      "fingerprint": "dde7a04ab4ff782929b3f8dd32368907271d788be3ba4b57fd3147b399d7e89e",
+      "fingerprint": "8e7e69f9dfdf5fe481d5a3e8e7441e7425ef5488039825ff9beffee04bdc3b02",
       "regions": [
         {
           "address": 4831780,
@@ -893,7 +920,7 @@
       ]
     },
     "gba_run": {
-      "fingerprint": "e5671321e118071d93e7fab24bf80ae351d8340b8983d11100b1d3eb3db4c2bc",
+      "fingerprint": "23f52dbe9569b7288582d3acc7b9a7054ed92312665edf71c164244b51176424",
       "regions": [
         {
           "address": 4954320,
@@ -1755,8 +1782,8 @@
         },
         {
           "address": 4966880,
-          "length": 51,
-          "sha256": "4c0ded8525ebfdc6bb277acb5e63a52bf601149499461238c895f2d72347b4a5",
+          "length": 53,
+          "sha256": "46abbb3a6cb2746d4fabe6b8b39954fdd13b82e5375d292e98a9f0717480a234",
           "words": [
             [
               13160,
@@ -1916,8 +1943,8 @@
         },
         {
           "address": 4970220,
-          "length": 34,
-          "sha256": "c93dcdff59adad8f919520e4de76e3389815dd361bcdb40db4ac5fcbadc2ed0f",
+          "length": 38,
+          "sha256": "786610153a8b25632ea095dd4e13225f4f092a3e017540257960ab8b42f51739",
           "words": [
             [
               6440,
@@ -1927,8 +1954,8 @@
         },
         {
           "address": 4970256,
-          "length": 34,
-          "sha256": "841f30dec1198766532a583d2113251e34148be18f7ad8f96438d1a2832a3c8a",
+          "length": 38,
+          "sha256": "952931eb87e3e928678abf7762faac0ede58b25fbc722add97398dc865110a80",
           "words": [
             [
               6444,
@@ -1949,8 +1976,8 @@
         },
         {
           "address": 4970292,
-          "length": 34,
-          "sha256": "2fab5db44f659564a29ae52a90f486b6486cc35aed5ba3d560fae252d274a542",
+          "length": 38,
+          "sha256": "556de7e74870a699257ee5f459a8a0b74b3d35872202e7690c5db7fd5294d735",
           "words": [
             [
               6452,
@@ -1960,8 +1987,8 @@
         },
         {
           "address": 4970328,
-          "length": 34,
-          "sha256": "e2f26fd3393854451a82b8ad9c7745744a3a9a82836eda9172c8b9c6920c1b11",
+          "length": 38,
+          "sha256": "a1cf22684676406e605ddb5a4adfbac3d54628b4ec5a5a6f2cc8e01ce2a061cb",
           "words": [
             [
               6456,
@@ -1971,8 +1998,8 @@
         },
         {
           "address": 4970364,
-          "length": 39,
-          "sha256": "ac467b1f92e57f91c73258bab5c12c8f07d88d5c03c04e6ec74ff7ad9afaacb9",
+          "length": 43,
+          "sha256": "ace1bc7054e95984440d6f2b1f340f71afb6a5e7cd8ff63c719152a30b90b24f",
           "words": [
             [
               6460,
@@ -1982,8 +2009,8 @@
         },
         {
           "address": 4970404,
-          "length": 39,
-          "sha256": "80a77eedebd2231d577dd9d31d1abc1dcf2314164e59db8be3c7f11383512903",
+          "length": 43,
+          "sha256": "2416560e6aff7320759a89cf4556b2e7019ff6bf3e7d0decb8e1fa20fdca989c",
           "words": [
             [
               6464,
@@ -2007,21 +2034,21 @@
               ".rodata.frontend",
               null,
               null,
-              "sdmc:/3ds/BreadBox/index-error-frame.bin"
+              "sdmc:/3ds/BreadBox/Dev/index-error-frame.bin"
             ],
             [
               4,
               ".rodata.frontend",
               null,
               null,
-              "sdmc:/3ds/BreadBox/index-error-raw4.bin"
+              "sdmc:/3ds/BreadBox/Dev/index-error-raw4.bin"
             ],
             [
               8,
               ".rodata.frontend",
               null,
               null,
-              "sdmc:/3ds/BreadBox/index-error-raw8.bin"
+              "sdmc:/3ds/BreadBox/Dev/index-error-raw8.bin"
             ]
           ]
         }

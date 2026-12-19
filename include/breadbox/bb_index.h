@@ -35,6 +35,7 @@ bool bb_index_defer_low(void (*fn)(void *),void *arg);
 bool bb_index_defer_visible(void (*fn)(void *),void *arg);
 /* Worker callbacks only: cooperatively service visible jobs during long reads. */
 bool bb_index_visible_checkpoint(void);
+bool bb_index_move_checkpoint(void);   /* folder builds: Setup's save move lets every queued job run, between games */
 bool bb_index_cancelled(void);
 int bb_index_gba_count(void);
 bool bb_index_busy(void);
@@ -49,10 +50,15 @@ typedef enum {
  * limit); the games a previous complete check found stay. ERROR: an unreadable directory or worker failure.
  * Neither is persisted as a complete cache. */
 bb_index_status_t bb_index_status(void);
+/* Snapshot for Setup and Background work. The path and count are copied under the index lock. */
+bb_index_status_t bb_index_scan_progress(char *folder,size_t cap,unsigned *found,bool *have_cache);
 /* Scans that ended with a status (bb_index_status): a new value is a new result to report. */
 unsigned bb_index_scans(void);
 /* Changes only when a snapshot is replaced, never for append/completion. */
 unsigned bb_index_generation(void);
+/* As bb_index_generation, for one system's games only: moves when a new snapshot changed that system's games. A
+ * system's list rebuilds on this one, so a game added to another system copies nothing again. 0: no index yet. */
+unsigned bb_index_system_generation(const bb_system_t *system);
 const char *bb_index_root(void);
 /* The active or queued root for a passive Collection visit. The configured
  * folder is the fallback before any scan has been requested. UI thread only. */

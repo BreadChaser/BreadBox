@@ -1,7 +1,7 @@
 /* A whole flagless DPCS (sf=1) as the recompiler emits it: the ARMv6 part,
  * MACtoIR when the guest reads IR, then MACtoRGB, against the C GTE's
  * flagless handler, compared as the guest reads the registers (MFC2).
- * Includes the reviewer's case (lm=1, IR0=0x2000, RFC=0x7fff, R=0: IR1 must
+ * Includes the saturation case (lm=1, IR0=0x2000, RFC=0x7fff, R=0: IR1 must
  * be 0x7fff, not the 0xfffe the ARMv6 lm=1 clamp used to keep).
  * Runs under QEMU (tests/gte_dpcs/run.sh). */
 #include <stdint.h>

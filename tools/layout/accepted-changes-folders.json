@@ -1,0 +1,194 @@
+{
+ "comment": "Shipping overlay for accepted-changes.json. The loose fallback uses only the base manifest.",
+ "functions": {
+  "run_game": {
+   "gate": "frontend",
+   "reason": "PlayStation per-game SD folders (folder layout only, BB_NEW_GAME_FOLDERS): BL saveid_begin, 2x config_game_begin, saveid_confirm, cards_question and make_path's 3 inlined snprintf calls now name the folder steps (ps1_launch_saveid_begin, ps1_launch_settings, ps1_launch_saveid_confirm, ps1_launch_cards_question, ps1_format_progress), each with the release call's own arguments and result, so the function keeps its address and size and only call words change. Finish the shared loading card at the first game picture via link wrappers.",
+   "evidence": "check-pinned against trunk 3bd893b71: run_game 8, emu_run_game 1, save_put 2, state_load_from 1, state_save_to 2 changed words, all BL targets (objdump comparison in the release validation archive); core words identical; data pins and fixed windows pass; host suite ps1-save-move covers the folder steps. Recorded from e4410d2e5 built clean in the container. The Old 3DS A/B/A of the folder layout (13 heavy PS1 scenes and Need for Speed) is prepared in that report and not yet run. Combined folders link versus the prior accepted folder image: same address and size, 231 relocated references and zero changed instruction words. Qualify same-name symbols by kind. Clean 3d8086889, both layouts. Only BL targets for video_present_screens at +0x12c4 acquire __wrap_. Restoring those target names in the relocation-aware comparison recovers the prior fingerprint exactly. Size and page offset unchanged.",
+   "base": {
+    "size": 11956,
+    "fingerprint": "453593fa9f63bbe984f97692e8ce0c56a338893e118fb848890a58a145c40540"
+   },
+   "new": {
+    "size": 11956,
+    "fingerprint": "1625f3ab6361935fa39ea521fbfa48b366e23a32eaec11c369fa2b391c1d5caa"
+   },
+   "new_literal_strings": {
+    "1432": "%s",
+    "1460": "%s/%d",
+    "1488": "loading %s\n",
+    "1496": "%s [?]",
+    "1500": "renderer: GPU\n",
+    "1516": ".srm",
+    "1520": "%s/%s%s",
+    "1524": "sdmc:/3ds/BreadBox/saves",
+    "1536": "",
+    "1548": "sdmc:/3ds/BreadBox/states",
+    "1560": "loaded",
+    "1564": "failed",
+    "1568": "test: slot %d %s\n",
+    "2764": "game: leaving\n",
+    "2768": "Saves kept apart from another game with the same file name",
+    "2776": "Could not record which game owns these saves. Is the SD card full?",
+    "2784": "%s",
+    "2788": "renderer initialization failed\n",
+    "2792": "Not enough memory\nThe game's picture could not be set up. Close BreadBox from the HOME Menu and start it again.",
+    "2804": "clip: replay= and state= are mutually exclusive\n",
+    "2828": "still screen",
+    "2832": "disc loading",
+    "6336": "  frontend emu %u elapsed %ums top %u bottom %u present %.3fms audio %.3fms misc %.3fms pace %.3fms\n",
+    "7336": "pacer: %.1f%% speed with %.1fms/frame idle, %u stalls dropped %.0fms; fresh timing (%.3f fps, catch-up %u frames)\n",
+    "7360": "retro_load_game failed\n",
+    "7376": "serial=%s\n",
+    "7384": "clip: replay %d %s\n",
+    "7388": "Rewound as far as it goes",
+    "7392": "game: closed from the HOME Menu\n",
+    "7396": "%s",
+    "7400": "clip: %s\n",
+    "7408": "Enable Rewind in Settings first",
+    "7416": ".sta",
+    "7420": "sdmc:/3ds/BreadBox/states",
+    "7424": "%s/%s%s",
+    "7428": "Continuing where you left off",
+    "7452": "timer",
+    "9048": "failed",
+    "9052": "made, written after the game",
+    "9056": "auto-save: %s\n",
+    "9060": "black screen",
+    "9092": "memory card saved",
+    "9100": "Rewind failed: the game goes on from here",
+    "9108": "fps %.1f  emu %.2fms (max %.2f)  present %.2fms (wait %.2f) xfer %.2f  dupe %u late %u cb %d\n",
+    "10568": "  cadence ff %d emu %u game %.1f%% drawn %u skipped %u drawfps %.1f present %u held %u level %u avg %.2fms run %.2fms compose %.2fms pace %.2fms audio %.2fms spu %.2fms (sync %.2f) worker %.2fms/%u steal %u words %u/%u\n",
+    "10580": "  heap flush %.3fms, queue wait %.3fms\n",
+    "10584": "  gpu %.2fms/frame, frame end to next begin %.2fms\n",
+    "10588": "  %s\n",
+    "10596": "loaded",
+    "10600": "sdmc:/3ds/BreadBox/Dev/vram.bin",
+    "10604": "test: VRAM dumped\n",
+    "11832": " %s %.2fms/%u",
+    "11840": "  prof (per frame):%s gpu words drawn %llu skipped %u\n",
+    "11856": " %d:%.2fms/%u",
+    "11860": "  events (per frame):%s\n",
+    "11864": "none",
+    "11868": "written",
+    "11872": "auto-save: %s\n",
+    "11880": "Rewind failed: the game was restarted",
+    "11892": "  %s\n",
+    "11896": "  %s; top fb %d\n"
+   },
+   "new_hash": "release-relative",
+   "new_kind_names": [
+    "input_poll_cb",
+    "memcpy",
+    "memmove",
+    "memset"
+   ]
+  },
+  "emu_run_game": {
+   "gate": "frontend",
+   "reason": "PlayStation per-game SD folders (folder layout only, BB_NEW_GAME_FOLDERS): BL dev_game_ended now names ps1_launch_ended (drops the session route, then dev_game_ended), each with the release call's own arguments and result, so the function keeps its address and size and only call words change.",
+   "evidence": "check-pinned against trunk 3bd893b71: run_game 8, emu_run_game 1, save_put 2, state_load_from 1, state_save_to 2 changed words, all BL targets (objdump comparison in the release validation archive); core words identical; data pins and fixed windows pass; host suite ps1-save-move covers the folder steps. Recorded from e4410d2e5 built clean in the container. The Old 3DS A/B/A of the folder layout (13 heavy PS1 scenes and Need for Speed) is prepared in that report and not yet run.",
+   "base": {
+    "size": 60,
+    "fingerprint": "21a84070492fe56524300a56fac3191eccfc40647f047874c8703fbf248eb38f"
+   },
+   "new": {
+    "size": 60,
+    "fingerprint": "0cea9d4e3871b48255e506a51fe33c138e31d236f69855edc6c8e3245cc4920d"
+   }
+  },
+  "save_put": {
+   "gate": "frontend",
+   "reason": "PlayStation per-game SD folders (folder layout only, BB_NEW_GAME_FOLDERS): 2 inlined make_path snprintf calls now call ps1_format_progress, each with the release call's own arguments and result, so the function keeps its address and size and only call words change.",
+   "evidence": "check-pinned against trunk 3bd893b71: run_game 8, emu_run_game 1, save_put 2, state_load_from 1, state_save_to 2 changed words, all BL targets (objdump comparison in the release validation archive); core words identical; data pins and fixed windows pass; host suite ps1-save-move covers the folder steps. Recorded from e4410d2e5 built clean in the container. The Old 3DS A/B/A of the folder layout (13 heavy PS1 scenes and Need for Speed) is prepared in that report and not yet run. Combined folders link versus the prior accepted folder image: same address and size, 9 relocated references and zero changed instruction words. Qualify same-name symbols by kind.",
+   "base": {
+    "size": 304,
+    "fingerprint": "7bc38c32eef4cf3d9d2a9225f3dd1dbb6efeb9b6f6009a37017d2febf3b327b1"
+   },
+   "new": {
+    "size": 304,
+    "fingerprint": "4854dfefbf262cb8a92d6dc4a8d384968cebe29b3e6295abbf900f44c4ddde5c"
+   },
+   "new_literal_strings": {
+    "276": ".sta",
+    "280": ".st%d",
+    "288": "sdmc:/3ds/BreadBox/states",
+    "292": "%s/%s%s",
+    "296": "",
+    "300": "state: saved slot %d without a thumbnail\n"
+   },
+   "new_hash": "release-relative",
+   "new_kind_names": [
+    "game_name"
+   ]
+  },
+  "state_load_from": {
+   "gate": "frontend",
+   "reason": "PlayStation per-game SD folders (folder layout only, BB_NEW_GAME_FOLDERS): the inlined make_path snprintf call now calls ps1_format_progress, each with the release call's own arguments and result, so the function keeps its address and size and only call words change.",
+   "evidence": "check-pinned against trunk 3bd893b71: run_game 8, emu_run_game 1, save_put 2, state_load_from 1, state_save_to 2 changed words, all BL targets (objdump comparison in the release validation archive); core words identical; data pins and fixed windows pass; host suite ps1-save-move covers the folder steps. Recorded from e4410d2e5 built clean in the container. The Old 3DS A/B/A of the folder layout (13 heavy PS1 scenes and Need for Speed) is prepared in that report and not yet run. Combined folders link versus the prior accepted folder image: same address and size, 5 relocated references and zero changed instruction words. Qualify same-name symbols by kind. The four path and suffix literals match byte for byte.",
+   "base": {
+    "size": 136,
+    "fingerprint": "92f7c79df5841fee55709951c0d6a62dcaae13c23316683d9f75e972907a9323"
+   },
+   "new": {
+    "size": 136,
+    "fingerprint": "76b5a17479090e7e38f3cff2b0346735a37cbb81b5e94c906ccbf41616e190a0"
+   },
+   "new_literal_strings": {
+    "116": ".st%d",
+    "124": "sdmc:/3ds/BreadBox/states",
+    "128": "%s/%s%s",
+    "132": ".sta"
+   },
+   "new_hash": "release-relative",
+   "new_kind_names": [
+    "game_name"
+   ]
+  },
+  "state_save_to": {
+   "gate": "frontend",
+   "reason": "PlayStation per-game SD folders (folder layout only, BB_NEW_GAME_FOLDERS): 2 inlined make_path snprintf calls now call ps1_format_progress, each with the release call's own arguments and result, so the function keeps its address and size and only call words change.",
+   "evidence": "check-pinned against trunk 3bd893b71: run_game 8, emu_run_game 1, save_put 2, state_load_from 1, state_save_to 2 changed words, all BL targets (objdump comparison in the release validation archive); core words identical; data pins and fixed windows pass; host suite ps1-save-move covers the folder steps. Recorded from e4410d2e5 built clean in the container. The Old 3DS A/B/A of the folder layout (13 heavy PS1 scenes and Need for Speed) is prepared in that report and not yet run. Combined folders link versus the prior accepted folder image: same address and size, 19 relocated references and zero changed instruction words. Qualify same-name symbols by kind.",
+   "base": {
+    "size": 500,
+    "fingerprint": "276e9673e2f43e97b4e0774aa9f717f3844f9e0d141c878f1e6b9fa29a541e3c"
+   },
+   "new": {
+    "size": 500,
+    "fingerprint": "f81d6e092fe365e5b499b9c807fc2be1c142226d35f13fcdd5cb0b3c799fd742"
+   },
+   "new_literal_strings": {
+    "452": "state: cannot allocate %u KiB to save slot %d\n",
+    "456": "Not enough memory to save a postcard",
+    "468": "Could not save the postcard",
+    "472": ".st%d",
+    "480": "%s/%s%s",
+    "484": "sdmc:/3ds/BreadBox/states",
+    "488": ".sta",
+    "492": "",
+    "496": "state: saved slot %d without a thumbnail\n"
+   },
+   "new_hash": "release-relative",
+   "new_kind_names": [
+    "game_name"
+   ]
+  },
+  "gamecfg_load": {
+   "gate": "frontend",
+   "reason": "PlayStation per-game SD folders (folder layout only): path_of, inlined here, names ps1_format_settings instead of snprintf with the same arguments (the settings of a moved game live in its folder); same size, same literals. Earlier reviewed change kept: Publish PlayStation overrides only when the scoped text reader reaches EOF and closes successfully.",
+   "evidence": "Folder layout of e4410d2e5 built clean in the container: one call word differs from the default build's accepted body (literal-aware fingerprint, accept-change.py plus the record's literal strings); host suite ps1-save-move covers the settings binding. Default-build evidence of the earlier change: Pinned SDK ELF preserves the entry address. Host tests inject a failed open and EIO after a real stdio prefix, verify the file remains byte-identical after edits and reset, and confirm a healthy reopen can persist. The production settings card displays Settings unavailable. Old Nintendo 3DS A/B/A on 2026-11-19 used trunk 2d65c212, candidate 58f9df50 (title 16776), and the same trunk executable again (title 16777). The 13 gameplay and three movie scenes in both frameskip modes yielded 168 observations with identical effective settings. All 32 guest FPS comparisons met the RE3 limit of 0.30% or the observed control drift, whichever was larger. Worst gameplay change was -0.112%. The largest movie change was Final Fantasy VII off at -0.263% with 0.266% control drift.",
+   "base": {
+    "size": 296,
+    "fingerprint": "e7bbb98f8b0e248f53f0d532d9e228566b5058db5af8ce3269f55fe96072d863"
+   },
+   "new": {
+    "size": 164,
+    "fingerprint": "0ee351ac4bb5b46e2f69c6c3c2f18f3d1f01741a0db3e200a6f10be140938182"
+   },
+   "new_literal_strings": {
+    "144": "%s",
+    "152": "sdmc:/3ds/BreadBox/games/%s.ini"
+   }
+  }
+ }
+}

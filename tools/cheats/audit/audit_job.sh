@@ -1,5 +1,5 @@
 #!/bin/bash
-# one swarm job: ./audit_job.sh GAME_DIR_NAME ROUTE CHECKPOINT "KEY|KEY" [survey frames]   (job folder holds core.so bios/ db.bbc routes/ games/)
+# Usage: ./audit_job.sh GAME_DIR_NAME ROUTE CHECKPOINT "KEY|KEY" [survey frames]   (job folder holds core.so bios/ db.bbc routes/ games/)
 set -u
 game="$1"; route="$2"; ck="$3"; keys="$4"; survey="${5:-}"
 mkdir -p out

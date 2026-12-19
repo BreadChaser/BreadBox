@@ -7,6 +7,11 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef __3DS__
+#define ROOM_COLD __attribute__((optimize("Oz")))
+#else
+#define ROOM_COLD
+#endif
 
 _Static_assert(sizeof(room_bbr_header) == 32, "BBR1 header");
 _Static_assert(sizeof(room_bbr_tex) == 24, "BBR1 texture entry");
@@ -30,7 +35,7 @@ BB_MENU_CODE const int16_t *room_luv(const room_file *f)
 	return (const void *)((const uint8_t *)f->idx + (((size_t)f->head->nidx * 2 + 3) & ~(size_t)3));
 }
 
-BB_MENU_CODE bool room_parse(room_file *f, const void *data, size_t size, char *err, size_t cap)
+BB_MENU_CODE ROOM_COLD bool room_parse(room_file *f, const void *data, size_t size, char *err, size_t cap)
 {
 	memset(f, 0, sizeof(*f));
 	const uint8_t *d = data;
@@ -178,6 +183,7 @@ const room_bbr_part *room_part(const room_file *f, const char *name)
 
 const float *room_anchor(const room_file *f, const char *name)
 {
+	if (!f) return NULL;
 	for (unsigned i = 0; f->head && i < f->head->nanchor; i++)
 		if (!strncmp(f->anchor[i].name, name, sizeof(f->anchor[i].name))) return f->anchor[i].v;
 	return NULL;
@@ -267,9 +273,8 @@ void room_camera_ex(const room_pose *p, float eye, float row, float out[16], flo
 static room_pose pose_or_home(const room_file *f, const char *id)
 {
 	room_pose p;
-	if (room_pose_of(f, id, &p)) return p;
-	room_pose_of(f, "home", &p);
-	return p;
+	if (room_pose_of(f, id, &p) || room_pose_of(f, "home", &p)) return p;
+	return (room_pose){ .look = {0, 0, -1}, .F = 1, .conv = 1 };
 }
 
 // The home view leans a little towards the focused place.
@@ -628,7 +633,7 @@ room_pose room_section_pose(const room_file *f, float camx, float base, float hm
 
 static float section_mm(const room_section *s) { return s->games * (s->thickness + 2) + 2; }
 
-void room_case_plan_make(const room_file *f, const room_section *s, int n, room_case_plan *p)
+ROOM_COLD void room_case_plan_make(const room_file *f, const room_section *s, int n, room_case_plan *p)
 {
 	memset(p, 0, sizeof(*p));
 	memset(p->owner, -1, sizeof(p->owner));
@@ -682,13 +687,12 @@ bool room_case_bookend(const room_file *f, const room_case_plan *p, int sec, int
 static const unsigned char decor_tile[ROOM_DECORS][2] = { { 1, 2 }, { 1, 3 }, { 0, 4 }, { 1, 4 }, { 0, 5 } };
 enum { BACK_COL = 1, BACK_ROW = 1, STAR_COL = 0, STAR_ROW = 2 };
 
-int room_case_mesh(const room_file *f, const room_section *s, const room_case_plan *p, int slot, room_vertex *out, int cap, int *first, int *backs)
+#ifdef __3DS__
+__attribute__((noinline, section(".bb_menu.text.room_case_backs")))
+#endif
+static ROOM_COLD int room_case_backs(const room_file *f, const room_case_plan *p, int slot,
+                           room_vertex *out, int cap, float height, float depth)
 {
-	const float *c = room_anchor(f, "case");
-	if (first) for (int i = 0; i <= ROOM_CUBBIES; i++) first[i] = 0;
-	if (backs) *backs = 0;
-	if (!c || !p->cubbies) return 0;
-	float board = c[8], depth = c[6] > 40 ? c[6] : 200;
 	int nv = 0;
 	// the backs: plain wood, darker than the light in front of the cubby
 	for (int i = 0; i < p->cubbies && nv + 6 <= cap; i++) {
@@ -696,9 +700,20 @@ int room_case_mesh(const room_file *f, const room_section *s, const room_case_pl
 		room_case_section(f, i, &g);
 		uint8_t l[3];
 		room_cubby_light(f, &g, back_k(f), l);
-		nv += put_quad(out + nv, g.xl, g.xr, g.base, g.base + c[3] - board, depth - 8, TILE_U(BACK_COL) + .5f, TILE_V(BACK_ROW) + .5f,
+		nv += put_quad(out + nv, g.xl, g.xr, g.base, g.base + height, depth, TILE_U(BACK_COL) + .5f, TILE_V(BACK_ROW) + .5f,
 			TILE_U(BACK_COL) + 127.5f, TILE_V(BACK_ROW) + 63.5f, slot, l);
 	}
+	return nv;
+}
+
+ROOM_COLD int room_case_mesh(const room_file *f, const room_section *s, const room_case_plan *p, int slot, room_vertex *out, int cap, int *first, int *backs)
+{
+	const float *c = room_anchor(f, "case");
+	if (first) for (int i = 0; i <= ROOM_CUBBIES; i++) first[i] = 0;
+	if (backs) *backs = 0;
+	if (!c || !p->cubbies) return 0;
+	float board = c[8], depth = c[6] > 40 ? c[6] : 200;
+	int nv = room_case_backs(f, p, slot, out, cap, c[3] - board, depth - 8);
 	if (backs) *backs = nv;
 	for (int i = 0; i < p->cubbies; i++) {
 		if (first) first[i] = nv;
@@ -714,7 +729,7 @@ int room_case_mesh(const room_file *f, const room_section *s, const room_case_pl
 			int st = (unsigned)s[sec].style < ROOM_SPINE_STYLES ? s[sec].style : ROOM_SPINE_MIXED;
 			float u = (st % 2) * 128.0f, v = (st / 2) * 64.0f, w = 128 * fill;
 			bool flip = i % 2;   // every other cubby mirrors its tile: neighbours don't repeat
-			nv += put_quad(out + nv, g.xin0, g.xin0 + g.inner * fill, g.base, top, 6,
+			nv += put_quad(out + nv, g.xin0, g.xin0 + g.inner * fill, g.base, top, ROOM_FAR_BOXES_Z,
 				flip ? u + w : u, v + .02f, flip ? u : u + w, v + 64, slot, l);
 		} else if (sec >= 0 && !s[sec].games && p->first[sec] == i) {   // an empty Favorites: a card asking for a star
 			nv += put_quad(out + nv, g.xin0, g.xin0 + g.inner, g.base, top, 30, TILE_U(STAR_COL), TILE_V(STAR_ROW) + .02f,
@@ -729,7 +744,7 @@ int room_case_mesh(const room_file *f, const room_section *s, const room_case_pl
 		int bc;
 		float bx;
 		if (sec >= 0 && s[sec].games && room_case_bookend(f, p, sec, &bc, &bx) && bc == i)   // the cubby's bookend: dark wood, upright
-			nv += put_quad(out + nv, bx - 5, bx + 5, g.base, g.base + 110, 8, .5f, 208.02f, 15.5f, 256, slot, l);
+			nv += put_quad(out + nv, bx - 5, bx + 5, g.base, g.base + 110, ROOM_FAR_BOOKEND_Z, .5f, 208.02f, 15.5f, 256, slot, l);
 		if (sec >= 0 && p->first[sec] == i) {   // the section's plate: on its first cubby, on the board's front
 			float cx = g.cx;
 			nv += put_quad(out + nv, cx - 80, cx + 80, g.base - board + 3, g.base - 3, -2.5f, .5f, 192.5f, 127.5f, 207.5f, slot, l);
@@ -758,7 +773,7 @@ static uint32_t rng_next(uint32_t *s) { *s = *s * 1664525u + 1013904223u; return
 // boxes standing spine-out; above the boxes the tile is clear (the shelf shows).
 // Physical sizes: cartons 23 x 125 mm, jewel cases 125 mm high and 10.5 (North America /
 // Japan), 17 (PAL) or 25 mm (two or more discs) thick. No numbers on any spine.
-static void spine_tile(uint16_t *px, int x0, int y0, int style, uint32_t seed)
+static ROOM_COLD void spine_tile(uint16_t *px, int x0, int y0, int style, uint32_t seed)
 {
 	const float mm = 128.0f / 356.0f;
 	for (int y = 0; y < 64; y++)
@@ -808,12 +823,12 @@ static void spine_tile(uint16_t *px, int x0, int y0, int style, uint32_t seed)
 // ---- the decor and the cubby's back, painted in a tile: x 0..127 left to right, y 0..63 up
 // from the board (2.8 mm a texel)
 typedef struct { uint16_t *px; int x0, y0; } tile_t;
-static void dot(tile_t t, int x, int y, int r, int g, int b)
+static ROOM_COLD void dot(tile_t t, int x, int y, int r, int g, int b)
 {
 	if (x < 0 || x > 127 || y < 0 || y > 63) return;
 	t.px[(t.y0 + 63 - y) * ROOM_SHELF_W + t.x0 + x] = px5551(r, g, b, 1);
 }
-static void box(tile_t t, int x0, int y0, int x1, int y1, int r, int g, int b)   // x0..x1-1, y0..y1-1
+static ROOM_COLD void box(tile_t t, int x0, int y0, int x1, int y1, int r, int g, int b)   // x0..x1-1, y0..y1-1
 {
 	for (int y = y0; y < y1; y++)
 		for (int x = x0; x < x1; x++) {
@@ -821,7 +836,7 @@ static void box(tile_t t, int x0, int y0, int x1, int y1, int r, int g, int b)  
 			dot(t, x, y, r * k / 100, g * k / 100, b * k / 100);
 		}
 }
-static void disc(tile_t t, float cx, float cy, float rad, int r, int g, int b)
+static ROOM_COLD void disc(tile_t t, float cx, float cy, float rad, int r, int g, int b)
 {
 	for (int y = (int)(cy - rad); y <= (int)(cy + rad); y++)
 		for (int x = (int)(cx - rad); x <= (int)(cx + rad); x++)
@@ -832,7 +847,7 @@ static float hash1(int i) { float x = sinf(i * 127.1f + 311.7f) * 43758.5453f; r
 // The tile is 128 x 64 texels on a cubby about 35 x 13 pixels from Home: nothing in it is finer than the screen can
 // show (a grain every 3.7 texels shimmered into bright streaks as the camera swayed). Grain every 14 texels at
 // +-3 %, a tone of its own per plank, a seam two texels wide.
-static void paint_back(tile_t t)   // planks of warm wood, darker under the board and at the sides
+static ROOM_COLD void paint_back(tile_t t)   // planks of warm wood, darker under the board and at the sides
 {
 	for (int y = 0; y < 64; y++)
 		for (int x = 0; x < 128; x++) {
@@ -843,7 +858,7 @@ static void paint_back(tile_t t)   // planks of warm wood, darker under the boar
 			dot(t, x, y, (int)(120 * k), (int)(78 * k), (int)(46 * k));
 		}
 }
-static void paint_books(tile_t t)   // a stack lying down, three standing
+static ROOM_COLD void paint_books(tile_t t)   // a stack lying down, three standing
 {
 	static const int col[6][3] = { { 150, 44, 40 }, { 44, 82, 142 }, { 200, 160, 64 }, { 62, 112, 72 }, { 112, 60, 120 }, { 190, 110, 50 } };
 	int y = 0;
@@ -861,7 +876,7 @@ static void paint_books(tile_t t)   // a stack lying down, three standing
 		for (int yy = 6; yy < h - 6; yy += 2) dot(t, x + 4, yy, 230, 220, 190);
 	}
 }
-static void paint_plant(tile_t t)   // a terracotta pot, leaves fanning up
+static ROOM_COLD void paint_plant(tile_t t)   // a terracotta pot, leaves fanning up
 {
 	for (int i = 0; i < 11; i++) {
 		float a = -1.1f + i * .22f + (hash1(i) - .5f) * .2f, len = 22 + hash1(i + 20) * 16;
@@ -880,7 +895,7 @@ static void paint_plant(tile_t t)   // a terracotta pot, leaves fanning up
 		}
 	}
 }
-static void paint_photo(tile_t t)   // a framed landscape and a candle
+static ROOM_COLD void paint_photo(tile_t t)   // a framed landscape and a candle
 {
 	box(t, 40, 0, 84, 34, 72, 46, 26);
 	for (int y = 3; y < 31; y++)
@@ -895,7 +910,7 @@ static void paint_photo(tile_t t)   // a framed landscape and a candle
 	box(t, 94, 0, 99, 12, 232, 222, 200);   // the candle
 	disc(t, 96.5f, 14, 1.6f, 255, 200, 80);
 }
-static void paint_trophy(tile_t t)
+static ROOM_COLD void paint_trophy(tile_t t)
 {
 	box(t, 50, 0, 78, 6, 70, 44, 26);
 	box(t, 58, 2, 70, 4, 220, 180, 80);
@@ -913,7 +928,7 @@ static void paint_trophy(tile_t t)
 			dot(t, x, y, 200, 150, 40);
 		}
 }
-static void paint_cassettes(tile_t t)   // game boxes lying in a pile, one standing
+static ROOM_COLD void paint_cassettes(tile_t t)   // game boxes lying in a pile, one standing
 {
 	static const int col[3][3] = { { 34, 34, 40 }, { 160, 40, 36 }, { 40, 60, 130 } };
 	for (int i = 0; i < 3; i++) {
@@ -924,7 +939,7 @@ static void paint_cassettes(tile_t t)   // game boxes lying in a pile, one stand
 	box(t, 84, 0, 104, 36, 60, 64, 160);
 	box(t, 87, 8, 101, 28, 226, 220, 206);
 }
-static void paint_star(tile_t t)   // a card, propped up: "star a game"
+static ROOM_COLD void paint_star(tile_t t)   // a card, propped up: "star a game"
 {
 	box(t, 46, 0, 82, 30, 238, 228, 200);
 	for (int x = 46; x < 82; x++) dot(t, x, 0, 150, 130, 100);
@@ -939,7 +954,7 @@ static void paint_star(tile_t t)   // a card, propped up: "star a game"
 		}
 }
 
-void room_shelf_texture(uint16_t *px)
+ROOM_COLD void room_shelf_texture(uint16_t *px)
 {
 	memset(px, 0, ROOM_SHELF_W * ROOM_SHELF_H * 2);
 	for (int s = 0; s < ROOM_SPINE_STYLES; s++) spine_tile(px, (s % 2) * 128, (s / 2) * 64, s, 0x9e3779b9u * (s + 1));

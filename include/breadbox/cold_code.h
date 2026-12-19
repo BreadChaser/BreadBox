@@ -1,6 +1,17 @@
 // The cold-code section for saves, menus and messages (core-first.ld)
 #pragma once
 
+// Preserve frame and bulk-data speed inside otherwise compact objects.
+#define BB_FRAME_SPEED __attribute__((optimize("O2")))
+
+// Size-build a one-shot routine in a mixed object when the folder layout needs
+// the extra room. The object's frame functions keep their normal flags.
+#if defined(__3DS__) && defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+#define BB_COLD_SIZE __attribute__((optimize("Oz")))
+#else
+#define BB_COLD_SIZE
+#endif
+
 // Code that runs only for saves, menus and messages: linked after all other
 // frontend code (core-first.ld), so it never moves the per-frame code.
 #define PSX3D_COLD __attribute__((noinline, section(".psx3d_cold.text")))
@@ -16,8 +27,15 @@
 #define BB_LATE_BSS __attribute__((section(".bb_late.bss")))
 #define BB_LATE_CONST __attribute__((section(".bb_late.const")))
 
+// Long-lived cold state placed in existing padding before the pinned main-thread TLS block.
+#if defined(__3DS__) && !defined(BB_RESIDENT_MODULE_BUILD)
+#define BB_MENU_BSS __attribute__((section(".bb_menu_bss")))
+#else
+#define BB_MENU_BSS
+#endif
+
 // Zeroed state that exists only while a loadable core's session holds the executable arena (core.mk
-// <id>_CORE_SESSION_STATE_KIB): it lives at the end of that core's arena slot (system-linker.py), every claim zeroes it,
+// <id>_CORE_SESSION_STATE_KIB): it lives after the largest core slot (system-linker.py), every claim zeroes it,
 // and it takes no room of the image. Never touch it outside such a session: other systems use that memory then.
 #define BB_SESSION_BSS __attribute__((section(".bb_session.bss")))
 
@@ -28,6 +46,8 @@
 #define BB_MENU_STRING(n) BB_MENU_STRING_(n)
 #define BB_MENU_SECTION(kind) section(".bb_menu." kind "." BB_MENU_STRING(__COUNTER__))
 #define BB_MENU_CODE __attribute__((noinline, BB_MENU_SECTION("text")))
+// Pack after all ordinary menu inputs when pinned branches must retain their original targets.
+#define BB_MENU_TAIL __attribute__((noinline, BB_MENU_SECTION("text.tail")))
 #define BB_MENU_CONST __attribute__((BB_MENU_SECTION("rodata")))
 // Read-only tables packed with the menu code: the code gaps have room to spare, the constants gaps are short.
 #define BB_MENU_TEXT_CONST __attribute__((BB_MENU_SECTION("text")))

@@ -29,6 +29,8 @@ public:
 	void save_state( Nes_State* ) const;
 	void save_state( Nes_State_* ) const;
 	void load_state( Nes_State_ const& );
+	// Null if the snapshot is complete and fits this cartridge, else the reason it is refused
+	const char * check_state( Nes_State_ const& ) const;
 	
 	void irq_changed();
 	void event_changed();

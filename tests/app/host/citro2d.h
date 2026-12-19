@@ -7,7 +7,7 @@ typedef void *C2D_TextBuf;
 typedef struct { char text[2048]; C2D_Font font; } C2D_Text;
 enum { GPU_A4, GPU_A8 };
 typedef struct { int cellHeight,cellWidth,baselinePos,nRows,nLines,sheetWidth,sheetSize,sheetFmt; u8 *sheetData; } TGLP_s;
-typedef struct { TGLP_s *tglp; int ascent, lineFeed; } FINF_s;
+typedef struct { TGLP_s *tglp; int ascent, lineFeed, alterCharIndex; } FINF_s;
 /* The host sheet's letters stand on this row of its 30 px cell (check.c draws them there): rendered-text checks
    compare against it, not against the UI's own baseline token (tests/text_baseline). */
 #define HOST_SHEET_BASELINE 25

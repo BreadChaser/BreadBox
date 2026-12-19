@@ -1,5 +1,6 @@
 /* The PS1 pause controller runs against a deterministic game and disk. */
 #define BB_PS1_EQ
+#define PSX3D_COLD_FN(name) PSX3D_COLD
 #include "dialogs.c"
 #include "drawn_row.inc"
 #include "bb_pause.h"
@@ -8,6 +9,7 @@
 #include "ui_format.h"
 #include "savestates.h"
 #include "history.h"
+#include "memory_cards.h"
 #include "devtools.h"
 #include <unistd.h>
 static unsigned effects[12];
@@ -35,6 +37,7 @@ int dev_ui_slot;static int state_last_result;
 #define PAUSE_REWIND_STEPS 18
 #define LIST_BACK(k) ((k)&KEY_START?((k)|KEY_B):(k))
 static bool aptShouldClose(void){return false;}
+#include "settings_turn.h"
 static void menu_draw_top(void *ud){}
 static void menu_draw_bottom(void *ud);
 static void menu_game(void *ud){}
@@ -45,7 +48,13 @@ void bb_pause_scene_set(const char *title,void (*box)(float *),void (*game)(void
 void playlog_pause(bool on){}
 static void bottom_backlight(bool on){}
 void audio_pause(bool on){}
-static void cards_save_now(void){}
+card_write_result cards_save_now(void){return CARD_WRITE_CLEAN;}
+bool cards_pause_save_start(void){return true;}
+bool cards_pause_save_pending(void){return false;}
+bool pause_ready_visible(void){return true;}
+const char saving_postcard[] = "Saving...";
+#include "../../systems/ps1/ps1_pause_save.c"
+static void autosave_wait(void){}
 static bool autosave_is_due(void){return false;}
 static void autosave_start(const char *why){}
 bool dev_remote_game(void){return false;}
@@ -59,7 +68,7 @@ static bool safety_copy(hist_kind_t kind,const save_ref_t *a,save_ref_t *b){retu
 void emu_osd_alert(const char *message){effects[5]++;}
 static void osd(const char *format,...){effects[5]++;}
 bool emu_record_start(void){effects[6]++;return true;}
-static bool continue_prompt(const char *prefix){effects[7]++;return false;}
+static void continue_in_play(const char *prefix){(void)prefix;effects[7]++;}
 static void slot_paths(int i,char *p,char *t,size_t n){snprintf(p,n,"slot%d",i);snprintf(t,n,"thumb%d",i);}
 /* menu_scan's one listing (savestates.c), here by name per slot as the look traces always did */
 void states_slots_scan(const char *prefix,int *used,int *free_card)
@@ -76,6 +85,8 @@ static bool fade_back;   /* the settings hand-over dims back in, as on the conso
 bool settings_ui_run(bool game,void (*top)(void *)){effects[11]++;ui_page_navigate(PAGE_SETTINGS_OPEN);child_frames();ui_page_navigate(PAGE_SETTINGS_BACK);if(fade_back){ui_resume_pending=UI_MOTION_PHASE_WAIT<<24;script_step=SYSCLOCK_ARM11/60;}return false;}
 bool settings_ui_cheats(void){effects[11]++;ui_page_navigate(PAGE_CHEATS_OPEN);child_frames();ui_page_navigate(PAGE_CHEATS_BACK);return false;}   /* as bb_cheats_ui does */
 static void make_path(char *out,size_t n,const char *a,const char *b){snprintf(out,n,"%s/%s",a,b);}
+static int quit_marks;   /* Quit on the menu marks a shortcut session's end (bb_pause.c) */
+void bb_pause_quit_mark(void){quit_marks++;}
 #define kind_name pause_kind_names
 #include "ps1-menu.inc"
 #undef kind_name
@@ -101,6 +112,7 @@ static int run_row(int kind,const char *name,const char *tail)
  strcat(keys,tail);
  return run_case(name,keys);
 }
+static void check_panel(menu_t menu);
 int main(int argc,char **argv)
 {
  assert(argc==2&&!FT_Init_FreeType(&ft));assert(!FT_New_Face(ft,getenv("PSX3D_TITLE_FONT"),0,&title_face));assert(!FT_New_Face(ft,getenv("PSX3D_BODY_FONT"),0,&body_face));
@@ -108,8 +120,21 @@ int main(int argc,char **argv)
  for(int model=0;model<2;model++) {
   g_new3ds=model;
   menu_t order={0};menu_build(&order);
-  const int prefix[]={M_RESUME,M_UNDO,M_SAVE,M_LOAD,M_RESET,M_EXIT,M_SETTINGS,M_CHEATS};
-  for(unsigned i=0;i<sizeof(prefix)/sizeof(*prefix);i++)assert(order.items[i]==prefix[i]);
+  const int expected[]={M_RESUME,M_UNDO,M_SAVE,M_LOAD,M_RESET,M_EXIT,M_SETTINGS,M_CHEATS,M_DISC,M_CLIP,M_FF,M_REWIND};
+  assert(order.nitems==(int)(sizeof(expected)/sizeof(*expected))-!model);
+  for(int i=0;i<order.nitems;i++){
+   assert(order.items[i]==expected[i]);
+   order.sel=i;
+   ui_button_t buttons[UI_BAR_MAX];
+   int n=menu_bar(&order,buttons);
+   assert(buttons[0].key==KEY_B && buttons[1].key==KEY_X);
+   if(expected[i]==M_DISC){
+    assert(n==5 && buttons[2].key==KEY_DLEFT && buttons[3].key==KEY_DRIGHT);
+    assert(buttons[4].key==KEY_A && buttons[4].icon==UI_ICON_DISC);
+   }else assert(n==3 && buttons[2].key==KEY_A && buttons[2].icon==UI_ICON_OPEN);
+  }
+  order.sel=0;
+  check_panel(order);
   char all_rows[128]="..";
   for(int i=1;i<order.nitems;i++)strcat(all_rows,"d.");
   for(int i=1;i<order.nitems;i++)strcat(all_rows,"u.");
@@ -173,3 +198,68 @@ int main(int argc,char **argv)
  }
  return 0;
 }
+
+/* Exercise the device adapter with the real, full PlayStation menu. The
+ * theme tests cover the pixel-to-slot mapping for both rail sides. */
+#undef bb_pause_panel_input
+#undef bb_pause_panel_update
+#undef bb_pause_frame_top
+void bb_pause_shared_game(void *ud) {}
+/* The gameplay controls included by the host harness also own a file-local panel. */
+void (*bb_session_undo)(void);
+static void undo_quick_load(void){bb_session_undo=NULL;}
+#define panel pause_test_panel
+const char *bb_undo_age(void){return "just now";}
+#include "../../app/ui/pause_panel.c"
+static int tap_slot;
+uint32_t r15_pause_touch_dispatch(bool load,bool rewind,bool faster,bool cheats,
+                                  float x,float y,int *slot,int *row)
+{
+ const u32 keys[]={KEY_X,KEY_Y,0,0,0,KEY_B};
+ *slot=tap_slot;
+ *row=-1;
+ return keys[tap_slot];
+}
+void r15_draw_pause_screen(const char *title,const char *notice,bool load,bool rewind,
+                           bool faster,bool cheats,r15_row_fn read,void *data,int n,int scroll,int sel)
+{
+ assert(cheats && load && rewind==g_new3ds);
+ assert(n==M_COUNT+g_new3ds);
+ r15_row_view row;
+ read(7,data,&row);assert(!strcmp(row.label,"Controls") && !strcmp(row.value,">"));
+ read(8,data,&row);assert(!strcmp(row.label,"Cheats"));
+}
+static void check_panel(menu_t m)
+{
+ ui_card_t card={.title="Test"};
+ m.slots.used=1;
+ m.slots.saved_card=-1;
+ bb_pause_panel_update(&m.fl,0,m.nitems);
+ bb_pause_panel_rows(&m.fl,m.nitems,0,menu_card_row,&m,&card);
+ bb_pause_panel_bar(NULL,0);
+ int commands[]={M_RESUME,M_LOAD,M_REWIND,M_FF,M_CHEATS,M_RESUME};
+ for(tap_slot=0;tap_slot<6;tap_slot++){
+  if(tap_slot==2 && !g_new3ds){assert(panel.target[2]<0);continue;}
+  int sel=0;
+  u32 key=bb_pause_panel_input(&m.fl,m.nitems,&sel,KEY_TOUCH);
+  assert(key==(tap_slot==0?KEY_X:tap_slot==5?KEY_B:KEY_A));
+  assert(m.items[sel]==commands[tap_slot]);
+ }
+ int sel=0;
+ assert(bb_pause_panel_input(&m.fl,m.nitems,&sel,KEY_Y)==KEY_A && m.items[sel]==M_LOAD);
+ for(int i=0;i<=m.nitems;i++){
+  panel.sel=i;
+  bb_pause_panel_input(&m.fl,m.nitems,&sel,0);
+  assert(panel.controls==(i==7));
+  assert(sel==i-(i>=7));
+  bb_pause_panel_update(&m.fl,sel,m.nitems);
+  assert(panel.sel==i);
+ }
+ bb_session_undo=undo_quick_load;
+ m.fl=(flist_t){0};
+ bb_pause_panel_update(&m.fl,1,m.nitems);
+ bb_pause_panel_rows(&m.fl,m.nitems,1,menu_card_row,&m,&card);
+ bb_pause_panel_bar(NULL,0);
+ assert(bb_pause_panel_input(&m.fl,m.nitems,&sel,KEY_A)==KEY_B && !bb_session_undo);
+}
+#undef panel

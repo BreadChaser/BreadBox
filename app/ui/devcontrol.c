@@ -13,6 +13,7 @@
 #include <strings.h>
 #include <time.h>
 #include "app_paths.h"
+#include "bb_paths.h"
 #include "app_config.h"
 #include "settings_ui.h"
 #include "core_options.h"
@@ -53,7 +54,6 @@ int bb_remote_slot=-1, bb_remote_stereo=-1;
 #include "../../core/plugins/gpu_pica/gpu_pica_debug.h"
 #include "benchstate.h"
 #include "widescreen.h"
-#include "presetupdate.h"
 #include <ctype.h>
 #include <errno.h>
 #include <malloc.h>
@@ -249,11 +249,6 @@ static void publish_status(void)
 	p += sprintf(p, ",\"version\":\"%s\",\"rttcache\":\"%s\"", bb_app_version(), sw_gldbg & PICA_DEBUG_NO_REGION_CACHE ? "old" : "new");
 	p += sprintf(p, ",\"preset\":\"%s\",\"preset_version\":%d,\"preset_pack\":%d", game_preset_source(),
 	             game_preset_version(), game_presets_pack());
-	{
-		char pu[128];
-		quote(pu, sizeof(pu), presets_update_status());
-		p += sprintf(p, ",\"presets_update\":\"%s\"", pu);
-	}
 	p += sprintf(p, ",\"pica_prims\":%u,\"idle\":%d,\"idleptr\":%d,\"idledelay\":%d", pica_prims, psx3d_idle_skip, psx3d_idle_pointer, psx3d_idle_delay);
 	p += sprintf(p, ",\"skipgate\":\"%s\"", psx3d_skipgate ? "new" : "old");
 	p += sprintf(p, ",\"texmask\":\"%s\",\"texmemo\":\"%s\"",
@@ -325,6 +320,15 @@ static void finish_batch(bool ok)
 		exiting = true;
 	publish_status();
 }
+#ifdef BB_UI_FIXTURES
+static __attribute__((noinline, section(".bb_menu.text.report_replay_columns")))
+void report_replay_columns(void)
+{
+	fprintf(tsv, "\t%u\t%u\t%u\t%s\n", clip_status.replay?clip_status.frame:0,
+	        clip_status.replay?clip_status.checks:0,clip_status.replay?clip_status.first_divergent:0,runs[run_index]);
+}
+#endif
+
 static void report_run(const char *outcome)
 {
 	if (!tsv || !markdown)
@@ -337,8 +341,12 @@ static void report_run(const char *outcome)
 		else
 			fputs("\tNA", tsv);
 	}
+#ifdef BB_UI_FIXTURES
+	report_replay_columns();
+#else
 	fprintf(tsv, "\t%u\t%u\t%u\t%s\n", clip_status.replay?clip_status.frame:0,
 	        clip_status.replay?clip_status.checks:0,clip_status.replay?clip_status.first_divergent:0,runs[run_index]);
+#endif
 	fflush(tsv);
 	fprintf(markdown, "| %d | %s | %.2f | %.1f | %.2f | %.3f | %u |\n", run_index + 1, outcome,
 	        weights[0] ? sums[0] / weights[0] : 0, weights[1] ? sums[1] / weights[1] : 0,
@@ -380,9 +388,9 @@ static bool begin_batch(const char *text)
 		runs = NULL;
 		return false;
 	}
-	mkdir(PSX3D_DIR "/bench", 0777);
-	tsv = fopen(PSX3D_DIR "/bench/results.tsv", "w");
-	markdown = fopen(PSX3D_DIR "/bench/results.md", "w");
+	mkdir(BBP_BENCH_DIR, 0777);
+	tsv = fopen(BBP_BENCH_TSV_FILE, "w");
+	markdown = fopen(BBP_BENCH_MD_FILE, "w");
 	if (!tsv || !markdown) {
 		finish_batch(false);
 		return false;
@@ -414,13 +422,20 @@ static bool begin_batch(const char *text)
 	load_pending = change = true;
 	return true;
 }
+static __attribute__((noinline, section(".bb_menu.text.bench_file_open")))
+FILE *bench_file_open(void)
+{
+	FILE *f = fopen(BBP_BENCH_TXT_FILE, "r");
+	return f ? f : fopen(BBP_LEGACY_BENCH_TXT_FILE, "r");
+}
+
 static void bench_file(void)
 {
 	if (!dev_bench) {
 		snprintf(last_error, sizeof(last_error), "bench.txt requires bench in switches.txt");
 		return;
 	}
-	FILE *f = fopen(PSX3D_DIR "/bench.txt", "r");
+	FILE *f = bench_file_open();
 	if (!f) {
 		snprintf(last_error, sizeof(last_error), "bench.txt missing");
 		return;
@@ -505,6 +520,8 @@ void dev_tick_keys(void)
 	dev_tick(false);
 	keys_only = false;
 }
+/* ui-key goes to the session's own input (dev->key) only once its game runs (running): while a question card, the Continue
+ * question, is up the session has started but no frame, so it would claim the key, answer ok and never act on it. */
 bool dev_tick(bool playing)
 {
 	if (!dev_enabled())
@@ -534,9 +551,9 @@ bool dev_tick(bool playing)
 			error_reply("only ui-key and shot on this screen");
 		} else if (clip_active && strcmp(command,"quit") && strcmp(command,"exit") && strcmp(command,"shot")) {
 			error_reply("clip active; quit to cancel before changing settings/UI");
-		} else if (ui_fixture_command(command,args)) { } else if (!strcmp(command, "ui-key")) {
+		} else if (ui_fixture_question(command,args) || ui_fixture_command(command,args)) { } else if (!strcmp(command, "ui-key")) {
 			if (batch_active || !(
-                (bb_session_system() && bb_session_system()->dev && bb_session_system()->dev->key && dev_ui_pending()==DEV_UI_NONE && bb_session_system()->dev->key(args,1)) ||
+                (running && bb_session_system() && bb_session_system()->dev && bb_session_system()->dev->key && dev_ui_pending()==DEV_UI_NONE && bb_session_system()->dev->key(args,1)) ||
                 settings_ui_debug_key(args) || input_remote_key(args)))
 				error_reply("ui-key needs an open menu; a b x y up down left right l r select");
 			else dev_reply("{\"ok\":true}");
@@ -613,32 +630,6 @@ bool dev_tick(bool playing)
 				if (game >= 0 && covers_refresh(game)) dev_reply("{\"ok\":true}");
 				else error_reply("covers [refresh=title_or_index] requires idle library");
 			}
-		} else if (!strcmp(command, "presets-update")) {
-			// Test the daily preset check against a LAN server: "now [url=http://...]";
-			// "reset" deletes downloaded packs and the stamp (library only).
-			char *url = strstr(args, "url=");
-			bool reset = !strcmp(args, "reset");
-			bool now = !strncmp(args, "now", 3);
-			if (url) url += 4;
-			if (url && (strncmp(url, "http", 4) || strlen(url) >= 96 || strchr(url, '"')))
-				error_reply("presets-update [now] [url=http://numeric-ip:port/path/] | reset");
-			else if (reset && (playing || batch_active || load_pending))
-				error_reply("presets-update reset requires the idle library");
-			else {
-				if (reset) {
-					if(!covers_stop_wait()){load_pending=batch_active=change=command_loading=false;covers_resume();error_reply("Background work still active");return dev_transition();}
-					bool done = presets_update_dev_reset();
-					covers_resume();
-					if (!done) { error_reply("presets-update reset: could not remove a folder"); goto presets_done; }
-				}
-				if (url || now) presets_update_dev(url, now);
-				char info[192], st[128];
-				quote(st, sizeof(st), presets_update_status());
-				snprintf(info, sizeof(info), "{\"ok\":true,\"status\":\"%s\",\"due\":%s,\"pack\":%d}", st,
-				         presets_update_due() ? "true" : "false", game_presets_pack());
-				dev_reply(info);
-			}
-			presets_done:;
         } else if (requested_system || (!strcmp(command,"load") && strstr(args,"system="))) {
             char title[256]="",path[PATH_LEN];int used=0,slot=-1,stereo=-1;
             bool valid=requested_system && sscanf(args,"%255s%n",title,&used)==1;
@@ -723,7 +714,7 @@ bool dev_tick(bool playing)
                 if (!valid || matches != 1 || !bench_state_name(picked->cover_key))
                     error_reply("invalid/ambiguous game or hash");
                 else {
-                    snprintf(path,sizeof(path),PSX3D_STATE_DIR "/%s.st%u",picked->cover_key,slot);
+                    bbp_path(path,sizeof(path),BBP_POSTCARD,BBP_LOOSE(picked->cover_key),slot,"");
                     if (!stat(path,&st) || errno != ENOENT) error_reply("benchmark slot already exists or cannot be checked");
                     else {
                         if(!covers_stop_wait()){load_pending=batch_active=change=command_loading=false;covers_resume();error_reply("Background work still active");return dev_transition();}
@@ -1089,7 +1080,7 @@ void dev_sample(const statsview_sample *s, const char *probe, int top_lum, doubl
 	if (clip_status.replay ? clip_status.done : m.ms - sample_start >= (u64)seconds * 1000) {
 		if (batch_shot) {
 			char path[PATH_LEN];
-			snprintf(path, sizeof(path), PSX3D_DIR "/bench/%s-%02d.png", batch_id, run_index + 1);
+			snprintf(path, sizeof(path), BBP_BENCH_PNG_FMT, batch_id, run_index + 1);
 			if (!devnet_shot(path, false))
 				snprintf(last_error, sizeof(last_error), "screenshot allocation failed");
 		}
@@ -1106,13 +1097,20 @@ void dev_sample(const statsview_sample *s, const char *probe, int top_lum, doubl
 	}
 	publish_status();
 }
+static __attribute__((noinline, section(".bb_menu.text.start_dev_session")))
+void start_dev_session(void)
+{
+	mkdir(BBP_DEV_DIR, 0777);
+	boot_ms = osGetTime();
+	snprintf(session_id, sizeof(session_id), "%llx", svcGetSystemTick());
+}
+
 void dev_init(void)
 {
 	dev_authorize();
 	if (!dev_enabled())
 		return;
-	boot_ms = osGetTime();
-	snprintf(session_id, sizeof(session_id), "%llx", svcGetSystemTick());
+	start_dev_session();
 	ui_font_log();   // the fonts' own metrics (the cards' text stands on the loaded font's baseline)
 	devnet_init();
 	if (dev_bench && !dev_update_url[0])

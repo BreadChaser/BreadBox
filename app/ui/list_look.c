@@ -5,6 +5,12 @@
 #include <citro2d.h>
 #include "list_look.h"
 #include "theme.h"
+#include "theme_pack.h"
+extern const bb_theme_pack *theme_pack_active(void) __attribute__((weak));
+#ifdef __3DS__
+#include "theme_assets.h"
+#include "r15_screens.h"
+#endif
 #include "ui.h"
 #include "ui_style.h"
 #include "libui.h"
@@ -20,8 +26,10 @@
 #include "list_scene.h"
 #include "icons.h"
 
+#if !defined(__3DS__) || defined(BB_UI_FIXTURES) || defined(BB_UI_TRACE_HOST)
 static flist_t games_list, systems_list;
 static void list_home_rect(const bb_home_picture *, int, float *, float *, float *, float *);
+#endif
 static PSX3D_COLD int home_count(const bb_home_picture *h) { return bb_home_count(h->have_continue); }
 static PSX3D_COLD const bb_home_place *home_place(const bb_home_picture *h, int i) { return bb_home_at(i,h->have_continue); }
 
@@ -32,6 +40,7 @@ static PSX3D_COLD int place_picture(const bb_home_place *p)
  return p->icon==UI_ICON_TOGETHER ? ICON_TOGETHER : p->icon==UI_ICON_SCOPE ? ICON_SETTINGS : p->icon==UI_ICON_QR ? ICON_SHARE : -1;
 }
 PSX3D_COLD void list_look_release(void) { list_scene_release(); }   /* before a game: the scene's textures and tables */
+#ifndef __3DS__
 /* The list's section name stays in the first row; the systems or games scroll under it. */
 static PSX3D_COLD const char *section_label(const shelf_view *v)
 {
@@ -69,6 +78,7 @@ static PSX3D_COLD const char *list_key(unsigned key)
  default:return "";
  }
 }
+#endif
 static PSX3D_COLD void played_line(const shelf_box *b, char *out, size_t cap)
 {
  if(!b || !b->last){snprintf(out,cap,"Not played yet");return;}
@@ -85,10 +95,12 @@ static PSX3D_COLD const shelf_box *focus_game(const shelf_view *v)
  int i=v->sel[r];
  return &v->rows[r].box[i>=0 && i<v->rows[r].n ? i : 0];
 }
+#if !defined(__3DS__) || defined(BB_UI_FIXTURES) || defined(BB_UI_TRACE_HOST)
 static PSX3D_COLD bool list_notice(const shelf_view *v)
 {
  return v->notice && v->t-v->notice_t<UI_LOOK_NOTICE_TIME;
 }
+#ifndef __3DS__
 static PSX3D_COLD void list_scroll(flist_t *list,int selected,int count,int visible)
 {
  flist_update(list,selected,count,visible);
@@ -96,6 +108,7 @@ static PSX3D_COLD void list_scroll(flist_t *list,int selected,int count,int visi
  int first=selected-visible+1;
  if(first>list->scroll_target){list->scroll=list->scroll_target=first;list->scroll_v=0;}
 }
+#endif
 /* The letter strip of an A-Z game list, beside the section name. */
 static PSX3D_COLD bool list_letters(const shelf_view *v, letter_strip_place *at)
 {
@@ -137,6 +150,7 @@ PSX3D_COLD int list_look_home_hit(const bb_home_picture *h, int x, int y)
  }
  return -1;
 }
+#endif
 /* Up and Down follow the entry order; the tile grid also has two side-by-side pairs. */
 PSX3D_COLD int list_look_home_move(const bb_home_picture *h, int direction)
 {

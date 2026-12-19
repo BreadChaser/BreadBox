@@ -17,6 +17,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include "bb_paths.h"
 extern u32 playlog_latest(void);
 extern char *playlog_import_psx3d_read(const char *);
 extern bool playlog_import_psx3d_apply(const char *);
@@ -52,7 +53,7 @@ static PSX3D_COLD void say(const char *text)
  * a durable finished receipt. Only importer-owned destination files change. */
 PSX3D_COLD void breadbox_import_init(void)
 {
- recovered=psx_import_recover(APP_SD_ROOT);
+ recovered=psx_import_recover(BBP_ROOT);
  if(!recovered)say("PSX3D recovery: free SD space");
 }
 PSX3D_COLD bool breadbox_import_busy(void){return job!=NULL || __atomic_load_n(&retiring,__ATOMIC_ACQUIRE)!=0;}
@@ -70,7 +71,7 @@ static PSX3D_COLD void release(import_job *j,bool on_worker)
   psx_import_close(j->cursor);free(j->history);if(j->writer)bb_writer_end();if(j->retired)__atomic_sub_fetch(&retiring,1,__ATOMIC_RELEASE);free(j);}
 }
 static PSX3D_COLD bool read_history(void *ctx)
-{import_job *j=ctx;j->history=playlog_import_psx3d_read(APP_LEGACY_PSX3D_ROOT "/saves/playlog.ini");return j->history!=NULL;}
+{import_job *j=ctx;j->history=playlog_import_psx3d_read(BBP_LEGACY_PLAYLOG_FILE);return j->history!=NULL;}
 static PSX3D_COLD bool commit_history(void *ctx)
 {(void)ctx;return playlog_import_psx3d_commit();}
 static PSX3D_COLD bool finish_manifest(void *ctx)
@@ -84,7 +85,7 @@ static PSX3D_COLD void worker(void *ctx)
  if(__atomic_load_n(&j->cancelled,__ATOMIC_ACQUIRE) || bb_index_cancelled()) {
   j->result.interrupted=true;j->final=!j->cursor || psx_import_cancel_step(j->cursor);
  } else if(j->phase==0) {
-  if(!j->cursor){errno=0;j->cursor=psx_import_open(APP_LEGACY_PSX3D_ROOT,APP_SD_ROOT,j->force);}
+  if(!j->cursor){errno=0;j->cursor=psx_import_open(APP_LEGACY_PSX3D_ROOT,BBP_ROOT,j->force);}
   if(!j->cursor && errno==ENOMEM){
    if(!j->memory_wait)log_printf("import: waiting for validation memory\n");
    j->memory_wait=true;
@@ -103,15 +104,15 @@ static PSX3D_COLD void worker(void *ctx)
   }
  } else if(j->phase==1) {
   bool ok;if(!psx_import_task_step(j->cursor,read_history,j,&ok))goto measured;
-  if(!ok){j->final=true;log_printf("import: failure op=read-playlog path=%s errno=%d\n",APP_LEGACY_PSX3D_ROOT "/saves/playlog.ini",errno);j->result.failed++;}
+  if(!ok){j->final=true;log_printf("import: failure op=read-playlog path=%s errno=%d\n",BBP_LEGACY_PLAYLOG_FILE,errno);j->result.failed++;}
   psx_import_cursor_continue(j->cursor,&j->resume);j->phase=2;
  } else if(j->phase==3 && j->changed) {
   bool ok;errno=0;if(!psx_import_task_step(j->cursor,commit_history,j,&ok))goto measured;
-  if(!ok){log_printf("import: failure op=commit-playlog path=%s errno=%d\n",APP_SD_ROOT "/saves/playlog.ini",errno);j->result.failed++;if(errno==ENOSPC)j->result.no_space=true;}
+  if(!ok){log_printf("import: failure op=commit-playlog path=%s errno=%d\n",BBP_PLAYLOG_FILE,errno);j->result.failed++;if(errno==ENOSPC)j->result.no_space=true;}
   j->phase=4;
  } else {
   bool ok=true;errno=0;if(!j->result.failed && !psx_import_task_step(j->cursor,finish_manifest,j,&ok))goto measured;
-  if(!ok){log_printf("import: failure op=publish-manifest path=%s errno=%d\n",APP_SD_ROOT "/import/psx3d/finished",errno);j->result.failed++;if(errno==ENOSPC)j->result.no_space=true;}
+  if(!ok){log_printf("import: failure op=publish-manifest path=%s errno=%d\n",BBP_IMPORT_FINISHED_FILE,errno);j->result.failed++;if(errno==ENOSPC)j->result.no_space=true;}
   j->final=true;
  }
  /* Cancellation unwinds open handles on the worker too. Include that close
@@ -175,6 +176,7 @@ PSX3D_COLD void breadbox_import_poll(void)
   if(job->final) {
    psx_import_result r=job->result;release(job,false);job=NULL;finished=!r.interrupted;
    brought|=r.kinds|(config_psx3d_imported?PSX_IMPORT_SETTINGS:0u);
+   if(r.copied)bb_later_continue_changed();   /* an imported state may replace the active Continue point under an unchanged last game */
    if(r.failed)say(r.no_space?"PSX3D import: SD card full":"PSX3D import: retry in Files");
    else if(r.copied || config_psx3d_imported) {
     /* every file that came over, the settings file (config_import_psx3d, once) included */
@@ -190,7 +192,7 @@ PSX3D_COLD void breadbox_import_poll(void)
    job->retry_at=0;
   } else if(job->phase==2) {
    /* Owned text handoff: no filesystem read or table mutation on the worker. */
-   if(!playlog_import_psx3d_apply(job->history)){log_printf("import: failure op=apply-playlog path=%s errno=%d\n",APP_LEGACY_PSX3D_ROOT "/saves/playlog.ini",errno);job->result.failed++;}
+   if(!playlog_import_psx3d_apply(job->history)){log_printf("import: failure op=apply-playlog path=%s errno=%d\n",BBP_LEGACY_PLAYLOG_FILE,errno);job->result.failed++;}
    free(job->history);job->history=NULL;
    u32 last=playlog_last(job->resume.save[0]?job->resume.save:job->resume.state);
    if(job->resume.saved>last)last=job->resume.saved;

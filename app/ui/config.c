@@ -18,6 +18,9 @@
 #include "app_paths.h"
 #include "app_log.h"
 #include "app_config.h"
+#include "config_write.h"
+#include "config_customize.h"
+#include "bb_smallheap.h"
 #include "whatsnew.h"
 #include "cold_code.h"
 #include "core_options.h"
@@ -30,6 +33,10 @@
 #include "games_dir.h"
 #include "app_main.h"
 #include "control_model.h"
+#include "control_record.h"
+#if defined(__3DS__) || defined(TEST_BUTTON_WRAPPERS)
+#include "bb_feature_ui.h"
+#endif
 #include "widescreen.h"
 #include "audio_resample.h"
 #include "system_3d.h"
@@ -40,6 +47,14 @@ static const char seen_format[] __attribute__((section(".gnu.linkonce.r.bb_seen_
 
 psx3d_config g_cfg;
 char config_seen_version[BB_SEEN_VERSION_CAP];
+
+/* Player overrides for the bottom-screen action rail (-1 = follow theme pack default). */
+static int rail_side_pref BB_MENU_DATA = -1;
+static int rail_labels_pref BB_MENU_DATA = -1;
+static int button_style_pref BB_MENU_DATA = -1;
+static int paper_style_pref BB_MENU_DATA = -1;   /* Customize > Paper: -1 Theme, 0 Notebook, 1 Blue grid, 2 Black sketchbook, 3 Green ledger */
+static const char *const paper_style_names[] = { "notebook", "blue-grid", "black-sketchbook", "green-ledger" };
+static int auto_dim_pref BB_MENU_DATA = 1;
 
 static struct { char *key, *value; } ovr[MAX_OVERRIDES];
 static int novr;
@@ -73,6 +88,9 @@ void config_set_user_core_override(const char *key, const char *value)
 
 // While a game runs its own screen mode is in effect; config.ini keeps the
 // default for games that don't have one (see config_game_begin).
+static unsigned map_singles BB_LATE_BSS;
+static const int *pending_maps BB_LATE_BSS;
+static unsigned pending_restore BB_LATE_BSS;
 static bool in_game;
 bool config_in_game(void) { return in_game; }
 static int default_screen;
@@ -112,7 +130,7 @@ static int factory(const char *key)
 {
 	static const char *const words[][2] = {
 		{ "smooth", "off|on" }, { "show_fps", "off|fps|detailed" }, { "stereo", "off|screen|real" }, { "stereo_style", "real|screen" },
-		{ "sounds", "off|on" }, { "music", "off|on" }, { "touch_click_left", "right|left" },
+		{ "sounds", "off|on" }, { "music", "off|on" },
 		{ "screen", "original|stretch|widescreen" }, { "controller", "digital|analog" }, { "rewind", "off|on" },
 	};
 	for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
@@ -157,9 +175,8 @@ const char *const hand_skin_name[HAND_SKINS] = { "Light", "Medium", "Dark", "Dee
 const char *const hand_glove_id[HAND_GLOVES] = { "none", "knit", "leather", "fingerless", "work", "mittens" };
 const char *const hand_glove_name[HAND_GLOVES] = { "No gloves", "Knit", "Leather", "Fingerless", "Work gloves", "Mittens" };
 
-static void room_defaults(void)
+static void hands_defaults(void)
 {
- g_cfg.theme=THEME_FACTORY();
  g_cfg.hand_skin=1;g_cfg.hand_glove=0;
 }
 static void set_defaults(void)
@@ -167,17 +184,22 @@ static void set_defaults(void)
 	memset(&g_cfg, 0, sizeof(g_cfg));
 	strcpy(g_cfg.last_dir, "sdmc:/");
 	g_cfg.smooth = factory("smooth");
-	room_defaults();
-	theme_menu_refresh();
+	theme_select(THEME_FACTORY());
+	hands_defaults();
+	rail_side_pref = -1;
+	rail_labels_pref = -1;
+	button_style_pref = -1;
+	config_customize_clear();
+	paper_style_pref = -1;
+	auto_dim_pref = 1;
 	g_cfg.show_fps = factory("show_fps");
 	g_cfg.stereo = factory("stereo");
 	g_cfg.stereo_screen = factory("stereo_style");
 	g_cfg.sounds = factory("sounds");
 	g_cfg.music = factory("music");
-	g_cfg.touch_click_left = factory("touch_click_left");
 	g_cfg.stretch = factory("screen") == 1;
 	g_cfg.controller = factory("controller");
-	g_cfg.bottom_off = 1;
+	g_cfg.bottom_off = 0;
 	// Forced on (defaults.ini): only used when sound runs low.
 	g_cfg.audio_stretch = defaults_word("audio_stretch", "off|on", 1) ? AUDIO_STRETCH_MAX : 0;
 	g_cfg.touch_stick = -1;
@@ -245,7 +267,9 @@ static bool config_apply_entry(const char *k,const char *v,bool import)
 		if (!import) config_welcome = atoi(v) ? 1 : 0;
 		return true;
 	}
-	if (strcmp(k, "touch_slots") && strcmp(k, "settings_format")) config_user_changed(k);
+	if (!strcmp(k,"settings_format"))return true;
+	if (!strcmp(k,"map_singles")) { map_singles=atoi(v); return true; }
+	if (strcmp(k, "touch_slots")) config_user_changed(k);
 
 	if (strncmp(k, "core.", 5) == 0) {
 		bool stored;
@@ -265,8 +289,6 @@ static bool config_apply_entry(const char *k,const char *v,bool import)
 		input_hotkey_load(1, v);
 	else if (strcmp(k, "touch_stick") == 0)
 		g_cfg.touch_stick = atoi(v);
-	else if (strcmp(k, "touch_click_left") == 0)
-		g_cfg.touch_click_left = atoi(v) == 1;
 	else if (strcmp(k, "last_dir") == 0)
 		snprintf(g_cfg.last_dir, sizeof(g_cfg.last_dir), "%s", v);
 	else if (strcmp(k, "games_dir") == 0)
@@ -281,8 +303,6 @@ static bool config_apply_entry(const char *k,const char *v,bool import)
 		snprintf(g_cfg.last_game_path, sizeof(g_cfg.last_game_path), "%s", v);
 	else if (strcmp(k, "stretch") == 0)
 		g_cfg.stretch = atoi(v) != 0;
-	else if (strcmp(k, "bottom_off") == 0)
-		g_cfg.bottom_off = atoi(v) != 0;
 	else if (strcmp(k, "controller") == 0)
 		g_cfg.controller = atoi(v) == 1;
 	else if (strcmp(k, "debug") == 0)
@@ -300,6 +320,31 @@ static bool config_apply_entry(const char *k,const char *v,bool import)
 	}
 	else if (strcmp(k, "theme") == 0) {
 		g_cfg.theme = theme_from_saved_id(v);   // a room style; retired themes (rustic-room, dark, ...) are Day
+	}
+	else if (strcmp(k, "action_rail_side") == 0) {
+		if (!strcmp(v, "left") || !strcmp(v, "0")) rail_side_pref = 0;
+		else if (!strcmp(v, "right") || !strcmp(v, "1")) rail_side_pref = 1;
+		else rail_side_pref = -1;
+	}
+	else if (strcmp(k, "action_rail_labels") == 0) {
+		if (!strcmp(v, "0") || !strcmp(v, "off") || !strcmp(v, "false")) rail_labels_pref = 0;
+		else if (!strcmp(v, "1") || !strcmp(v, "on") || !strcmp(v, "true")) rail_labels_pref = 1;
+		else rail_labels_pref = -1;
+	}
+	else if (strcmp(k, "action_rail_style") == 0) {
+		if (!strcmp(v, "hand") || !strcmp(v, "sketch") || !strcmp(v, "0")) button_style_pref = 0;
+		else if (!strcmp(v, "clean") || !strcmp(v, "1")) button_style_pref = 1;
+		else button_style_pref = -1;
+	}
+	else if (config_customize_parse(k, v)) { /* Customize > Font / Icons (config_customize.c) */ }
+	else if (strcmp(k, "paper_style") == 0) {
+		paper_style_pref = -1;
+		for (int i = 0; i < 4; i++)
+			if (!strcmp(v, paper_style_names[i]) || (v[0] == '0' + i && !v[1])) paper_style_pref = i;
+	}
+	else if (strcmp(k, "auto_dim_bottom") == 0) {
+		if (!strcmp(v, "0") || !strcmp(v, "off") || !strcmp(v, "false")) auto_dim_pref = 0;
+		else auto_dim_pref = 1;
 	}
 	return true;
 }
@@ -345,11 +390,13 @@ static config_result config_parse(FILE *f, bool import, config_entry **entries)
     continue;
    }
   }
+  if(!import && !strncmp(line,"map_",4) && (!len || line[len-1]!='\n')){complete=false;break;}
   char *k=trim(line),*eq=strchr(k,'=');
   if(*k=='#' || *k==';' || !eq)continue;
   *eq=0;
   char *v=trim(eq+1);
   k=trim(k);
+  if(!import && !control_record_valid(k,v)){complete=false;break;}
   if(retired(k) || (!strncmp(k,"core.",5) && forced_core(k+5)) || (import && !importable(k,v)))continue;
   size_t key_size=strlen(k)+1,value_size=strlen(v)+1;
   config_entry *entry=malloc(sizeof(*entry)+key_size+value_size);
@@ -365,32 +412,15 @@ static config_result config_parse(FILE *f, bool import, config_entry **entries)
  return complete?CONFIG_READ:CONFIG_PARTIAL;
 }
 
-/* One cold scan preserves legacy per-game and per-system handedness. */
-static bool legacy_left_file(const char *path)
-{
- FILE *f=safe_text_open(path,CONFIG_FILE_MAX);if(!f)return false;
- char line[160],key[64];int value;bool left=false;
- while(fgets(line,sizeof(line),f))if(sscanf(line,"%63[^=]=%d",key,&value)==2 && value &&
-  (!strcmp(key,"touch_click_left") || !strcmp(key,"touch_side")))left=true;
- fclose(f);return left;
-}
-static bool legacy_left_dir(const char *path)
-{
- DIR *d=opendir(path);if(!d)return false;struct dirent *entry;bool left=false;
- while((entry=readdir(d))) {
-  size_t n=strlen(entry->d_name);if(n<4 || strcmp(entry->d_name+n-4,".ini"))continue;
-  char file[PATH_LEN+512];snprintf(file,sizeof(file),"%s/%s",path,entry->d_name);
-  if(legacy_left_file(file)){left=true;break;}
- }
- closedir(d);return left;
-}
+/* The menu choice already has the right meaning. Retire the old play-only
+ * override without turning an inherited theme default into an explicit choice. */
 static void migrate_touch_side(void)
 {
- const char *marker=APP_SD_ROOT "/config/touch-side-migrated-v1";
+ if(bbp_family_blocked(true))return;
+ const char *marker=bbp_touch_side_marker();
  FILE *f=fopen(marker,"r");if(f){fclose(f);return;}
- bool left=g_cfg.touch_click_left || legacy_left_file(PSX3D_CONFIG) || legacy_left_dir(APP_SD_ROOT "/games") || legacy_left_dir(APP_SD_ROOT "/config");
- if(left){g_cfg.touch_click_left=1;config_user_changed("touch_click_left");config_save();}
- mkdir(APP_SD_ROOT "/config",0777);f=safe_begin(marker);
+ if(user_has("touch_click_left") && !config_save_sync())return;
+ mkdir(bbp_settings_dir(),0777);f=safe_begin(marker);
  if(f){fputs("1\n",f);safe_finish(f,marker,true);}
 }
 
@@ -399,35 +429,78 @@ static config_result config_status = CONFIG_UNREADABLE;
 static void config_defaults_for_load(void)
 {
  clear_overrides();
- nuser=0;
+ nuser=0;map_singles=0;
  set_defaults();
  config_welcome=-1;
  config_seen_version[0]=0;
 }
 
+#if BB_PROGRESS_PATHS
+static BB_MENU_CODE config_result config_read_at(const char *path, config_entry **entries)
+{
+ char bak[SAFE_PATH_CAP], tmp[SAFE_PATH_CAP];
+ if(snprintf(bak,sizeof bak,"%s.bak",path)>=(int)sizeof bak || snprintf(tmp,sizeof tmp,"%s.tmp",path)>=(int)sizeof tmp)
+  return CONFIG_UNREADABLE;
+ safe_text_result_t checked=safe_text_recover_prepare(path,CONFIG_FILE_MAX);
+ FILE *f=checked==SAFE_TEXT_READY?fopen(path,"r"):NULL;
+ if(f)return config_parse(f,false,entries);
+ if(checked!=SAFE_TEXT_MISSING && checked!=SAFE_TEXT_PARKED)return CONFIG_UNREADABLE;
+
+ checked=safe_text_recover_prepare(bak,CONFIG_FILE_MAX);
+ f=checked==SAFE_TEXT_READY?fopen(bak,"r"):NULL;
+ if(!f){
+  if(checked!=SAFE_TEXT_MISSING && checked!=SAFE_TEXT_PARKED)return CONFIG_UNREADABLE;
+  safe_name_t temp=safe_name(tmp,NULL);
+  return temp==SAFE_NAME_ABSENT?CONFIG_MISSING:temp==SAFE_NAME_PRESENT?CONFIG_PARTIAL:CONFIG_UNREADABLE;
+ }
+ config_result result=config_parse(f,false,entries);
+ /* Text .tmp may be incomplete. Restore only the fully read backup, and
+  * leave its original name on any failure. */
+ if(result==CONFIG_READ &&
+    (safe_name(path,NULL)!=SAFE_NAME_ABSENT || rename(bak,path)))
+  result=CONFIG_UNREADABLE;
+ return result;
+}
+static BB_MENU_CODE bool config_any_at(const char *path, bool require_stat)
+{
+ static const char *const suffix[] = {"", ".bak", ".tmp"};
+ char name[SAFE_PATH_CAP];
+ for(unsigned i=0;i<3;i++){
+  if(snprintf(name,sizeof name,"%s%s",path,suffix[i])>=(int)sizeof name)return true;
+  if(require_stat){struct stat st; if(!stat(name,&st))return true;}
+  else if(safe_name(name,NULL)!=SAFE_NAME_ABSENT)return true;
+ }
+ return false;
+}
+#endif
+
 /* A settings file is small text. Do not open a directory or walk an
  * unbounded file at boot; preserve such entries under the first .bad name. */
 static BB_MENU_CODE config_result config_read(config_entry **entries)
 {
-	safe_text_result_t checked=safe_text_recover_prepare(PSX3D_CONFIG,CONFIG_FILE_MAX);
-	FILE *f=checked==SAFE_TEXT_READY?fopen(PSX3D_CONFIG,"r"):NULL;
+#if BB_PROGRESS_PATHS
+	return config_read_at(bbp_config_file(), entries);
+#else
+	safe_text_result_t checked=safe_text_recover_prepare(BBP_CONFIG_FILE,CONFIG_FILE_MAX);
+	FILE *f=checked==SAFE_TEXT_READY?fopen(BBP_CONFIG_FILE,"r"):NULL;
  if(f)return config_parse(f,false,entries);
 	if(checked!=SAFE_TEXT_MISSING && checked!=SAFE_TEXT_PARKED)return CONFIG_UNREADABLE;
 
-	checked=safe_text_recover_prepare(PSX3D_CONFIG ".bak",CONFIG_FILE_MAX);
-	f=checked==SAFE_TEXT_READY?fopen(PSX3D_CONFIG ".bak","r"):NULL;
+	checked=safe_text_recover_prepare(BBP_CONFIG_FILE ".bak",CONFIG_FILE_MAX);
+	f=checked==SAFE_TEXT_READY?fopen(BBP_CONFIG_FILE ".bak","r"):NULL;
  if(!f){
 	  if(checked!=SAFE_TEXT_MISSING && checked!=SAFE_TEXT_PARKED)return CONFIG_UNREADABLE;
-  safe_name_t tmp=safe_name(PSX3D_CONFIG ".tmp",NULL);
+  safe_name_t tmp=safe_name(BBP_CONFIG_FILE ".tmp",NULL);
   return tmp==SAFE_NAME_ABSENT?CONFIG_MISSING:tmp==SAFE_NAME_PRESENT?CONFIG_PARTIAL:CONFIG_UNREADABLE;
  }
  config_result result=config_parse(f,false,entries);
  /* Text .tmp may be incomplete. Restore only the fully read backup, and
   * leave its original name on any failure. */
  if(result==CONFIG_READ &&
-    (safe_name(PSX3D_CONFIG,NULL)!=SAFE_NAME_ABSENT || rename(PSX3D_CONFIG ".bak",PSX3D_CONFIG)))
+    (safe_name(BBP_CONFIG_FILE,NULL)!=SAFE_NAME_ABSENT || rename(BBP_CONFIG_FILE ".bak",BBP_CONFIG_FILE)))
   result=CONFIG_UNREADABLE;
  return result;
+#endif
 }
 
 BB_MENU_CODE config_result config_load(void)
@@ -441,7 +514,7 @@ BB_MENU_CODE config_result config_load(void)
  }
  if(g_cfg.touch_stick < -1 || g_cfg.touch_stick > 1)g_cfg.touch_stick=-1;
  theme_menu_refresh();
- g_cfg.bottom_off=1;
+ g_cfg.bottom_off = 0;
  config_sync_stereo();
  if(config_status==CONFIG_UNREADABLE || config_status==CONFIG_PARTIAL)
   log_printf("config: %s; writes disabled\n",config_status==CONFIG_PARTIAL?"incomplete read":"unreadable");
@@ -453,7 +526,7 @@ bool config_recover_defaults(void)
 {
  if(config_status!=CONFIG_UNREADABLE && config_status!=CONFIG_PARTIAL)return false;
  if(sw_o3ds || !bb_writer_begin())return false;
- bool parked=safe_set_aside(PSX3D_CONFIG);
+ bool parked=safe_set_aside(bbp_config_file());
  bb_writer_end();
  if(!parked)return false;
  config_status=CONFIG_MISSING;
@@ -473,24 +546,33 @@ void config_migrate_touch_side(void)
  * of its own; a file over CONFIG_IMPORT_MAX is left alone. */
 PSX3D_COLD bool config_present(void)
 {
-	static const char *const mine[] = { PSX3D_CONFIG, PSX3D_CONFIG ".bak", PSX3D_CONFIG ".tmp" };
+#if BB_PROGRESS_PATHS
+	return config_any_at(bbp_config_file(), true);
+#else
+	static const char *const mine[] = { BBP_CONFIG_FILE, BBP_CONFIG_FILE ".bak", BBP_CONFIG_FILE ".tmp" };
 	struct stat st;
 	for (unsigned i = 0; i < 3; i++)
 		if (!stat(mine[i], &st))
 			return true;
 	return false;
+#endif
 }
 
 bool config_import_psx3d(void)
 {
 	struct stat st;
-	if (config_present() || safe_name(PSX3D_CONFIG,NULL)!=SAFE_NAME_ABSENT ||
-	    safe_name(PSX3D_CONFIG ".bak",NULL)!=SAFE_NAME_ABSENT ||
-	    safe_name(PSX3D_CONFIG ".tmp",NULL)!=SAFE_NAME_ABSENT)
+#if BB_PROGRESS_PATHS
+	if (config_present() || config_any_at(bbp_config_file(), false))
 		return false;
-	FILE *in = fopen(APP_LEGACY_PSX3D_ROOT "/config.ini", "r");
+#else
+	if (config_present() || safe_name(BBP_CONFIG_FILE,NULL)!=SAFE_NAME_ABSENT ||
+	    safe_name(BBP_CONFIG_FILE ".bak",NULL)!=SAFE_NAME_ABSENT ||
+	    safe_name(BBP_CONFIG_FILE ".tmp",NULL)!=SAFE_NAME_ABSENT)
+		return false;
+#endif
+	FILE *in = fopen(BBP_LEGACY_CONFIG_FILE, "r");
 	if (!in)
-		in = fopen(APP_LEGACY_PSX3D_ROOT "/config.ini.bak", "r");
+		in = fopen(BBP_LEGACY_CONFIG_FILE ".bak", "r");
 	if (!in)
 		return false;
 	if (!fstat(fileno(in), &st) && st.st_size > CONFIG_IMPORT_MAX) {
@@ -552,13 +634,24 @@ static BB_MENU_CODE char *config_text(void)
 		SAVE_INT("smooth", g_cfg.smooth, factory("smooth"));
 		SAVE_INT("show_fps", g_cfg.show_fps, factory("show_fps"));
 		SAVE_INT("stereo_style", g_cfg.stereo_screen, factory("stereo_style"));
-		if (g_cfg.theme != THEME_FACTORY())   // a look, not an intent: the default is never written
-			fprintf(f, "theme=%s\n", theme_get(g_cfg.theme)->id);
+		int saved_theme = theme_saved_index();
+		if (saved_theme != THEME_FACTORY())
+			fprintf(f, "theme=%s\n", theme_get(saved_theme)->id);
 		if (g_cfg.hand_skin != 1 && (unsigned)g_cfg.hand_skin < HAND_SKINS) fprintf(f, "hand_skin=%s\n", hand_skin_id[g_cfg.hand_skin]);
 		if (g_cfg.hand_glove > 0 && g_cfg.hand_glove < HAND_GLOVES) fprintf(f, "hand_gloves=%s\n", hand_glove_id[g_cfg.hand_glove]);
+		if (rail_side_pref == 0 || rail_side_pref == 1)
+			fprintf(f, "action_rail_side=%s\n", rail_side_pref ? "right" : "left");
+		if (rail_labels_pref == 0 || rail_labels_pref == 1)
+			fprintf(f, "action_rail_labels=%d\n", rail_labels_pref ? 1 : 0);
+		if (button_style_pref == 0 || button_style_pref == 1)
+			fprintf(f, "action_rail_style=%s\n", button_style_pref ? "clean" : "hand");
+		config_customize_write(f);
+		if (paper_style_pref >= 0 && paper_style_pref < 4)
+			fprintf(f, "paper_style=%s\n", paper_style_names[paper_style_pref]);
+		if (user_has("auto_dim_bottom") || auto_dim_pref != 1)
+			fprintf(f, "auto_dim_bottom=%d\n", auto_dim_pref ? 1 : 0);
 		SAVE_INT("stretch", screen == 1, factory("screen") == 1);
-		SAVE_INT("touch_stick", in_game ? default_touch_stick : g_cfg.touch_stick, -1);
-		SAVE_INT("touch_click_left", g_cfg.touch_click_left, factory("touch_click_left"));
+		SAVE_INT("touch_stick", in_game ? default_touch_stick : pending_maps ? pending_maps[CONTROL_STICK] : g_cfg.touch_stick, -1);
 		SAVE_INT("controller", in_game ? default_controller : g_cfg.controller, factory("controller"));
 		for (int i = 0; i < INPUT_HOTKEY_N; i++) {
 			int v = in_game ? default_hotkeys[i] : input_hotkey_get(i);
@@ -567,10 +660,12 @@ static BB_MENU_CODE char *config_text(void)
 		}
 		for (int i = 0; i < INPUT_REMAP_N; i++) {
 			char key[64]; snprintf(key, sizeof(key), "map_%s", input_map_key_name(i));
-			int v = in_game ? default_maps[i] : input_map_raw(i);
+			int v = in_game ? default_maps[i] : pending_maps ? pending_maps[i] : input_map_raw(i);
 			int factory = i >= INPUT_PHYSICAL_N ? INPUT_BIND_PRESET : input_map_factory(i);
-			if (user_has(key) || v != factory) fprintf(f, "%s=%d\n", key, v);
+			if ((user_has(key) && !(pending_restore&(1u<<i))) || v != factory) fprintf(f, "%s=%d\n", key, v);
 		}
+  unsigned singles=pending_maps?(unsigned)pending_maps[CONTROL_SINGLES]:map_singles;
+  if(singles)fprintf(f,"map_singles=%u\n",singles);
 	#undef SAVE_INT
 		if (g_cfg.debug)
 			fprintf(f, "debug=1\n");
@@ -614,11 +709,6 @@ static size_t config_asked_length BB_LATE_BSS;
 static bool config_asked_known BB_LATE_BSS;   /* written by the menu thread only (atomic, as above). false: what the card holds is not known */
 
 static const char config_unwritten_log[] BB_MENU_CONST = "config: settings NOT written (%d tries): kept to write again\n";
-static BB_MENU_CODE bool config_write(const config_job *job)
-{
-	FILE *f = safe_begin(PSX3D_CONFIG);
-	return f && safe_finish(f, PSX3D_CONFIG, fwrite(job->text, 1, job->length, f) == job->length);
-}
 static BB_MENU_CODE void config_write_run(void *unused)
 {
 	(void)unused;
@@ -635,7 +725,7 @@ static BB_MENU_CODE void config_write_run(void *unused)
 #ifdef __3DS__
 			if (i) svcSleepThread(100000000LL);   /* a busy or briefly failing card: try again shortly */
 #endif
-			ok = config_write(job);
+			ok = config_write(job->text, job->length);
 		}
 		if (ok) __atomic_store_n(&config_written_seq, job->seq, __ATOMIC_RELEASE);
 		else {
@@ -664,7 +754,7 @@ static BB_MENU_CODE void config_remember_loaded(void)
 }
 static BB_MENU_CODE bool config_writable(void) {return (config_status == CONFIG_READ || config_status == CONFIG_MISSING) && !sw_o3ds;}
 
-BB_MENU_CODE void config_save(void)
+static BB_MENU_CODE void config_queue_save(bool closing)
 {
 	if (!config_writable()) return;
 	char *text = config_text();
@@ -695,8 +785,16 @@ BB_MENU_CODE void config_save(void)
 	uintptr_t old = __atomic_exchange_n(&config_word, (uintptr_t)job | CONFIG_JOB, __ATOMIC_ACQ_REL);
 	if (old & ~(uintptr_t)CONFIG_JOB) free((void *)(old & ~(uintptr_t)CONFIG_JOB));   /* not taken yet: replaced by the newer text */
 	if (old) bb_writer_end();   /* the running job writes it; it already holds a reservation */
-	else bb_later(config_write_run, NULL);
+	else if (!closing) bb_later(BB_JOB_SETTINGS, config_write_run, NULL);
+	else if (!bb_later_try(BB_JOB_SETTINGS, config_write_run, NULL)) {
+		__atomic_store_n(&config_word, 0, __ATOMIC_RELEASE);
+		config_forget_written();
+		free(job);
+		bb_writer_end();
+	}
 }
+BB_MENU_CODE void config_save(void) { config_queue_save(false); }
+BB_MENU_CODE void config_save_on_exit(void) { config_queue_save(true); }
 /* True when the newest settings asked for are on the card whole. After bb_save_settle (the writer has ended) it is final. */
 BB_MENU_CODE bool config_last_save_ok(void)
 {
@@ -733,7 +831,7 @@ static void config_set_override(const char *key,const char *value,bool *stored)
 	    (!strcmp(value, "auto_threshold") || !strcmp(value, "fixed_interval"))) value = "auto";
 	for (int i = 0; i < novr; i++) {
 		if (strcmp(ovr[i].key, key) == 0) {
-			char *next = strdup(value);
+			char *next = bb_smallheap_dup(value);
 			if (!next) { *stored=false; return; }
 			free(ovr[i].value);
 			ovr[i].value = next;
@@ -741,7 +839,7 @@ static void config_set_override(const char *key,const char *value,bool *stored)
 		}
 	}
 	if (novr < MAX_OVERRIDES) {
-		char *next_key = strdup(key), *next_value = next_key ? strdup(value) : NULL;
+		char *next_key = bb_smallheap_dup(key), *next_value = next_key ? bb_smallheap_dup(value) : NULL;
 		if (!next_value) { free(next_key); *stored=false; return; }
 		ovr[novr].key = next_key;
 		ovr[novr].value = next_value;
@@ -763,17 +861,25 @@ void config_reset_defaults(void)
 {
 	if (in_game) return; // global reset is offered in the library
 	psx3d_config old = g_cfg;
-	char app_intent[16][64];int nintent=0;
- for(int i=0;i<nuser && nintent<16;i++) {
-  const char *k=user_keys[i];bool keep=!strcmp(k,"theme") || !strcmp(k,"hand_skin") || !strcmp(k,"hand_glove") || !strcmp(k,"sounds") || !strcmp(k,"music") || !strcmp(k,"debug") || !strcmp(k,"touch_click_left");
+	int old_rail_side = rail_side_pref;
+	int old_rail_labels = rail_labels_pref;
+	int old_button_style = button_style_pref;
+	char old_font[BB_CUSTOMIZE_ID_MAX], old_icons[BB_CUSTOMIZE_ID_MAX];
+	config_customize_keep(old_font, old_icons);
+	int old_paper_style = paper_style_pref;
+	int old_auto_dim = auto_dim_pref;
+	char app_intent[24][64];int nintent=0;
+ for(int i=0;i<nuser && nintent<24;i++) {
+  const char *k=user_keys[i];bool keep=!strcmp(k,"theme") || !strcmp(k,"hand_skin") || !strcmp(k,"hand_glove") || !strcmp(k,"sounds") || !strcmp(k,"music") || !strcmp(k,"debug") || !strcmp(k,"action_rail_side") || !strcmp(k,"action_rail_labels") || !strcmp(k,"action_rail_style") || config_customize_key(k) || !strcmp(k,"paper_style") || !strcmp(k,"auto_dim_bottom");
   for(int h=0;h<INPUT_HOTKEY_N;h++)if(!strcmp(k,input_hotkey_key_name(h)))keep=true;
   if(keep)snprintf(app_intent[nintent++],64,"%s",k);
  }
  int hotkeys[INPUT_HOTKEY_N];
 	for (int i = 0; i < INPUT_HOTKEY_N; i++)
 		hotkeys[i] = input_hotkey_get(i);
+	int saved_theme = theme_saved_index();
 	clear_overrides();
-	nuser = 0;
+	nuser = 0;map_singles=0;
 	set_defaults();
 	strcpy(g_cfg.last_dir, old.last_dir);
 	strcpy(g_cfg.games_dir, old.games_dir);
@@ -784,13 +890,20 @@ void config_reset_defaults(void)
 	// This is the PlayStation reset: the app's own values (look, hands, interface sound and music, developer tools)
 	// and the fast-forward / rewind hotkeys every system shares are not PlayStation settings and stay.
 	for(int i=0;i<nintent;i++)config_user_changed(app_intent[i]);
-	g_cfg.theme = old.theme;
+	theme_select(saved_theme);
+	if (old.theme != saved_theme) theme_show(old.theme);
 	g_cfg.hand_skin = old.hand_skin;
 	g_cfg.hand_glove = old.hand_glove;
 	g_cfg.sounds = old.sounds;
 	g_cfg.music = old.music;
 	g_cfg.debug = old.debug;
  g_cfg.touch_click_left=old.touch_click_left;
+	rail_side_pref = old_rail_side;
+	rail_labels_pref = old_rail_labels;
+	button_style_pref = old_button_style;
+	config_customize_restore(old_font, old_icons);
+	paper_style_pref = old_paper_style;
+	auto_dim_pref = old_auto_dim;
 	for (int i = 0; i < INPUT_HOTKEY_N; i++)
 		input_hotkey_set(i, hotkeys[i]);
 	theme_menu_refresh();
@@ -882,7 +995,7 @@ void config_set_screen_mode(int mode)
 // sdmc:/3ds/PSX3D/games.ini: "<game>=<screen mode>". Widescreen only suits
 // some games (others cull what they think is off-screen and the edges come
 // up empty), so the screen mode is remembered for each game.
-#define GAMES_INI PSX3D_DIR "/games.ini"
+#define GAMES_INI BBP_GAMES_INI_FILE
 #define GAMES_INI_MAX (1024 * 1024)   /* a bigger file is not read (and not rewritten) */
 
 static int game_screen_get(const char *game)
@@ -907,10 +1020,11 @@ static int game_screen_get(const char *game)
 }
 
 static char cur_game[PATH_LEN];
+BB_MENU_CODE const char *config_game_key(void){return in_game?cur_game:NULL;}
 static bool legacy_screen_override;
 
-// a game starts: use its own screen mode if it has one
-void config_game_begin(const char *game)
+/* Remember the global settings before reading a game’s overrides. */
+static __attribute__((noinline, section(".bb_menu.text.game_scope_snapshot"))) void game_scope_snapshot(const char *game)
 {
 	snprintf(cur_game, sizeof(cur_game), "%s", game);
 	default_screen = config_screen_mode();
@@ -921,7 +1035,10 @@ void config_game_begin(const char *game)
 	for (int i = 0; i < INPUT_HOTKEY_N; i++) default_hotkeys[i] = input_hotkey_get(i);
 	for (int i = 0; i < GAME_FIELDS; i++) default_fields[i] = *game_fields[i];
 	in_game = true;
-	gamecfg_load(game);
+}
+
+static __attribute__((noinline, section(".bb_menu.text.game_scope_apply"))) void game_scope_apply(const char *game)
+{
 	for (int i = 0; i < GAME_FIELDS; i++) *game_fields[i] = gamecfg_int(game_field_keys[i], default_fields[i]);
 	config_sync_stereo();
 	for (int i = 0; i < INPUT_HOTKEY_N; i++) {
@@ -947,6 +1064,26 @@ void config_game_begin(const char *game)
 		config_set_screen_mode(mode);
 	log_printf("screen: %d (%s)\n", config_screen_mode(), mode >= 0 ? "this game" : "default");
 }
+
+/* Launch already drained pending Settings writes. */
+void config_game_begin(const char *game)
+{
+ game_scope_snapshot(game);
+ gamecfg_load(game);
+ game_scope_apply(game);
+ /* Editing another game must never replace the running hotkey profile. */
+#if defined(__3DS__) || defined(TEST_BUTTON_WRAPPERS)
+ config_open_control_hotkeys(game);
+#endif
+}
+
+__attribute__((noinline,section(".bb_menu.text.config_game_edit_begin"))) void config_game_edit_begin(const char *game)
+{
+	game_scope_snapshot(game);
+	gamecfg_open(game);
+	game_scope_apply(game);
+}
+
 
 // the screen mode changed in the menu: remember it for this game
 void config_game_set_screen(int mode)
@@ -978,48 +1115,10 @@ void config_game_end(void)
 		config_set_screen_mode(default_screen);
 }
 
-// Store only differences, so untouched controls continue to inherit globals.
-void config_controls_save(void)
-{
-	if (!in_game) { config_save(); return; }
-	gamecfg_unset("touch_controls"); // replaced by independent slot bindings
-	gamecfg_unset("map_TOUCH_SELECT"); // obsolete: SELECT is a physical button
-	for (int i = 0; i < INPUT_HOTKEY_N; i++) {
-		const char *key = input_hotkey_key_name(i);
-		if (input_hotkey_get(i) == default_hotkeys[i]) gamecfg_unset(key);
-		else gamecfg_set(key, input_hotkey_combo_name(input_hotkey_get(i)));
-	}
-	for (int i = 0; i < INPUT_REMAP_N; i++) {
-		char key[32];
-		snprintf(key, sizeof(key), "map_%s", input_map_key_name(i));
-		if (input_map_raw(i) == default_maps[i]) gamecfg_unset(key);
-		else gamecfg_set_int(key, input_map_raw(i));
-	}
-	if (g_cfg.touch_stick == default_touch_stick) gamecfg_unset("touch_stick");
-	else gamecfg_set_int("touch_stick", g_cfg.touch_stick);
-}
-
-void config_controls_defaults(void)
-{
-	if (in_game) {
-		for (int i = 0; i < INPUT_REMAP_N; i++) input_map_set(i, default_maps[i]);
-		for (int i = 0; i < INPUT_HOTKEY_N; i++) input_hotkey_set(i, default_hotkeys[i]);
-		g_cfg.touch_stick = default_touch_stick;
-
-	} else {
-		for (int i = 0; i < INPUT_REMAP_N; i++) { char key[64]; snprintf(key, sizeof(key), "map_%s", input_map_key_name(i)); user_forget(key); }
-		for (int i = 0; i < INPUT_HOTKEY_N; i++) user_forget(input_hotkey_key_name(i));
-		user_forget("touch_stick"); user_forget("touch_click_left");
-		input_map_reset();
-		g_cfg.touch_stick = -1;
-		g_cfg.touch_click_left = 0;
-	}
-	config_controls_save();
-	input_touch_reset();
-}
+#include "config_controls.inc"
 
 // Remove the pre-0.2 screen entry too, otherwise it would reappear next launch.
-static bool forget_legacy_screen(void)
+static __attribute__((noinline, noclone, optimize("Os"))) bool forget_legacy_screen(void)
 {
 	safe_recover(GAMES_INI);
 	FILE *in = safe_text_open(GAMES_INI, GAMES_INI_MAX);
@@ -1168,7 +1267,7 @@ int config_controller(void)
 		return game_capabilities().controller;
 	return in_game ? default_controller : g_cfg.controller;
 }
-// Rewind (New 3DS, per game): on unless the player turned it off for this game.
+// Rewind (New 3DS, per game): off unless the player turned it on for this game.
 bool config_rewind_on(void)
 {
 	return g_new3ds && in_game && gamecfg_int("rewind", factory("rewind")) != 0;
@@ -1184,7 +1283,62 @@ void config_game_reset_advanced(const char *const *keys, int n)
 
 
 int control_side(void) {return g_cfg.touch_click_left;}
-void control_side_set(int left) {g_cfg.touch_click_left=!!left;config_save();}
+
+BB_MENU_CODE int config_rail_side(void) { return rail_side_pref; }
+BB_MENU_CODE void config_rail_side_set(int side)
+{
+	if (side == 0 || side == 1) {
+		rail_side_pref = side;
+		config_user_changed("action_rail_side");
+	} else {
+		rail_side_pref = -1;
+		user_forget("action_rail_side");
+	}
+	config_save();
+}
+BB_MENU_CODE int config_rail_labels(void) { return rail_labels_pref; }
+BB_MENU_CODE void config_rail_labels_set(int on)
+{
+	if (on == 0 || on == 1) {
+		rail_labels_pref = on;
+		config_user_changed("action_rail_labels");
+	} else {
+		rail_labels_pref = -1;
+		user_forget("action_rail_labels");
+	}
+	config_save();
+}
+BB_MENU_CODE int config_button_style(void) { return button_style_pref; }
+BB_MENU_CODE void config_button_style_set(int style)
+{
+	if (style == 0 || style == 1) {
+		button_style_pref = style;
+		config_user_changed("action_rail_style");
+	} else {
+		button_style_pref = -1;
+		user_forget("action_rail_style");
+	}
+	config_save();
+}
+BB_MENU_CODE int config_paper_style(void) { return paper_style_pref; }
+BB_MENU_CODE void config_paper_style_set(int paper)
+{
+	if (paper >= 0 && paper < 4) {
+		paper_style_pref = paper;
+		config_user_changed("paper_style");
+	} else {
+		paper_style_pref = -1;
+		user_forget("paper_style");
+	}
+	config_save();
+}
+BB_MENU_CODE int config_auto_dim(void) { return auto_dim_pref; }
+BB_MENU_CODE void config_auto_dim_set(int on)
+{
+	auto_dim_pref = on ? 1 : 0;
+	config_user_changed("auto_dim_bottom");
+	config_save();
+}
 
 bool config_setting_changed(const char *key){return key && user_has(key);}
 void config_user_forget(const char *key){user_forget(key);}
@@ -1197,22 +1351,28 @@ void config_core_default(const char *key)
  }
  options_mark_updated();
 }
-void config_room_defaults(void)
+void config_customize_defaults(void)
 {
- room_defaults();
+ hands_defaults();
+ rail_side_pref = -1;
+ rail_labels_pref = -1;
+ button_style_pref = -1;
+ config_customize_clear();
+ paper_style_pref = -1;
+ auto_dim_pref = 1;
  user_forget("theme");user_forget("hand_skin");user_forget("hand_gloves");
- theme_menu_refresh();config_save();
+ user_forget("action_rail_side");user_forget("action_rail_labels");user_forget("action_rail_style");user_forget("paper_style");user_forget("auto_dim_bottom");
+ config_save();
 }
 
 const char *bb_settings_hotkey_exception(int slot)
 {return in_game && slot>=0 && slot<INPUT_HOTKEY_N?gamecfg_get(input_hotkey_key_name(slot)):NULL;}
 int bb_settings_hotkey_get(int slot)
 { return slot>=0 && slot<INPUT_HOTKEY_N ? (in_game?default_hotkeys[slot]:input_hotkey_get(slot)):0; }
-static void shared_hotkey_change(int slot,int direction,bool reset
-#ifdef BB_RETRO_SPEED
- ,bool (*clashes)(void *, unsigned),void *context
-#endif
- )
+/* The Controls screen excludes the other speed shortcut as well as any
+ * system shortcuts. Customize has its own picker. Only save the final pair. */
+static void shared_hotkey_change(int slot,int direction,bool reset,bool controls,
+ bool (*clashes)(void *, unsigned),void *context)
 {
  if(slot<0 || slot>=INPUT_HOTKEY_N)return;
  int effective=input_hotkey_get(slot);
@@ -1220,14 +1380,13 @@ static void shared_hotkey_change(int slot,int direction,bool reset
  input_hotkey_set(slot,bb_settings_hotkey_get(slot));
  if(reset)input_hotkey_set(slot,input_hotkey_factory(slot));
  else {
-#ifdef BB_RETRO_SPEED
   int start=input_hotkey_get(slot);
-  do {
+  int other=controls?bb_settings_hotkey_get(1-slot):0;
+  for(;;) {
    input_hotkey_cycle(slot,direction);
-  } while(clashes && input_hotkey_get(slot)!=start && clashes(context,input_hotkey_mask(slot)));
-#else
-  input_hotkey_cycle(slot,direction);
-#endif
+   int next=input_hotkey_get(slot);
+   if(!next || next==start || (next!=other && (!clashes || !clashes(context,input_hotkey_mask(slot)))))break;
+  }
  }
  if(in_game){default_hotkeys[slot]=input_hotkey_get(slot);if(exception)input_hotkey_set(slot,effective);}
  config_user_changed(input_hotkey_key_name(slot));config_save();
@@ -1235,11 +1394,8 @@ static void shared_hotkey_change(int slot,int direction,bool reset
 #ifdef BB_RETRO_SPEED
 BB_MENU_CODE void bb_settings_hotkey_cycle_filtered(int slot,int direction,
  bool (*clashes)(void *, unsigned),void *context)
-{shared_hotkey_change(slot,direction,false,clashes,context);}
-void bb_settings_hotkey_cycle(int slot,int direction){shared_hotkey_change(slot,direction,false,NULL,NULL);}
-void bb_settings_hotkey_default(int slot){shared_hotkey_change(slot,0,true,NULL,NULL);}
-#else
-void bb_settings_hotkey_cycle(int slot,int direction){shared_hotkey_change(slot,direction,false);}
-void bb_settings_hotkey_default(int slot){shared_hotkey_change(slot,0,true);}
+{shared_hotkey_change(slot,direction,false,true,clashes,context);}
 #endif
-
+BB_MENU_CODE void bb_settings_controls_cycle(int slot,int direction){shared_hotkey_change(slot,direction,false,true,NULL,NULL);}
+void bb_settings_hotkey_cycle(int slot,int direction){shared_hotkey_change(slot,direction,false,false,NULL,NULL);}
+void bb_settings_hotkey_default(int slot){shared_hotkey_change(slot,0,true,false,NULL,NULL);}

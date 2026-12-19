@@ -4,12 +4,13 @@
  * or damaged line is skipped on read; every complete line before it survives. */
 #ifndef BB_UPDATE_PHASE_H
 #define BB_UPDATE_PHASE_H
+#include "bb_paths.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #define BB_UPDATE_PHASE_MAX 32
 #define BB_UPDATE_PHASE_LINE 39 /* "BBUP1 SS PP RRRRRRRR TTTTTTTT HHHHHHHH\n" */
-#define BB_UPDATE_PHASE_PATH APP_SD_ROOT "/updates/phase.txt"
+#define BB_UPDATE_PHASE_PATH BBP_UPDATE_PHASE_FILE
 typedef enum {
  BB_UP_FLUSH=1, BB_UP_LOG_CLOSE, BB_UP_SECOND_SHA, BB_UP_RECEIPT,
  BB_UP_AM_START, BB_UP_WRITES_DONE, BB_UP_GPU_ACK, BB_UP_FINISH,

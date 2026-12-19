@@ -35,7 +35,7 @@ static struct { int hand_glove; } g_cfg;
 #define HANDS_PATH "hands"
 #define PROPS_PATH "props"
 static bool bb_later_done(bb_later_task *t) { (void)t; return true; }
-static void bb_later_read(bb_later_file *f) { f->state = BB_LATER_QUEUED; reads++; }
+static void bb_later_read_first(bb_later_file *f) { f->state = BB_LATER_QUEUED; reads++; }   /* ahead of the after-game bookkeeping */
 static int bb_later_state(bb_later_file *f) { return f->state; }
 static u64 clock_now = 1000000;
 static u64 svcGetSystemTick(void) { return clock_now; }

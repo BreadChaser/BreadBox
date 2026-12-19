@@ -34,7 +34,7 @@ nes_time_t const fixed_sprite_max_time = 0; // 1 * ((21 + 164) * scanline_len + 
 int const sprite_max_cpu_offset = 2420 + 3;
 
 ppu_time_t const t_to_v_time = 20 * scanline_len + 302;
-ppu_time_t const even_odd_time = 20 * scanline_len + 328;
+ppu_time_t const even_odd_time = 20 * scanline_len + 339; // BG enable is sampled here for the skipped dot (ppu_vbl_nmi 10)
 
 ppu_time_t const first_scanline_time = 21 * scanline_len + 60; // this can be varied
 ppu_time_t const first_hblank_time = 21 * scanline_len + 252;
@@ -43,6 +43,10 @@ ppu_time_t const earliest_sprite_max = sprite_max_cpu_offset * ppu_overclock;
 ppu_time_t const earliest_sprite_hit = 21 * scanline_len + 339; // needs to be 22 * scanline_len when fixed_sprite_max_time is set
 
 nes_time_t const vbl_end_time = 2272;
+// PPU clocks after VBL is set at which a $2002 read sees it cleared, and at
+// which a $2000 write no longer finds it set (checked with Blargg's ppu_vbl_nmi)
+ppu_time_t const vbl_clear_ppu = 6820;
+ppu_time_t const vbl_clear_nmi_ppu = 6819;
 ppu_time_t const max_frame_length = 262 * scanline_len;
 nes_time_t const earliest_vbl_end_time = max_frame_length / ppu_overclock - 10;
 
@@ -51,7 +55,7 @@ nes_time_t const earliest_vbl_end_time = max_frame_length / ppu_overclock - 10;
 void Nes_Ppu::render_bg_until_( nes_time_t cpu_time )
 {
 	ppu_time_t time = ppu_time( cpu_time );
-	ppu_time_t const frame_duration = scanline_len * 261;
+	ppu_time_t const frame_duration = scanline_len * 261 + pal_line_offset();
 	if ( time > frame_duration )
 		time = frame_duration;
 	
@@ -67,13 +71,13 @@ void Nes_Ppu::render_bg_until_( nes_time_t cpu_time )
 		}
 		
 		// variable-length scanline
-		if ( time <= even_odd_time )
+		if ( time <= even_odd_time + pal_line_offset() )
 		{
-			next_bg_time = nes_time( even_odd_time );
+			next_bg_time = before_bg_event( even_odd_time + pal_line_offset() );
 			return;
 		}
 		frame_phase = 2;
-		if ( !(w2001 & 0x08) || emu.nes.frame_count & 1 )
+		if ( !pal_ && (!(w2001 & 0x08) || emu.nes.frame_count & 1) )
 		{
 			if ( --frame_length_extra < 0 )
 			{
@@ -119,7 +123,7 @@ void Nes_Ppu::render_bg_until_( nes_time_t cpu_time )
 		next_ppu_time = scanline_time; // scanline will run next
 	}
 	// either hblank or scanline comes next
-	next_bg_time = nes_time( next_ppu_time );
+	next_bg_time = before_bg_event( next_ppu_time );
 }
 
 void Nes_Ppu::render_until_( nes_time_t time )
@@ -163,7 +167,7 @@ inline void Nes_Ppu::run_end_frame( nes_time_t time )
 			r2002 |= 0x80;
 			frame_ended = true;
 			if ( w2000 & 0x80 )
-				nmi_time_ = len + 2 - (frame_length_extra >> 1);
+				nmi_time_ = len + 2 - ((pal_ ? frame_length_extra / 5 : frame_length_extra) >> 1);
 		}
 	}
 }
@@ -172,7 +176,8 @@ inline void Nes_Ppu::run_end_frame( nes_time_t time )
 
 inline void Nes_Ppu::invalidate_sprite_max_()
 {
-	next_sprite_max_run = earliest_sprite_max / ppu_overclock;
+	next_sprite_max_run = pal_ ? nes_time( earliest_sprite_max + pal_line_offset() ) :
+			earliest_sprite_max / ppu_overclock;
 	sprite_max_set_time = 0;
 }
 
@@ -182,7 +187,10 @@ void Nes_Ppu::run_sprite_max_( nes_time_t cpu_time )
 	
 	// 577.0 / 0x10000 ~= 1.0 / 113.581, close enough to accurately calculate which scanline it is
 	int start_scanline = next_sprite_max_scanline;
-	next_sprite_max_scanline = unsigned ((cpu_time - sprite_max_cpu_offset) * 577) / 0x10000u;
+	if ( pal_ )
+		next_sprite_max_scanline = (ppu_time( cpu_time ) - earliest_sprite_max - pal_line_offset()) / scanline_len;
+	else
+		next_sprite_max_scanline = unsigned ((cpu_time - sprite_max_cpu_offset) * 577) / 0x10000u;
 	
 	if ( !sprite_max_set_time )
 	{
@@ -192,7 +200,8 @@ void Nes_Ppu::run_sprite_max_( nes_time_t cpu_time )
 		long t = recalc_sprite_max( start_scanline );
 		sprite_max_set_time = indefinite_time;
 		if ( t > 0 )
-			sprite_max_set_time = t / 3 + sprite_max_cpu_offset;
+			sprite_max_set_time = pal_ ? nes_time( t + earliest_sprite_max + pal_line_offset() ) :
+					t / 3 + sprite_max_cpu_offset;
 		next_sprite_max_run = sprite_max_set_time;
 	}
 	
@@ -243,7 +252,7 @@ inline int Nes_Ppu_Impl::first_opaque_sprite_line()
 
 void Nes_Ppu::update_sprite_hit( nes_time_t cpu_time )
 {
-	ppu_time_t earliest = earliest_sprite_hit + spr_ram [0] * scanline_len + spr_ram [3];
+	ppu_time_t earliest = earliest_sprite_hit + pal_line_offset() + spr_ram [0] * scanline_len + spr_ram [3];
 	
 	earliest += first_opaque_sprite_line() * scanline_len;
 	
@@ -264,7 +273,8 @@ void Nes_Ppu::update_sprite_hit( nes_time_t cpu_time )
 	}
 	
 	// within possible range; render scanline and compare pixels
-	int count_needed = 2 + (time - earliest_sprite_hit - spr_ram [3]) / scanline_len;
+	ppu_time_t const hit_start = earliest_sprite_hit + pal_line_offset() + spr_ram [3];
+	int count_needed = 2 + (time - hit_start) / scanline_len;
 	if ( count_needed > 240 )
 		count_needed = 240;
 	while ( scanline_count < count_needed )
@@ -276,13 +286,12 @@ void Nes_Ppu::update_sprite_hit( nes_time_t cpu_time )
 	if ( !sprite_hit_found )
 	{
 		// check again next scanline
-		next_sprite_hit_check = nes_time( earliest_sprite_hit + spr_ram [3] +
-				(scanline_count - 1) * scanline_len );
+		next_sprite_hit_check = nes_time( hit_start + (scanline_count - 1) * scanline_len );
 	}
 	else
 	{
 		// hit found
-		ppu_time_t hit_time = earliest_sprite_hit + sprite_hit_found - scanline_len;
+		ppu_time_t hit_time = earliest_sprite_hit + pal_line_offset() + sprite_hit_found - scanline_len;
 		
 		if ( time < hit_time )
 		{
@@ -314,9 +323,8 @@ inline void Nes_Ppu::query_until( nes_time_t time )
 int Nes_Ppu::read_2002( nes_time_t time )
 {
 	nes_time_t next = next_status_event;
-	next_status_event = vbl_end_time;
-	int extra_clock = extra_clocks ? (extra_clocks - 1) >> 2 & 1 : 0;
-	if ( time > next && time > vbl_end_time + extra_clock )
+	next_status_event = pal_ ? nes_time( vbl_clear_ppu + pal_line_offset() ) : vbl_end_time;
+	if ( time > next && ppu_time( time ) >= vbl_clear_ppu + pal_line_offset() )
 	{
 		query_until( time );
 		
@@ -332,14 +340,15 @@ int Nes_Ppu::read_2002( nes_time_t time )
 			update_open_bus( time );
 		}
 		
-		if ( time > earliest_vbl_end_time )
+		nes_time_t const vblank_threshold = pal_ ? frame_length() - 10 : earliest_vbl_end_time;
+		if ( time > vblank_threshold )
 		{
-			if ( next_status_event > earliest_vbl_end_time )
-				next_status_event = earliest_vbl_end_time;
+			if ( next_status_event > vblank_threshold )
+				next_status_event = vblank_threshold;
 			run_end_frame( time );
 			
 			// special vbl behavior when read is just before or at clock when it's set
-			if ( extra_clocks != 1 )
+			if ( pal_ || extra_clocks != 1 )
 			{
 				if ( time == frame_length() ) /* Suppressed NMI */
 					nmi_time_ = indefinite_time;
@@ -453,7 +462,7 @@ void Nes_Ppu::write( nes_time_t time, unsigned addr, int data )
 			
 			if ( changed & 0x80 )
 			{
-				if ( time > vbl_end_time + ((extra_clocks - 1) >> 2 & 1) )
+				if ( ppu_time( time ) >= vbl_clear_nmi_ppu + pal_line_offset() )
 					end_vblank(); // to do: clean this up
 				
 				if ( data & 0x80 & r2002 )
@@ -461,8 +470,8 @@ void Nes_Ppu::write( nes_time_t time, unsigned addr, int data )
 					nmi_time_ = time + 2;
 					emu.event_changed();
 				}
-				if ( time >= earliest_vbl_end_time )
-					run_end_frame( time - 1 + (extra_clocks & 1) );
+				if ( time >= (pal_ ? frame_length() - 10 : earliest_vbl_end_time) )
+					run_end_frame( time - 1 + (pal_ ? 0 : extra_clocks & 1) );
 			}
 			
 			// nametable select
@@ -470,8 +479,12 @@ void Nes_Ppu::write( nes_time_t time, unsigned addr, int data )
 			
 			if ( changed & 0x20 ) // sprite height changed
 				invalidate_sprite_max( time );
+			if ( changed & 0x38 ) // pattern tables or sprite height decide the mapper's A12 clocks
+				emu.mapper->run_until( time );
 			w2000 = data;
 			addr_inc = data & 4 ? 32 : 1;
+			if ( changed & 0x38 )
+				emu.irq_changed();
 
 			break;
 		}
@@ -490,7 +503,7 @@ void Nes_Ppu::write( nes_time_t time, unsigned addr, int data )
 			else if ( changed & 0x0A )
 				render_bg_until( time + 1 ); // bg enable/clipping changed
 			
-			if ( changed & 0x08 ) // bg enabled changed
+			if ( changed & 0x18 ) // bg or sprites enabled changed
 				emu.mapper->run_until( time );
 			
 			if ( !(w2001 & 0x18) != !(data & 0x18) )
@@ -498,7 +511,7 @@ void Nes_Ppu::write( nes_time_t time, unsigned addr, int data )
 			
 			w2001 = data;
 			
-			if ( changed & 0x08 )
+			if ( changed & 0x18 )
 				emu.irq_changed();
 
 			break;
@@ -510,7 +523,8 @@ void Nes_Ppu::write( nes_time_t time, unsigned addr, int data )
 			break;
 		
 		case 4:
-			if ( time > first_scanline_time / ppu_overclock )
+			if ( time > (pal_ ? nes_time( first_scanline_time + pal_line_offset() ) :
+					first_scanline_time / ppu_overclock) )
 			{
 				render_until( time );
 				invalidate_sprite_max( time );
@@ -561,25 +575,28 @@ void Nes_Ppu::write( nes_time_t time, unsigned addr, int data )
 nes_time_t Nes_Ppu::begin_frame( ppu_time_t timestamp )
 {
 	// current time
-	int cpu_timestamp = timestamp / ppu_overclock;
-	extra_clocks = timestamp - cpu_timestamp * ppu_overclock;
+	/* Store PAL phase in fifth-dot units to carry the fractional CPU/PPU
+	 * ratio across frames. NTSC keeps its original dot unit for postcards. */
+	int const clocks = pal_ ? 16 : ppu_overclock;
+	int cpu_timestamp = timestamp / clocks;
+	extra_clocks = timestamp - cpu_timestamp * clocks;
 	
 	// frame end
-	ppu_time_t const frame_end = max_frame_length - 1 - extra_clocks;
-	frame_length_ = (frame_end + (ppu_overclock - 1)) / ppu_overclock;
-	frame_length_extra = frame_length_ * ppu_overclock - frame_end;
+	ppu_time_t const frame_end = (pal_ ? 312 * scanline_len * 5 : max_frame_length - 1) - extra_clocks;
+	frame_length_ = (frame_end + clocks - 1) / clocks;
+	frame_length_extra = frame_length_ * clocks - frame_end;
 	
 	// nmi
 	nmi_time_ = indefinite_time;
 	if ( w2000 & 0x80 & r2002 )
-		nmi_time_ = 2 - (extra_clocks >> 1);
+		nmi_time_ = 2 - ((pal_ ? extra_clocks / 5 : extra_clocks) >> 1);
 	
 	// bg rendering
 	frame_phase = 0;
 	scanline_count = 0;
-	hblank_time = first_hblank_time;
-	scanline_time = first_scanline_time;
-	next_bg_time = nes_time( t_to_v_time );
+	hblank_time = first_hblank_time + pal_line_offset();
+	scanline_time = first_scanline_time + pal_line_offset();
+	next_bg_time = nes_time( t_to_v_time + pal_line_offset() );
 	
 	// sprite rendering
 	next_sprites_scanline = 0;
@@ -627,14 +644,15 @@ ppu_time_t Nes_Ppu::end_frame( nes_time_t end_time )
 	
 	suspend_rendering();
 	
-	return (end_time - frame_length_) * ppu_overclock + frame_length_extra;
+	return (end_time - frame_length_) * (pal_ ? 16 : ppu_overclock) + frame_length_extra;
 }
 
 void Nes_Ppu::poke_open_bus( nes_time_t time, int data, int mask )
 {
 	open_bus = ( open_bus & ~mask ) | ( data & mask );
-	if ( mask & 0x1F ) decay_low = time + scanline_len * 100 / ppu_overclock;
-	if ( mask & 0xE0 ) decay_high = time + scanline_len * 100 / ppu_overclock;
+	int decay = pal_ ? scanline_len * 500 / 16 : scanline_len * 100 / ppu_overclock;
+	if ( mask & 0x1F ) decay_low = time + decay;
+	if ( mask & 0xE0 ) decay_high = time + decay;
 }
 
 nes_time_t Nes_Ppu::earliest_open_bus_decay()

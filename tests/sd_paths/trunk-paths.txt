@@ -1,0 +1,538 @@
+root	sdmc:/3ds/BreadBox
+dir.parent	sdmc:/3ds
+file.legacy-config	sdmc:/3ds/PSX3D/config.ini
+file.legacy-config-bak	sdmc:/3ds/PSX3D/config.ini.bak
+file.legacy-playlog	sdmc:/3ds/PSX3D/saves/playlog.ini
+file.dsp-firmware	sdmc:/3ds/dspfirm.cdc
+file.doodle	sdmc:/3ds/BreadBox/doodles/1a2b3c4d.bbd
+dir.bios	sdmc:/3ds/BreadBox/bios
+dir.saves	sdmc:/3ds/BreadBox/saves
+dir.states	sdmc:/3ds/BreadBox/states
+dir.games	sdmc:/3ds/BreadBox/games
+dir.config	sdmc:/3ds/BreadBox/config
+dir.cheats	sdmc:/3ds/BreadBox/cheats
+dir.backups	sdmc:/3ds/BreadBox/backups
+dir.doodles	sdmc:/3ds/BreadBox/doodles
+dir.covers	sdmc:/3ds/BreadBox/covers
+dir.covers.gba	sdmc:/3ds/BreadBox/covers/gba
+dir.logos	sdmc:/3ds/BreadBox/logos
+dir.cache	sdmc:/3ds/BreadBox/cache
+dir.m3u	sdmc:/3ds/BreadBox/m3u
+dir.updates	sdmc:/3ds/BreadBox/updates
+dir.presets	sdmc:/3ds/BreadBox/presets
+dir.gb-system	sdmc:/3ds/BreadBox/gb-system
+dir.recordings	sdmc:/3ds/BreadBox/recordings
+dir.bench	sdmc:/3ds/BreadBox/bench
+dir.import-psx3d	sdmc:/3ds/BreadBox/import/psx3d
+dir.legacy-psx3d	sdmc:/3ds/PSX3D
+file.config	sdmc:/3ds/BreadBox/config.ini
+file.games-ini	sdmc:/3ds/BreadBox/games.ini
+file.switches	sdmc:/3ds/BreadBox/switches.txt
+file.switches.update.tmp	sdmc:/3ds/BreadBox/switches.update.tmp
+file.switches.update.bak	sdmc:/3ds/BreadBox/switches.update.bak
+file.updates-pref	sdmc:/3ds/BreadBox/updates.txt
+file.board	sdmc:/3ds/BreadBox/board.dat
+file.library-index	sdmc:/3ds/BreadBox/library-index
+file.library-txt	sdmc:/3ds/BreadBox/library.txt
+file.last-picture	sdmc:/3ds/BreadBox/saves/last-picture.thm
+file.playlog	sdmc:/3ds/BreadBox/saves/playlog.ini
+file.favourites	sdmc:/3ds/BreadBox/saves/favourites.ini
+file.log	sdmc:/3ds/BreadBox/log.txt
+file.log.n	sdmc:/3ds/BreadBox/log.1.txt
+file.log.n	sdmc:/3ds/BreadBox/log.2.txt
+file.log.n	sdmc:/3ds/BreadBox/log.3.txt
+file.log.n	sdmc:/3ds/BreadBox/log.4.txt
+file.notice	sdmc:/3ds/BreadBox/postcard-failed
+file.notice.1	sdmc:/3ds/BreadBox/postcard-failed.1
+file.notice.2	sdmc:/3ds/BreadBox/postcard-failed.2
+file.notice.stage	sdmc:/3ds/BreadBox/postcard-failed.stage
+file.shelf-boxes	sdmc:/3ds/BreadBox/cache/shelf-boxes.dat
+file.shelf-grain	sdmc:/3ds/BreadBox/cache/shelf-grain-1.l8
+file.covers-state	sdmc:/3ds/BreadBox/covers/state.txt
+file.covers-thumbs	sdmc:/3ds/BreadBox/covers/thumbs.pk
+file.covers-download	sdmc:/3ds/BreadBox/covers/download.tmp
+file.covers-download.2	sdmc:/3ds/BreadBox/covers/download2.tmp
+file.covers-pic	sdmc:/3ds/BreadBox/covers/Some Game.png
+file.covers-gba-pic	sdmc:/3ds/BreadBox/covers/gba/Some Game.png
+file.logo	sdmc:/3ds/BreadBox/logos/logoid.png
+file.logo.tmp	sdmc:/3ds/BreadBox/logos/logoid.tmp
+file.shelf-pack	sdmc:/3ds/BreadBox/covers/gba/spines.pk
+file.spine-logo	sdmc:/3ds/BreadBox/covers/gba/0123456789abcdef.slg3
+file.spine-logo-legacy	sdmc:/3ds/BreadBox/covers/gba/0123456789abcdef.slg2
+file.spine-logo-none	sdmc:/3ds/BreadBox/covers/gba/0123456789abcdef.slg2-none
+file.update.stage	sdmc:/3ds/BreadBox/updates/BreadBox.cia.part
+file.update.receipt	sdmc:/3ds/BreadBox/updates/updated.txt
+file.update.status	sdmc:/3ds/BreadBox/updates/status.txt
+file.update.accepted	sdmc:/3ds/BreadBox/updates/accepted.json
+file.update.backoff	sdmc:/3ds/BreadBox/updates/failed.txt
+file.update.phase	sdmc:/3ds/BreadBox/updates/phase.txt
+file.update.dev-part	sdmc:/3ds/BreadBox/update.cia.part
+file.share-cia	sdmc:/3ds/BreadBox/BreadBox.cia
+file.touch-side-marker	sdmc:/3ds/BreadBox/config/touch-side-migrated-v1
+file.touch-intro-marker	sdmc:/3ds/BreadBox/config/touch-controls-seen-v2
+file.gba-bios	sdmc:/3ds/BreadBox/bios/gba_bios.bin
+file.gb-palette	sdmc:/3ds/BreadBox/gb-system/palettes/default.pal
+file.rc5-probe	sdmc:/3ds/BreadBox/rc5-recovery-probe
+file.sd-bench	sdmc:/3ds/BreadBox/sd-throughput.tmp
+file.cdtime	sdmc:/3ds/BreadBox/cdtime.txt
+file.vram	sdmc:/3ds/BreadBox/vram.bin
+file.audio-dspout	sdmc:/3ds/BreadBox/audio_dspout.raw
+file.audio-core	sdmc:/3ds/BreadBox/audio_core.raw
+file.audio-played	sdmc:/3ds/BreadBox/audio_played.raw
+file.bench-txt	sdmc:/3ds/BreadBox/bench.txt
+file.bench-tsv	sdmc:/3ds/BreadBox/bench/results.tsv
+file.bench-md	sdmc:/3ds/BreadBox/bench/results.md
+file.bench-png	sdmc:/3ds/BreadBox/bench/batch-01.png
+file.gb3d-skip	sdmc:/3ds/BreadBox/gb3d-skip.txt
+file.lut-shader	sdmc:/3ds/BreadBox/lut-shader.txt
+file.lut-probe	sdmc:/3ds/BreadBox/lut-probe.bin
+file.index-gpu0	sdmc:/3ds/BreadBox/index-gpu0.bin
+file.index-error-gpu	sdmc:/3ds/BreadBox/index-error-gpu.bin
+file.presets-update	sdmc:/3ds/BreadBox/presets-update.txt
+file.presets-new	sdmc:/3ds/BreadBox/presets.new
+file.presets-old	sdmc:/3ds/BreadBox/presets.old
+file.import-finished	sdmc:/3ds/BreadBox/import/psx3d/finished
+playlog-id.colon	sdmc:/3ds/BreadBox/saves/gba_x.playlog-id
+ps1.single.battery	sdmc:/3ds/BreadBox/saves/Crash Bandicoot.srm
+ps1.single.identity	sdmc:/3ds/BreadBox/saves/Crash Bandicoot.id
+ps1.single.postcard1	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st0
+ps1.single.postcard1.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st0.thm
+ps1.single.postcard2	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st1
+ps1.single.postcard2.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st1.thm
+ps1.single.postcard3	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st2
+ps1.single.postcard3.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st2.thm
+ps1.single.postcard4	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st3
+ps1.single.postcard4.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st3.thm
+ps1.single.postcard5	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st4
+ps1.single.postcard5.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st4.thm
+ps1.single.postcard6	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st5
+ps1.single.postcard6.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st5.thm
+ps1.single.postcard7	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st6
+ps1.single.postcard7.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st6.thm
+ps1.single.postcard8	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st7
+ps1.single.postcard8.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st7.thm
+ps1.single.postcard9	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st8
+ps1.single.postcard9.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st8.thm
+ps1.single.postcard10	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st9
+ps1.single.postcard10.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st9.thm
+ps1.single.postcard11	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st10
+ps1.single.postcard11.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st10.thm
+ps1.single.postcard12	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st11
+ps1.single.postcard12.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.st11.thm
+ps1.single.continue	sdmc:/3ds/BreadBox/states/Crash Bandicoot.sta
+ps1.single.continue.thm	sdmc:/3ds/BreadBox/states/Crash Bandicoot.sta.thm
+ps1.single.state-prefix	sdmc:/3ds/BreadBox/states/Crash Bandicoot
+ps1.single.settings	sdmc:/3ds/BreadBox/games/Crash Bandicoot.ini
+ps1.single.cheats.cht	sdmc:/3ds/BreadBox/cheats/Crash Bandicoot.cht
+ps1.single.cheats.txt	sdmc:/3ds/BreadBox/cheats/Crash Bandicoot.txt
+ps1.single.cheats.on	sdmc:/3ds/BreadBox/cheats/Crash Bandicoot.on
+ps1.single.cheats.codes	sdmc:/3ds/BreadBox/cheats/Crash Bandicoot.codes
+ps1.single.backups-dir	sdmc:/3ds/BreadBox/backups/Crash Bandicoot
+ps1.single.backups-first	sdmc:/3ds/BreadBox/backups/Crash Bandicoot/00000001-session-1700000000.srm
+ps1.single.playlog-id	sdmc:/3ds/BreadBox/saves/Crash Bandicoot.playlog-id
+ps1.single.recordings	sdmc:/3ds/BreadBox/recordings/Crash Bandicoot
+ps1.multi.battery	sdmc:/3ds/BreadBox/saves/Final Fantasy VII (Disc 1).srm
+ps1.multi.identity	sdmc:/3ds/BreadBox/saves/Final Fantasy VII (Disc 1).id
+ps1.multi.postcard1	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st0
+ps1.multi.postcard1.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st0.thm
+ps1.multi.postcard2	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st1
+ps1.multi.postcard2.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st1.thm
+ps1.multi.postcard3	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st2
+ps1.multi.postcard3.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st2.thm
+ps1.multi.postcard4	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st3
+ps1.multi.postcard4.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st3.thm
+ps1.multi.postcard5	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st4
+ps1.multi.postcard5.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st4.thm
+ps1.multi.postcard6	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st5
+ps1.multi.postcard6.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st5.thm
+ps1.multi.postcard7	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st6
+ps1.multi.postcard7.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st6.thm
+ps1.multi.postcard8	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st7
+ps1.multi.postcard8.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st7.thm
+ps1.multi.postcard9	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st8
+ps1.multi.postcard9.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st8.thm
+ps1.multi.postcard10	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st9
+ps1.multi.postcard10.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st9.thm
+ps1.multi.postcard11	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st10
+ps1.multi.postcard11.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st10.thm
+ps1.multi.postcard12	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st11
+ps1.multi.postcard12.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).st11.thm
+ps1.multi.continue	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).sta
+ps1.multi.continue.thm	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1).sta.thm
+ps1.multi.state-prefix	sdmc:/3ds/BreadBox/states/Final Fantasy VII (Disc 1)
+ps1.multi.settings	sdmc:/3ds/BreadBox/games/Final Fantasy VII (Disc 1).ini
+ps1.multi.cheats.cht	sdmc:/3ds/BreadBox/cheats/Final Fantasy VII (Disc 1).cht
+ps1.multi.cheats.txt	sdmc:/3ds/BreadBox/cheats/Final Fantasy VII (Disc 1).txt
+ps1.multi.cheats.on	sdmc:/3ds/BreadBox/cheats/Final Fantasy VII (Disc 1).on
+ps1.multi.cheats.codes	sdmc:/3ds/BreadBox/cheats/Final Fantasy VII (Disc 1).codes
+ps1.multi.backups-dir	sdmc:/3ds/BreadBox/backups/Final Fantasy VII (Disc 1)
+ps1.multi.backups-first	sdmc:/3ds/BreadBox/backups/Final Fantasy VII (Disc 1)/00000001-session-1700000000.srm
+ps1.multi.playlog-id	sdmc:/3ds/BreadBox/saves/Final Fantasy VII (Disc 1).playlog-id
+ps1.multi.recordings	sdmc:/3ds/BreadBox/recordings/Final Fantasy VII (Disc 1)
+ps1.clash.battery	sdmc:/3ds/BreadBox/saves/Tekken 3 [SLUS00402].srm
+ps1.clash.identity	sdmc:/3ds/BreadBox/saves/Tekken 3 [SLUS00402].id
+ps1.clash.postcard1	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st0
+ps1.clash.postcard1.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st0.thm
+ps1.clash.postcard2	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st1
+ps1.clash.postcard2.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st1.thm
+ps1.clash.postcard3	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st2
+ps1.clash.postcard3.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st2.thm
+ps1.clash.postcard4	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st3
+ps1.clash.postcard4.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st3.thm
+ps1.clash.postcard5	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st4
+ps1.clash.postcard5.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st4.thm
+ps1.clash.postcard6	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st5
+ps1.clash.postcard6.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st5.thm
+ps1.clash.postcard7	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st6
+ps1.clash.postcard7.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st6.thm
+ps1.clash.postcard8	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st7
+ps1.clash.postcard8.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st7.thm
+ps1.clash.postcard9	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st8
+ps1.clash.postcard9.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st8.thm
+ps1.clash.postcard10	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st9
+ps1.clash.postcard10.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st9.thm
+ps1.clash.postcard11	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st10
+ps1.clash.postcard11.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st10.thm
+ps1.clash.postcard12	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st11
+ps1.clash.postcard12.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].st11.thm
+ps1.clash.continue	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].sta
+ps1.clash.continue.thm	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402].sta.thm
+ps1.clash.state-prefix	sdmc:/3ds/BreadBox/states/Tekken 3 [SLUS00402]
+ps1.clash.settings	sdmc:/3ds/BreadBox/games/Tekken 3 [SLUS00402].ini
+ps1.clash.cheats.cht	sdmc:/3ds/BreadBox/cheats/Tekken 3 [SLUS00402].cht
+ps1.clash.cheats.txt	sdmc:/3ds/BreadBox/cheats/Tekken 3 [SLUS00402].txt
+ps1.clash.cheats.on	sdmc:/3ds/BreadBox/cheats/Tekken 3 [SLUS00402].on
+ps1.clash.cheats.codes	sdmc:/3ds/BreadBox/cheats/Tekken 3 [SLUS00402].codes
+ps1.clash.backups-dir	sdmc:/3ds/BreadBox/backups/Tekken 3 [SLUS00402]
+ps1.clash.backups-first	sdmc:/3ds/BreadBox/backups/Tekken 3 [SLUS00402]/00000001-session-1700000000.srm
+ps1.clash.playlog-id	sdmc:/3ds/BreadBox/saves/Tekken 3 [SLUS00402].playlog-id
+ps1.clash.recordings	sdmc:/3ds/BreadBox/recordings/Tekken 3 [SLUS00402]
+ps1.multi.m3u	sdmc:/3ds/BreadBox/m3u/Final Fantasy VII.m3u
+ps1.multi.m3u.hash	sdmc:/3ds/BreadBox/m3u/____ 1a2b3c4d.m3u
+ps1.core-card.per-disc	sdmc:/3ds/BreadBox/saves/SLUS-00402_1.mcd
+ps1.core-card.shared	sdmc:/3ds/BreadBox/saves/pcsx-card1.mcd
+gba.battery	sdmc:/3ds/BreadBox/saves/gba/gb3-0123456789ABCDEFGHJ.sav
+gba.rtc	sdmc:/3ds/BreadBox/saves/gba/gb3-0123456789ABCDEFGHJ.rtc
+gba.state0	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state0
+gba.state0.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state0.thm
+gba.state0.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state0.time
+gba.state1	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state1
+gba.state1.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state1.thm
+gba.state1.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state1.time
+gba.state2	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state2
+gba.state2.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state2.thm
+gba.state2.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state2.time
+gba.state3	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state3
+gba.state3.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state3.thm
+gba.state3.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state3.time
+gba.state4	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state4
+gba.state4.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state4.thm
+gba.state4.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state4.time
+gba.state5	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state5
+gba.state5.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state5.thm
+gba.state5.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state5.time
+gba.state6	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state6
+gba.state6.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state6.thm
+gba.state6.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state6.time
+gba.state7	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state7
+gba.state7.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state7.thm
+gba.state7.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state7.time
+gba.state8	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state8
+gba.state8.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state8.thm
+gba.state8.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state8.time
+gba.state9	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state9
+gba.state9.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state9.thm
+gba.state9.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state9.time
+gba.state10	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state10
+gba.state10.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state10.thm
+gba.state10.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state10.time
+gba.state11	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state11
+gba.state11.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state11.thm
+gba.state11.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state11.time
+gba.state12	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state12
+gba.state12.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state12.thm
+gba.state12.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state12.time
+gba.state13	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state13
+gba.state13.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state13.thm
+gba.state13.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state13.time
+gba.state14	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state14
+gba.state14.thm	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state14.thm
+gba.state14.time	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state14.time
+gba.state-base	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ
+gba.continue	sdmc:/3ds/BreadBox/states/gba/gb3-0123456789ABCDEFGHJ.state10
+gba.dir.saves	sdmc:/3ds/BreadBox/saves/gba
+gba.dir.states	sdmc:/3ds/BreadBox/states/gba
+gba.dir.games	sdmc:/3ds/BreadBox/games/gba
+gba.dir.cheats	sdmc:/3ds/BreadBox/cheats/gba
+gba.cheats	sdmc:/3ds/BreadBox/cheats/gba/gb3-0123456789ABCDEFGHJ.cht
+gba.backups-dir	sdmc:/3ds/BreadBox/backups/gb3-0123456789ABCDEFGHJ
+gba.profile.system	sdmc:/3ds/BreadBox/config/gba-settings.ini
+gba.profile.system.controls	sdmc:/3ds/BreadBox/config/gba-controls.ini
+gba.profile.game	sdmc:/3ds/BreadBox/games/gba/gb3-0123456789ABCDEFGHJ-settings.ini
+gba.profile.game.controls	sdmc:/3ds/BreadBox/games/gba/gb3-0123456789ABCDEFGHJ-controls.ini
+gba.covers	sdmc:/3ds/BreadBox/covers/gba/Some Game.png
+gba.zip.battery	sdmc:/3ds/BreadBox/saves/gba/gb4-0123456789ABCDEFGHK.sav
+gba.zip.rtc	sdmc:/3ds/BreadBox/saves/gba/gb4-0123456789ABCDEFGHK.rtc
+gba.zip.state0	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state0
+gba.zip.state0.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state0.thm
+gba.zip.state0.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state0.time
+gba.zip.state1	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state1
+gba.zip.state1.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state1.thm
+gba.zip.state1.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state1.time
+gba.zip.state2	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state2
+gba.zip.state2.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state2.thm
+gba.zip.state2.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state2.time
+gba.zip.state3	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state3
+gba.zip.state3.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state3.thm
+gba.zip.state3.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state3.time
+gba.zip.state4	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state4
+gba.zip.state4.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state4.thm
+gba.zip.state4.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state4.time
+gba.zip.state5	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state5
+gba.zip.state5.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state5.thm
+gba.zip.state5.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state5.time
+gba.zip.state6	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state6
+gba.zip.state6.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state6.thm
+gba.zip.state6.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state6.time
+gba.zip.state7	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state7
+gba.zip.state7.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state7.thm
+gba.zip.state7.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state7.time
+gba.zip.state8	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state8
+gba.zip.state8.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state8.thm
+gba.zip.state8.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state8.time
+gba.zip.state9	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state9
+gba.zip.state9.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state9.thm
+gba.zip.state9.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state9.time
+gba.zip.state10	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state10
+gba.zip.state10.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state10.thm
+gba.zip.state10.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state10.time
+gba.zip.state11	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state11
+gba.zip.state11.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state11.thm
+gba.zip.state11.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state11.time
+gba.zip.state12	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state12
+gba.zip.state12.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state12.thm
+gba.zip.state12.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state12.time
+gba.zip.state13	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state13
+gba.zip.state13.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state13.thm
+gba.zip.state13.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state13.time
+gba.zip.state14	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state14
+gba.zip.state14.thm	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state14.thm
+gba.zip.state14.time	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state14.time
+gba.zip.state-base	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK
+gba.zip.continue	sdmc:/3ds/BreadBox/states/gba/gb4-0123456789ABCDEFGHK.state10
+gba.zip.dir.saves	sdmc:/3ds/BreadBox/saves/gba
+gba.zip.dir.states	sdmc:/3ds/BreadBox/states/gba
+gba.zip.dir.games	sdmc:/3ds/BreadBox/games/gba
+gba.zip.dir.cheats	sdmc:/3ds/BreadBox/cheats/gba
+gba.zip.cheats	sdmc:/3ds/BreadBox/cheats/gba/gb4-0123456789ABCDEFGHK.cht
+gba.zip.backups-dir	sdmc:/3ds/BreadBox/backups/gb4-0123456789ABCDEFGHK
+gba.zip.profile.system	sdmc:/3ds/BreadBox/config/gba-settings.ini
+gba.zip.profile.system.controls	sdmc:/3ds/BreadBox/config/gba-controls.ini
+gba.zip.profile.game	sdmc:/3ds/BreadBox/games/gba/gb4-0123456789ABCDEFGHK-settings.ini
+gba.zip.profile.game.controls	sdmc:/3ds/BreadBox/games/gba/gb4-0123456789ABCDEFGHK-controls.ini
+gba.zip.covers	sdmc:/3ds/BreadBox/covers/gba/Some Game.png
+gb.battery	sdmc:/3ds/BreadBox/saves/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.sav
+gb.rtc	sdmc:/3ds/BreadBox/saves/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.rtc
+gb.state0	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state0
+gb.state0.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state0.thm
+gb.state0.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state0.time
+gb.state1	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state1
+gb.state1.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state1.thm
+gb.state1.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state1.time
+gb.state2	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state2
+gb.state2.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state2.thm
+gb.state2.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state2.time
+gb.state3	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state3
+gb.state3.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state3.thm
+gb.state3.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state3.time
+gb.state4	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state4
+gb.state4.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state4.thm
+gb.state4.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state4.time
+gb.state5	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state5
+gb.state5.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state5.thm
+gb.state5.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state5.time
+gb.state6	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state6
+gb.state6.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state6.thm
+gb.state6.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state6.time
+gb.state7	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state7
+gb.state7.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state7.thm
+gb.state7.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state7.time
+gb.state8	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state8
+gb.state8.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state8.thm
+gb.state8.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state8.time
+gb.state9	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state9
+gb.state9.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state9.thm
+gb.state9.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state9.time
+gb.state10	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state10
+gb.state10.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state10.thm
+gb.state10.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state10.time
+gb.state11	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state11
+gb.state11.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state11.thm
+gb.state11.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state11.time
+gb.state12	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state12
+gb.state12.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state12.thm
+gb.state12.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state12.time
+gb.state13	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state13
+gb.state13.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state13.thm
+gb.state13.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state13.time
+gb.state14	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state14
+gb.state14.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state14.thm
+gb.state14.time	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state14.time
+gb.state-base	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ
+gb.continue	sdmc:/3ds/BreadBox/states/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.state10
+gb.dir.saves	sdmc:/3ds/BreadBox/saves/gb
+gb.dir.states	sdmc:/3ds/BreadBox/states/gb
+gb.dir.games	sdmc:/3ds/BreadBox/games/gb
+gb.dir.cheats	sdmc:/3ds/BreadBox/cheats/gb
+gb.cheats	sdmc:/3ds/BreadBox/cheats/gb/GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ.cht
+gb.backups-dir	sdmc:/3ds/BreadBox/backups/gb-GB3-ABCDEFGHIJKLMNOPQRSTUVWXYZ
+gb.profile.system	sdmc:/3ds/BreadBox/config/gb-settings.ini
+gb.profile.system.controls	sdmc:/3ds/BreadBox/config/gb-controls.ini
+gb.profile.game	sdmc:/3ds/BreadBox/games/gb/GB-0A1B2C3D-settings.ini
+gb.profile.game.controls	sdmc:/3ds/BreadBox/games/gb/GB-0A1B2C3D-controls.ini
+gb.covers	sdmc:/3ds/BreadBox/covers/gb/Some Game.png
+gbc.battery	sdmc:/3ds/BreadBox/saves/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.sav
+gbc.rtc	sdmc:/3ds/BreadBox/saves/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.rtc
+gbc.state0	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state0
+gbc.state0.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state0.thm
+gbc.state0.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state0.time
+gbc.state1	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state1
+gbc.state1.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state1.thm
+gbc.state1.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state1.time
+gbc.state2	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state2
+gbc.state2.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state2.thm
+gbc.state2.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state2.time
+gbc.state3	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state3
+gbc.state3.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state3.thm
+gbc.state3.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state3.time
+gbc.state4	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state4
+gbc.state4.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state4.thm
+gbc.state4.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state4.time
+gbc.state5	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state5
+gbc.state5.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state5.thm
+gbc.state5.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state5.time
+gbc.state6	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state6
+gbc.state6.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state6.thm
+gbc.state6.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state6.time
+gbc.state7	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state7
+gbc.state7.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state7.thm
+gbc.state7.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state7.time
+gbc.state8	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state8
+gbc.state8.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state8.thm
+gbc.state8.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state8.time
+gbc.state9	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state9
+gbc.state9.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state9.thm
+gbc.state9.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state9.time
+gbc.state10	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state10
+gbc.state10.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state10.thm
+gbc.state10.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state10.time
+gbc.state11	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state11
+gbc.state11.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state11.thm
+gbc.state11.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state11.time
+gbc.state12	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state12
+gbc.state12.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state12.thm
+gbc.state12.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state12.time
+gbc.state13	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state13
+gbc.state13.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state13.thm
+gbc.state13.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state13.time
+gbc.state14	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state14
+gbc.state14.thm	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state14.thm
+gbc.state14.time	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state14.time
+gbc.state-base	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA
+gbc.continue	sdmc:/3ds/BreadBox/states/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.state10
+gbc.dir.saves	sdmc:/3ds/BreadBox/saves/gb
+gbc.dir.states	sdmc:/3ds/BreadBox/states/gb
+gbc.dir.games	sdmc:/3ds/BreadBox/games/gb
+gbc.dir.cheats	sdmc:/3ds/BreadBox/cheats/gb
+gbc.cheats	sdmc:/3ds/BreadBox/cheats/gb/GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA.cht
+gbc.backups-dir	sdmc:/3ds/BreadBox/backups/gb-GB3-ZYXWVUTSRQPONMLKJIHGFEDCBA
+gbc.profile.system	sdmc:/3ds/BreadBox/config/gb-settings.ini
+gbc.profile.system.controls	sdmc:/3ds/BreadBox/config/gb-controls.ini
+gbc.profile.game	sdmc:/3ds/BreadBox/games/gb/GB-FFEE0011-settings.ini
+gbc.profile.game.controls	sdmc:/3ds/BreadBox/games/gb/GB-FFEE0011-controls.ini
+gbc.covers	sdmc:/3ds/BreadBox/covers/gb/Some Game.png
+nes.battery	sdmc:/3ds/BreadBox/saves/nes/NES-01234567.sav
+nes.rtc	sdmc:/3ds/BreadBox/saves/nes/NES-01234567.rtc
+nes.state0	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state0
+nes.state0.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state0.thm
+nes.state0.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state0.time
+nes.state1	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state1
+nes.state1.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state1.thm
+nes.state1.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state1.time
+nes.state2	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state2
+nes.state2.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state2.thm
+nes.state2.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state2.time
+nes.state3	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state3
+nes.state3.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state3.thm
+nes.state3.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state3.time
+nes.state4	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state4
+nes.state4.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state4.thm
+nes.state4.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state4.time
+nes.state5	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state5
+nes.state5.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state5.thm
+nes.state5.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state5.time
+nes.state6	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state6
+nes.state6.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state6.thm
+nes.state6.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state6.time
+nes.state7	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state7
+nes.state7.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state7.thm
+nes.state7.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state7.time
+nes.state8	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state8
+nes.state8.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state8.thm
+nes.state8.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state8.time
+nes.state9	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state9
+nes.state9.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state9.thm
+nes.state9.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state9.time
+nes.state10	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state10
+nes.state10.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state10.thm
+nes.state10.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state10.time
+nes.state11	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state11
+nes.state11.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state11.thm
+nes.state11.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state11.time
+nes.state12	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state12
+nes.state12.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state12.thm
+nes.state12.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state12.time
+nes.state13	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state13
+nes.state13.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state13.thm
+nes.state13.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state13.time
+nes.state14	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state14
+nes.state14.thm	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state14.thm
+nes.state14.time	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state14.time
+nes.state-base	sdmc:/3ds/BreadBox/states/nes/NES-01234567
+nes.continue	sdmc:/3ds/BreadBox/states/nes/NES-01234567.state10
+nes.dir.saves	sdmc:/3ds/BreadBox/saves/nes
+nes.dir.states	sdmc:/3ds/BreadBox/states/nes
+nes.dir.games	sdmc:/3ds/BreadBox/games/nes
+nes.dir.cheats	sdmc:/3ds/BreadBox/cheats/nes
+nes.cheats	sdmc:/3ds/BreadBox/cheats/nes/NES-01234567.cht
+nes.backups-dir	sdmc:/3ds/BreadBox/backups/nes-NES-01234567
+nes.profile.system	sdmc:/3ds/BreadBox/config/nes-settings.ini
+nes.profile.system.controls	sdmc:/3ds/BreadBox/config/nes-controls.ini
+nes.profile.game	sdmc:/3ds/BreadBox/games/nes/NES-01234567-settings.ini
+nes.profile.game.controls	sdmc:/3ds/BreadBox/games/nes/NES-01234567-controls.ini
+nes.covers	sdmc:/3ds/BreadBox/covers/nes/Some Game.png
+gba.owner	sdmc:/3ds/BreadBox/saves/gba/gb3-0123456789ABCDEFGHJ.owner
+gba.rom-owner	sdmc:/3ds/BreadBox/saves/gba/0123456789abcdef.rom-owner
+gba.legacy-claim	sdmc:/3ds/BreadBox/saves/gba/deadbeef.legacy-claim
+gba.import-plan	sdmc:/3ds/BreadBox/saves/gba/gb3-0123456789ABCDEFGHJ.import-plan
+gba.imported	sdmc:/3ds/BreadBox/saves/gba/gb3-0123456789ABCDEFGHJ.imported
+gba.legacy-id	sdmc:/3ds/BreadBox/saves/gba/gba-BPEE-12345678.id
+gba.settings.game	sdmc:/3ds/BreadBox/config/gb3-0123456789ABCDEFGHJ.ini
+gba.settings.system	sdmc:/3ds/BreadBox/config/gba.ini
+gba.controls.game	sdmc:/3ds/BreadBox/games/gba/gb3-0123456789ABCDEFGHJ-controls.ini
+gba.controls.system	sdmc:/3ds/BreadBox/config/gba-controls.ini
+gba.legacy-folder.saves	sdmc:/3ds/BreadBox/saves/gba
+gba.legacy-folder.states	sdmc:/3ds/BreadBox/states/gba
+gba.legacy-folder.config	sdmc:/3ds/BreadBox/config
+gba.legacy-folder.games	sdmc:/3ds/BreadBox/games/gba
+gba.legacy-folder.cheats	sdmc:/3ds/BreadBox/cheats/gba
+gba.legacy-state	sdmc:/3ds/BreadBox/states/gba/gba-BPEE-12345678.state3
+gba.cache.rom	sdmc:/3ds/BreadBox/cache/gba/0123456789abcdef.gba
+gba.cache.rom.meta	sdmc:/3ds/BreadBox/cache/gba/0123456789abcdef.gba.meta
+gba.cache.rom.part	sdmc:/3ds/BreadBox/cache/gba/0123456789abcdef.gba.part
+gba.cache.single-slot	sdmc:/3ds/BreadBox/cache/game.gba
+gba.cache.dir	sdmc:/3ds/BreadBox/cache/gba
+gba.cache.hint	sdmc:/3ds/BreadBox/cache/gba-id/0123456789abcdef.hint-v2
+gba.cache.crc	sdmc:/3ds/BreadBox/cache/gba-id/0123456789abcdef.crc-fletcher64
+gba.cache.peers	sdmc:/3ds/BreadBox/cache/gba-id/0123456789abcdef.peers-v1
+gba.cache.id-dir	sdmc:/3ds/BreadBox/cache/gba-id

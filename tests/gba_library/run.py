@@ -20,6 +20,7 @@ prefix=r'''
 #include "gba_saveid.h"
 #include "cold_code.h"
 #include "ui_format.h"
+#include "bb_names.h"
 const bb_system_t *bb_system_by_id(const char *id) {(void)id;return NULL;}
 #define PATH_LEN 512
 void gba_saveid_header(const unsigned char h[192],uint32_t crc,char id[GBA_ID_LEN]) {(void)h;(void)crc;snprintf(id,GBA_ID_LEN,"gba-TEST-12345678");}
@@ -36,6 +37,7 @@ static unsigned generation=1;
 static int available;
 static bool busy=true;
 static unsigned bb_index_generation(void) { return generation; }
+static unsigned bb_index_system_generation(const bb_system_t *s) { (void)s; return generation; }
 static int bb_index_gba_count(void) { return available; }
 static bool bb_index_busy(void) { return busy; }
 enum { BB_INDEX_COMPLETE, BB_INDEX_LIMITED, BB_INDEX_ERROR };
@@ -104,6 +106,15 @@ int main(void) {
  available=1400;
  for(int i=0;i<100;i++) bb_index_poll(false);
  assert(count==GBA_MAX && copied==GBA_MAX);
+ /* A republish refilled the boot area: every name of the 1024 games is in it, none on the heap (they split the
+  * free heap through the next game when they were strdup'd between the bookcase's big blocks). */
+ if(reserved)for(int i=0;i<count;i++)
+  assert(names && bb_names_owns(names,entries[i].path) && bb_names_owns(names,entries[i].title));
+ /* the cover key is not stored: made from the path when the covers ask, as it was stored before */
+ {bb_cover_item ci;assert(gba_cover_item(0,&ci) && ci.key==ci.made);
+  char want[300];const char *stem=strrchr(entries[0].path,'/');snprintf(want,sizeof(want),"gba/%s",stem?stem+1:entries[0].path);
+  *strrchr(want,'.')=0;assert(!strcmp(ci.key,want));
+  assert(gba_cover_item(count-1,&ci) && !strncmp(ci.key,"gba/Game ",9) && !strchr(ci.key,'.'));}
  busy=false;bb_index_poll(false);assert(count==GBA_MAX && gba_library_final());
  // a partial scan (limited) still settles the list it has
  was_busy=true;scan_status=BB_INDEX_LIMITED;bb_index_poll(false);assert(count==GBA_MAX);scan_status=BB_INDEX_COMPLETE;
@@ -119,26 +130,27 @@ int main(void) {
  available=0;busy=true;assert(!bb_index_poll(false));assert(count==kept);
  available=1400;busy=false;assert(!bb_index_poll(false));assert(count==kept && copied==kept);
  generation++;available=0;busy=false;bb_index_poll(false);assert(count==0 && copied==0);
+ if(reserved)assert(names && names->used==0);   /* the old list's names went with it, all at once */
  if(reserved){assert(entries==boot && capacity==GBA_MAX);gba_library_boot();assert(entries==boot);fputs("(reserved at boot) ",stdout);}
  puts("GBA incremental list, A to Z once settled, refresh, limit, remote lookup, kept through a game: PASS");
 }
 '''
 with tempfile.TemporaryDirectory() as d:
  p=Path(d);(p/'check.c').write_text(prefix+s+main)
- subprocess.run(['cc','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-fsanitize=address,undefined',str(p/'check.c'),'-o',str(p/'check')],check=True)
+ subprocess.run(['cc','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-fsanitize=address,undefined',str(p/'check.c'),str(root/'app/ui/bb_names.c'),'-o',str(p/'check')],check=True)
  subprocess.run([str(p/'check')],check=True)
  subprocess.run([str(p/'check')],check=True,env={**__import__('os').environ,'BB_GBA_RESERVED':'1'})
 with tempfile.TemporaryDirectory() as d:
  p=Path(d)
- subprocess.run(['cc','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),str(root/'tests/gba_library/settings.c'),str(root/'systems/gba/gba_settings.c'),str(root/'app/ui/config_scope.c'),str(root/'app/ui/safefile.c'),'-o',str(p/'settings')],check=True)
+ subprocess.run(['cc','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),str(root/'tests/gba_library/settings.c'),str(root/'systems/gba/gba_settings.c'),str(root/'app/services/bb_paths.c'),str(root/'app/ui/config_scope.c'),str(root/'app/ui/safefile.c'),'-o',str(p/'settings')],check=True)
  subprocess.run([str(p/'settings')],check=True)
 with tempfile.TemporaryDirectory() as d:   # the same storage with the GBA on-screen buttons built in (gba_touch.h)
  p=Path(d)
- subprocess.run(['cc','-DGBA_TOUCH_BUTTONS=1','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),str(root/'tests/gba_library/settings.c'),str(root/'systems/gba/gba_settings.c'),str(root/'app/ui/config_scope.c'),str(root/'app/ui/safefile.c'),'-o',str(p/'settings')],check=True)
+ subprocess.run(['cc','-DGBA_TOUCH_BUTTONS=1','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),str(root/'tests/gba_library/settings.c'),str(root/'systems/gba/gba_settings.c'),str(root/'app/services/bb_paths.c'),str(root/'app/ui/config_scope.c'),str(root/'app/ui/safefile.c'),'-o',str(p/'settings')],check=True)
  subprocess.run([str(p/'settings')],check=True)
 
 with tempfile.TemporaryDirectory() as d:
  p=Path(d)
  flags=subprocess.check_output(['pkg-config','--cflags','--libs','freetype2'],text=True).split()
- subprocess.run(['cc','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-std=gnu11','-g','-Wall','-Wno-unused-function','-Wno-format-truncation','-Wno-sign-compare','-fsanitize=address,undefined','-ffunction-sections','-Wl,--gc-sections','-I'+str(root/'tests/app/host'),'-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-I'+str(root/'core/deps/libretro-common/include'),'-I'+str(root/'systems/ps1'),'-DPSX3D_TEST_PRESETS="'+str(root/'assets/romfs/presets')+'"','-DPSX3D_PS1_OVERCLOCK_PRESETS',str(root/'tests/gba_library/scope.c'),str(root/'systems/ps1/clip.c'),str(root/'app/ui/safefile.c'),str(root/'tools/input-replay/mock-core.c'),*flags,'-lz','-lm','-o',str(p/'scope')],check=True)
+ subprocess.run(['cc','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-std=gnu11','-g','-Wall','-Wno-unused-function','-Wno-format-truncation','-Wno-sign-compare','-fsanitize=address,undefined','-ffunction-sections','-Wl,--gc-sections','-I'+str(root/'tests/app/host'),'-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),'-I'+str(root/'systems/gba'),'-I'+str(root/'core/deps/libretro-common/include'),'-I'+str(root/'systems/ps1'),'-DPSX3D_TEST_PRESETS="'+str(root/'assets/romfs/presets')+'"','-DPSX3D_PS1_OVERCLOCK_PRESETS',str(root/'tests/gba_library/scope.c'),str(root/'systems/ps1/clip.c'),str(root/'app/services/bb_paths.c'),str(root/'app/ui/safefile.c'),str(root/'tools/input-replay/mock-core.c'),*flags,'-lz','-lm','-o',str(p/'scope')],check=True)
  subprocess.run([str(p/'scope')],cwd=p,check=True)

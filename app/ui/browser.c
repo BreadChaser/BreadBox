@@ -20,6 +20,9 @@
 #include "ui_list.h"
 #include "ui_pause.h"
 #include "ui.h"
+#ifdef __3DS__
+#include "r15_screens.h"
+#endif
 #include "page_turn.h"
 #include "ui_trace_card.h"
 #include "library.h"
@@ -194,62 +197,6 @@ static bool dir_exists(const char *path)
 	return d != NULL;
 }
 
-// First run: find the PS1 games without asking. The usual folders first,
-// then any folder on the card or in sdmc:/roms named like PlayStation, then
-// sdmc:/roms itself; a folder counts only when the scan finds PS1 discs in it
-// (other systems' folders and images are left out, library.c). Returns true
-// with games_dir set and the library loaded.
-static bool ps1_name(const char *n)
-{
-	return strcasestr(n, "psx") || strcasestr(n, "ps1") || strcasestr(n, "playstation") || strcasestr(n, "psone");
-}
-
-bool library_guess_dir(void)
-{
-	static const char *const guesses[] = {
-		"sdmc:/roms/psx", "sdmc:/roms/ps1", "sdmc:/roms/playstation", "sdmc:/psx", "sdmc:/ps1",
-	};
-	char (*found)[PATH_LEN] = malloc(24 * PATH_LEN);   // once, at first start
-	int n = 0;
-	if (!found)
-		return false;
-	for (size_t i = 0; i < sizeof(guesses) / sizeof(guesses[0]); i++)
-		if (dir_exists(guesses[i]))
-			snprintf(found[n++], PATH_LEN, "%s", guesses[i]);
-	static const char *const parents[] = { "sdmc:/roms", "sdmc:" };
-	for (int p = 0; p < 2; p++) {
-		DIR *d = opendir(p ? "sdmc:/" : parents[p]);
-		struct dirent *de;
-		while (d && n < 22 && (de = readdir(d)))
-			if (de->d_name[0] != '.' && ps1_name(de->d_name)) {
-				char path[PATH_LEN];
-				snprintf(path, sizeof(path), "%s/%s", parents[p], de->d_name);
-				bool dup = false;
-				for (int k = 0; k < n; k++)
-					dup |= !strcasecmp(found[k], path);
-				if (!dup && dir_exists(path))
-					snprintf(found[n++], PATH_LEN, "%s", path);
-			}
-		if (d)
-			closedir(d);
-	}
-	if (dir_exists("sdmc:/roms"))
-		snprintf(found[n++], PATH_LEN, "sdmc:/roms");
-	// A usable snapshot may precede validation; Home polls for later publications.
-	for (int i = 0; i < n; i++)
-		if (library_load(found[i], true)) {
-			log_printf("library: first run, usable list in %s (validation may still be running)\n", found[i]);
-			snprintf(g_cfg.games_dir, sizeof(g_cfg.games_dir), "%.*s", (int)sizeof(g_cfg.games_dir) - 1, found[i]);
-			config_save();
-			free(found);
-			return true;
-		}
-	free(found);
-	log_printf("library: first run, no PS1 games found (%d folders tried)\n", n);
-	library_load(NULL, false);   // nothing listed
-	return false;
-}
-
 // a folder holding exactly one game and nothing else: that game
 static bool single_game(char *out, size_t len)
 {
@@ -328,7 +275,11 @@ static bool browser_loop(char *out_path, size_t out_len)
 		}
 		input_poll();
 		ui_button_t bar[4];
-		u32 k = LIST_BACK(ui_bar_input(bar, browser_bar(bar), input_keys_down())), h = input_keys_held();
+#ifdef __3DS__
+		u32 k = r15_bar_card_touch(bar, browser_bar(bar), !nentries, nentries + 1, &sel, input_keys_down());
+#else
+		u32 k = LIST_BACK(ui_bar_input(bar, browser_bar(bar), input_keys_down()));
+#endif
 		int n = nentries + 1, before = sel;
 
  k=theme_is_room()?ui_room_card_browser_input(&lst,n,&sel,k):ui_list_input(&lst,n,&sel,k,true);

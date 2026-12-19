@@ -16,8 +16,12 @@
 #include "ui_list.h"
 #include "ui_pause.h"
 #include "ui.h"
+#ifdef __3DS__
+#include "r15_screens.h"
+#endif
 #include "share_about.h"
 #include "app_main.h"
+#include "bb_system.h"
 #include "scene.h"
 #include "devtools.h"
 #include "qrcode.h"
@@ -43,7 +47,7 @@
 // A kept copy first (a future self-update can leave its download here), then
 // the folders people usually put a CIA in before installing it with FBI.
 static const char *const cia_paths[] = {
-	PSX3D_DIR "/" APP_NAME ".cia", "sdmc:/" APP_NAME ".cia", "sdmc:/cias/" APP_NAME ".cia", "sdmc:/cia/" APP_NAME ".cia",
+	BBP_SHARE_CIA_FILE, "sdmc:/" APP_NAME ".cia", "sdmc:/cias/" APP_NAME ".cia", "sdmc:/cia/" APP_NAME ".cia",
 	"sdmc:/CIA/" APP_NAME ".cia", "sdmc:/3ds/" APP_NAME ".cia", "sdmc:/Downloads/" APP_NAME ".cia"};
 
 static char cia_path[64], cia_note[160], url[64];
@@ -242,12 +246,16 @@ static bool share_start(void)
 	return true;
 }
 
-static void share_stop(void)
+static BB_MENU_CODE void share_stop(void)
 {
 	if (!serving)
 		return;
 	server_stop = true;
-	threadJoin(server_thread, U64_MAX);
+	u64 wait=!envIsHomebrew() && aptShouldClose() ? 5000000000ULL : U64_MAX;
+	if(threadJoin(server_thread, wait)!=0) {
+		bb_exit_abandon();   /* Main still needs to drain and retry player saves. */
+		return;
+	}
 	threadFree(server_thread);
 	server_thread = NULL;
 	close(listen_fd);
@@ -317,6 +325,23 @@ static const char *share_value(int i, void *ud)
 	return NULL;
 }
 static int share_item(void) { return share_n ? share_items[share_sel] : SHARE_RELEASE; }
+#ifdef __3DS__
+static const char *share_card_notice(void)
+{
+	return share_start_pending ? "Checking BreadBox.cia on the SD card"
+	     : serving ? "X Stop sharing"
+	     : share_failed ? "Sharing unavailable. See the help tag."
+	     : NULL;
+}
+static int share_bar_buttons(ui_button_t *bar)
+{
+	int n = 0;
+	bar[n++] = (ui_button_t){ KEY_B, "Back", UI_ICON_BACK, false };
+	bar[n++] = (ui_button_t){ KEY_A, serving ? "QR code" : "Select", UI_ICON_OPEN, false };
+	if (serving) bar[n++] = (ui_button_t){ KEY_X, "Stop", UI_ICON_CROSS, false };
+	return n;
+}
+#endif
 // Runs until B. Sharing is offered in the library only (no SD reads that
 // could compete with a running game's disc).
 void share_about_run(bool game)
@@ -370,6 +395,11 @@ void share_about_run(bool game)
    if (k & (KEY_A | KEY_B)) { ui_page_navigate(PAGE_SHARE_QR); share_qr = false; ui_swap_enter(); }
    if ((k & KEY_X) && serving) { share_stop(); share_qr = false; ui_swap_enter(); }
   } else {
+#ifdef __3DS__
+   ui_button_t bar[3];
+   int nbar = share_bar_buttons(bar);
+   k = r15_bar_card_touch(bar, nbar, share_card_notice() != NULL, share_n, &share_sel, k);
+#endif
    k = ui_card_input(&share_list, share_n, &share_sel, k);
    k = ui_swap_keys(k, UI_SWAP_MENU);
    if (k & KEY_B) {

@@ -8,7 +8,9 @@
 #include "app_main.h"
 #include "bb_arena.h"
 #include "bb_system.h"
+#include "cold_code.h"
 #include "../../build/systems/arena-size.h"
+BB_MENU_CODE size_t bb_exec_capacity(void) {return BB_EXEC_BYTES;}
 extern unsigned char ndrc_bss[];
 extern void gpsp_ctr_clear_cache(void); /* plain Luma cache SVCs */
 static bb_arena_t arena;
@@ -19,7 +21,7 @@ static uintptr_t pool_end(void) {return ((uintptr_t)ndrc_bss+BB_EXEC_BYTES+4095)
 static void trace_flush(void) {log_soon();}   /* written right away by the log's own thread */
 /* Re-query after EVERY mutation. Equal permissions do not imply that the
  * kernel merged neighboring blocks (observed on hardware after PS1). */
-static bool canonical(void)
+BB_COLD_SIZE static bool canonical(void)
 {
  Handle process=0;
  Result rc=svcDuplicateHandle(&process,CUR_PROCESS_HANDLE);
@@ -55,7 +57,7 @@ static bool canonical(void)
  svcCloseHandle(process);
  return ok;
 }
-bool bb_exec_claim(const bb_system_t *system)
+BB_COLD_SIZE bool bb_exec_claim(const bb_system_t *system)
 {
  if(owner || poisoned || !system)return false;
  uintptr_t used=system->arena_end?(uintptr_t)system->arena_end:(uintptr_t)ndrc_bss;
@@ -71,7 +73,7 @@ bool bb_exec_claim(const bb_system_t *system)
  owner=system;
  return true;
 }
-void bb_exec_release(void)
+BB_COLD_SIZE void bb_exec_release(void)
 {
  if(!owner)return;
  ready=false;

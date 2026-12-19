@@ -74,6 +74,7 @@
     "gpsp_gba_ram_cache_capacity": "0x12450e0",
     "reuse_divert": "0x1245124",
     "reuse_pool": "0x1245128",
+    "gpsp_gba_smc_stm_count": "0x124512c",
     "hash_table": "0x674318",
     "invalid_code": "0x774318",
     "gpsp_oam_ram": "0x929020",

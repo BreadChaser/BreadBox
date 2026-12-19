@@ -124,7 +124,7 @@
         . = . + ((0xf4c - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text.load_gamepak)
         . = . + ((0xfec - .) & 0xfff);
-        *gba_core_blob.o(.sys.gba.text.load_bios)
+        KEEP(*gba_core_blob.o(.sys.gba.text.load_bios))
         . = . + ((0x030 - .) & 0xfff);
         *gba_core_blob.o(.sys.gba.text.bson_contains_key)
         . = . + ((0x120 - .) & 0xfff);
@@ -349,6 +349,8 @@
         __bb_gba_range_start = . + 0xe21c;
         *gba_core_blob.o(.sys.gba.text.translate_block_thumb)
         ASSERT(. <= __bb_gba_range_start, "GBA Thumb translator outgrew its slot");
+        *gba_core_blob.o(.gba_hole.text.frame_start)
+        ASSERT(. <= __bb_gba_range_start, "GBA stereo frame setup outgrew the Thumb translator padding");
         . = __bb_gba_range_start;
         __bb_gba_range_hole_end = . + ((0xbec - .) & 0xfff);
         *(.gba_range.text)
@@ -814,6 +816,8 @@
         __bb_gba_upload_slot = . + 0x2f3c;
         *gba_core_blob.o(.sys.gba.text.update_scanline)
         ASSERT(. <= __bb_gba_upload_slot, "GBA scanline outgrew its frame slot");
+        *gba_core_blob.o(.gba_hole.text.row .gba_hole.text.text_pixels)
+        ASSERT(. <= __bb_gba_upload_slot, "GBA hole repair outgrew the remaining scanline padding");
         . = __bb_gba_upload_slot;
         __bb_gba_upload_end = . + ((0xa14 - .) & 0xfff);
         gba_frame_upload.o(.gba_upload.text)
@@ -821,6 +825,8 @@
         ASSERT(. <= __bb_gba_upload_end, "GBA upload outgrew its padding");
         *(.gba_smc.text)
         ASSERT(. <= __bb_gba_upload_end, "GBA cartridge policy outgrew the remaining padding");
+        *(.gba_sram_timing.text)
+        ASSERT(. <= __bb_gba_upload_end, "GBA save timing outgrew the remaining padding");
         . = __bb_gba_upload_end;
         *gba_core_blob.o(.sys.gba.text.io_read_requires_handler)
         . = . + ((0xba8 - .) & 0xfff);
@@ -899,3 +905,5 @@
         *gba_core_blob.o(.sys.gba.text .sys.gba.text.*)
         /* The blend resolver's out-of-line fade (video.cc effect_brightness_call): after everything, so nothing moves. */
         *gba_core_blob.o(.gba_fade.text)
+        /* What a state carries beyond the core's document (savestate.c reads and writes it): after everything too. */
+        *gba_core_blob.o(.gba_state.text)

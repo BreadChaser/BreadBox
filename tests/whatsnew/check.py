@@ -53,10 +53,10 @@ with tempfile.TemporaryDirectory() as tmp:
                     '-I'+str(tmp), '-I'+str(root/'tests/app/host'), '-I'+str(root/'app/ui'),
                     '-I'+str(root/'include/breadbox'), '-I'+str(root/'platform/3ds'),
                     str(root/'tests/whatsnew/check.c'), str(root/'app/ui/whatsnew.c'), str(root/'app/ui/whatsnew_seen.c'),
-                    str(root/'app/ui/whatsnew_model.c'), str(root/'app/services/app_version.c'), '-o', str(tmp/'check')], check=True)
+                    str(root/'app/ui/whatsnew_model.c'), str(root/'app/services/app_version.c'), '-Wl,--wrap=opendir', '-o', str(tmp/'check')], check=True)
     subprocess.run([str(tmp/'check')], cwd=tmp, check=True)
     import os
-    # One SD card through several app starts (review of 423ab5b4): the release's seen value and a test or .3dsx
+    # One SD card through several app starts: the release's seen value and a test or .3dsx
     # build's are kept apart, and a failed title lookup decides and writes nothing.
     def boot(seen, title=None):
         env = dict(os.environ)
@@ -66,6 +66,10 @@ with tempfile.TemporaryDirectory() as tmp:
         out = subprocess.run([str(tmp/'check'), 'boot', seen], cwd=tmp, check=True, capture_output=True,
                              text=True, env=env).stdout.splitlines()
         return out[0], out[1] == '1', int(out[2])
+    fresh, shown, writes = boot('<fresh>')
+    assert fresh == version and shown and writes == 1, (fresh, shown, writes)
+    again, shown, writes = boot(fresh)
+    assert again == fresh and not shown and writes == 0, (again, shown, writes)
     seen, shown, _ = boot('0.9.4')                       # the release after 0.9.4: its card
     assert seen == version and shown, (seen, shown)
     for other in ('none', '25697', '25744', '25808'):    # a .3dsx, 0.9.4.N, 0.9.5.N and 0.9.6.N test CIAs

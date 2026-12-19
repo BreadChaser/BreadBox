@@ -21,9 +21,9 @@ typedef struct {
 
 /* The sheet in `pic` (a picture of the touch screen) curled at `open` over what is already on the screen. */
 void page_curl_draw(C3D_Tex *pic, float open, const page_curl_look *look);
-/* A screen picture's part (x0, y0)-(x1, y1) where it was, copied (nothing when !shown). */
-void page_picture_still(C3D_Tex *pic, float x0, float y0, float x1, float y1, bool shown);
-/* Only the page area above the button bar is drawn on while `on`: the bar never moves and nothing covers it. */
+/* Put a full-screen snapshot back where it was. */
+void page_picture_still(C3D_Tex *pic);
+/* Clip the curl to the touch screen. */
 void page_clip(bool on);
 /* One convex polygon (n <= PAGE_CURL_MAX): textured from `tex` at uv (or solid when tex is NULL), per-vertex colour,
  * in the given citro2d mode. */

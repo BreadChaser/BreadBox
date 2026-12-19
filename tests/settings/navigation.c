@@ -259,13 +259,13 @@ int main(void)
 	assert(config_game_clear("controller") && config_controller() == 1);
 	assert(config_game_reset());
 	config_game_end();
-	// Rewind is on by default on New, a per-game choice.
+	// Rewind is off by default on New, a per-game opt-in choice.
 	config_game_begin("rewind");
-	assert(config_rewind_on());
+	assert(!config_rewind_on());
 	settings_ui_t rw = {.game = true};
 	change(&rw, F_REWIND, 1);
-	assert(!config_rewind_on() && gamecfg_int("rewind", 1) == 0);
-	assert(config_game_reset() && config_rewind_on());
+	assert(config_rewind_on() && gamecfg_int("rewind", 0) == 1);
+	assert(config_game_reset() && !config_rewind_on());
 	config_game_end();
 	g_new3ds = false;
 	config_game_begin("rewind-old");

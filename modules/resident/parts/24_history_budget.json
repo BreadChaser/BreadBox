@@ -1,0 +1,16 @@
+{
+ "name": "history_budget",
+ "headers": ["history_budget.h"],
+ "sources": ["history_budget.c"],
+ "trampoline_ofiles": [],
+ "forbid_app_symbols": ["mod_history_quick", "mod_history_trim", "mod_history_entries"],
+ "api_header": "24_history_budget.h",
+ "export": {
+  "field": "history_budget",
+  "type": "bb_budget_api",
+  "table": "history_budget_api",
+  "methods": ["quick","trim","entries"]
+ },
+ "runtime_inc": "24_history_budget_runtime.inc",
+ "host_test": "24_history_budget_test.inc"
+}

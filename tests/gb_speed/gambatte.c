@@ -70,14 +70,14 @@ static bool rtc_set(const void *in, size_t n)
 }
 static bb_retro_host gh;
 static bb_gb_stereo_row stereo_row;
-static bb_gb_stereo_planes stereo_planes;
+static uint16_t stereo_left[BB_GB_STEREO_WIDTH * BB_GB_STEREO_HEIGHT], stereo_right[BB_GB_STEREO_WIDTH * BB_GB_STEREO_HEIGHT];
 static unsigned stereo_pairs;
 
 static bool stereo_environment(unsigned cmd, void *data)
 {
 	if (cmd == BB_GB_STEREO_REQUEST && !gh.skip) {
 		*(bb_gb_stereo_request *)data = (bb_gb_stereo_request){
-			.row = &stereo_row, .planes = &stereo_planes, .strength = 256
+			.row = &stereo_row, .left = stereo_left, .right = stereo_right, .strength = 256
 		};
 		return true;
 	}

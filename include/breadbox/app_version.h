@@ -11,5 +11,6 @@ bool bb_app_test_build(void);
 /* 1 when the installed title number is BB_VERSION's release number, 0 for a test CIA or a .3dsx, -1 while
  * the lookup fails (a few tries per session, then it stays unknown). */
 int bb_app_release_state(void);
-bool bb_app_release_installed(void);   /* bb_app_release_state() == 1 */
+bool bb_app_release_installed(void);
+unsigned bb_app_data_version(void); /* CIA title number or the .3dsx build version (0 on lookup failure) */
 #endif

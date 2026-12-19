@@ -10,5 +10,9 @@ int main(void)
  assert(ui_guard_keys(KEY_A | KEY_X | KEY_Y | KEY_DOWN | KEY_L, 559, UI_GUARD_DESTRUCTIVE_TICKS) == (KEY_DOWN | KEY_L));
  assert(ui_guard_keys(KEY_A | KEY_X | KEY_Y, 560, UI_GUARD_DESTRUCTIVE_TICKS) == (KEY_A | KEY_X | KEY_Y));
  assert(ui_guard_keys(KEY_A | KEY_TOUCH, 10, UI_GUARD_DESTRUCTIVE_TICKS) == KEY_TOUCH);
+ /* a touch on a button that has just appeared: a finger already down is no press, a finger that came after a release is */
+ bool armed = false;
+ assert(!ui_touch_armed(&armed, true) && !ui_touch_armed(&armed, true));   /* resting there as the card came up */
+ assert(ui_touch_armed(&armed, false) && ui_touch_armed(&armed, true));      /* lifted once; the next touch counts */
  return 0;
 }

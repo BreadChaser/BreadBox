@@ -10,7 +10,7 @@
 #endif
 typedef struct {const char *key,*text;} text_entry;
 static struct {char *block;text_entry *entry;int count,open;} table BB_LATE_BSS;
-BB_MENU_CODE static void text_load(void)
+BB_COLD_SIZE BB_MENU_CODE static void text_load(void)
 {
  FILE *f=fopen(BB_TEXT_FILE,"rb");if(!f)return;
  long n=fseek(f,0,SEEK_END)==0?ftell(f):-1;
@@ -30,12 +30,12 @@ BB_MENU_CODE static void text_load(void)
  }
  table.block=b;table.entry=e;table.count=c;
 }
-BB_MENU_CODE bool bb_text_open(void)
+BB_COLD_SIZE BB_MENU_CODE bool bb_text_open(void)
 {
  if(!table.open++)text_load();
  return table.block!=NULL;
 }
-BB_MENU_CODE void bb_text_close(void)
+BB_COLD_SIZE BB_MENU_CODE void bb_text_close(void)
 {
  if(table.open<=0 || --table.open)return;
  free(table.entry);free(table.block);table.entry=NULL;table.block=NULL;table.count=0;

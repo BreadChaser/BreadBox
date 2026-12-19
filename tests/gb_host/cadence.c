@@ -7,12 +7,12 @@ bool g_new3ds;
 static float slider;
 static bool skipped, rights = true, closing, abandoned;
 static char report[256];
-static C3D_Tex right_texture;
+static C3D_Tex right_texture, left_texture;
 static bool busy, fail_gpu, retire_blocked;
 static size_t free_linear = SIZE_MAX;
 static unsigned waits, live_buffers, allocation_attempts, texture_attempts;
-static bool in_frame, native, gpu_live;
-static unsigned holds, target_switches;
+static bool in_frame, gpu_live;
+static unsigned holds;
 static bool hold_closes = true;
 
 bool gspHasGpuRight(void) { return rights; }
@@ -57,14 +57,6 @@ uint32_t vramSpaceFree(void) { return 4096 * 1024; }
 size_t bb_mem_heap_largest(void) { return 1024 * 1024; }
 void *linearAlloc(size_t size) { ++allocation_attempts; ++live_buffers; return malloc(size); }
 void linearFree(void *ptr) { assert(live_buffers); --live_buffers; free(ptr); }
-bool video_stereo_targets(bool want_native)
-{
- assert(!in_frame && want_native != native);
- native = want_native;
- ++target_switches;
- return true;
-}
-
 static bool texture_init(void)
 {
  assert(!in_frame && !gpu_live);
@@ -78,28 +70,14 @@ static void texture_release(void)
  gpu_live = false;
 }
 
-#ifdef BB_GB_LAYER3D_GPU
-#define NATIVE 1
-bool bb_gb_stereo_gpu_init(void) { assert(native); return texture_init(); }
-void bb_gb_stereo_gpu_release(void) { texture_release(); }
-C3D_Tex *bb_gb_stereo_gpu_draw(const bb_gb_stereo_planes *planes, unsigned strength, bool filter)
-{
- assert(in_frame && gpu_live && planes && strength && !busy);
- busy = true;
- (void)filter;
- return &right_texture;
-}
-#else
-#define NATIVE 0
-bool bb_gb_stereo_cpu_init(void) { assert(!native); return texture_init(); }
+bool bb_gb_stereo_cpu_init(void) { return texture_init(); }
 void bb_gb_stereo_cpu_release(void) { texture_release(); }
-C3D_Tex *bb_gb_stereo_cpu_draw(const uint16_t *right, bool filter)
+C3D_Tex *bb_gb_stereo_cpu_draw(const uint16_t *eye, bool right, bool filter)
 {
- assert(in_frame && gpu_live && right && !closing);
+ assert(in_frame && gpu_live && eye && !closing);
  (void)filter;
- return &right_texture;
+ return right ? &right_texture : &left_texture;
 }
-#endif
 
 void log_printf(const char *format, ...)
 {
@@ -127,7 +105,7 @@ static bool step(float strength, unsigned mono, unsigned unshown, bool normal)
  bb_gb_stereo_cadence(&skipped);
  bb_gb_stereo_request request = {0};
  if(bb_gb_stereo_environment(BB_GB_STEREO_REQUEST,&request)){
-  assert(request.row && (NATIVE ? request.planes != NULL : request.right != NULL));
+  assert(request.row && request.left != NULL && request.right != NULL);
   bb_gb_stereo_environment(BB_GB_STEREO_COMPLETE,NULL);
  }
  in_frame = true;
@@ -162,14 +140,52 @@ static void check_modes(void)
  ops->report();
  assert(strstr(report,"extra_samples=60") && strstr(report,"late=0 rejected=0 failed=0"));
  reset_test();
- assert(play(300,0,13,13,true) == 0);
- unsigned pairs = play(350,1,13,13,true);
+ assert(play(300,0,14,14,true) == 0);
+ unsigned pairs = play(350,1,14,14,true);
  assert(pairs > 150 && pairs < 180 && stereo.mode == 30);
  reset_test();
  g_new3ds = false;
  extra_ms = 10;
  assert(play(540,1,13,13,true) == 0);
  assert(stereo.too_slow && !stereo.mode && !live_buffers && !gpu_live);
+}
+
+/* The measured cost decides in both directions: a cautious start at 30 goes to 60 when the pairs fit, a heavy scene steps
+ * down to 30 and does not come back while heavy, and a light one brings it back after the hold; one change per move. */
+static unsigned mode_changes(unsigned frames, unsigned mono)
+{
+ unsigned changes = 0, last = stereo.mode;
+ while(frames--){
+  step(1, mono, mono, true);
+  if(stereo.mode != last){ ++changes; last = stereo.mode; }
+ }
+ return changes;
+}
+static void check_governor_both_ways(void)
+{
+ reset_test();
+ g_new3ds = false;                      /* the Old: a game of 10 ms does not fit 60 on the first estimate (6 ms) */
+ extra_ms = 2;                          /* but the measured two eyes cost 2 ms: a 12 ms pair fits */
+ assert(mode_changes(30, 10) == 0 && stereo.mode == 0);  /* calibration: flat */
+ unsigned changes = mode_changes(200, 10);
+ assert(stereo.mode == 60 && changes == 2);              /* flat -> 30 -> 60, within a few seconds of 30 */
+ assert(mode_changes(600, 10) == 0 && stereo.mode == 60);/* and it stays */
+ extra_ms = 8;                          /* a heavy scene: an 18 ms pair */
+ assert(mode_changes(400, 10) == 1 && stereo.mode == 30); /* one step down, no flicker back while heavy */
+ extra_ms = 2;                          /* light again */
+ assert(mode_changes(200, 10) == 1 && stereo.mode == 60);/* one step up after the hold */
+ assert(mode_changes(600, 10) == 0 && stereo.mode == 60);
+}
+
+/* Slider down while 3D runs: both buffers and both textures are given back, no eye is left to draw. */
+static void check_slider_down(void)
+{
+ reset_test();
+ assert(play(70,1,5,5,true) > 20 && gpu_live && live_buffers == 1);
+ assert(ops->texture(false) && ops->texture(true));
+ play(3,0,5,5,true);
+ assert(!live_buffers && !gpu_live && !ops->texture(false) && !ops->texture(true));
+ assert(play(70,1,5,5,true) > 20 && gpu_live && live_buffers == 1);   /* and 3D comes back with the slider */
 }
 
 static void check_memory_retry(bool texture_failure)
@@ -268,7 +284,6 @@ static void check_watchdog(void)
 }
 #endif
 
-#ifndef BB_GB_LAYER3D_GPU
 static void check_closing(bool with_rights, bool pending_reader)
 {
  reset_test();
@@ -286,11 +301,12 @@ static void check_closing(bool with_rights, bool pending_reader)
  }
  closing = false, rights = true;
 }
-#endif
 
 int main(void)
 {
  check_modes();
+ check_governor_both_ways();
+ check_slider_down();
  check_memory_retry(false);
  check_memory_retry(true);
  check_pair_calibration();
@@ -302,13 +318,12 @@ int main(void)
 #ifdef BB_UI_FIXTURES
  check_watchdog();
 #endif
-#ifndef BB_GB_LAYER3D_GPU
+
  check_closing(true,false);
  check_closing(false,false);
  check_closing(true,true);
  check_closing(false,true);
-#endif
  reset_test();
- assert(!native && (NATIVE ? target_switches >= 2 && waits > 0 : target_switches == 0 && waits == 0));
+ assert(waits == 0);
  puts("Game Boy stereo admission, recovery, cadence invalidation, watchdog and texture retirement: PASS");
 }

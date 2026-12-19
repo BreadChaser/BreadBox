@@ -1,4 +1,5 @@
 /* GPL-2.0-or-later. Opt-in development experiment, no gameplay output. */
+#include "bb_paths.h"
 #ifdef BB_GBA_LUT_PROBE
 #include <string.h>
 #include <strings.h>
@@ -55,7 +56,7 @@ int gba_lut_probe(void){
  v=linearAlloc(6*sizeof(*v));if(!v)goto done;
  const struct LPVertex q[6]={{0,0,0,1,0,1},{0,32,0,1,0,0},{32,0,0,1,1,1},{32,0,0,1,1,1},{0,32,0,1,0,0},{32,32,0,1,1,0}};
  memcpy(v,q,sizeof(q));GSPGPU_FlushDataCache(v,sizeof(q));
- FILE *info=fopen("sdmc:/3ds/BreadBox/lut-shader.txt","w");if(info){
+ FILE *info=fopen(BBP_DEV_FILE("lut-shader.txt"),"w");if(info){
   DVLE_s *dv=&d->DVLE[0];fprintf(info,"vertex_stride=%u attributes=float4,float2 permutation=0x10 primitive=TRIANGLES vertices=6\n",(unsigned)sizeof(*v));
   for(unsigned i=0;i<6;i++)fprintf(info,"v%u: %g %g %g %g %g %g\n",i,q[i].x,q[i].y,q[i].z,q[i].w,q[i].u,q[i].v);
   fprintf(info,"outmap_mask=%02x mode=%08lx clock=%08lx\n",dv->outmapMask,dv->outmapMode,dv->outmapClock);
@@ -67,13 +68,13 @@ int gba_lut_probe(void){
  C3D_LightEnvInit(&env);C3D_LightEnvBind(&env);C3D_Material m={.specular1={1,1,1}};C3D_LightEnvMaterial(&env,&m);
  C3D_LightEnvBumpMode(&env,GPU_BUMP_AS_BUMP);C3D_LightEnvBumpSel(&env,0);C3D_LightEnvBumpNormalZ(&env,true);C3D_LightEnvClampHighlights(&env,false);
  C3D_LightInit(&light,&env);C3D_LightColor(&light,1,1,1);C3D_FVec pos=FVec4_New(0,0,1,0);C3D_LightPosition(&light,&pos);
- f=fopen("sdmc:/3ds/BreadBox/lut-probe.bin","wb");if(!f)goto done;
+ f=fopen(BBP_DEV_FILE("lut-probe.bin"),"wb");if(!f)goto done;
  for(unsigned k=0;k<4;k++)if(!C3D_TexInit(&blend[k],32,32,GPU_RGBA8))goto done;
  if(!C3D_TexInitVRAM(&peeled,32,32,GPU_RGBA8))goto done;
  peel=C3D_RenderTargetCreateFromTex(&peeled,GPU_TEXFACE_2D,0,-1);if(!peel)goto done;
  peel->frameBuf.depthBuf=rt->frameBuf.depthBuf;peel->frameBuf.depthFmt=rt->frameBuf.depthFmt;peel->frameBuf.depthMask=rt->frameBuf.depthMask;
- pf=fopen("sdmc:/3ds/BreadBox/lut-peel.bin","wb");if(!pf)goto done;
- bf=fopen("sdmc:/3ds/BreadBox/lut-blend.bin","wb");if(!bf)goto done;
+ pf=fopen(BBP_DEV_FILE("lut-peel.bin"),"wb");if(!pf)goto done;
+ bf=fopen(BBP_DEV_FILE("lut-blend.bin"),"wb");if(!bf)goto done;
  for(unsigned bits=4;bits<=8;bits+=4){
   if(!C3D_TexInit(&src,32,32,bits==4?GPU_L4:GPU_L8))goto done;
   memset(src.data,0,src.size);
@@ -101,24 +102,24 @@ int gba_lut_probe(void){
     C3D_FrameBegin(0);C3D_FrameDrawOn(rt);C3D_LightEnvBind(NULL);C3D_TexBind(0,&blend[0]);
     C3D_TexEnv *control=C3D_GetTexEnv(0);C3D_TexEnvSrc(control,C3D_Both,GPU_TEXTURE0,0,0);
     C3D_DrawArrays(GPU_TRIANGLES,0,6);C3D_FrameEnd(0);readback(&out,&rb);
-    save_bytes("sdmc:/3ds/BreadBox/lut-control-native.bin",rb.data,4096);
+    save_bytes(BBP_DEV_FILE("lut-control-native.bin"),rb.data,4096);
     C3D_SyncDisplayTransfer(out.data,GX_BUFFER_DIM(32,32),rb.data,GX_BUFFER_DIM(32,32),
      GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8)|GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGBA8));
     C3D_FrameBegin(0);C3D_FrameEnd(0);
     GSPGPU_InvalidateDataCache(rb.data,4096);
-    save_bytes("sdmc:/3ds/BreadBox/lut-control-linear.bin",rb.data,4096);
+    save_bytes(BBP_DEV_FILE("lut-control-linear.bin"),rb.data,4096);
     C3D_FrameBegin(0);C3D_FrameDrawOn(rt);
     control=C3D_GetTexEnv(0);C3D_TexEnvSrc(control,C3D_Both,GPU_CONSTANT,0,0);C3D_TexEnvColor(control,0xff0000ff);
     C3D_DrawArrays(GPU_TRIANGLES,0,3);
     control=C3D_GetTexEnv(0);C3D_TexEnvColor(control,0x00ff00ff);C3D_DrawArrays(GPU_TRIANGLES,3,3);
     C3D_FrameEnd(0);readback(&out,&rb);
-    save_bytes("sdmc:/3ds/BreadBox/lut-triangles-solid.bin",rb.data,4096);
+    save_bytes(BBP_DEV_FILE("lut-triangles-solid.bin"),rb.data,4096);
     C3D_FrameBegin(0);C3D_FrameDrawOn(rt);C3D_LightEnvBind(&env);C3D_TexBind(0,&src);
     control=C3D_GetTexEnv(0);C3D_TexEnvSrc(control,C3D_Both,GPU_FRAGMENT_SECONDARY_COLOR,0,0);
     make_luts(lut,4,0,0,11);bind_luts(&env,lut);C3D_DrawArrays(GPU_TRIANGLES,0,3);
     make_luts(lut,4,1,0,11);bind_luts(&env,lut);C3D_DrawArrays(GPU_TRIANGLES,3,3);
     C3D_FrameEnd(0);readback(&out,&rb);
-    save_bytes("sdmc:/3ds/BreadBox/lut-triangles-lit.bin",rb.data,4096);
+    save_bytes(BBP_DEV_FILE("lut-triangles-lit.bin"),rb.data,4096);
    }
    if(seed<2&&variant){unsigned k=seed*2+variant-1;memcpy(blend[k].data,rb.data,4096);C3D_TexFlush(&blend[k]);C3D_TexSetFilter(&blend[k],GPU_NEAREST,GPU_NEAREST);}
   }
@@ -160,10 +161,10 @@ int gba_lut_probe(void){
   }
   C3D_FrameEnd(0);readback(&peeled,&rb);fwrite(rb.data,1,4096,pf);
   C3D_SyncTextureCopy(rt->frameBuf.depthBuf,0,rb.data,0,4096,8);C3D_FrameBegin(0);C3D_FrameEnd(0);GSPGPU_InvalidateDataCache(rb.data,4096);
-  save_bytes(bits==4?"sdmc:/3ds/BreadBox/lut-depth4.bin":"sdmc:/3ds/BreadBox/lut-depth8.bin",rb.data,4096);
+  save_bytes(bits==4?BBP_DEV_FILE("lut-depth4.bin"):BBP_DEV_FILE("lut-depth8.bin"),rb.data,4096);
   C3D_StencilTest(false,GPU_ALWAYS,0,255,0);C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);C3D_FVUnifSet(GPU_VERTEX_SHADER,dz,0,0,0,0);
   if(bits==4){
-   FILE *timing=fopen("sdmc:/3ds/BreadBox/lut-probe-times.txt","w");
+   FILE *timing=fopen(BBP_DEV_FILE("lut-probe-times.txt"),"w");
    C3D_LightLut (*rows_lut)[3]=malloc(32*3*sizeof(C3D_LightLut));
    if(!rows_lut){if(timing)fclose(timing);goto done;}
    u64 build_start=svcGetSystemTick();
@@ -186,7 +187,7 @@ int gba_lut_probe(void){
    free(rows_lut);if(timing)fclose(timing);
   }
   if(bits==8){
-   FILE *sweep=fopen("sdmc:/3ds/BreadBox/lut-quantization.bin","wb");if(!sweep)goto done;
+   FILE *sweep=fopen(BBP_DEV_FILE("lut-quantization.bin"),"wb");if(!sweep)goto done;
    C3D_LightEnvBind(&env);C3D_TexBind(0,&src);
    for(unsigned bias=0;bias<=16;bias++){
     for(int j=-128;j<128;j++)for(unsigned k=0;k<3;k++){

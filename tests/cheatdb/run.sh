@@ -11,9 +11,11 @@ ${CXX:-c++} -std=c++17 -Wall -Werror -fsanitize=address,undefined -I"$root/tests
 "$work/gb/gb_decode"
 mkdir -p "$work/run/romfs:/cheats"
 cp "$work/py/packed/"*.bbc "$work/run/romfs:/cheats/"
-${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I"$root/include/breadbox" -I"$root/app/ui" \
-  "$root/tests/cheatdb/check.c" "$root/app/ui/bb_cheatdb.c" "$root/app/ui/bb_cheats.c" "$root/app/ui/safefile.c" \
-  -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -lz -o "$work/check"
+python3 -I "$root/tests/cheatdb/bad-pack.py" "$work/run"
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g -DBB_CHEAT_FILE_VIEW -fsanitize=address,undefined -I"$root/include/breadbox" -I"$root/app/ui" \
+  "$root/tests/cheatdb/check.c" "$root/app/ui/bb_cheatdb.c" "$root/app/ui/bb_cheats.c" "$root/app/services/bb_paths.c" "$root/app/ui/safefile.c" \
+  "$root/systems/snes/snes_cheat_menu.c" \
+  -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup,--wrap=fopen -lz -o "$work/check"
 cd "$work/run"
 "$work/check"
 # the files that ship (a stale repack once left the old format in the app)

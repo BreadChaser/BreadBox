@@ -16,10 +16,10 @@
 #include "bb_system.h"
 
 #define BB_PACKAGE_JEWEL_CASE \
-	{ .width = 142, .height = 125, .depth = 10.5f, .style = BB_PACKAGE_CASE, .spine_head = 0xff100d0d, .band = 0xff1b1716 }
+	{ .width = 142, .height = 125, .depth = 10.5f, .style = BB_PACKAGE_CASE, .fallback_front = BOX_FRONT_JEWEL, .spine_head = 0xff100d0d, .band = 0xff1b1716 }
 
 #define BB_PACKAGE_GBA_CARTON \
-	{ .width = 125, .height = 125, .depth = 23, .style = BB_PACKAGE_CARTON, \
+	{ .width = 125, .height = 125, .depth = 23, .style = BB_PACKAGE_CARTON, .fallback_front = BOX_FRONT_CARTON, \
 	  .spine_head = 0xff5c1f2a, .band = 0xff8e3a4a, .band_label = "GAME BOY ADVANCE" }
 
 /* Game Boy and Game Boy Color games share one carton. No system name and no band: the retail spine is the
@@ -29,7 +29,8 @@
 	{ .width = 125, .height = 125, .depth = 24, .style = BB_PACKAGE_CARTON, .spine_head = 0xff2a2a2a, .band = 0xff2a2a2a }
 
 #define BB_PACKAGE_NES_CARTON \
-	{ .width = 127, .height = 178, .depth = 34, .style = BB_PACKAGE_CARTON, .spine_head = 0xff2a2a2e, .band = 0xff2a2a2e }
+	{ .width = 127, .height = 178, .depth = 25, .style = BB_PACKAGE_CARTON, .upright_spine = true, \
+	  .spine_head = 0xff2a2a2e, .band = 0xff2a2a2e }
 
 /* A system without a row of its own: a plain carton of the Game Boy format. */
 #define BB_PACKAGE_PLAIN_CARTON \

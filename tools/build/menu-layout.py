@@ -254,7 +254,7 @@ def room(script, measured, remaining, sections, elf, arm):
     # (the data segment's mapped size is pinned).
     late = next((int(fields[2], 16) for fields in map(str.split, subprocess.check_output(
         [arm + 'objdump', '-h', str(elf)], text=True).splitlines()) if len(fields) > 2 and fields[1] == '.bb_late_bss'), 0)
-    late_free = -int(symbols['__bss_end__'], 16) & 0xfff
+    late_free = -int(symbols['__bb_late_bss_used'], 16) & 0xfff
     gaps['late_bss'] = {'total': late + late_free, 'marked': late, 'free': late_free}
     return gaps, free
 
@@ -264,7 +264,12 @@ def gap_alarm(gaps):
     BB_GAP_ALARM=0 turns it off for the layout check's deliberately filled fixture builds."""
     if os.environ.get('BB_GAP_ALARM') == '0':
         return
-    warnings, failures = gap_budget.alarms(gaps, gap_budget.load())
+    budget = gap_budget.load()
+    if os.environ.get('BB_GAP_TEST_HOOKS_GB') == '1':   # the Game Boy test-hook build (hooks-link.sh): its own fail floor
+        for kind, floor in budget.get('test_hooks_gb_fail', {}).items():
+            if kind in budget['alarm']:
+                budget['alarm'][kind]['fail'] = floor
+    warnings, failures = gap_budget.alarms(gaps, budget)
     for line in warnings:
         print(f'menu layout: WARNING {line}: gap room is running out (tools/layout/gap-budget.json)', flush=True)
     if failures:
@@ -303,7 +308,10 @@ def pack_room(sections, slots):
     """The packing and every slot's remaining range after it."""
     remaining = list(slots)
     packed = defaultdict(list)
-    for section in sorted(sections, key=lambda part: (-part.size, -part.alignment, part.file, part.section)):
+    # Late additions must not reorder existing callees referenced by pinned instructions.
+    def placement_order(part):
+        return (part.section.startswith('.bb_menu.text.tail.'), -part.size, -part.alignment, part.file, part.section)
+    for section in sorted(sections, key=placement_order):
         choices = []
         for index, slot in enumerate(remaining):
             offset = (slot.begin + section.alignment - 1) & -section.alignment
@@ -326,6 +334,12 @@ def file_pattern(name, copied=False):
     if ':' in name:   # archive.a:member.o, a member of a static library (the PlayStation core) given with its folder
         return f'*/{name}'
     return f'*/{name}' if copied else f'[{name[0]}]{name[1:]}'
+
+
+def located_objects(objects):
+    """Names of the objects whose pattern must be */name: a menu object's copy and any object given with a folder
+    (a core's blob). A bare [n]ame pattern only finds an object that was named without one."""
+    return frozenset(Path(path).name for path in objects if '/' in path)
 
 
 def packed_script(script, slots, measured, packed, copied=frozenset()):
@@ -351,18 +365,62 @@ def source_name(source):
     return Path(source).name
 
 
-def check_placement(link_map, packed, measured):
+def map_parts(link_map):
+    """Separate discarded input sections from the final layout."""
+    heading = 'Linker script and memory map'
+    discarded, separator, linked = link_map.partition(f'\n{heading}\n')
+    if not separator:
+        raise ValueError(f'link map is missing "{heading}"')
+    return discarded, linked
+
+
+def pack_live_inputs(sections, slots, probe_map):
+    """Keep the established slot order and count only space consumed by live inputs."""
+    discarded_part, _ = map_parts(probe_map)
+    discarded = {(source_name(source), section) for section, _, _, source in MAP_INPUT.findall(discarded_part)}
+    live = [part for part in sections if (part.file, part.section) not in discarded]
+    try:
+        packed, remaining = pack_room(sections, slots)
+    except ValueError:
+        # A section that the probe already discarded cannot make a real gap overflow.
+        if len(live) == len(sections):
+            raise
+        packed, remaining = pack_room(live, slots)
+        return packed, remaining, live
+    if len(live) == len(sections):
+        return packed, remaining, live
+    # Keep every selector in the emitted linker script. The final link already
+    # garbage-collects these inputs, so their selectors preserve placement.
+    live_set = set(live)
+    remaining = list(slots)
+    for index, parts in packed.items():
+        slot = slots[index]
+        end = slot.begin
+        for part in parts:
+            if part in live_set:
+                end = ((end + part.alignment - 1) & -part.alignment) + part.size
+        remaining[index] = replace(slot, begin=end)
+    return packed, remaining, live
+
+
+def check_placement(link_map, packed, measured, probe_discarded=frozenset()):
     """Every packed input must sit in the gap it was packed into, and no other menu input may be linked:
     a core archive or object left off the packer's arguments, or a member renamed after packing, would
     otherwise become an orphan section the link accepts silently (or drop under --gc-sections)."""
-    discarded_part, _, linked_part = link_map.partition('Linker script and memory map')
+    discarded_part, linked_part = map_parts(link_map)
     discarded = {(source_name(source), section) for section, _, _, source in MAP_INPUT.findall(discarded_part)}
     placed = defaultdict(list)
     for section, address, size, source in MAP_INPUT.findall(linked_part):
         placed[source_name(source), section].append((int(address, 16), int(size, 16)))
     expected = {(part.file, part.section): measured[index] for index, parts in packed.items() for part in parts}
-    errors = [f'{file} {section} is linked but was not given to the menu layout (add its object or archive to '
-              'the packer\'s inputs in build/3ds/Makefile)' for file, section in placed if (file, section) not in expected]
+    errors = []
+    for file, section in sorted(placed.keys() - expected.keys()):
+        if (file, section) in probe_discarded:
+            errors.append(f'{file} {section} was discarded in the probe link but retained in the final link '
+                          '(gap room would be undercounted)')
+        else:
+            errors.append(f'{file} {section} is linked but was not given to the menu layout (add its object or '
+                          'archive to the packer\'s inputs in build/3ds/Makefile)')
     for (file, section), slot in expected.items():
         where = placed.get((file, section), [])
         if not where and (file, section) in discarded:   # unused: --gc-sections dropped it
@@ -402,8 +460,10 @@ def link_in(root, script_path, objects, command, arm):
     elf = root / 'probe.elf'
     # The probe has no window checks: it must link even when a window overflows, to measure it.
     profile.write_text(open_windows(probe_script(script, slots)))
-    env = dict(os.environ, TOPDIR=str(root))
+    env = dict(os.environ, TOPDIR=str(root), LC_ALL='C')
     probe = [f'-Wl,-Map,{root / "probe.map"}' if arg.startswith('-Wl,-Map,') else arg for arg in command]
+    if not any(arg.startswith('-Wl,-Map,') for arg in probe):
+        probe.append(f'-Wl,-Map,{root / "probe.map"}')
     probe[probe.index('-o') + 1] = str(elf)
     subprocess.run(probe, env=env, check=True)
     if report := window_report(elf, script, str(arm) + 'nm', root / 'probe.map', changed_sources()):
@@ -412,10 +472,10 @@ def link_in(root, script_path, objects, command, arm):
     measured_bytes = {kind: sum(slot.limit - slot.begin for slot in measured if slot.kind == kind)
                       for kind in KINDS}
     print(f'Menu layout padding: {measured_bytes}', flush=True)
-    packed, remaining = pack_room(sections, measured)
-    gaps, free = room(script, measured, remaining, sections, elf, str(arm))
+    packed, remaining, live = pack_live_inputs(sections, measured, (root / 'probe.map').read_text())
+    gaps, free = room(script, measured, remaining, live, elf, str(arm))
     gap_alarm(gaps)
-    copied = frozenset(Path(path).name for path in objects if Path(path).parent.name.startswith('menu-layout-'))
+    copied = located_objects(objects)
     profile.write_text(packed_script(script, slots, measured, packed, copied))
     maps = [arg.removeprefix('-Wl,-Map,') for arg in command if arg.startswith('-Wl,-Map,')]
     if not maps:
@@ -423,12 +483,19 @@ def link_in(root, script_path, objects, command, arm):
         command = [*command, f'-Wl,-Map,{maps[0]}']
     subprocess.run(command, env=env, check=True)
     try:
-        check_placement(Path(maps[-1]).read_text(), packed, measured)
+        # The probe may undercount only if the final link retains a discarded
+        # input. Fail the link instead of reporting space occupied by such input.
+        live_set = set(live)
+        live_placements = {index: [part for part in parts if part in live_set]
+                           for index, parts in packed.items()}
+        probe_discarded = frozenset((part.file, part.section) for part in sections if part not in live_set)
+        check_placement(Path(maps[-1]).read_text(), live_placements, measured, probe_discarded)
     except ValueError:
         output = Path(command[command.index('-o') + 1])
         output.replace(output.with_name(output.name + '.misplaced'))   # make must not keep it
         raise
-    print(f'Menu layout: {sum(part.size for part in sections)} bytes fit in {len(packed)} alignment gaps')
+    used_slots = sum(bool(parts) for parts in live_placements.values())
+    print(f'Menu layout: {sum(part.size for part in live)} bytes fit in {used_slots} alignment gaps')
     print(gap_budget.gaps_line(gaps))
     print(f'Menu layout fixed windows: {free}')
 

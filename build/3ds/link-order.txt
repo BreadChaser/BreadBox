@@ -64,7 +64,6 @@ picadirect.c
 playlog.c
 pmu.c
 presets.c
-presetupdate.c
 qrcode.c
 renderqueue.c
 rewind.c
@@ -94,10 +93,8 @@ sys_gba_scan.c
 gba_lut_probe.c
 index_gpu.c
 retro_bindings_gba.c
-retro_bindings_nes.c
 retro_ctr.c
 retro_host.c
 save_writer.c
 gb_stereo_ctr.c
-gb_stereo_gpu.c
 gb_stereo_cpu.c

@@ -28,6 +28,7 @@
 #include "room.h"
 #include "room_walls.h"
 #include "theme.h"
+#include "theme_pack.h"
 #include "room_shbin.h"
 #include "scene.h"
 #include "box_light.h"
@@ -129,6 +130,7 @@ static void tv_discard(void);
 static u16 *tv_map;   // the TV's glass (room_scene_tv)
 static u8 *tv_k;
 const room_file *room_scene_file(void) { return S.ok ? &S.f : NULL; }
+BB_MENU_CODE const room_file *room_scene_camera_file(void) { return &S.f; }
 const room_case_plan *room_scene_case_plan(void) { return S.ok && S.plan.cubbies ? &S.plan : NULL; }
 
 // RGBA5551/RGB565, rows top first -> PICA 8x8 tiles in Morton order (first row
@@ -194,7 +196,33 @@ static struct {
 	C3D_BufInfo buf[ROOM_STYLES];
 	C3D_AttrInfo attr;
 	room_light own;
+	char want_path[BB_THEME_PATH_MAX];
+	char loaded_path[BB_THEME_PATH_MAX];
+	char failed_path[BB_THEME_PATH_MAX];
 } *Light BB_LATE_BSS;
+
+extern const bb_theme_pack *theme_pack_active(void) __attribute__((weak));
+extern bool theme_pack_room_path(const bb_theme_pack *pack, char *out, size_t cap) __attribute__((weak));
+
+BB_MENU_CODE void room_scene_set_path(const char *path)
+{
+	if (!Light) Light = calloc(1, sizeof(*Light));
+	if (!Light) return;
+	const char *next = (path && path[0]) ? path : ROOM_PATH;
+	if (Light->failed_path[0] && strcmp(Light->failed_path, next) != 0)
+		Light->failed_path[0] = '\0';
+	snprintf(Light->want_path, sizeof(Light->want_path), "%s", next);
+}
+
+BB_MENU_CODE bool room_scene_path_differs(const char *path)
+{
+	if (!S.ok || !Light) return false;
+	const char *want = (path && path[0]) ? path : ROOM_PATH;
+	if (Light->failed_path[0] && !strcmp(want, Light->failed_path))
+		want = ROOM_PATH;
+	const char *cur = Light->loaded_path[0] ? Light->loaded_path : ROOM_PATH;
+	return strcmp(want, cur) != 0;
+}
 
 static BB_MENU_CODE void *light_alloc(size_t bytes) { return linearAlloc(bytes); }
 static BB_MENU_CODE void light_free(void *p) { linearFree(p); }
@@ -252,7 +280,9 @@ static const room_light_ops light_ops BB_MENU_CONST = { light_alloc, light_free,
 // The room's vertices once (positions and uvs) and every room style's colours as a second vertex
 // buffer, and every style's atlas (tiled once; styles with the same atlas share it): a style change
 // only picks other ones
-static bool styles_make(void)
+/* Only load, styles_make and sprites_make run with size optimization.
+ * They prepare the Room once. Drawing and per-frame updates retain -O2. */
+static __attribute__((optimize("Oz"))) bool styles_make(void)
 {
 	const room_bbr_header *h = S.f.head;
 	S.nstyles = S.f.nstyle < ROOM_STYLES ? (int)S.f.nstyle : ROOM_STYLES;
@@ -280,7 +310,7 @@ static bool styles_make(void)
 
 // The glows (one range after the file's indices, culled per frame once faded out) and the
 // steam's puffs (moved on the CPU)
-static bool sprites_make(u32 gf, u32 gc)
+static __attribute__((optimize("Oz"))) bool sprites_make(u32 gf, u32 gc)
 {
 	const room_bbr_header *h = S.f.head;
 	S.sprite_first = h->nidx;
@@ -394,21 +424,60 @@ static bool keep_tables(void)
 	return true;
 }
 
-static bool load(void)
+static BB_MENU_CODE bool load_bbr_checked(const char *path, size_t *out_size, char *err, size_t err_cap)
 {
-	u64 t0 = svcGetSystemTick();
-	size_t size;
-	char err[64];
-	S.file = read_file(ROOM_PATH, &size);
-	if (!S.file || !room_parse(&S.f, S.file, size, err, sizeof(err))) {
-		log_printf("room: %s: %s\n", ROOM_PATH, S.file ? err : "missing");
+	size_t size = 0;
+	void *file = read_file(path, &size);
+	if (!file || !room_parse(&S.f, file, size, err, err_cap)) {
+		log_printf("room: %s: %s\n", path, file ? err : "missing");
+		free(file);
+		memset(&S.f, 0, sizeof(S.f));
 		return false;
 	}
 	const room_bbr_header *h = S.f.head;
 	if (h->version != 4 || !room_part(&S.f, "static") || !room_part(&S.f, "a_card") || !room_anchor(&S.f, "pose.home")) {
-		log_printf("room: not a room file (v%u, no room parts)\n", (unsigned)h->version);
+		log_printf("room: %s: not a room file (v%u, no room parts)\n", path, (unsigned)h->version);
+		free(file);
+		memset(&S.f, 0, sizeof(S.f));
 		return false;
 	}
+	S.file = file;
+	*out_size = size;
+	return true;
+}
+
+static BB_MENU_CODE const char *resolve_room_path(char *buf, size_t cap)
+{
+	const char *cand = NULL;
+	if (Light && Light->want_path[0]) cand = Light->want_path;
+	else if (theme_pack_active && theme_pack_room_path) {
+		const bb_theme_pack *pack = theme_pack_active();
+		if (pack && theme_pack_room_path(pack, buf, cap) && buf[0]) cand = buf;
+	}
+	if (!cand) return ROOM_PATH;
+	if (Light && Light->failed_path[0] && !strcmp(cand, Light->failed_path))
+		return ROOM_PATH;
+	return cand;
+}
+
+static __attribute__((optimize("Oz"))) bool load(void)
+{
+	u64 t0 = svcGetSystemTick();
+	size_t size = 0;
+	char err[64];
+	char auto_path[BB_THEME_PATH_MAX];
+	const char *want_path = resolve_room_path(auto_path, sizeof(auto_path));
+	const char *used_path = want_path;
+	if (!load_bbr_checked(want_path, &size, err, sizeof(err))) {
+		if (!strcmp(want_path, ROOM_PATH)) return false;
+		if (Light) snprintf(Light->failed_path, sizeof(Light->failed_path), "%s", want_path);
+		used_path = ROOM_PATH;
+		if (!load_bbr_checked(ROOM_PATH, &size, err, sizeof(err))) return false;
+	} else if (Light && strcmp(want_path, ROOM_PATH) != 0) {
+		Light->failed_path[0] = '\0';
+	}
+	if (Light) snprintf(Light->loaded_path, sizeof(Light->loaded_path), "%s", used_path);
+	const room_bbr_header *h = S.f.head;
 	// the room range runs from `static` to the end of `a_card` (file order = draw order)
 	const room_bbr_part *first = room_part(&S.f, "static"), *last = room_part(&S.f, "a_card");
 	S.room_first = first->first;
@@ -493,7 +562,7 @@ static bool load(void)
 	h = S.f.head;   // keep_tables freed the file's copy: the header that is kept
 	if (last_n) library_apply(last_sec, last_n);   // the bookcase it had before the game
 	log_printf(loaded_fmt,
-		ROOM_PATH, h->style, (unsigned)h->version, (unsigned long)((svcGetSystemTick() - t0) / (SYSCLOCK_ARM11 / 1000)), (unsigned)h->nvert,
+		used_path, h->style, (unsigned)h->version, (unsigned long)((svcGetSystemTick() - t0) / (SYSCLOCK_ARM11 / 1000)), (unsigned)h->nvert,
 		(unsigned)h->nidx / 3, S.f.nstyle, S.f.style[S.style].id, S.f.nprobe,
 		(unsigned)(linearSpaceFree() / 1024), (unsigned)(bb_mem_heap_largest() / 1024), (unsigned)(vramSpaceFree() / 1024));
 	return true;
@@ -555,7 +624,11 @@ void room_scene_release(void)
 	if (S.vb) linearFree(S.vb);
 	for (int i = 0; i < 2; i++) if (S.box_vb[i]) linearFree(S.box_vb[i]);
 	for (int i = 0; i < 2; i++) if (S.lamp_vb[i]) linearFree(S.lamp_vb[i]);
-	if (Light) room_light_release(&Light->own, &light_ops);   // before S goes: the uv stream and the styles' lightmaps (the idle texel stays)
+	if (Light) {
+		room_light_release(&Light->own, &light_ops);   // before S goes: the uv stream and the styles' lightmaps (the idle texel stays)
+		Light->want_path[0] = '\0';
+		Light->loaded_path[0] = '\0';
+	}
 	free(S.file);
 	memset(&S, 0, sizeof(S));   // the next room_scene_open loads again
 }

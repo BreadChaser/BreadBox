@@ -1,6 +1,7 @@
 /* Real loader validation + real history ring, synthetic states with the real
  * core headers. Fault each durable publication boundary, then retry twice. */
 #define _GNU_SOURCE
+#include "../common/sd_mkdir.h"
 #include "../../systems/ps1/statefile.c"
 #include "breadbox_import.h"
 #include "history.h"
@@ -35,9 +36,8 @@ size_t __wrap_fwrite(const void *p,size_t size,size_t n,FILE *f)
  size_t allowed=size?(size_t)write_budget/size:0;if(n>allowed){n=allowed;errno=ENOSPC;}
  size_t written=__real_fwrite(p,size,n,f);write_budget-=(long)(written*size);return written;
 }
-int __real_mkdir(const char *,mode_t);
 int __wrap_mkdir(const char *p,mode_t m)
-{if(!strcmp(p,"sdmc:")) {errno=EINVAL;return -1;}return __real_mkdir(p,m);}
+{return test_sd_mkdir(p,m);}
 static char src[512],dst[512];
 static int open_descriptors(void)
 {

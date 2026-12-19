@@ -52,7 +52,15 @@ static void *test_malloc(size_t n)
 	return malloc(n);
 }
 #define malloc test_malloc
+#define BB_REWIND_CLOSE_TEST 1
 #include "../../systems/common/retro_rewind.c"
+static unsigned watched_joins;
+void bb_platform_join_save(void *thread)
+{
+	assert(thread == worker && active && cur && next);
+	watched_joins++;
+	threadJoin(thread, U64_MAX);
+}
 #undef malloc
 
 static int failures;
@@ -123,8 +131,29 @@ static void start(void)
 	counting = true;
 }
 
+static unsigned pinned_sessions;
+static bool pin_refuses;
+bool bb_save_rewinding(void) { pinned_sessions++; return !pin_refuses; }   /* battery_pin.c's hook, counted */
+
 int main(void)
 {
+	// Every step back that loads an older game says so first (battery_pin.c arms once per save write, not per step)
+	start();
+	CHECK(bb_rewind_step(NULL) == 0 && pinned_sessions == 0);   /* nothing to go back to: no older game runs */
+	set_game(0); capture(); set_game(1); capture(); set_game(2); capture(); set_game(3); capture();
+	CHECK(pinned_sessions == 0);   /* playing on and capturing says nothing */
+	CHECK(bb_rewind_step(NULL) == 1 && pinned_sessions == 1);
+	CHECK(bb_rewind_step(NULL) == 1 && bb_rewind_step(NULL) == 1 && pinned_sessions == 3);
+	CHECK(bb_rewind_step(NULL) == 0 && pinned_sessions == 3);   /* the end of the history: nothing loads */
+	set_game(10); capture(); set_game(11); capture(); set_game(12); capture();   // play went on: a new history
+	pin_refuses = true;   // the save did not reach the card: the step does not happen, the history stays
+	set_game(99);
+	CHECK(bb_rewind_step(NULL) == BB_REWIND_REFUSED && is_state(99) && pinned_sessions == 4);
+	CHECK(bb_rewind_step(NULL) == BB_REWIND_REFUSED && is_state(99) && pinned_sessions == 5);   // and it asks again
+	pin_refuses = false;
+	CHECK(bb_rewind_step(NULL) == 1 && !is_state(99) && pinned_sessions == 6);
+	bb_rewind_stop();
+	watched_joins = 0;
 	// Allocation failure: 0 -> 1, the 1 -> 2 delta can't be allocated, then 3
 	start();
 	set_game(0); capture();               // base 0
@@ -135,6 +164,7 @@ int main(void)
 	CHECK(bb_rewind_step(NULL) && is_state(2));  // the fix: 2, not 3 ^ (0 ^ 1)
 	CHECK(!bb_rewind_step(NULL) && is_state(2)); // nothing older is valid any more
 	bb_rewind_stop();
+	CHECK(watched_joins == 1 && !bb_rewind_active());
 
 	// Random histories with random failures, against a model of what is valid
 	srand(1234);

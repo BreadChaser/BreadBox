@@ -1,13 +1,17 @@
 #include <time.h>
 /* BreadBox's gpSP host. PS1 never calls through this adapter. */
 
+#include "ui_words.h"
 #include "app_policy.h"
 #include <string.h>
 #include "libretro.h"
 #include "history.h"
 #include "theme.h"
+/* This frame object pins the title formatter as well as set_menu_title. */
+#define BB_GBA_PINNED_TITLE
 #include "ui_format.h"
 #include "app_paths.h"
+#include "cold_code.h"
 #include "app_log.h"
 #include "platform_video.h"
 #include "dev_switches.h"
@@ -109,8 +113,8 @@ void userAppExit(void)
 }
 
 GbaSettings gba_settings __attribute__((weak)) = {1, 0, 0, 0, 0, 5};
-#define GBA_SAVES APP_SD_ROOT "/saves/gba"
-#define GBA_STATES APP_SD_ROOT "/states/gba"
+#define GBA_SAVES BBP_OLD_SAVES("gba")
+#define GBA_STATES BBP_OLD_STATES("gba")
 #define GBA_FPS (16777216.0 / 280896.0)
 #define GBA_SAVE_BYTES 0x20000
 
@@ -363,7 +367,7 @@ static bool host_rtc_get(void *p,size_t n){return n==3*sizeof(u32) && gpsp_retro
 static bool host_rtc_set(const void *p,size_t n){if(n!=3*sizeof(u32))return false;gpsp_retro_set_rtc(p);return true;}
 static const bb_retro_ext extensions={.environment=environment,.rtc_size=host_rtc_size,.rtc_get=host_rtc_get,.rtc_set=host_rtc_set,.battery_generation=host_generation};
 static bb_retro_desc descriptor={.system=&bb_system_gba,.core=&bb_retro_gba,.ext=&extensions,
-    .system_dir=APP_SD_ROOT "/bios",.save_dir=GBA_SAVES,.max_width=240,.max_height=160,
+    .system_dir=BBP_BIOS_DIR,.save_dir=GBA_SAVES,.max_width=240,.max_height=160,
     .fps_num=16777216,.fps_den=280896,.video_refresh=gba_phase_video,
     .keys={[RETRO_DEVICE_ID_JOYPAD_A]=KEY_A,[RETRO_DEVICE_ID_JOYPAD_B]=KEY_B,
     [RETRO_DEVICE_ID_JOYPAD_START]=KEY_START,[RETRO_DEVICE_ID_JOYPAD_SELECT]=KEY_SELECT,
@@ -405,13 +409,12 @@ extern bool gba_save_declined;   /* sys_gba.c: the player went back at that ques
 /* A save file of a size another emulator writes for this cartridge (bb_save_damage.foreign): the same
  * question with "Use it" added. Restore (or Back without a backup) is chosen first; B goes back.
  * Words as literals (not arrays in this file's data): the frame code's data addresses stay put. */
-#define FOREIGN_TITLE "This save looks different"
-#define FOREIGN_RESTORE "It may be from another emulator. Use it, or go back to a BreadBox backup?"
-#define FOREIGN_ALONE "It may be from another emulator. Use it, or start empty?"
-#define ANSWER_USE "Use it"
-#define ANSWER_RESTORE "Restore backup"
-#define ANSWER_EMPTY "Start empty"
-#define ANSWER_BACK "Back"
+#include "question_text.h"   /* body and answers fit the card */
+#define FOREIGN_TITLE Q_FOREIGN_TITLE
+#define ANSWER_USE Q_USE_IT
+#define ANSWER_RESTORE Q_RESTORE_BACKUP
+#define ANSWER_EMPTY Q_START_EMPTY
+#define ANSWER_BACK Q_BACK
 PSX3D_COLD static int save_foreign_ask(const bb_save_damage *d)
 {
     const char *words[4];int answers[4],n=0;
@@ -420,13 +423,13 @@ PSX3D_COLD static int save_foreign_ask(const bb_save_damage *d)
     if(d->backup){words[n]=ANSWER_RESTORE;answers[n++]=BB_DAMAGE_RESTORE;}
     int safe=n-(d->backup?1:0);   /* Restore, or Back when there is no backup */
     words[n]=ANSWER_BACK;answers[n++]=BB_DAMAGE_BACK;
-    int i=ui_confirm_pick_n(FOREIGN_TITLE,d->backup?FOREIGN_RESTORE:FOREIGN_ALONE,words,n,safe);
+    int i=ui_confirm_pick_n(FOREIGN_TITLE,d->backup?Q_FOREIGN_BODY:Q_FOREIGN_ALONE,words,n,safe);
     return i<0?BB_DAMAGE_BACK:answers[i];
 }
 PSX3D_COLD static int save_damaged_ask(const bb_save_damage *d)
 {
     const char *head="Game save problem",*empty="A  Start empty",*back="B  Back";
-    if(dev_remote_game())return d->backup?BB_DAMAGE_RESTORE:BB_DAMAGE_BACK;
+    if(dev_remote_game())return d->backup?BB_DAMAGE_RESTORE:BB_DAMAGE_BACK;   /* unproven backups: sys_gba.c launch_save_damaged */
     if(d->foreign && !d->clock)return save_foreign_ask(d);
     if(d->clock)return ui_confirm_destructive("Game clock problem","The game's clock file is damaged. Start the clock over? "
         "The damaged file stays on the SD card as .bad.","A  Start over",back,false)?BB_DAMAGE_EMPTY:BB_DAMAGE_BACK;
@@ -590,8 +593,14 @@ __attribute__((noinline)) static void gba_rewind_frame(bool *hint,unsigned *show
     }
     speed_icon=-1;++*shown;
     if(r==GBA_REWIND_END) message("Rewound as far as it goes");
-    else if(r==GBA_REWIND_FAILED && restart) {session_reset();message("Rewind failed: the game was restarted");}
-    else if(r==GBA_REWIND_FAILED) message("Rewind failed: the game goes on from here");
+    else if(r==GBA_REWIND_FAILED && restart) {session_reset();message(UI_REWIND_RESTARTED);}
+    else if(r==GBA_REWIND_FAILED) message(UI_REWIND_GOES_ON);
+}
+/* One call in every build: pinned gba_run keeps its words. In folder builds bb_controls_device_open finds the game's
+ * folder through the adapter's progress_folder (sys_gba.c: gba_saveid_progress_folder). */
+static inline __attribute__((always_inline)) void gba_run_open_controls(const char *save_id)
+{
+    bb_controls_device_open(&bb_active_controls,"gba",save_id,true);
 }
 int gba_run(const char *path)
 {
@@ -600,8 +609,8 @@ int gba_run(const char *path)
     picture_ready=false;picture_null=picture_blank=picture_repeat=picture_hash=0;
     debug_key_frames=0;dev_drawn=0;
     frames=0; audio_frames=audio_nonzero=0; audio_hash=2166136261u;
-    mkdir(APP_SD_ROOT "/saves",0777); mkdir(GBA_SAVES,0777);
-    mkdir(APP_SD_ROOT "/states",0777); mkdir(GBA_STATES,0777);
+    mkdir(BBP_SAVES_DIR,0777); mkdir(GBA_SAVES,0777);
+    mkdir(BBP_STATES_DIR,0777); mkdir(GBA_STATES,0777);
     const char *base=strrchr(path,'/'); base=base?base+1:path;
     char name[256];snprintf(name,sizeof(name),"%s",base);
     char *dot=strrchr(name,'.');if(dot)*dot=0;
@@ -620,15 +629,15 @@ int gba_run(const char *path)
         snprintf(error_text,sizeof(error_text),"Cartridge changed or is still being indexed. Rescan your collection and retry.");return start_failed();
     }
     rom_identity=crc32(0,header,sizeof(header));
-    snprintf(save_path,sizeof(save_path),GBA_SAVES "/%s.sav",save_id);
-    snprintf(state_base,sizeof(state_base),GBA_STATES "/%s",save_id);
-    if(!gba_saveid_migrate(path,save_id)) {
-        snprintf(error_text,sizeof(error_text),"Could not adopt existing saves. Check the SD card.");return start_failed();
+    BBP_FORMAT_CART_BATTERY(save_path, sizeof(save_path), "gba", save_id);
+    BBP_FORMAT_CART_STATE_BASE(state_base, sizeof(state_base), "gba", save_id);
+    if(!gba_saveid_migrate(path,save_id)) { /* Pad the longer copy to keep the frame code in place. */
+        snprintf(error_text,sizeof(error_text),"Could not read this game's saves. Check the SD card.");__asm__ volatile("nop");return start_failed();
     }
     gba_settings_for_identity(path,save_id);
     /* No 3D setting: GBA 3D follows the slider; legacy saved stereo=0 is ignored. */
     gba_settings.stereo=1;
-    bb_controls_device_open(&bb_active_controls,"gba",save_id,true);
+    gba_run_open_controls(save_id);
     bb_controls_map(&bb_active_controls,descriptor.keys,&descriptor.turbo_a_key,&descriptor.turbo_b_key);
     if(dev_remote_game() && gba_launch_stereo>=0)gba_settings.stereo=gba_launch_stereo!=0;
     stereo_force=dev_remote_game() && gba_launch_stereo==2;
@@ -731,7 +740,7 @@ int gba_run(const char *path)
      gba_speed_begin(input_keys_held());touch_prepare();
      statsview_context(&gba_touch_settings.fps,g_new3ds && control_side(),save_fps);
      statsview_begin(name);statsview_redraw(0);
-     if(gba_speed_rewind_allowed() && !bb_rewind_active())message("Rewind unavailable: not enough memory");
+     if(gba_speed_rewind_allowed() && !bb_rewind_active())message(UI_REWIND_NO_MEMORY);
      touch_intro_pending=gba_touch_intro();touch_intro_painted=touch_intro_visible=false;
      if(touch_intro_pending)message(control_side() && g_new3ds?
       "Touch controls are on. Tap MENU (top right) to pause. Change them in Settings.":
@@ -1127,3 +1136,8 @@ GBA_PHASE_STATE(stereo_force);
 GBA_PHASE_STATE(stereo_mode);
 GBA_PHASE_STATE(stereo_phase);
 #undef GBA_PHASE_STATE
+
+BB_MENU_CODE void gba_bios_notice(const char *text)
+{
+    message(text);
+}

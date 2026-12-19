@@ -18,11 +18,28 @@
 #include "memory_cards.h"
 #include "emu.h"
 #include "bb_final.h"
+#ifdef __3DS__
+#include "bb_save.h"
+#include "bb_loading.h"
+#endif
+#include "cold_code.h"
+#ifdef __3DS__
+#define CARDS_COLD __attribute__((optimize("Oz")))
+#else
+#define CARDS_COLD
+#endif
+#if defined(__3DS__) || defined(BB_PS1_CARD_CLOSE_TEST)
+#include "bb_platform.h"
+#endif
 #include "ps1_pad.h"
 #include "clip.h"
 #include "history.h"
+#include "ui_words.h"
 #include "disc_thread.h"
 #include "saveid.h"
+#if BB_PS1_FOLDERS
+#include "ps1_progress_paths.h"
+#endif
 
 // What a memory card file is (safefile.h): its exact size and the header the
 // core looks at first ...
@@ -36,8 +53,6 @@ static bool card_head_ok(const void *head)
 // write: byte 127 of the header frame and of the 15 directory frames is the
 // XOR of the other 127. A card with a good header and a garbage directory is
 // "weak": loaded only without a good copy, and never pushes a good backup out.
-static size_t card_prefix(size_t size)
-{return size==128*1024+64?64:size==128*1024+3904?3904:0;}
 static bool card_deep_ok(const void *data, size_t size)
 {
  size_t prefix=card_prefix(size);size-=prefix;
@@ -93,22 +108,8 @@ int card_saves(const void *data, size_t size)
 // a game started: copy the card as loaded (and the first one of the day)
 static void card_session_copy(const card_hist_t *h, const void *data, size_t size)
 {
-	enum { MAX = 2 * (1 + HIST_CARD_DAYS + HIST_CARD_PINS) };
-	if (clip_replay_session || !h->ext[0])
-		return;
-	hist_entry_t *list = malloc(MAX * sizeof(*list));
-	history_add(h->group, HIST_CARD_SESSION, h->ext, data, size);
-	long today_n = (long)(history_now() / 86400);   // the 3DS clock is local time
-	bool today = false;
-	int n = list ? history_list(h->group, true, list, MAX) : 0;
-	for (int i = 0; i < n; i++)
-		if (list[i].kind == HIST_CARD_DAY && !strcmp(list[i].ext, h->ext)) {
-			today = (long)(list[i].when / 86400) == today_n;
-			break;   // the newest day copy decides
-		}
-	free(list);
-	if (list && !today)
-		history_add(h->group, HIST_CARD_DAY, h->ext, data, size);
+	if (!clip_replay_session && h->ext[0])
+		history_card_start(h->group, h->ext, data, size);
 }
 
 // The game is about to write a card with far fewer saves than the SD card
@@ -131,7 +132,7 @@ static void card_pin_if_emptied(const card_hist_t *h, const void *old, const voi
 // empty card the core made, the card is locked (never written over) and
 // cards_trouble() reports it. Only "no such file" is a new card (CARD_OK).
 typedef enum { CARD_OK, CARD_UNSAVED, CARD_UNREAD, CARD_DAMAGED } card_load_t;
-static card_load_t card_load(const char *path, void *data, size_t size, const char *label)
+static CARDS_COLD card_load_t card_load(const char *path, void *data, size_t size, const char *label)
 {
 	safe_format_t fmt = card_format(size);
 	safe_info_t info;
@@ -169,7 +170,7 @@ static card_load_t card_load(const char *path, void *data, size_t size, const ch
 	return CARD_UNSAVED;
 }
 
-static bool card_write(const char *path, const void *data, const void *shadow, size_t size, const char *label,
+static CARDS_COLD bool card_write(const char *path, const void *data, const void *shadow, size_t size, const char *label,
 	card_hist_t *h)
 {
 	safe_format_t fmt = card_format(size);
@@ -201,11 +202,23 @@ static u8 *srm_shadow;        // what the SD card holds
 static bool srm_dirty;        // a write failed: the card still needs writing
 static bool srm_locked;       // could not be read: never written over
 static card_trouble_t srm_trouble;
-static u64 srm_retry_at;
+/* Keep the card retry clock aligned without moving the following frame state. */
+static u64 srm_retry_at __attribute__((aligned(16)));
 static char srm_path[PATH_LEN];
 static card_hist_t srm_hist;
+static BB_LATE_BSS unsigned startup_copies;
+static BB_LATE_BSS bool session_accepted;
 
-static void srm_load(void)
+static BB_MENU_CODE BB_COLD_SIZE void snapshot_card(unsigned bit, const card_hist_t *hist,
+	const void *data, size_t size)
+{
+	if (session_accepted) {
+		if (data) card_session_copy(hist, data, size);
+	} else if (data) startup_copies |= bit;
+	else startup_copies &= ~bit;
+}
+
+static CARDS_COLD void srm_load(void)
 {
 	void *mem = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
 	size_t size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
@@ -227,11 +240,11 @@ static void srm_load(void)
 		memcpy(srm_shadow, mem, size);
 	else { srm_locked = true; srm_trouble = CARD_TROUBLE_MEMORY; }
 	if (had && !srm_locked)
-		card_session_copy(&srm_hist, mem, size);
+		snapshot_card(1, &srm_hist, srm_shadow, size);
 }
 
 // true when the card changed and was written
-static bool srm_save(void)
+static CARDS_COLD bool srm_save(void)
 {
 	void *mem = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
 	size_t size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
@@ -275,16 +288,12 @@ static struct {
 	card_hist_t hist;
 } core_card[2];
 
-static bool card_size_known(long n)   // a raw card, or one with a header (DexDrive, VGS)
-{
-	return n == CORE_CARD_SIZE || (n > 0 && card_prefix((size_t)n));
-}
 
 /* Its format from the first copy whose size is a card's (the file, else a complete backup after a
  * cut), then the card. Only when no copy can be sized and one could not be read is the card left
  * unread (locked): a guessed format could refuse a good copy. The image is replaced before the
  * format changes (a retry after the file changed); without memory the old one and the lock stay. */
-static card_load_t core_card_load(typeof(core_card[0]) *c, const char *label)
+static CARDS_COLD card_load_t core_card_load(typeof(core_card[0]) *c, const char *label)
 {
 	long sz = -1, n = -1;
 	char bak[PATH_LEN + 8];
@@ -317,10 +326,30 @@ static card_load_t core_card_load(typeof(core_card[0]) *c, const char *label)
  * change) is read at once; before it, while the core loads, it only waits (core_card_open) */
 static bool cards_open;
 
-static void core_card_open(int i)
+static CARDS_COLD void core_card_open(int i)
 {
 	typeof(core_card[0]) *c = &core_card[i];
 	c->pending = false;
+#if BB_PS1_FOLDERS
+	{
+		char routed[PATH_LEN];
+		int route = ps1_progress_card_route(routed, sizeof(routed), c->path);
+		if (route < 0) {   /* no copy of its own in this save slot: the shared file is never opened */
+			log_printf("memory card %d: this save slot has no copy of its own of the shared card\n", i + 1);
+			c->locked = true;
+			c->trouble = CARD_TROUBLE_SLOT;
+			return;
+		}
+		if (route > 0) {
+			const char *bg = ps1_progress_card_backup_group(c->path);
+			snprintf(c->path, sizeof(c->path), "%s", routed);
+			if (bg) {   /* the game's group, the card's own name in it (ps1_card_backup_ext) */
+				snprintf(c->hist.group, sizeof(c->hist.group), "%s", bg);
+				ps1_card_backup_ext(c->hist.ext, c->path);
+			}
+		}
+	}
+#endif
 	card_load_t r = core_card_load(c, i ? "memory card 2" : "memory card 1");
 	size_t bytes = CORE_CARD_SIZE + c->prefix;
 	c->trouble = trouble_of(r);
@@ -330,11 +359,11 @@ static void core_card_open(int i)
 	if (c->shadow)
 		memcpy(c->shadow,c->image?c->image:c->data,bytes);
 	else { c->locked = true; c->trouble = CARD_TROUBLE_MEMORY; }
-	if (safe_name(c->path, NULL) == SAFE_NAME_PRESENT && !c->locked)
-		card_session_copy(&c->hist,c->image?c->image:c->data,bytes);
+	bool can_snapshot = safe_name(c->path, NULL) == SAFE_NAME_PRESENT && !c->locked;
+	snapshot_card(2u << i, &c->hist, can_snapshot ? c->shadow : NULL, bytes);
 }
 
-void __wrap_LoadMcd(int mcd, char *str)
+__attribute__((optimize("Os"))) void __wrap_LoadMcd(int mcd, char *str)
 {
 	typeof(core_card[0]) *c = mcd == 1 || mcd == 2 ? &core_card[mcd - 1] : NULL;
 	if (c) {
@@ -359,7 +388,7 @@ void __wrap_LoadMcd(int mcd, char *str)
 
 // write the core's cards that changed (now: also right after a failed write);
 // true when one was written
-static bool core_cards_save(bool now)
+static CARDS_COLD bool core_cards_save(bool now)
 {
 	bool saved = false;
 	for (int i = 0; i < 2; i++) {
@@ -385,17 +414,34 @@ static bool core_cards_save(bool now)
 	return saved;
 }
 
-void cards_begin(const char *srm)
+static BB_MENU_CODE BB_COLD_SIZE void begin_card_history(void)
+{
+#ifdef __3DS__
+ bb_loading_report(800,900,940,false);
+#endif
+	startup_copies = 0;
+	session_accepted = false;
+	card_hist_init(&srm_hist, srm_path);
+#if BB_PS1_FOLDERS
+	const char *group = ps1_progress_active_backup_group();
+	if (group && !strncmp(srm_path, BB_PROGRESS_ROOT "/", sizeof(BB_PROGRESS_ROOT))) {
+		snprintf(srm_hist.group, sizeof(srm_hist.group), "%s", group);
+		ps1_card_backup_ext(srm_hist.ext, srm_path);
+	}
+#endif
+}
+
+CARDS_COLD void cards_begin(const char *srm)
 {
 	// The first call after emu.c plugs the pad into the same port:
 	// suppress automatic analog enable before the game reads it (ps1_pad.h).
 	ps1_pad_settle();
 	ps1_disc_thread_prepare();
 	snprintf(srm_path, sizeof(srm_path), "%s", srm);
-	card_hist_init(&srm_hist, srm_path);
+	begin_card_history();
 	cards_open = true;
 	if (saveid_unreadable) {
-		/* The start is refused (saveid_confirm, finding 02): no card is read, repaired, copied to Backups or
+		/* The owner check refuses the start: no card is read, repaired, copied to Backups or
 		 * ever written while it ends */
 		free(srm_shadow);
 		srm_shadow = NULL;
@@ -412,6 +458,27 @@ void cards_begin(const char *srm)
 			core_card_open(i);
 }
 
+/* Snapshot the loaded card shadows only once the normal launch has been
+ * accepted. Card repair and explicit Restore remain part of card startup. */
+BB_MENU_CODE CARDS_COLD void cards_session_started(void)
+{
+	if (session_accepted) return;
+#ifdef __3DS__
+ bb_loading_report(920,960,540,false);
+#endif
+ session_accepted = true;
+	u64 t0 = osGetTime();
+	if ((startup_copies & 1) && !srm_locked && srm_shadow)
+		card_session_copy(&srm_hist, srm_shadow, retro_get_memory_size(RETRO_MEMORY_SAVE_RAM));
+	for (unsigned i = 0; i < 2; i++) {
+		const typeof(core_card[0]) *card = &core_card[i];
+		if ((startup_copies & (2u << i)) && card->on && !card->locked && card->shadow)
+			card_session_copy(&card->hist, card->shadow, CORE_CARD_SIZE + card->prefix);
+	}
+	if (startup_copies) log_printf("launch: cards_session mask=%u ms=%u\n", startup_copies, (unsigned)(osGetTime() - t0));
+	startup_copies = 0;
+}
+
 card_trouble_t cards_trouble(char *label, size_t len)
 {
 	if (srm_trouble) {
@@ -426,7 +493,7 @@ card_trouble_t cards_trouble(char *label, size_t len)
 	return CARD_TROUBLE_NONE;
 }
 
-bool cards_retry(void)
+CARDS_COLD bool cards_retry(void)
 {
 	void *mem = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
 	size_t size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
@@ -441,7 +508,7 @@ bool cards_retry(void)
 	}
 	for (int i = 0; i < 2; i++) {
 		typeof(core_card[0]) *c = &core_card[i];
-		if (!c->on || !c->trouble)
+		if (!c->on || !c->trouble || c->trouble == CARD_TROUBLE_SLOT)
 			continue;
 		size_t had = c->prefix;
 		card_load_t r = core_card_load(c, i ? "memory card 2" : "memory card 1");
@@ -465,7 +532,7 @@ bool cards_retry(void)
 }
 
 // The card that could not be read: its file, size and backup group.
-static bool trouble_card(const char **path, size_t *size, const card_hist_t **h)
+static CARDS_COLD bool trouble_card(const char **path, size_t *size, const card_hist_t **h)
 {
 	if (srm_trouble) {
 		*path = srm_path; *size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM); *h = &srm_hist;
@@ -481,14 +548,14 @@ static bool trouble_card(const char **path, size_t *size, const card_hist_t **h)
 
 // The newest good copy of that card in the save backups (session, day or pinned copies), so a
 // damaged card file never looks like lost saves when Backups holds them.
-bool cards_trouble_backup(hist_entry_t *out)
+CARDS_COLD bool cards_trouble_backup(hist_entry_t *out)
 {
 	enum { MAX = 2 * (1 + HIST_CARD_DAYS + HIST_CARD_PINS) };
 	const char *path; size_t size; const card_hist_t *h;
 	if (!trouble_card(&path, &size, &h) || !h->ext[0])
 		return false;
 	hist_entry_t *list = malloc(MAX * sizeof(*list));
-	int n = list ? history_list(h->group, true, list, MAX) : 0;
+	int n = list ? HISTORY_LIST_CARD(h->group, h->ext, list, MAX) : 0;
 	bool found = false;
 	safe_format_t fmt = card_format(size);
 	for (int i = 0; i < n && !found; i++) {
@@ -506,7 +573,7 @@ bool cards_trouble_backup(hist_entry_t *out)
 // Put that copy back as the card file (the damaged file is kept as .bad, .bad2...; the copy
 // stays in Backups), then read the cards again. Written and read back before the damaged file
 // goes (safe_restore): a cut leaves the question or the copy. true: every card loaded now.
-bool cards_trouble_restore(const hist_entry_t *e)
+CARDS_COLD bool cards_trouble_restore(const hist_entry_t *e)
 {
 	const char *path; size_t size; const card_hist_t *h;
 	if (!trouble_card(&path, &size, &h))
@@ -535,7 +602,8 @@ void cards_accept(void)
 	for (int i = 0; i < 2; i++) {
 		if (core_card[i].trouble == CARD_TROUBLE_DAMAGED)
 			core_card[i].locked = false;
-		core_card[i].trouble = CARD_TROUBLE_NONE;
+		if (core_card[i].trouble != CARD_TROUBLE_SLOT)
+			core_card[i].trouble = CARD_TROUBLE_NONE;
 	}
 }
 
@@ -546,7 +614,7 @@ bool cards_check(void)
 }
 
 // leaving the game, sleep, HOME: every card now, failed writes included
-card_write_result cards_save_now(void)
+static card_write_result cards_write(void)
 {
  srm_retry_at = 0;
  bool saved = srm_save();
@@ -555,11 +623,62 @@ card_write_result cards_save_now(void)
   saved ? CARD_WRITE_SAVED : CARD_WRITE_CLEAN;
 }
 
+#ifdef __3DS__
+static bool pause_write_active BB_LATE_BSS, pause_write_done BB_LATE_BSS;
+static card_write_result pause_write_result BB_LATE_BSS;
+
+static BB_MENU_CODE void cards_pause_write(void *unused)
+{
+ (void)unused;
+ pause_write_result=cards_write();
+ __atomic_store_n(&pause_write_done,true,__ATOMIC_RELEASE);
+}
+
+BB_MENU_CODE bool cards_pause_save_start(void)
+{
+ __atomic_store_n(&pause_write_done,false,__ATOMIC_RELAXED);
+ pause_write_active=bb_later_try(BB_JOB_STATE,cards_pause_write,NULL);
+ return pause_write_active;
+}
+
+BB_MENU_CODE bool cards_pause_save_pending(void)
+{
+ return pause_write_active && !__atomic_load_n(&pause_write_done,__ATOMIC_ACQUIRE);
+}
+#endif
+
+card_write_result cards_save_now(void)
+{
+#ifdef __3DS__
+ /* APT hooks run on the same thread as the pause card. Join the queued
+  * write before touching either the live cards or the filesystem again. */
+ if(pause_write_active){
+  if(cards_pause_save_pending())bb_save_settle();
+  pause_write_active=false;
+  return pause_write_result;
+ }
+#endif
+ return cards_write();
+}
+
+#if defined(__3DS__) || defined(BB_PS1_CARD_CLOSE_TEST)
+static BB_MENU_CODE void cards_close_write(void *result)
+{
+ *(card_write_result *)result=cards_save_now();
+}
+#endif
+
 /* Move reserved shadows to the shell before the core is retired. They become
  * immutable newest bytes; the shared gate owns paths and retry/discard. */
-card_write_result cards_finalize(void)
+CARDS_COLD card_write_result cards_finalize(void)
 {
- card_write_result result=cards_save_now();
+ card_write_result result;
+#if defined(__3DS__) || defined(BB_PS1_CARD_CLOSE_TEST)
+ /* The stopped core still owns its card memory while the close worker writes.
+  * Preserve the ordinary write when a worker cannot be started. */
+ if(!bb_platform_try_close_save(cards_close_write,&result))
+#endif
+  result=cards_save_now();
  if(srm_dirty && !srm_locked && srm_shadow){
   void *mem=retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
   size_t size=retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
@@ -581,9 +700,12 @@ card_write_result cards_finalize(void)
  return result;
 }
 
-void cards_end(void)
+BB_COLD_SIZE void cards_end(void)
 {
 	cards_open = false;
+#if BB_PS1_FOLDERS
+	ps1_progress_clear();
+#endif
 	free(srm_shadow);
 	srm_shadow = NULL;
 	srm_path[0] = 0;
@@ -598,7 +720,7 @@ void cards_end(void)
 
 // The cards this game uses: 0 = card 1 (<game>.srm or the core's card 1),
 // then the core's card 2. false: no such card.
-bool cards_backup_group(int i, char *group, size_t glen, char *ext, size_t elen, const char **label)
+CARDS_COLD bool cards_backup_group(int i, char *group, size_t glen, char *ext, size_t elen, const char **label)
 {
 	int k = 0;
 	if (srm_path[0] && srm_shadow && !core_card[0].on) {
@@ -619,8 +741,35 @@ bool cards_backup_group(int i, char *group, size_t glen, char *ext, size_t elen,
 	return false;
 }
 
+BB_MENU_CODE CARDS_COLD card_list_result cards_list(card_copy_t **out, int *count)
+{
+	enum { MAX = 2 * (1 + HIST_CARD_DAYS + HIST_CARD_PINS) };
+	*out = NULL;
+	*count = 0;
+	hist_entry_t *list = malloc(MAX * sizeof(*list));
+	card_copy_t *rows = list ? malloc(MAX * sizeof(*rows)) : NULL;
+	if (!rows) {
+		free(list);
+		return CARD_LIST_UNAVAILABLE;
+	}
+	char group[PATH_LEN], ext[16];
+	const char *label;
+	bool failed = false, read = false;
+	for (int c = 0; cards_backup_group(c, group, sizeof(group), ext, sizeof(ext), &label); c++) {
+		int n = HISTORY_LIST_CARD(group, ext, list, MAX);
+		failed |= n < 0;
+		read |= n >= 0;
+		for (int i = 0; i < n && *count < MAX; i++)
+			if (!strcmp(list[i].ext, ext))
+				rows[(*count)++] = (card_copy_t){ list[i], c, label, CARD_SAVES_UNREAD };
+	}
+	free(list);
+	*out = rows;
+	return failed ? (read ? CARD_LIST_PARTIAL : CARD_LIST_UNAVAILABLE) : CARD_LIST_READY;
+}
+
 // saves on that card as the game has it now (-1: no such card)
-int cards_saves_now(int i)
+CARDS_COLD int cards_saves_now(int i)
 {
 	int k = 0;
 	if (srm_path[0] && srm_shadow && !core_card[0].on && k++ == i)
@@ -631,11 +780,47 @@ int cards_saves_now(int i)
 	return -1;
 }
 
+static BB_MENU_CODE CARDS_COLD bool card_pin_live(const card_hist_t *h, const void *data, size_t size, const char *spare)
+{
+	char path[sizeof(((hist_entry_t *)0)->path)];
+	safe_format_t fmt = { .size = size };
+	if (!history_next(h->group, HIST_CARD_PIN, h->ext, 0, path, sizeof(path)) ||
+	    !safe_write(path, &fmt, data, false))
+		return false;
+	if (!safe_verify(path, data, size)) {
+		history_discard(path);
+		return false;
+	}
+	history_added_sparing(h->group, path, spare);
+	return true;
+}
+
+static BB_MENU_CODE CARDS_COLD void *card_copy_read(const char *path, size_t size)
+{
+	if (size - card_prefix(size) != CORE_CARD_SIZE) return NULL;
+	void *copy = malloc(size);
+	if (copy && safe_read_exact(path, copy, size) == SAFE_NAME_PRESENT && card_deep_ok(copy, size))
+		return copy;
+	free(copy);
+	return NULL;
+}
+
+BB_MENU_CODE CARDS_COLD int cards_copy_saves(card_copy_t *row)
+{
+	if (row->saves != CARD_SAVES_UNREAD) return row->saves;
+	const hist_entry_t *e = &row->e;
+	void *copy = card_copy_read(e->path, e->size);
+	row->saves = copy ? card_saves(copy, e->size) : -1;
+	free(copy);
+	return row->saves;
+}
+
 // Put a card copy back: the card as it is now is pinned first, the copy is
 // written to the card file and replaces the card in memory. The caller
 // restarts the game (games keep their own view of the card's directory).
-bool cards_put_back(const hist_entry_t *e)
+CARDS_COLD card_restore_result cards_put_back(const hist_entry_t *e)
 {
+	card_restore_result result = CARD_RESTORE_REFUSED;
 	struct {
 		const char *path, *label;
 		void *mem;
@@ -653,15 +838,26 @@ bool cards_put_back(const hist_entry_t *e)
 			t = (typeof(t)){ core_card[c].path, c ? "memory card 2" : "memory card 1", core_card[c].data,
 				&core_card[c].shadow, &core_card[c].dirty, &core_card[c].locked, &core_card[c].hist, CORE_CARD_SIZE+core_card[c].prefix,core_card[c].prefix,core_card[c].image };
 	if (!t.path || !t.mem || *t.locked || clip_replay_session)
-		return false;
-	safe_format_t fmt=card_format(t.size);fmt.deep=NULL;
-	void *copy = safe_load(e->path, &fmt, 0, NULL);
-	if (!copy)
-		return false;
- if(t.image)memcpy(t.image+t.prefix,t.mem,t.size-t.prefix);
-	history_add(t.h->group, HIST_CARD_PIN, t.h->ext, t.image?t.image:t.mem, t.size);   // the card as it is now
+		goto failed;
+	void *copy = card_copy_read(e->path, t.size);
+	if (!copy) {
+		emu_osd_alert(UI_CARD_COPY_UNREADABLE);
+		return CARD_RESTORE_REFUSED;
+	}
+	u8 *image = t.prefix ? malloc(t.size) : NULL;
+	if (image) {
+		memcpy(image, t.image, t.prefix);
+		memcpy(image + t.prefix, t.mem, t.size - t.prefix);
+	}
+	bool pinned = (!t.prefix || image) && card_pin_live(t.h, image ? image : t.mem, t.size, e->path);
+	free(image);
+	if (!pinned) {
+		free(copy);
+		emu_osd_alert("Could not keep a copy of the memory card as it is now");
+		return CARD_RESTORE_REFUSED;
+	}
 	safe_format_t cf = card_format(t.size);
-	bool ok = safe_write(t.path, &cf, copy, true);
+	bool ok = safe_restore(t.path, &cf, copy, NULL, NULL);
 	if (ok) {
 		memcpy(t.mem,(u8 *)copy+t.prefix,t.size-t.prefix);
   if(t.image)memcpy(t.image,copy,t.size);
@@ -671,5 +867,9 @@ bool cards_put_back(const hist_entry_t *e)
 		log_printf("%s: put back %s\n", t.label, e->path);
 	}
 	free(copy);
-	return ok;
+	if (ok) return CARD_RESTORE_DONE;
+	result = CARD_RESTORE_WRITE_FAILED;
+failed:
+	emu_osd_alert("Could not put that memory card back");
+	return result;
 }

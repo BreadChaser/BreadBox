@@ -2,6 +2,7 @@
  * state) and app/services/covers_fetch.c (the worker thread, the network, the cache files). */
 #ifndef BB_COVERS_INTERNAL_H
 #define BB_COVERS_INTERNAL_H
+#include "bb_dns.h"
 #include "fs_path.h"
 #include "bb_update.h"
 #include "room.h"
@@ -29,21 +30,22 @@
 #include "covers.h"
 #include "app_main.h"
 #include "devtools.h"
-#include "presetupdate.h"
+#include "bb_datapack.h"
 #include "bb_registry.h"
 #include "bb_index.h"
 #include "covers_match.h"
+#include "mem_limits.h"
 #include "spine_logo.h"
 
 // A claim copies its inputs while holding covers_list_lock. Only the private copy survives the claim.
-typedef struct {
+typedef struct cover_record {
 	game_t game;
 	const bb_system_t *system;   // immutable descriptor, NULL for the legacy library
 	char title[PATH_LEN], key[PATH_LEN], path[PATH_LEN], group[PATH_LEN];
 } cover_record;
 const game_t *cover_game(int id, cover_record *record);
 
-#define COVER_STATE COVER_DIR "/state.txt"
+#define COVER_STATE BBP_COVERS_STATE_FILE
 #ifndef BOXART_DIR
 #define BOXART_DIR "romfs:/covers"   // names.txt, serials.idx (tools/boxart/make_table.py)
 #endif
@@ -66,8 +68,9 @@ typedef struct { const char *root; int style; } cover_source;
 // The state file's stamp: a state written by another version or source layout drops its
 // "not found" marks once (they may come from an outage); the player's own pictures stay.
 #define COVER_STATE_SUFFIX "/src2"   // state stamp = the version + this (covers.c, covers_fetch.c)
-#define SLOTS 24
-#define COVER_POOL_N 6   // decoded covers in flight at once (one per lane, a few waiting for their upload)
+#define SLOTS (covers_core->slot_count)
+#define COVER_POOL_N (covers_core->pool_buffers)   // decoded covers in flight at once (one per lane, a few waiting for their upload)
+#define covers_slot_stale(s) ((u32)(covers_use_clock - (s)->last_used) > covers_core->stale_clock)
 
 // cache file: a header, then covers_pack's COVER_PACK_BYTES
 #define CV2_MAGIC 0x32564350u   // "PCV2"
@@ -75,6 +78,13 @@ typedef struct { const char *root; int style; } cover_source;
 typedef struct { u32 magic; u16 w, h; u32 levels, bytes; } cv2_head_t;
 
 typedef struct { u8 *data; u16 w, h; bool lowres; u8 brightness, publisher; } cover_t;
+
+bool covers_generated_front(const cover_record *r, bool retry, cover_t *cover);
+void covers_drop_shelf_art(void);  // cover lanes drained
+void covers_release_donors(void);  // cover lanes drained, list lock held
+void covers_offer_strap(const cover_record *record, const cover_t *cover);
+bool covers_strap_stale(u8 stamp);
+u64 covers_retry_time(int lane, bool ready_small_spine);
 
 typedef struct {
 	int game;            // library index, -1 = free
@@ -88,16 +98,24 @@ typedef struct {
 	bool upgrading;      // a worker is on it (state stays 3: the old picture stays up)
 	bool refresh;        // developer-requested HTTPS refresh; keep disk cache until success
 	bool cache_only;     // a neighbour of the selection, asked ahead (covers_preload): read from the card, never downloaded
-	u8 brightness;       // logo luminance, for the optional outline
+	u8 brightness;       // logo luminance, or the donor stamp for a generated front
 	u8 publisher;        // GBA publisher credit, 0 unknown
+	bool confirmed_miss;
 	u32 last_used;
 	u64 retry_at;        // transient failures retry without scrolling away
 	u32 rank;            // order the UI asked for it in its latest frame (0 = selected)
 } slot_t;
 
+bool covers_upgrade_due(const slot_t *slot);
+bool covers_repaint_front(int pick, const cover_record *record, cover_t *cover);
+void covers_finish_slot_work(slot_t *slot, int lane, bool spine, bool ok, bool retry,
+                              const cover_t *cover, bool upgrade);
+
 // Cover and thumbnail cache I/O on the worker lanes.
 void own_pngs_scan(void);
 bool own_png_maybe(const char *key);
+bool own_png_find(const char *key, const char *rom_path, char *own, size_t cap);
+void own_png_dirs_clear_locked(void);
 bool thumbs_load(void);
 u32 *decode_png(const void *data, size_t size, const char *file, int *w, int *h);
 bool pack_cover(const u32 *px, int w, int h, cover_t *c);
@@ -113,7 +131,7 @@ void thumbs_save(void);
 typedef enum {
 	JOB_NONE,
 	JOB_CARD_LIST, JOB_SHELF_READ, JOB_MARK_CARD, JOB_SPINE_CARD, JOB_COLOR_ONE,   // what a waiting reveal needs
-	JOB_SHELF_WRITE, JOB_SMALL_COVERS, JOB_COVER, JOB_MARK_NET, JOB_STATE_FLUSH, JOB_SPINE_NET, JOB_FILL, JOB_PRESETS,
+	JOB_SHELF_WRITE, JOB_SMALL_COVERS, JOB_COVER, JOB_MARK_NET, JOB_STATE_FLUSH, JOB_SPINE_NET, JOB_STORAGE_MIGRATE, JOB_FILL, JOB_DATA_PACK,
 	JOB_SMALL_IDLE, JOB_LANE_CLOSE,
 	JOB_COUNT
 } cover_job;
@@ -121,6 +139,7 @@ enum { JOB_UNCLASSED, JOB_REVEAL, JOB_BACKGROUND };
 extern const u8 covers_job_class[JOB_COUNT];
 bool covers_job_allowed(cover_job job);
 void color_one_read(int want);   // covers_disk.c: one small cover from the card's file, for a waiting return
+bool covers_link_target(const char *path, char *out, size_t cap);
 bool covers_folder_for(const char *path);   // covers_disk.c: the cache file's folder, made if missing
 
 typedef struct {
@@ -130,25 +149,27 @@ typedef struct {
 	unsigned layout;
 	u64 cover_hash;
 } spine_slot_t;
-#define SPINE_SLOT_END (SLOTS + SPINE_LOGO_SLOTS)
+#define SPINE_SLOT_COUNT (covers_core->spine_slot_count)
+#define SPINE_SLOT_CACHE_BYTES (covers_core->spine_cache_bytes)
+#define SPINE_SLOT_END (SLOTS + SPINE_SLOT_COUNT)
 
-#define THUMB_FILE COVER_DIR "/thumbs.pk"
+#define THUMB_FILE BBP_COVERS_THUMBS_FILE
 #define THUMB_MAGIC 0x31485450u   // "PTH1"
-#define TSLOTS 40                 // small cover textures (8 KiB each)
+#define TSLOTS (covers_core->tslot_count)   // small cover textures (8 KiB each)
 typedef struct { u32 magic, count, bytes, zero; } thumb_head_t;
 typedef struct { u64 key; u16 w, h; u32 zero; u8 px[COVER_THUMB_BYTES]; } thumb_t;   // also the file record
 typedef struct { int game; u32 used; u16 w, h, tw, th; C3D_Tex tex; bool tex_ok; } tslot_t;
 // Parallel downloaders ("lanes"): a worker thread each, its own curl handle and connection (HTTP/1.1: one
-// transfer per connection). Lane 0 also owns logos, presets and the small-copy work; the others only fetch
+// transfer per connection). Lane 0 also owns logos, game data and the small-copy work; the others only fetch
 // covers. covers_lane_count (set at init) says how many run; a decode takes covers_cpu_lock so the console's
 // one busy core is never shared by two of them.
-#define COVER_LANES 3
+#define COVER_LANES BB_COVER_TRANSFERS
 #define COVER_OFFLINE_FRAMES 180   // the "no internet" note: three seconds, once
 #ifndef COVER_LANE_IDLE_MS
 #define COVER_LANE_IDLE_MS 20000   // an idle lane closes its connection after this long
 #endif
 #define WORKERS COVER_LANES
-typedef struct {
+typedef struct cover_lane {
 	CURL *easy;
 	CURLM *multi;
 	LightLock lock;            // held while the lane has a transfer going; stop takes it to close the connection
@@ -157,13 +178,40 @@ typedef struct {
 	int index;
 	u64 idle_since;            // when the lane found nothing to do (0: it has work)
 	int verdict;               // the last picture's verdict over all sources (DLV_*, covers_fetch.c)
+	bool confirmed_miss;       // this game (every candidate, or a stored miss)
 	bool on_fill;              // its job is the background fill's (atomic): it gives way to a cover the player waits for
 	bool yielded;              // ... and did (atomic): its transfer was ended for that, which is no failure of the network
 	bool abandon;              // the cover it loads for a slot is no longer wanted (atomic): its transfer ends, the lane is free
 } cover_lane;
+typedef struct {
+	bb_art_transfer_kind transfer_kind;
+	int transfer_game;
+	const char *transfer_title; // borrowed during lane_do, under covers_list_lock
+	u64 transfer_bytes;        // atomic: size in high word, received bytes in low word
+} cover_transfer_state;
 // What the old statics were, in one heap block (allocated by covers_init): the layout's zeroed-state room is small.
 typedef struct { int bad_run; bool up; u64 down_until; unsigned asks, hits; } source_state_t;
+#define OWN_PNG_DIR_CACHE 16
 typedef struct {
+	u64 dir_hash;
+	u64 *stems;
+	int n;
+	u32 used;
+	bool valid;
+} own_png_dir_t;
+typedef struct {
+	int slot_count;            // covers_slots length (24 / 40 / 64, sized from bb_art_preload_budget)
+	int tslot_count;           // covers_tslots length (40 / 96 / 160)
+	int spine_slot_count;      // spine_slots length (34 / 48 / 68)
+	int pool_buffers;          // linear staging buffer count (6 / 8 / 12)
+	int shelf_preload_reach;   // Room shelf neighbor cover preload reach (+/-d)
+	int list_preload_reach;    // List-view neighbor cover preload reach (+/-d, 0 = off)
+	u32 stale_clock;           // cover slot staleness window in covers_use_clock ticks
+	size_t spine_cache_bytes;  // spine logo linear cache ceiling (spine_slot_count * 32 KiB)
+	signed char *slot_lane;    // the lane loading each slot's cover (state 5), under covers_list_lock
+	u8 *pool;                  // pool_buffers cover buffers in one block of linear memory (not the app heap): see covers_buf_alloc
+	u8 *pool_used;
+	LightLock pool_lock;
 	cover_lane lanes[COVER_LANES];
 	LightLock cpu_lock, share_locks[8], source_lock;   // share_locks: one per CURL_LOCK_DATA_* kind
 	int lane_count;
@@ -188,6 +236,7 @@ typedef struct {
 	spine_slot_t *spine_slots;   // cover slot tail, allocated on demand and released at game start
 	size_t spine_bytes;          // packed linear textures, menu thread only
 	unsigned spine_frame;       // shelf requests are ranked in this menu frame
+	bool spine_trimmed;         // a drawing holds what covers_spine_trim freed: painted spines do not ask again
 	// The kept shelf's file (spine_kept.c): a return that finds nothing kept asks the lane to read its system's back.
 	const struct bb_system *pack_want;
 	/* A shelf file read back without a main-heap copy: the lane asks for pack_need bytes, the main thread (owner of the
@@ -204,12 +253,15 @@ typedef struct {
 	struct { int n; bool listed, full; } spine_card_state;   // spine_logo.c's card listing (its hashes: spine_cards)
 	u32 pack_tried;             // systems (by index) whose file was read back since the last game
 	bool priming;               // a covered shelf return waits: the lanes serve its spines only
-	u32 spine_cards[2048];      // the spine logos on the card (spine_logo.c): with the core, made once at start-up
-	                            // before any big temporary block, so it never splits the heap through a game
-	signed char slot_lane[SPINE_SLOT_END];   // the lane loading each slot's cover (state 5), under covers_list_lock
-	u8 *pool;                  // COVER_POOL_N cover buffers in one block of linear memory (not the app heap): see covers_buf_alloc
-	LightLock pool_lock;
-	u8 pool_used[COVER_POOL_N];
+	struct cover_donor *front_donor[3];  // one strip per front style, under the covers list lock
+	void *collection_art;
+	bool collection_enabled;
+	bool storage_migrate_tried;
+	cover_transfer_state transfers[COVER_LANES];
+	struct { int game, percent; unsigned ahead; bb_cover_status status; } selected_progress; /* menu thread only */
+	u32 own_png_dir_clock, own_png_dir_gen;
+	own_png_dir_t own_png_dirs[OWN_PNG_DIR_CACHE];
+	u32 spine_cards[2048];      // the spine logos on the card (spine_logo.c): last so small fields stay within ARM LDR immediate range
 } covers_core_t;
 extern covers_core_t *covers_core;
 #define covers_lanes (covers_core->lanes)
@@ -219,9 +271,9 @@ extern covers_core_t *covers_core;
 // ---------------------------------------------------------------- system logos
 // A system's mark for the shelf spines (bb_system_t.logo_url) is not part of
 // the app: the worker fetches it once, over the covers' connection and lock,
-// into sdmc:/3ds/BreadBox/logos/<id>.png, and it is read from there from then
+// into Cache/logos/<id>.png, and it is read from there from then
 // on. Until then (and offline) the shelf draws its generic mark.
-#define LOGO_DIR PSX3D_DIR "/logos"
+#define LOGO_DIR BBP_LOGOS_DIR
 #define LOGO_MAX 256   // px, either way
 typedef struct {
 	bool wanted, have, tried;   // requested / cached / given up this session (under covers_list_lock)
@@ -232,7 +284,7 @@ typedef struct {
 extern covers_logo_state covers_logos[BB_MAX_SYSTEMS];
 
 // shared state, defined in covers.c
-extern slot_t covers_slots[SLOTS];
+extern slot_t *covers_slots;
 extern thumb_t **covers_thumbs;
 extern int covers_nthumbs;
 extern atomic_bool covers_thumbs_loaded, covers_thumbs_loading;
@@ -244,7 +296,7 @@ extern u64 *covers_own_pngs;
 extern int covers_nown_pngs;
 extern atomic_bool covers_own_pngs_ok;
 extern int covers_focus_game;
-extern tslot_t covers_tslots[TSLOTS];
+extern tslot_t *covers_tslots;
 extern unsigned covers_thumb_made, covers_thumb_filled, covers_thumb_load_ms, covers_thumb_save_ms;
 extern LightLock covers_list_lock;
 extern LightEvent covers_wake;
@@ -258,7 +310,7 @@ extern int covers_last_curl;
 extern long covers_last_http;
 extern atomic_bool covers_paused;
 extern atomic_int covers_busy_workers;
-extern bool covers_presets_claimed;
+extern bool covers_datapack_claimed;
 extern u32 covers_use_clock;
 extern CURLSH *covers_curl_share;
 bool covers_net_is_open(void);
@@ -315,8 +367,12 @@ void covers_fill_finish(int lane, bool ok, bool retry);      // that lane's job 
 bool covers_key_hash(int game, u64 *h);                      // the cover key's hash of a game
 bool covers_inflight_has(u64 h);                             // a lane is fetching this cover key
 void covers_hint_set(const int *games, int n);   // caller holds covers_list_lock
+void covers_fill_reset(void);
 void covers_fill_clear(void);                    // the library or the misses changed (lock held)
 void covers_fill_free(void);                     // lock held
+void covers_collection_clear(void);              // lock held, the published library changed
+int covers_collection_pick(int lane,cover_record *record);
+void covers_collection_finish(u64 key,bool ready,bool retry,bool confirmed_miss);
 void covers_offline_note(void);   // a request found no network at all
 void covers_online_note(void);    // a picture came
 void covers_net_close(void);   // every lane (the caller holds every lane's lock)
@@ -369,6 +425,10 @@ void spine_kept_path(const char *system, char *out, size_t cap);
 void spine_cards_scan(void);     // main lane, once a boot
 int spine_logo_on_card(const cover_record *r);    // list lock held: 1 on the card, 0 not, -1 not known yet
 bool spine_logo_known_absent(u64 identity);        // list lock held: the finished listing does not have it
+#ifdef BB_NES_STUDIO
+u32 *covers_recipe_download(cover_lane *lane, const cover_record *item, int *w, int *h);
+bool covers_studio_spine_load(cover_lane *lane, const cover_record *r, bool cache_only, bool *retry, cover_t *out);
+#endif
 enum spine_logo_answer covers_spine_download(cover_lane *lane, const cover_record *r, spine_logo_pixels *out);
 int covers_spine_pick(int *game, bool *upgrade, bool cache_only, bool after_cover);
 int covers_spine_loading(void);
@@ -378,7 +438,7 @@ void covers_spine_upload(void); // start of the menu frame, before the cover upl
 
 static inline void logo_path(const bb_system_t *s, const char *ext, char *out, size_t len)
 {
-	snprintf(out, len, LOGO_DIR "/%s%s", s->id, ext);
+	snprintf(out, len, BBP_LOGO_FMT, s->id, ext);
 }
 
 #endif

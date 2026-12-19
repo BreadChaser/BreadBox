@@ -1,0 +1,30 @@
+{
+  "name": "resident",
+  "kind": "resident",
+  "base": "0x0d100000",
+  "max_bytes": 262144,
+  "feature_max_bytes": {
+    "bb_folders_bind": 442368
+  },
+  "tag": 1380274993,
+  "abi": 1,
+  "import_bytes": 128,
+  "entry": "bb_resident_module_entry",
+  "sources": [
+    "menu_runtime.c",
+    "mod_libc.c"
+  ],
+  "host_exclude_sources": [
+    "mod_libc.c"
+  ],
+  "include_dirs": [
+    "include/breadbox",
+    "app/ui"
+  ],
+  "forbid_app_symbols": [
+    "bb_resident_module_entry",
+    "overlay_exception_handler",
+    "run_first_use_selftest",
+    "slot_freed_nonexec"
+  ]
+}

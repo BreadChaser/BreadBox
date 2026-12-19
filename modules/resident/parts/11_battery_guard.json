@@ -1,0 +1,22 @@
+{
+  "name": "battery_guard",
+  "sources": ["battery_pin.c"],
+  "trampoline_ofiles": ["battery_pin.o"],
+  "forbid_app_symbols": [
+    "mod_battery_pin_crc",
+    "mod_battery_pin_state_file",
+    "mod_battery_pin_image_adopt",
+    "mod_battery_pin_image_copy",
+    "mod_battery_pin_history_add",
+    "mod_battery_pin_rewind_arm"
+  ],
+  "api_header": "11_battery_guard.h",
+  "export": {
+    "field": "battery_guard",
+    "type": "bb_battery_pin_api",
+    "table": "battery_guard_api",
+    "methods": ["crc", "state_file", "image_adopt", "image_copy", "history_add", "rewind_arm"]
+  },
+  "runtime_inc": "11_battery_guard_runtime.inc",
+  "host_test": "11_battery_guard_test.inc"
+}

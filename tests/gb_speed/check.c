@@ -6,7 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include "bb_controls.h"
+#include "control_runtime.h"
 #include "retro_rewind.h"
 #include "retro_speed.h"
 #include "ui_format.h"
@@ -40,11 +40,16 @@ const char *input_hotkey_combo_name(int combo) { return combo_names[combo]; }
 static bool rw_active;
 static int rw_steps_left, rw_next_result;   /* steps left; a forced result for the next step (0: none) */
 static bb_state_result rw_state;
+static unsigned rw_calls;
+static bool rw_refuse_always;   /* the card never takes the game's save */
 bool bb_rewind_active(void) { return rw_active; }
 int bb_rewind_step(bb_state_result *r)
 {
+	rw_calls++;
 	if (r)
 		*r = rw_state;
+	if (rw_refuse_always)
+		return BB_REWIND_REFUSED;
 	if (rw_next_result) {
 		int v = rw_next_result;
 		rw_next_result = 0;
@@ -117,6 +122,46 @@ static void speed_rules(void)
 	bb_speed_input(0, ff, rw);
 }
 
+static void mapped_speed(void)
+{
+ bb_controls c;
+ bb_controls_open(&c,"gb",NULL,BB_NEW,keys,false);
+ uint32_t pad[16],a,b,h,x=keys[2],y=keys[3];
+ c.profile.value[BB_CONTROL_PAUSE]=0;
+ c.profile.value[2]=CV_RETRO_FF;
+ c.profile.value[3]=CV_RETRO_FF_HOLD;
+ c.profile.value[4]=CV_RETRO_REWIND;
+ c.profile.value[5]=CV_RETRO_PAUSE;
+ bb_controls_map(&c,pad,&a,&b);
+ bb_speed_begin(0,false);
+ for(unsigned i=0;i<2;i++) {
+  assert(!bb_controls_actions(&c,x,i?0:x,&h) && !h);
+  assert(!bb_speed_input(h,0,0) && bb_speed_ff());
+ }
+ assert(!bb_controls_actions(&c,L|y,L|y,&h) && !h);
+ bb_speed_input(h,0,0);assert(bb_speed_rewinding() && !bb_speed_ff());
+ assert(!bb_controls_actions(&c,y,0,&h) && !h);
+ bb_speed_input(h,0,0);assert(!bb_speed_rewinding() && bb_speed_ff());
+ assert(!bb_controls_actions(&c,0,0,&h) && !h);
+ bb_speed_input(h,0,0);assert(!bb_speed_ff());
+
+ /* The speed pair masks Pause and its down edge, leaving unrelated A. */
+ uint32_t pair=R|SELECT;
+ assert(!bb_controls_actions(&c,pair|keys[0],pair,&h));
+ assert(bb_speed_input(h,pair,0)==keys[0] && bb_speed_ff());
+ assert(!bb_controls_actions(&c,R,0,&h));
+ assert(bb_controls_actions(&c,R,R,&h)==1);
+ control_commands m={.save=x,.blocked=x};
+ assert(!control_resolve(&m,&c,x,x,&h,0) && !h);
+ assert(!control_resolve(&m,&c,x,0,&h,500) && !h);
+ assert(!control_resolve(&m,&c,0,0,&h,501));
+ assert(!control_resolve(&m,&c,x,x,&h,502));
+ assert(!control_resolve(&m,&c,x,0,&h,1001));
+ assert(control_resolve(&m,&c,x,0,&h,1002)==2);
+ assert(!control_resolve(&m,&c,x,0,&h,1700));
+ bb_speed_pause(0);
+}
+
 static void rewind_steps(void)
 {
 	bool restart = true;
@@ -162,6 +207,17 @@ static void rewind_steps(void)
 	rw_state = BB_STATE_OK;
 	rw_active = false;
 	assert(bb_speed_back() == 0);
+	/* the card did not take the game's save: no step, and neither "as far as it goes" nor "nothing to rewind" (the card's notice stays) */
+	rw_active = true;
+	rw_refuse_always = true;
+	rw_calls = 0;
+	assert(bb_speed_back() == BB_SPEED_BACK_REFUSED && rw_calls == 1);   /* one try, not one failing flush for each of the steps */
+	rw_refuse_always = false;
+	rw_next_result = BB_REWIND_REFUSED;
+	{bool restart;
+	 for (int i = 0; i < 2; i++) bb_speed_rewind_frame(&restart);
+	 rw_next_result = BB_REWIND_REFUSED;
+	 assert(bb_speed_rewind_frame(&restart) == BB_SPEED_REWIND_REFUSED && !restart);}
 	/* capture and reset reach the history */
 	captures = resets = 0;
 	bb_speed_capture();
@@ -193,7 +249,7 @@ static void mapping_rows(void)
 	assert(!strcmp(bb_controls_label(&c, BB_CONTROL_FF_ROW), "FF keys") && !strcmp(bb_controls_label(&c, BB_CONTROL_REWIND_ROW), "Rewind keys"));
 	assert(!strcmp(bb_controls_label(&c, 0), "A button"));
 	/* the same choices and defaults as Settings > Customize: the app's pairs */
-	assert(!strcmp(bb_controls_value(&c, BB_CONTROL_FF_ROW), "Select + R") && !strcmp(bb_controls_value(&c, BB_CONTROL_REWIND_ROW), "Select + L"));
+	assert(bb_settings_hotkey_get(0)==2 && bb_settings_hotkey_get(1)==3);
 	config_saves = 0;
 	assert(bb_controls_change(&c, BB_CONTROL_FF_ROW, 1) && config_saves == 1);
 	assert(hotkeys[0] != 2 && hotkeys[1] == 3);
@@ -258,6 +314,7 @@ int main(void)
 	combos[5] = keys[8] | SELECT;
 	combos[6] = keys[3];
 	combos[7] = keys[6] | keys[7];
+	mapped_speed();
 	speed_rules();
 	rewind_steps();
 	mapping_rows();

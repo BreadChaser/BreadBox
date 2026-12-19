@@ -36,7 +36,13 @@ int main(void){
  assert(states_auto_read("test",&saved,px,&picture,cancel,NULL) && picture && saved==456 && px[256]==256);
  checks=0;limit=1;picture=true;assert(!states_auto_read("test",&saved,px,&picture,cancel,NULL) && !picture && checks==1);
  checks=0;limit=12;assert(!states_auto_read("test",&saved,px,&picture,cancel,NULL) && !picture);assert(checks<=14);
- remove("test.st10");checks=0;limit=1000;assert(!states_auto_read("test",&saved,px,&picture,cancel,NULL));free(px);
+ remove("test.st10");checks=0;limit=1000;assert(!states_auto_read("test",&saved,px,&picture,cancel,NULL));
+ f=fopen("test.st10.tmp","wb");assert(f);fclose(f);
+ checks=0;
+ assert(states_auto_read("test",&saved,px,&picture,cancel,NULL) && picture && saved==456);
+ checks=0;limit=3;
+ assert(!states_auto_read("test",&saved,px,&picture,cancel,NULL) && !picture && checks==3);
+ free(px);
  puts("Continue CPU I/O: valid backup, truncated current, no state, between-read cancellation PASS");
 }
 '''

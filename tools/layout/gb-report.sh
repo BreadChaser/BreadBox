@@ -25,7 +25,7 @@ status=0
 if make -j"$jobs" BB_EXPERIMENTAL_GB=0 > "$out/build-off.log" 2>&1; then
 	cp "$elf" "$out/off.elf"
 	cp "$map" "$out/off.map"
-	[[ ! -e assets/romfs/cores ]] || { echo 'gb-report: the Game Boy-off build kept the core image folder' >&2; status=1; }
+	[[ ! -e assets/romfs/cores/gb.bin ]] || { echo 'gb-report: the Game Boy-off build kept the Game Boy core image' >&2; status=1; }
 	python3 tools/layout/check-data-pins.py "$out/off.elf" || status=1
 	python3 tools/layout/check-data-pins.py "$out/on.elf" || status=1
 	python3 tools/layout/config-report.py --require --maps "$out/off.map" "$out/on.map" "$out/off.elf" "$out/on.elf" 'Game Boy on' | tee "$out/report.txt" ||

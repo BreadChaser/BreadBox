@@ -6,9 +6,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "app_paths.h"
+#include "bb_paths.h"
 
-#define COVER_DIR PSX3D_DIR "/covers"
+#define COVER_DIR BBP_COVERS_DIR
 
 void covers_thumb_name(const char *key, char *out, size_t len);
 void covers_url_escape(const char *in, char *out, size_t len);
@@ -17,8 +17,11 @@ void covers_url_escape(const char *in, char *out, size_t len);
 // (Game Boy and Game Boy Color share one system). Index past the last: false.
 unsigned covers_database_count(const char *list);
 bool covers_database(const char *list, unsigned index, char *out, size_t len);
+/* With several databases, the descriptor lists its extensions in database order. */
+int covers_database_for_path(const char *list, const char *const *extensions, const char *path);
 #endif
 void covers_cache_path(const char *key, const char *ext, char *out, size_t len);
+void covers_legacy_path(const char *key, const char *ext, char *out, size_t len);
 // FNV-1a of the key; inline in every caller, as before the split
 static inline uint64_t covers_name_hash(const char *s)
 {

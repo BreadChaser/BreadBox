@@ -3,8 +3,8 @@
  * from the previous capture is compressed and kept in a history of about
  * `budget` bytes. Stepping back applies those differences in reverse. The
  * comparing and compressing run on a worker on a spare core, so the game only
- * pays for the capture itself. Mirrors systems/ps1/rewind.c (kept unchanged
- * for PSX3D's layout); the host test checks the same history invariants. */
+ * pays for the capture itself. Mirrors systems/ps1/rewind.c; the host
+ * test checks the same history invariants. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +13,9 @@
 #include "app_log.h"
 #include "retro_rewind.h"
 #include "cold_code.h"
+#if defined(__3DS__) || defined(BB_REWIND_CLOSE_TEST)
+#include "bb_platform.h"
+#endif
 
 #define MAX_STEPS 1024
 
@@ -113,6 +116,13 @@ static void *ring_alloc(size_t n)
 }
 #endif
 
+/* battery_pin.c: memcpy of a captured step, which also ends the rewind session (the next step starts a new one).
+ * The app always links it; a host test of the engine alone gets the plain copy. */
+void *battery_pin_rewind_copy(void *dst, const void *src, size_t n) __attribute__((leaf, nothrow, nonnull));   /* (as memcpy: the call costs the caller no more) */
+#ifndef __3DS__
+__attribute__((weak)) void *battery_pin_rewind_copy(void *dst, const void *src, size_t n) { return memcpy(dst, src, n); }
+#endif
+
 #ifndef BB_RETRO_SPEED
 __attribute__((always_inline)) static inline
 #else
@@ -127,7 +137,7 @@ void record_step(void)
 	void *d = malloc(bytes);
 #endif
 	if (d) {
-		memcpy(d, scratch, bytes);
+		battery_pin_rewind_copy(d, scratch, bytes);   // memcpy, and a new rewind session may begin (battery_pin.c)
 #ifdef BB_RETRO_SPEED
 		while (!block_mode && count && (count == MAX_STEPS || total + bytes > budget))
 #else
@@ -268,7 +278,11 @@ void bb_rewind_stop(void)
 	{
 		quit = true;
 		LightEvent_Signal(&job);
+#if defined(__3DS__) || defined(BB_REWIND_CLOSE_TEST)
+		bb_platform_join_save(worker);
+#else
 		threadJoin(worker, U64_MAX);
+#endif
 		threadFree(worker);
 	}
 	free_all();
@@ -277,6 +291,16 @@ void bb_rewind_stop(void)
 }
 
 bool bb_rewind_active(void) { return active; }
+
+/* An older game is about to run over the current save: the save goes to the writer, and the next write that changes the
+ * card's file pins it in Backups first (battery_pin.c). Weak: a build or host test without that file pins nothing. */
+__attribute__((weak)) bool bb_save_rewinding(void);
+/* The step's apply as an input of its own (BB_MENU_CODE: a gap), so that bb_rewind_step has room for the gate below
+ * within its slot. */
+static BB_MENU_CODE __attribute__((noinline)) void rewind_apply(u32 *state, const u32 *d, size_t bytes)
+{
+	apply(state, d, bytes);
+}
 size_t bb_rewind_bytes(void) { return active ? total : 0; }
 
 void bb_rewind_capture(void)
@@ -319,8 +343,10 @@ int bb_rewind_step(bb_state_result *result)
 		svcSleepThread(1000000LL);
 	if (!count)
 		return 0;
+	if (bb_save_rewinding && !bb_save_rewinding())   // the save the game just made did not reach the card: no older game over it
+		return BB_REWIND_REFUSED;
 	int last = (first + count - 1) % MAX_STEPS;
-	apply(cur, steps[last], step_bytes[last]);
+	rewind_apply(cur, steps[last], step_bytes[last]);
 #ifdef BB_RETRO_SPEED
 	if (!block_mode)
 #endif

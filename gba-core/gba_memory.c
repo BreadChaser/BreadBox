@@ -1239,7 +1239,7 @@ cpu_alert_type function_cc write_io_register16(u32 address, u32 value)
 
     case REG_WAITCNT:
       write_ioreg(REG_WAITCNT, value);
-      reload_timing_info();
+      reload_cart_timing();
       break;
 
     // Registers without side effects
@@ -2911,7 +2911,7 @@ void init_memory(void)
   write_ioreg(REG_BG3PD, 0x100);
   write_ioreg(REG_RCNT, 0x8000);
 
-  reload_timing_info();
+  reload_cart_timing();
 
   backup_type = backup_type_reset;
   flash_bank_num = 0;
@@ -3622,4 +3622,14 @@ s32 load_bios(char *name)
   filestream_read(fd, bios_rom, 0x4000);
   filestream_close(fd);
   return 0;
+}
+
+/* Whether the game has driven the EEPROM lines: a state carries it (savestate.c), because a guessed EEPROM type stays only
+ * while that is so. set: store value; returns the flag. In a section of its own, placed after everything (core-text.ld). */
+__attribute__((noinline, optimize("Os"), section(".gba_state.text")))
+u32 gba_eeprom_used(u32 set, u32 value)
+{
+  if (set)
+    eeprom_really_used = value != 0;
+  return eeprom_really_used;
 }

@@ -1,4 +1,4 @@
-"""Execute gpSP's actual parser/processor with RAM devices; check NES schema."""
+"""Execute gpSP's actual parser/processor with RAM devices and the feature list controller."""
 from pathlib import Path
 SPLIT_HEADERS=['app_paths.h', 'cold_code.h', 'app_log.h', 'app_config.h', 'settings_ui.h', 'last_picture.h', 'bb_platform.h', 'core_options.h', 'platform_video.h', 'core_hooks.h', 'dev_switches.h', 'pmu.h', 'csnd_out.h', 'rewind.h', 'gamecfg.h', 'cheat_codes.h', 'dsp_firmware.h', 'memory_cards.h', 'emu.h', 'saveid.h', 'savestates.h', 'stereo.h', 'audio.h', 'app_input.h', 'presets.h', 'ui_list.h', 'ui_pause.h', 'ui.h', 'library.h', 'covers.h', 'uisound.h', 'libui.h', 'share_about.h', 'play_together.h', 'playlog.h', 'hand_styles.h', 'home.h', 'games_dir.h', 'browser.h', 'app_main.h']
 import re,subprocess,tempfile
@@ -75,23 +75,9 @@ with tempfile.TemporaryDirectory() as td:
  p=Path(td);(p/'check.c').write_text(s)
  subprocess.run(['cc','-std=gnu11','-g','-fsanitize=address,undefined','-I'+str(r/'gba-core'),str(p/'check.c'),'-o',str(p/'check')],check=True)
  subprocess.run([str(p/'check')],check=True)
-# Compile the real NES schema/store hooks, not a duplicate schema.
-s=(r/'systems/nes/sys_nes.c').read_text();s=s[s.index('static const char *const sizes'):s.index('static bb_run_result run')]
-s='#include <assert.h>\n#include "bb_profile.h"\nstatic bool g_new3ds;\n'+s+r'''
-int main(void){
- settings_open(NULL);assert(profile.count==3 && setting_value(0)==1 && !setting_value(1) && setting_value(2));
- assert(settings[0].category==BB_CAT_DISPLAY && settings[2].category==BB_CAT_AUDIO);
- assert(settings[0].nvalues==3 && settings[1].kind==BB_SET_TOGGLE);
-}
-'''
-with tempfile.TemporaryDirectory() as td:
- p=Path(td);(p/'check.c').write_text(s)
- subprocess.run(['cc','-std=gnu11','-fsanitize=address,undefined','-I'+str(r/'app/ui'),'-I'+str(r/'include/breadbox'),'-I'+str(r/'platform/3ds'),str(p/'check.c'),str(r/'app/ui/bb_profile.c'),str(r/'app/ui/config_scope.c'),str(r/'app/ui/safefile.c'),'-o',str(p/'check')],check=True)
- subprocess.run([str(p/'check')],cwd=td,check=True)
-print('NES production settings schema defaults/categories PASS')
 # Run the production shared list controller with deterministic key events.
-s=(r/'app/ui/bb_feature_ui.c').read_text();c=s.index('static const char *controls_error(void)')
-s=s[c:s.index('static const char *feature_label(',c)]+s[s.index('static bool run_pages(bool game);'):s.index('bool bb_controls_ui(')]
+s=(r/'app/ui/bb_feature_ui.c').read_text()
+s=s[s.index('static bool run_pages(bool game);'):s.index('bool bb_controls_ui(')]
 prefix=r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -126,8 +112,14 @@ static u32 ui_list_input(flist_t *f,int n,int *row,u32 k,bool b){(void)f;(void)r
 static u32 ui_list_input_wrap(flist_t *f,int n,int *row,u32 k,bool b){return ui_list_input(f,n,row,k,b);}
 static u32 ui_card_input(flist_t *f,int n,int *r,u32 k){return ui_list_input(f,n,r,k,false);}
 static void ui_swap_enter(void){}
+static u32 ui_swap_keys(u32 keys,u32 mask);
+__attribute__((unused)) static void ui_question_open(void){ui_swap_enter();}
+__attribute__((unused)) static u32 ui_question_swap_keys(u32 k,u32 m){return ui_swap_keys(k,m);}
+__attribute__((unused)) static bool ui_question_aside(void){return true;}
 static u32 ui_header_back(u32 k){return k;}
 static bool gspHasGpuRight(void){return true;}
+static bool aptShouldClose(void){return false;}
+#include "settings_turn.h"
 static bool theme_is_room(void){return room;}
 static void ui_card_update(flist_t *f,int row,int n){(void)f;(void)row;(void)n;card_updates++;}
 static void flist_update(flist_t *f,int row,int n,int count){(void)f;(void)row;(void)n;(void)count;list_updates++;}
@@ -148,19 +140,15 @@ int main(void){
  static const bb_cheat_ops ops={.count=count,.toggle=toggle,.add=add};cheat_ops=&ops;
  room=true;events[0]=KEY_A;events[1]=KEY_A;events[2]=KEY_B;
  assert(!run(true));assert(adds==1 && toggles==1 && draws==2 && cursor==3 && card_updates==2 && !list_updates);
- mkdir("sdmc:",0700);mkdir("sdmc:/3ds",0700);mkdir("sdmc:/3ds/BreadBox",0700);
- bb_controls c;uint32_t keys[14]={0};bb_controls_open(&c,"nes","UI",BB_OLD,keys,false);controls=&c;
- room=false;cursor=0;draws=0;events[0]=KEY_RIGHT;events[1]=KEY_X;events[2]=KEY_B;
- assert(!run(true));assert(cursor==3 && draws==2 && c.profile.value[0]==1 && !c.profile.overrides && card_updates==2 && list_updates==2);
- controls=NULL;long_n=100;feature_row=0;cursor=0;events[0]=KEY_R;events[1]=KEY_R;events[2]=KEY_L;events[3]=KEY_B;
+ room=false; long_n=100;feature_row=0;cursor=0;events[0]=KEY_R;events[1]=KEY_R;events[2]=KEY_L;events[3]=KEY_B;
  assert(!run(true) && feature_row==10);   /* L / R jump a tenth of a long list */
 }
 '''
 with tempfile.TemporaryDirectory() as td:
  p=Path(td);(p/'check.c').write_text(s)
- subprocess.run(['cc','-std=gnu11','-fsanitize=address,undefined','-I'+str(r/'app/ui'),'-I'+str(r/'include/breadbox'),'-I'+str(r/'platform/3ds'),str(p/'check.c'),str(r/'app/ui/bb_profile.c'),str(r/'app/ui/bb_controls.c'),str(r/'app/ui/config_scope.c'),str(r/'app/ui/safefile.c'),'-I'+str(r/'core/deps/libretro-common/include'),'-o',str(p/'check')],check=True)
+ subprocess.run(['cc','-std=gnu11','-fsanitize=address,undefined','-I'+str(r/'app/ui'),'-I'+str(r/'include/breadbox'),'-I'+str(r/'platform/3ds'),str(p/'check.c'),str(r/'app/ui/bb_profile.c'),str(r/'app/services/bb_paths.c'),str(r/'app/ui/bb_controls.c'),str(r/'app/ui/config_scope.c'),str(r/'app/ui/safefile.c'),'-I'+str(r/'core/deps/libretro-common/include'),'-o',str(p/'check')],check=True)
  subprocess.run([str(p/'check')],cwd=td,check=True)
-print('Shared cheat UI controller: empty list, add, toggle, Back PASS')
+print('Shared cheat UI controller: empty list, add, toggle, Back, long-list jumps PASS')
 # PS1 compatibility: user files remain authoritative; .on/.txt stay readable by old builds.
 s=(r/'systems/ps1/cheats.c').read_text()
 
@@ -170,6 +158,7 @@ s=re.sub(r'#include "(?:%s)"\n' % '|'.join(re.escape(h) for h in SPLIT_HEADERS),
 s=s.replace('@HOST_HEADERS@',r'''
 #define BB_MENU_CODE
 #define BB_MENU_OBJECT
+#define BB_MENU_TEXT_STRINGS
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdarg.h>
@@ -178,15 +167,19 @@ s=s.replace('@HOST_HEADERS@',r'''
 #include <assert.h>
 #include <libretro.h>
 #define PATH_LEN 512
-#define PSX3D_DIR "sdmc:/3ds/BreadBox"
+#include "bb_paths.h"
+#define PSX3D_DIR BBP_ROOT
 #ifndef LEGACY_DIR
-#define LEGACY_DIR USER_DIR
+#define LEGACY_DIR BBP_CHEATS_DIR
 #endif
 typedef int SwkbdState;
 #define SWKBD_TYPE_QWERTY 0
 #define SWKBD_MULTILINE 0
 #define SWKBD_BUTTON_CONFIRM 1
 static unsigned keyboard;
+bool aptMainLoop(void){return true;}
+bool aptShouldClose(void){return false;}
+bool gspHasGpuRight(void){return true;}
 static void swkbdInit(SwkbdState *s,int a,int b,int c){(void)s;(void)a;(void)b;(void)c;}
 static void swkbdSetHintText(SwkbdState *s,const char *t){(void)s;(void)t;}
 static void swkbdSetFeatures(SwkbdState *s,int f){(void)s;(void)f;}
@@ -198,7 +191,8 @@ char CdromId[10]="SLUS12345";uint32_t CdromExeHash;
 void (*psx3d_widescreen_hook)(void),(*psx3d_widescreen_state_hook)(void);
 void *retro_get_memory_data(unsigned id){(void)id;return memory;}
 void retro_cheat_reset(void){applied=0;}
-void retro_cheat_set(unsigned i,bool on,const char *code){assert(i==applied++ && on && code[0]);}
+static char first_applied[32];
+void retro_cheat_set(unsigned i,bool on,const char *code){assert(i==applied++ && on && code[0]);if(!i)snprintf(first_applied,sizeof(first_applied),"%s",code);}
 static void log_printf(const char *fmt,...){(void)fmt;}
 static void config_ws_sync(void){}
 void psx3d_patch_clear(uint32_t a,unsigned n){(void)a;(void)n;}
@@ -321,6 +315,38 @@ int main(void){
  cheats_unload();unlink(LEGACY_DIR "/Reword.codes");f=fopen(LEGACY_DIR "/Reword.on","w");assert(f);fputs("New wording\n",f);fclose(f);
  cheats_load("Reword");cheats_enter();assert(cheats_on(0) && !stat(LEGACY_DIR "/Reword.codes",&codes_stat));   /* the older file, converted */
  cheats_unload();unlink(LEGACY_DIR "/Reword.on");cheats_load("Reword");cheats_enter();assert(cheats_on(0));   /* the converted file alone is enough */
+ /* The data pack: an installed PlayStation list is read in place of the shipped one; one that no longer opens gives way to the
+  * shipped list with its own record numbers (the pack's numbers would show other games' cheats: 6,000 rows, not 7 and not 5,000). */
+ {const char *pf=BBP_DATA_CURRENT_DIR "/cheats-ps1.bbc";
+  assert(!mkdir(BBP_CACHE_DIR,0700) && !mkdir(BBP_DATA_DIR,0700) && !mkdir(BBP_DATA_CURRENT_DIR,0700));
+  cheats_unload();size_t pb=heap_now;bb_cheatdb_set_packs(BB_CHEAT_PACK_PS1,0);
+  {FILE *in=fopen("pack-ps1.bbc","rb"),*out=fopen(pf,"wb");assert(in && out);char buf[4096];size_t got;while((got=fread(buf,1,sizeof(buf),in))>0)assert(fwrite(buf,1,got,out)==got);fclose(in);fclose(out);}
+  /* A pre-pack .on must resolve through ROMFS even when the same description appears in a pack. */
+  f=fopen(LEGACY_DIR "/Legacy.on","w");assert(f);fputs("Shared switch\nUnmatched legacy\n",f);fclose(f);
+  cheats_load("Legacy");assert(applied==1 && !strcmp(first_applied,"80000030 0001"));
+  cheats_enter();assert(cheats_count()==3 && !cheats_on(0) && cheats_on(2));cheats_toggle(1);assert(applied==2);
+  f=fopen(LEGACY_DIR "/Legacy.codes","r");assert(f);bool kept=false;
+  while(fgets(flags,sizeof(flags),f))if(!strcmp(flags,"legacy\tUnmatched legacy\n"))kept=true;
+  fclose(f);assert(kept);cheats_unload();
+  /* Break only the first game table's CRC. Its header and length still look correct. */
+  f=fopen(pf,"r+b");assert(f);uint32_t dat,off;assert(!fseek(f,20,SEEK_SET)&&fread(&dat,4,1,f)==1);
+  assert(!fseek(f,64,SEEK_SET)&&fread(&off,4,1,f)==1&&!fseek(f,dat+off,SEEK_SET));
+  int table_crc=fgetc(f);assert(table_crc>=0&&!fseek(f,dat+off,SEEK_SET)&&fputc(table_crc^1,f)>=0&&!fclose(f));
+  cheats_load("Big (USA)");cheats_enter();assert(cheats_count()==6000 && !strcmp(cheats_desc(0),"Big cheat 0"));cheats_leave();
+  f=fopen(pf,"r+b");assert(f&&!fseek(f,dat+off,SEEK_SET)&&fputc(table_crc,f)>=0&&!fclose(f));
+  cheats_load("Big (USA)");cheats_enter();assert(cheats_count()==7 && !strcmp(cheats_desc(0),"Pack cheat 0"));
+  cheats_toggle(0);assert(applied==1 && cheats_on(0));cheats_leave();cheats_unload();
+  f=fopen(LEGACY_DIR "/Big (USA).codes","r");assert(f && fgets(flags,sizeof(flags),f) && strstr(flags,"Pack cheat 0"));fclose(f);
+  cheats_load("Big (USA)");assert(applied==1);cheats_enter();assert(cheats_count()==7 && cheats_on(0));cheats_leave();
+  {FILE *in=fopen("romfs:/cheats/ps1.bbc","rb"),*out=fopen(pf,"wb");assert(in && out);char buf[4096];size_t got;while((got=fread(buf,1,sizeof(buf),in))>0)assert(fwrite(buf,1,got,out)==got);fclose(in);fclose(out);}
+  cheats_enter();assert(cheats_count()==6001 && !strcmp(cheats_desc(6000),"Pack cheat 0") && cheats_on(6000));cheats_leave();
+  cheats_unload();cheats_load("Big (USA)");assert(applied==1);
+  cheats_enter();assert(cheats_count()==6001 && cheats_on(6000));cheats_toggle(6000);assert(!applied && cheats_count()==6000);cheats_leave();
+  unlink(LEGACY_DIR "/Big (USA).codes");unlink(LEGACY_DIR "/Big (USA).on");
+  assert(!truncate(pf,40));
+  cheats_enter();assert(cheats_count()==6000 && !strcmp(cheats_desc(5500),"Other cheat 500"));cheats_leave();
+  cheats_unload();assert(heap_now==pb);bb_cheatdb_set_packs(0,0);unlink(pf);rmdir(BBP_DATA_CURRENT_DIR);rmdir(BBP_DATA_DIR);
+  cheats_load("Big (USA)");cheats_enter();assert(cheats_count()==6000);cheats_leave();cheats_unload();assert(heap_now==pb);}
  /* No limit on a game's list: two lists of 5,000 and 3,000 entries share 2,000 (kept once): 6,000 rows. A running game
   * holds nothing of them; the cheats screen reads them row by row from the packed file. */
  cheats_unload();size_t base=heap_now;
@@ -346,11 +372,13 @@ _spec=importlib.util.spec_from_file_location('cheatpack',r/'tools/cheats/pack.py
 big1=[('p','Big cheat %d'%i,'8001%04X %04X'%(i,i)) for i in range(5000)]
 big2=[('p','Big cheat %d'%i,'8001%04X %04X'%(i,i)) for i in range(2000)]+[('p','Other cheat %d'%i,'8002%04X %04X'%(i,i)) for i in range(1000)]
 with _tf.TemporaryDirectory() as _d:
- _pack.write_db(_d+'/ps1.bbc',32,[(b'Test',[('p','Health','80000010 0001')]),(b'Big (USA) (GameShark)',big1),(b'Big (USA) (Xploder)',big2)])
+ _pack.write_db(_d+'/ps1.bbc',32,[(b'Test',[('p','Health','80000010 0001')]),(b'Legacy',[('p','Shared switch','80000030 0001')]),(b'Big (USA) (GameShark)',big1),(b'Big (USA) (Xploder)',big2)])
  ps1db_bytes=open(_d+'/ps1.bbc','rb').read()
+ _pack.write_db(_d+'/pack.bbc',32,[(b'Big (USA) (GameShark)',[('p','Pack cheat %d'%i,'8003%04X %04X'%(i,i)) for i in range(7)]),(b'Test',[('p','Packed health','80000010 0001')]),(b'Legacy',[('p','Shared switch','80000030 0002'),('p','Other switch','80000032 0003')])])
+ ps1pack_bytes=open(_d+'/pack.bbc','rb').read()
 # The widescreen feature flag is declared by the frontend header in production.
 s=s.replace('static unsigned applied;','static bool sw_wsbundle;\nstatic unsigned applied;').replace('void ws_frame(void){}\nstatic bool sw_wsbundle;','void ws_frame(void){}')
 with tempfile.TemporaryDirectory() as td:
- p=Path(td);(p/'check.c').write_text(s);(p/'romfs:/cheats').mkdir(parents=True);(p/'romfs:/cheats/ps1.bbc').write_bytes(ps1db_bytes)
- subprocess.run(['cc','-std=gnu11','-fsanitize=address,undefined','-I'+str(r/'app/ui'),'-I'+str(r/'include/breadbox'),'-I'+str(r/'platform/3ds'),'-I'+str(r/'systems/ps1'),'-I'+str(r/'core/deps/libretro-common/include'),str(p/'check.c'),str(r/'app/ui/safefile.c'),str(r/'app/ui/bb_cheatdb.c'),str(r/'systems/ps1/cheat_undo.c'),'-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup','-lz','-o',str(p/'check')],check=True)
+ p=Path(td);(p/'check.c').write_text(s);(p/'romfs:/cheats').mkdir(parents=True);(p/'romfs:/cheats/ps1.bbc').write_bytes(ps1db_bytes);(p/'pack-ps1.bbc').write_bytes(ps1pack_bytes)
+ subprocess.run(['cc','-std=gnu11','-fsanitize=address,undefined','-I'+str(r/'app/ui'),'-I'+str(r/'include/breadbox'),'-I'+str(r/'platform/3ds'),'-I'+str(r/'systems/ps1'),'-I'+str(r/'core/deps/libretro-common/include'),str(p/'check.c'),str(r/'app/ui/safefile.c'),str(r/'app/ui/bb_cheatdb.c'),str(r/'app/services/bb_paths.c'),str(r/'systems/ps1/cheat_undo.c'),'-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup','-lz','-o',str(p/'check')],check=True)
  subprocess.run([str(p/'check')],cwd=td,check=True)

@@ -4,6 +4,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include "statsview.h"
+#include "r15_chrome.h"
+#include "cold_code.h"
 #include <3ds.h>
 #include <citro2d.h>
 #include <stddef.h>
@@ -19,6 +21,9 @@
 #include "app_main.h"
 #include "game_palette.h"
 #include "devtools.h"
+#ifdef __3DS__
+#include "theme_assets.h"
+#endif
 
 #define ROWS 14
 static char title[80], lines[ROWS][128], brief[128], speed_label[32];
@@ -33,6 +38,8 @@ static float budget_fraction;
 
 static int *fps_mode=&g_cfg.show_fps;
 static bool mirrored;
+/* The compact counter follows the bar resolved by the play panel. */
+BB_MENU_CODE void statsview_bar_side(bool right) { mirrored = right; }
 static void (*save_mode)(void)=config_save;
 void statsview_context(int *fps,bool left,void (*save)(void))
 {fps_mode=fps?fps:&g_cfg.show_fps;mirrored=left;save_mode=save?save:config_save;dirty=true;}
@@ -132,6 +139,33 @@ void statsview_update(const statsview_sample *s)
  for(int i=0;i<2;i++)snprintf(lines[12+i],sizeof(lines[12+i]),"%s",s->detail[2+i]?s->detail[2+i]:"");
 	if (memcmp(previous, lines, sizeof(lines)) ||
 	    (int)(old_budget*308) != (int)(budget_fraction*308)) parse();
+}
+
+/* The draw hook handles compact mode here. The pinned original below
+ * still owns Detailed. Both use the same once-a-second cached sample. */
+BB_MENU_CODE bool statsview_draw_corner(void)
+{
+	if (*fps_mode != 1) return false;
+	/* The cached brief starts with digits only after the first full sample.
+	 * Align to the screen edge opposite Pause, even with no mapped pads. */
+	if (brief[0] == ' ') return true;
+	/* Join the two cached prefixes on repaint, without formatting numbers.
+	 * Leave the same inset at the centre seam as at the outer pad edge. */
+	char number[32];
+	unsigned n = 0;
+	while (n < sizeof(number) - 3 && brief[n] >= '0' && brief[n] <= '9') {
+		number[n] = brief[n];
+		n++;
+	}
+	number[n++] = ' ';
+	number[n++] = ' ';
+	for (unsigned i = 0; n < sizeof(number) - 1 && speed_label[i] && speed_label[i] != ' '; i++)
+		number[n++] = speed_label[i];
+	number[n] = 0;
+	enum { width = (R15_PP_PAD_X1 - R15_PP_PAD_X0) / 2 - 2 * (R15_PP_FPS_INSET - R15_PP_EDGE) };
+	ui_text_pixels(theme_assets_body_font(), mirrored ? R15_PP_FPS_INSET : R15_SCREEN_W - R15_PP_FPS_INSET,
+		R15_PP_FPS_BASELINE, 15, 0, -width, g_game_palette.stripe[1], mirrored ? 0 : C2D_AlignRight, number);
+	return true;
 }
 
 void statsview_draw(void)

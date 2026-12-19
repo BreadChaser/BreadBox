@@ -9,7 +9,7 @@
 # line from tools/build/trunk-gate.sh, and its declared gap-room draws keep trunk above the fail floors.
 # Then it runs `git merge --ff-only`. It does not delete the branch or its worktree.
 #
-# --rebased (the coordinator's fast path) replaces the head's full-gate receipt by the rules of
+# --rebased replaces the head's full-gate receipt by the rules of
 # tools/build/rebased-merge.py: an earlier head of the branch (previous, else found in its reflog) passed the
 # full gate, the head is that same series rebased with every change identical, the head has a green
 # layout-only receipt (trunk-gate.sh --layout-only <previous>) relying on it, trunk's last full gate is not
@@ -46,7 +46,7 @@ git merge --ff-only "$head"
 echo "merge-to-trunk: $trunk is now at $(git rev-parse --short HEAD)"
 if [[ $rebased == 1 ]]; then
 	python3 tools/build/rebased-merge.py record "$head" "$branch" "$previous"
-	"$BB_FULL_GATE_QUEUE" "$head" || echo "merge-to-trunk: WARNING: queuing the full gate of $head failed; queue it by hand" >&2
+	"$BB_FULL_GATE_QUEUE" "$head" || { echo "merge-to-trunk: $trunk moved to $head but queuing its full gate FAILED; queue it by hand before any further merge" >&2; exit 3; }
 else
 	python3 tools/build/rebased-merge.py settle   # a fully gated head covers every merge before it
 fi

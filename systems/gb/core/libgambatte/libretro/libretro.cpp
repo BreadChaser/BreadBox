@@ -1810,7 +1810,7 @@ static INLINE void invalidate_serialize_size(void)
  * calls emit a repeated frame (reset on a load, the repeats fell on other calls and input was read at other
  * emulated moments); the two resamplers hold the sound between frames. A state without this tail (older
  * builds) still loads, with the old reset. */
-enum { STATE_TAIL_MAGIC = 0x52424242u /* "BBBR" */, STATE_TAIL_VERSION = 1 };
+enum { STATE_TAIL_MAGIC = 0x52424242u /* "BBBR" */, STATE_TAIL_VERSION = 1, STATE_TAIL_VERSION_LCD = 2 };
 
 size_t retro_serialize_size(void)
 {
@@ -1832,22 +1832,30 @@ bool retro_serialize(void *data, size_t size)
    if (!blipper_save(resampler_l, blips) ||
        !blipper_save(resampler_difference, blips + BB_GB_STATE_BLIP_BYTES))
       return false;
-   gb.saveState(data);
-   uint32_t const head[4] = { STATE_TAIL_MAGIC, STATE_TAIL_VERSION, BB_GB_STATE_TAIL_BYTES, 0 };
+   const uint32_t lcdPhase = gb.saveState(data);
+   uint32_t const head[4] = { STATE_TAIL_MAGIC, lcdPhase ? STATE_TAIL_VERSION_LCD : STATE_TAIL_VERSION,
+                              BB_GB_STATE_TAIL_BYTES, lcdPhase };
    memcpy(tail, head, sizeof(head));
    memcpy(tail + sizeof(head), &libretro_samples_count, sizeof(uint64_t));
    memcpy(tail + sizeof(head) + sizeof(uint64_t), &libretro_frames_count, sizeof(uint64_t));
    return true;
 }
 
-static bool state_tail_valid(const char *tail)
+static bool state_tail_read(const char *tail, uint32_t &lcdPhase)
 {
    uint32_t head[4];
    uint64_t counters[2];
    memcpy(head, tail, sizeof(head));
-   if (head[0] != STATE_TAIL_MAGIC || head[1] != STATE_TAIL_VERSION ||
-       head[2] != BB_GB_STATE_TAIL_BYTES || head[3] != 0)
+   if (head[0] != STATE_TAIL_MAGIC || head[2] != BB_GB_STATE_TAIL_BYTES)
       return false;
+   if (head[1] == STATE_TAIL_VERSION) {
+      if (head[3] != 0)
+         return false;
+   } else if (head[1] != STATE_TAIL_VERSION_LCD || !(head[3] & BB_GB_STATE_LCD_TIME) ||
+              (head[3] & ~(BB_GB_STATE_LCD_BLANK | BB_GB_STATE_LCD_TIME))) {
+      return false;
+   }
+   lcdPhase = head[3];
 
    memcpy(counters, tail + sizeof(head), sizeof(counters));
    uint64_t const expected_frames = counters[0] / SOUND_SAMPLES_PER_FRAME;
@@ -1873,10 +1881,11 @@ bool retro_unserialize(const void *data, size_t size)
    if (!data || full <= BB_GB_STATE_GROWTH)
       return false;
    const char *tail = NULL;
+   uint32_t lcdPhase = 0;
    if (size == full) {
       size -= BB_GB_STATE_TAIL_BYTES;
       tail = (const char *)data + size;
-      if (!state_tail_valid(tail))
+      if (!state_tail_read(tail, lcdPhase))
          return false;
    } else if (size != full - BB_GB_STATE_GROWTH)
       return false;
@@ -1886,7 +1895,7 @@ bool retro_unserialize(const void *data, size_t size)
     * failure as an unserialize failure so the frontend can
     * surface it instead of leaving the core in a half-loaded
     * state. */
-   if (!gb.loadState(data, size))
+   if (!gb.loadState(data, size, lcdPhase))
       return false;
 
    /* The resamplers and the frame-pacing counters come from the state's tail (an older state resets them,
@@ -2916,7 +2925,7 @@ void retro_run()
    bb_gb_stereo_request stereo = {};
    bool const stereoActive = !blend_frames &&
       environ_cb(BB_GB_STEREO_REQUEST, &stereo) &&
-      (stereo.right || stereo.planes) &&
+      stereo.left && stereo.right &&
       stereo.row && stereo.strength;
    if (stereoActive)
       gambatte::gbStereoBegin(stereo);

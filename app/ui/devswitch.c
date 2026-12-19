@@ -21,6 +21,15 @@ extern int gs_defer, gs_cap_auto;
 extern bool sw_aa;
 void debug_parse_switch(const char *word);
 
+#if !BB_DEV_REMOTE
+/* Release builds keep the switch parser but have no remote: define the state the
+ * menus still assign so their code and layout stay the same. */
+bool dev_remote, dev_bench, dev_bench_home;
+char dev_token[96], dev_update_url[256];
+int dev_ui_slot;
+int bb_remote_slot = -1, bb_remote_stereo = -1;
+#endif
+
 // Per-run overrides never persist to the user's config. Subsystem startup switches
 // remain startup-only: changing SOC/audio allocation mid-session is unsafe.
 bool switches_set(const char *word)

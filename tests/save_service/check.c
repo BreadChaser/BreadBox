@@ -113,9 +113,45 @@ int main(int argc,char **argv)
  puts("Service asynchronous history + safefile: 16 injected power cuts retain exact committed old/new battery PASS");return 0;
 }
 #else
+#include "bb_point_reader.h"
+#include <fcntl.h>
+
+static void old_continue_date(void)
+{
+ /* 0.9.0 wrote independent two-word stamps for these two generations. */
+ const char *key="Golden Sun (USA)";
+ const char *base="states/gba/gbs-BBPS-9970f183.state10";
+ char bak[128],side[128];
+ snprintf(bak,sizeof bak,"%s.bak",base);
+ snprintf(side,sizeof side,"%s.time.bak",base);
+ assert(!mkdir("states",0700) && !mkdir("states/gba",0700));
+ bb_state_header h={.version=1,.bytes=1,.crc=0xf0cc477a};
+ memcpy(h.magic,"BBGBAST1",sizeof h.magic);
+ FILE *f=fopen(bak,"wb");assert(f && fwrite(&h,sizeof h,1,f)==1 && fputc(1,f)==1 && !fclose(f));
+ struct timespec times[2]={{.tv_nsec=UTIME_OMIT},{.tv_sec=946684800}};
+ assert(!utimensat(AT_FDCWD,bak,times,0));
+ assert(bb_save_time_write(base,0x8f77da67,1797418406));
+ uint32_t old[]={h.crc,1797417582};
+ assert(safe_write_sidecar(side,old,sizeof old));
+ assert(history_backup_stamp(bak,bb_point_time).saved==old[1]);
+ old[0]++;
+ assert(safe_write_sidecar(side,old,sizeof old));
+ char age[40];
+ history_age_text(age,sizeof age,history_backup_stamp(bak,bb_point_time).saved);
+ assert(!strcmp(age,"-"));
+ history_age_text(age,sizeof age,946684800);assert(!strcmp(age,"-"));
+ old[0]=h.crc;
+ assert(safe_write_sidecar(side,old,sizeof old));
+ assert(history_retire_cart(key,bak,bb_point_time));
+ hist_entry_t entry;
+ assert(history_list(key,false,&entry,1)==1 && entry.when==old[1] && entry.kind==HIST_EXIT);
+ puts("Legacy Continue: matching .time.bak archived, mismatched stamp and pre-release date hidden PASS");
+}
+
 int main(int argc,char **argv)
 {
  assert(argc==2);assert(!chdir(argv[1]));history_set_root("history");
+ old_continue_date();
  assert(!bb_save_queue() && !bb_save_state(0,true));begin();
  char error[80];assert(!bb_save_begin(&config,error,sizeof(error))); /* no replacement while writer lives */
  memset(ram,1,128);position=1;assert(bb_save_flush());assert(bb_save_state(0,true));verify_legacy();
@@ -163,8 +199,10 @@ int main(int argc,char **argv)
  FILE *f=fopen("blocked","wb");assert(f);fclose(f);history_set_root("blocked");
  position=5;memset(ram,5,128);assert(!bb_save_state(0,false));assert(position==5);disk(4);
  history_set_root("history");assert(bb_save_flush());disk(5);
- /* CRC-corrupt state current recovers the validated previous committed file. */
- position=6;assert(bb_save_state(1,true));position=7;assert(bb_save_state(1,true));
+ /* A refused history move must leave the rotated backup available for
+  * normal recovery even if the new postcard is later corrupted. */
+ position=6;assert(bb_save_state(1,true));history_set_root("blocked");
+ position=7;assert(bb_save_state(1,true));history_set_root("history");
  f=fopen("game.state1","r+b");assert(f);assert(!fseek(f,30,SEEK_SET));fputc(0xff,f);fclose(f);
  assert(bb_save_state(1,false));assert(position==6 && ram[0]==5);
  /* Repeated suspend/sleep/exit checkpoints contain no GPU dependency. */
@@ -187,14 +225,14 @@ int main(int argc,char **argv)
  assert(!bb_save_writing(later,NULL));
  position=0;begin();assert(bb_save_state(10,false));assert(position==11);assert(bb_save_end(false));
  /* a whole file read by that thread (its own buffer), and one taken back before it ran */
- bb_later_file rf={later,NULL,0,0,NULL};bb_later_read(&rf);assert(bb_later_wait(&rf) && rf.size>32 && rf.buf);free(rf.buf);
- bb_later_file gone={"no-such-file",NULL,0,0,NULL};bb_later_read(&gone);bb_later_cancel(&gone);bb_save_settle();
+ bb_later_file rf={later,NULL,0,0,NULL};bb_later_read(BB_JOB_ROOM_READ,&rf);assert(bb_later_wait(&rf) && rf.size>32 && rf.buf);free(rf.buf);
+ bb_later_file gone={"no-such-file",NULL,0,0,NULL};bb_later_read(BB_JOB_ROOM_READ,&gone);bb_later_cancel(&gone);bb_save_settle();
  assert(bb_later_state(&gone)==BB_LATER_FAILED && !gone.buf);
  /* HOME / sleep wait for what a game's end queued (bb_save_barrier, the APT hook's body) */
- bb_later(slow_job,NULL);assert(access("barrier.txt",F_OK));bb_save_barrier();assert(!access("barrier.txt",F_OK));
+ bb_later(BB_JOB_STATE,slow_job,NULL);assert(access("barrier.txt",F_OK));bb_save_barrier();assert(!access("barrier.txt",F_OK));
  /* The updater's bounded settle: a job still running keeps its worker (and file ownership),
   * a later call with time to spare finishes it; no job at all is trivially settled. */
- remove("barrier.txt");bb_later(slow_job,NULL);
+ remove("barrier.txt");bb_later(BB_JOB_STATE,slow_job,NULL);
  assert(!bb_save_settle_timeout(5000000ULL) && access("barrier.txt",F_OK));  /* 5 ms: still writing */
  assert(!bb_save_background_idle());
  assert(bb_save_settle_timeout(10000000000ULL) && !access("barrier.txt",F_OK));
@@ -219,7 +257,7 @@ int main(int argc,char **argv)
   * while the next game's start settles; the next game's begin is refused and its teardown's
   * unconditional end must not write ITS ram over the kept game's battery */
  begin();memset(ram,0x11,128);assert(bb_save_flush());disk(0x11);
- block_tmp(true);bb_later(slow_job,NULL);
+ block_tmp(true);bb_later(BB_JOB_STATE,slow_job,NULL);
  assert(bb_save_state_end(10,true));memset(ram,0x22,128);assert(bb_save_end(false));
  assert(!bb_save_final_failed());                 /* not known yet */
  bb_save_settle();assert(bb_save_final_failed());  /* release_menu's settle: known now */
@@ -231,7 +269,7 @@ int main(int argc,char **argv)
  assert(bb_save_final_retry() && !bb_save_final_failed());disk(0x22);
  /* N2: exit while the failure is still to come: the choke point settles first, then asks */
  unlink("barrier.txt");
- begin();block_tmp(true);bb_later(slow_job,NULL);
+ begin();block_tmp(true);bb_later(BB_JOB_STATE,slow_job,NULL);
  assert(bb_save_state_end(10,true));memset(ram,0x44,128);assert(bb_save_end(false));
  assert(!bb_save_final_failed());
  asks=0;answer=BB_SAVE_RETRY;lifecycle_now=lifecycle_in_ask=BB_SAVE_READY;

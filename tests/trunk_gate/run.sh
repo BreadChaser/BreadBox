@@ -40,9 +40,10 @@ if [[ $1 == layout-only ]]; then
  exit 0
 fi
 [[ $1 == all ]]
-mkdir -p artifacts/host-tests
-printf 'toolchain\ngates\nbuild\nlayout\nhost-tests\n' > artifacts/ci-phases.jsonl
+mkdir -p artifacts/host-tests artifacts/host-tests-loose
+printf 'toolchain\ngates\nbuild\nlayout\nhost-tests\nhost-tests-loose\n' > artifacts/ci-phases.jsonl
 printf '{"passed":2,"failed":0,"skipped":0,"complete":true,"suites":["one","two"]}' > artifacts/host-tests/summary.json
+cp artifacts/host-tests/summary.json artifacts/host-tests-loose/summary.json
 printf 'commit %s\nSOURCE_DATE_EPOCH %s\n' "$PSX3D_COMMIT" "$SOURCE_DATE_EPOCH" > artifacts/BUILD-INFO.txt
 for name in BreadBox.elf BreadBox.cxi identity.txt; do printf '%s fixture\n' "$name" > "artifacts/$name"; done
 (cd artifacts && sha256sum BreadBox.elf BreadBox.cxi > SHA256SUMS)
@@ -53,6 +54,8 @@ case ${FAULT:-} in
  host) printf '{"passed":2,"failed":0,"skipped":0,"complete":true,"suites":["one"]}' > artifacts/host-tests/summary.json ;;
  skip) printf '{"passed":1,"failed":0,"skipped":1,"complete":true,"suites":["one","two"]}' > artifacts/host-tests/summary.json ;;
  layout) sed -i '/layout/d' artifacts/ci-phases.jsonl ;;
+ loose) sed -i '/host-tests-loose/d' artifacts/ci-phases.jsonl ;;
+ loosehost) printf '{"passed":1,"failed":1,"skipped":0,"complete":true,"suites":["one","two"]}' > artifacts/host-tests-loose/summary.json ;;
  dirty) echo dirty >> f.txt ;;
  index) echo changed > f.txt; git add f.txt ;;
  head) git commit -q --allow-empty -m moved ;;
@@ -100,7 +103,7 @@ p='.trunk-gate.jsonl';r=json.loads(open(p).readlines()[-1]);r['result']='red';r[
 with open(p,'a') as f:f.write(json.dumps(r)+'\n')
 PYCODE
 must_fail 'last line wins even with an older clock' check "$base"
-for fault in missing hashes epoch host skip layout dirty index head; do
+for fault in missing hashes epoch host skip layout loose loosehost dirty index head; do
  cp "$work/green" .trunk-gate.jsonl
  must_fail "run refuses $fault" env FAULT=$fault bash tools/build/trunk-gate.sh
  must_fail "receipt refuses $fault" check "$base"
@@ -171,10 +174,10 @@ git add -A && git commit -qm modest
 must_pass 'modest receipt' gate
 git checkout -q trunk
 must_pass 'declared draws above the floors merge' merge modest
-# The coordinator's fast path: a fully gated branch that was only rebased merges on a layout-only receipt.
+# A fully gated branch that was only rebased merges on a layout-only receipt.
 file_commit() { echo "$2" > "$1.txt"; git add "$1.txt"; git commit -qm "$1"; }
 queue="$work/queued"
-for n in 1 2 3 4 5; do
+for n in 1 2 3 4 5 6; do
  git checkout -q -b fast$n trunk; file_commit fast$n "work $n"; must_pass "fast$n full receipt" gate
  declare "gated$n=$(git rev-parse HEAD)"
 done
@@ -221,4 +224,13 @@ must_pass 'a full gate of trunk' gate
 rebase fast5; layout fast5 "$gated5"
 must_pass 'the fast path again after the green trunk' fast fast5
 [[ $(wc -l < .trunk-pending.jsonl) == 1 ]] || fail 'settled pending merges were not dropped'
+# A queue command that fails: trunk has moved, and the caller must be told (exit 3), never shown success.
+must_pass 'a full gate of trunk before the queue-failure case' gate
+rebase fast6; layout fast6 "$gated6"
+rc=0; BB_FULL_GATE_QUEUE=/bin/false bash tools/build/merge-to-trunk.sh --rebased fast6 >"$work/result" 2>&1 || rc=$?
+[[ $rc == 3 ]] || { cat "$work/result"; fail "a failed full-gate queue exited $rc, not 3"; }
+[[ $(git rev-parse HEAD) == $(git rev-parse fast6) ]] || fail 'trunk did not move to fast6'
+grep -q 'queuing its full gate FAILED' "$work/result" || fail 'queue failure message'
+[[ $(wc -l < .trunk-pending.jsonl) == 1 ]] || fail 'the unqueued merge is not recorded as pending'
+ok 'a failed full-gate queue is an error'
 echo 'trunk gate controls PASS'

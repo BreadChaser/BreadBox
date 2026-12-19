@@ -4,14 +4,44 @@
 #include <stdlib.h>
 static int duplicate_fail=-1;
 static char *fault_duplicate(const char *s){if(duplicate_fail==0){duplicate_fail=-1;return NULL;}if(duplicate_fail>0)duplicate_fail--;return strdup(s);}
-#define strdup fault_duplicate
+#define bb_smallheap_dup fault_duplicate   /* config.c keeps its core settings through this */
 /* BreadBox: resetting the PlayStation settings resets PlayStation values only.
  * Runs the real config.c / input.c / theme.c against the host harness (tests/app/host/check.c). */
 #define main harness_main
 #include "../app/host/check.c"
 #undef main
-#undef strdup
+#undef bb_smallheap_dup
 #include "bb_index.h"
+static void (*folder_job)(void *);
+static void *folder_arg;
+static bool folder_worker, folder_stopping, folder_exists;
+static unsigned folder_scans;
+static bool folder_refresh;
+bool bb_index_background_start(void){return true;}
+bool bb_index_cancelled(void){return folder_stopping;}
+bool bb_index_defer_visible(void (*fn)(void *),void *arg)
+{
+ assert(!folder_job);
+ folder_job=fn;folder_arg=arg;
+ return true;
+}
+void bb_index_start(const char *root,bool refresh)
+{
+ assert(!folder_worker && !strcmp(root,"sdmc:/roms"));
+ folder_scans++;folder_refresh=refresh;
+}
+bool bb_index_discover(const char *saved,char *out,size_t cap)
+{
+ assert(folder_worker && !strcmp(saved,"sdmc:/lost"));
+ snprintf(out,cap,"sdmc:/roms");
+ return folder_exists;
+}
+static void run_folder_job(void)
+{
+ assert(folder_job);
+ folder_worker=true;folder_job(folder_arg);folder_worker=false;
+ folder_job=NULL;
+}
 // the real discovery's normalizing rule, reduced: a folder named like a system stands for its parent
 bool bb_index_root_normalize(const char *path, char *out, size_t cap)
 {
@@ -95,9 +125,17 @@ static void set_dir(const char *dir){snprintf(g_cfg.last_dir,sizeof g_cfg.last_d
 static void change_while_writing(void){set_dir("sdmc:/five");config_save();}
 size_t __sanitizer_get_current_allocated_bytes(void);   /* ASan: the bytes the program has allocated now */
 static void fresh_file(void){remove(PSX3D_CONFIG);remove(PSX3D_CONFIG ".bak");remove(PSX3D_CONFIG ".tmp");}
+static bool refuse_close_queue;
+static bool later_try_queue(bb_later_kind kind,void (*fn)(void *),void *arg)
+{
+ assert(kind==BB_JOB_SETTINGS);
+ if(refuse_close_queue)return false;
+ later_queue(fn,arg);
+ return true;
+}
 static void deferred_writes(void)
 {
- host_later_hook=later_queue;host_settle_hook=later_run;later_n=0;
+ host_later_hook=later_queue;host_later_try_hook=later_try_queue;host_settle_hook=later_run;later_n=0;
  fresh_file();
  assert(config_load()==CONFIG_MISSING);
  config_writes=0;set_dir("sdmc:/one");
@@ -105,6 +143,15 @@ static void deferred_writes(void)
  assert(later_n==1 && config_writes==0 && access(PSX3D_CONFIG,F_OK));   /* queued: the menu thread did no SD work */
  later_run();
  assert(config_writes==1 && config_last_save_ok() && contains(PSX3D_CONFIG,"last_dir=sdmc:/one\n"));
+ refuse_close_queue=true;set_dir("sdmc:/close");
+ config_save_on_exit();
+ assert(later_n==0 && config_writes==1 && !config_last_save_ok());
+ assert(contains(PSX3D_CONFIG,"last_dir=sdmc:/one\n"));
+ refuse_close_queue=false;
+ config_save_on_exit();assert(later_n==1);
+ later_run();assert(config_last_save_ok() && contains(PSX3D_CONFIG,"last_dir=sdmc:/close\n"));
+ set_dir("sdmc:/one");config_save();later_run();
+ config_writes=1;
  config_reads=0;config_save();config_save();
  assert(later_n==0 && config_writes==1 && config_last_save_ok() && !config_reads);   /* unchanged: no task, no SD operation, no read */
  config_reads=0;
@@ -145,7 +192,7 @@ static void deferred_writes(void)
  tmp_fault=3;assert(!config_save_sync());   /* unchanged but never written: tried again, false again */
  assert(config_save_sync() && contains(PSX3D_CONFIG,"last_dir=sdmc:/nine\n"));
  (void)config_save_notice_take();
- host_later_hook=NULL;host_settle_hook=NULL;
+ host_later_hook=NULL;host_later_try_hook=NULL;host_settle_hook=NULL;
  puts("The settings file: written later, once for several changes, never when unchanged, retried, told when it fails PASS");
 }
 /* 5: nothing of the settings file stays on the heap once its write is done (a game starts on a settled writer) */
@@ -294,8 +341,9 @@ static void settings_read_failures(void)
  remove(PSX3D_CONFIG);
  assert(config_load()==CONFIG_MISSING && !g_cfg.games_dir[0]);
  config_writes=0;bb_whatsnew_boot(false);
+ assert(config_writes==0 && bb_whatsnew_due());
+ assert(bb_whatsnew_take());
  assert(config_writes==1 && config_last_save_ok() && contains(PSX3D_CONFIG,"seen_version="));
- (void)bb_whatsnew_take();
  remove(PSX3D_CONFIG);
  assert(config_load()==CONFIG_MISSING);
  puts("Settings open and mid-read faults block healthy writes until recovery; missing config gets defaults PASS");
@@ -362,6 +410,99 @@ static void large_settings(void)
 
 static int other_than(int v, int n) { return (v + 1) % n; }
 
+/* Customize > Paper: saved by name, read back (names or 0..3), anything else is "follow the theme", kept by the
+ * PlayStation reset, cleared by the Customize reset. */
+static void write_config_line(const char *line){FILE *f=fopen(PSX3D_CONFIG,"w");assert(f);fputs(line,f);fclose(f);}
+static void unified_side(void)
+{
+ for(int model=0;model<2;model++)for(int menu=-1;menu<=1;menu++)for(int play=0;play<=1;play++){
+  clean_input(model);
+  fresh_file();
+  remove(bbp_touch_side_marker());
+  char text[128];
+  snprintf(text,sizeof text,"%stouch_click_left=%d\n",menu<0?"":menu?"action_rail_side=right\n":"action_rail_side=left\n",play);
+  write_config_line(text);
+  assert(config_load()==CONFIG_READ);
+  config_migrate_touch_side();
+  assert(!access(bbp_touch_side_marker(),F_OK) && !contains(PSX3D_CONFIG,"touch_click_left="));
+  assert(config_load()==CONFIG_READ && config_rail_side()==menu);
+  config_rail_side_set(!menu);later_run();
+  config_migrate_touch_side();
+  assert(config_load()==CONFIG_READ && config_rail_side()==!menu);
+ }
+}
+
+static void paper_style_round_trip(void)
+{
+ static const char *const names[]={"paper_style=notebook\n","paper_style=blue-grid\n","paper_style=black-sketchbook\n","paper_style=green-ledger\n"};
+ fresh_file();
+ assert(config_load()==CONFIG_MISSING && config_paper_style()==-1);
+ for(int p=0;p<4;p++){
+  config_paper_style_set(p);later_run();
+  assert(config_paper_style()==p && contains(PSX3D_CONFIG,names[p]));
+  write_config_line(names[(p+1)%4]);                       /* the file wins on the next start */
+  assert(config_load()==CONFIG_READ && config_paper_style()==(p+1)%4);
+ }
+ write_config_line("paper_style=2\n");assert(config_load()==CONFIG_READ && config_paper_style()==2);
+ write_config_line("paper_style=7\n");assert(config_load()==CONFIG_READ && config_paper_style()==-1);
+ write_config_line("paper_style=sepia\n");assert(config_load()==CONFIG_READ && config_paper_style()==-1);
+ write_config_line("last_dir=sdmc:/x\n");assert(config_load()==CONFIG_READ && config_paper_style()==-1);
+ config_paper_style_set(1);later_run();                        /* the PlayStation reset keeps it */
+ config_reset_defaults();later_run();
+ assert(config_paper_style()==1 && contains(PSX3D_CONFIG,names[1]));
+ config_customize_defaults();later_run();                      /* the Customize reset clears it */
+ assert(config_paper_style()==-1 && !contains(PSX3D_CONFIG,"paper_style="));
+ config_paper_style_set(3);later_run();config_paper_style_set(-1);later_run();   /* X on the row */
+ assert(config_paper_style()==-1 && !contains(PSX3D_CONFIG,"paper_style="));
+ config_paper_style_set(99);assert(config_paper_style()==-1);
+ config_save();later_run();
+}
+/* Customize > Font and Icons: text ids in config.ini. "" (Theme) is never written; legacy ui_font=0/1 mean hand/clean;
+ * an unknown or unsafe id reads as Theme; the PlayStation reset keeps both, the Customize reset clears both. */
+static void font_and_icons_round_trip(void)
+{
+ static const char *const fonts[]={"hand","clean","classic","mono","pixel","rounded","sd:My Font"};
+ static const char *const icons[]={"hand","clean","sd:Pack-1"};
+ fresh_file();
+ assert(config_load()==CONFIG_MISSING && !config_ui_font_id()[0] && !config_icon_pack_id()[0]);
+ for(unsigned i=0;i<sizeof(fonts)/sizeof(fonts[0]);i++){
+  char line[96];
+  config_ui_font_set_id(fonts[i]);later_run();
+  snprintf(line,sizeof(line),"ui_font=%s\n",fonts[i]);
+  assert(!strcmp(config_ui_font_id(),fonts[i]) && contains(PSX3D_CONFIG,line));
+  snprintf(line,sizeof(line),"ui_font=%s\n",fonts[(i+1)%(sizeof(fonts)/sizeof(fonts[0]))]);
+  write_config_line(line);                                  /* the file wins on the next start */
+  assert(config_load()==CONFIG_READ && !strcmp(config_ui_font_id(),fonts[(i+1)%(sizeof(fonts)/sizeof(fonts[0]))]));
+ }
+ for(unsigned i=0;i<sizeof(icons)/sizeof(icons[0]);i++){
+  char line[96];
+  config_icon_pack_set_id(icons[i]);later_run();
+  snprintf(line,sizeof(line),"icon_pack=%s\n",icons[i]);
+  assert(!strcmp(config_icon_pack_id(),icons[i]) && contains(PSX3D_CONFIG,line));
+  snprintf(line,sizeof(line),"icon_pack=%s\n",icons[(i+1)%(sizeof(icons)/sizeof(icons[0]))]);
+  write_config_line(line);
+  assert(config_load()==CONFIG_READ && !strcmp(config_icon_pack_id(),icons[(i+1)%(sizeof(icons)/sizeof(icons[0]))]));
+ }
+ write_config_line("ui_font=0\n");assert(config_load()==CONFIG_READ && !strcmp(config_ui_font_id(),"hand"));   /* the first versions wrote numbers */
+ write_config_line("ui_font=1\n");assert(config_load()==CONFIG_READ && !strcmp(config_ui_font_id(),"clean"));
+ static const char *const unknown[]={"ui_font=comic\n","ui_font=2\n","ui_font=sd:\n","ui_font=sd:../x\n","ui_font=sd:a/b\n","ui_font=sd:.hid\n","ui_font=sd:123456789012345678901234567890123\n","ui_font=Hand\n","ui_font=\n"};
+ for(unsigned i=0;i<sizeof(unknown)/sizeof(unknown[0]);i++){write_config_line(unknown[i]);assert(config_load()==CONFIG_READ && !config_ui_font_id()[0]);}
+ write_config_line("icon_pack=classic\n");assert(config_load()==CONFIG_READ && !config_icon_pack_id()[0]);
+ write_config_line("icon_pack=sd:../x\n");assert(config_load()==CONFIG_READ && !config_icon_pack_id()[0]);
+ write_config_line("last_dir=sdmc:/x\n");assert(config_load()==CONFIG_READ && !config_ui_font_id()[0] && !config_icon_pack_id()[0]);
+ config_ui_font_set_id("sd:../x");assert(!config_ui_font_id()[0]);                /* an unsafe id is never stored */
+ config_icon_pack_set_id("sd:a/b");assert(!config_icon_pack_id()[0]);
+ config_ui_font_set_id("mono");config_icon_pack_set_id("sd:Pack-1");later_run();    /* the PlayStation reset keeps both */
+ config_reset_defaults();later_run();
+ assert(!strcmp(config_ui_font_id(),"mono") && !strcmp(config_icon_pack_id(),"sd:Pack-1"));
+ assert(contains(PSX3D_CONFIG,"ui_font=mono\n") && contains(PSX3D_CONFIG,"icon_pack=sd:Pack-1\n"));
+ config_customize_defaults();later_run();                                        /* the Customize reset clears both */
+ assert(!config_ui_font_id()[0] && !config_icon_pack_id()[0] && !contains(PSX3D_CONFIG,"ui_font=") && !contains(PSX3D_CONFIG,"icon_pack="));
+ config_ui_font_set_id("pixel");config_icon_pack_set_id("hand");later_run();
+ config_ui_font_set_id("");config_icon_pack_set_id("");later_run();               /* X on the rows */
+ assert(!config_ui_font_id()[0] && !config_icon_pack_id()[0] && !contains(PSX3D_CONFIG,"ui_font=") && !contains(PSX3D_CONFIG,"icon_pack="));
+ config_save();later_run();
+}
 int main(void)
 {
  assert(!mkdir("sdmc:",0700)); assert(!mkdir("sdmc:/3ds",0700)); assert(!mkdir(PSX3D_DIR,0700));
@@ -372,6 +513,9 @@ int main(void)
  power_cuts();
  threaded_handover();
  large_settings();
+ unified_side();
+ paper_style_round_trip();
+ font_and_icons_round_trip();
  clear_overrides();config_set_core_override("first","old");
  for(int cut=0;cut<2;cut++){
   duplicate_fail=cut;config_set_core_override("new","value");duplicate_fail=-1;
@@ -459,6 +603,27 @@ int main(void)
   assert(bb_games_dir_gone && contains(PSX3D_CONFIG, "games_dir=sdmc:/lost\n"));
   bb_games_dir_chosen();
   assert(!bb_games_dir_gone);
+  folder_exists=true;
+  assert(bb_games_dir_discover_start(false));
+  assert(bb_games_dir_discover_poll()==BB_GAMES_DIR_CHECKING && !folder_scans);
+  assert(bb_games_dir_discover_start(true));
+  run_folder_job();
+  assert(bb_games_dir_discover_poll()==BB_GAMES_DIR_FOUND && folder_scans==1 && folder_refresh);
+  assert(bb_games_dir_session && !strcmp(bb_unreadable_dir,"sdmc:/lost"));
+  assert(bb_games_dir_discover_start(false));
+  bb_games_dir_chosen();
+  run_folder_job();
+  assert(bb_games_dir_discover_poll()==BB_GAMES_DIR_IDLE && folder_scans==1);
+  snprintf(g_cfg.games_dir,sizeof(g_cfg.games_dir),"sdmc:/lost");
+  assert(bb_games_dir_discover_start(false));
+  folder_stopping=true;
+  bb_games_dir_discover_cancel();
+  run_folder_job();
+  assert(bb_games_dir_discover_poll()==BB_GAMES_DIR_IDLE && folder_scans==1);
+  folder_stopping=false;
+  assert(bb_games_dir_discover_start(false));
+  run_folder_job();
+  assert(bb_games_dir_discover_poll()==BB_GAMES_DIR_FOUND && folder_scans==2 && !folder_refresh);
  }
  puts("PASS: PlayStation reset keeps theme, hands, sound and shared hotkeys; resets PlayStation values; saved games folder survives a fallback root");
  return 0;

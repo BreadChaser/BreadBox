@@ -392,6 +392,18 @@
      "word": 3943247834
     }
    ]
+  },
+  "psxReset": {
+   "fingerprint": "d7993efbbad0936182ebdfa4bbe10a940600380c26dac592a5b7ac1fa3c63f4f",
+   "sections": {},
+   "slots": [
+    {
+     "kind": "call",
+     "offset": 12,
+     "symbol": "__wrap_psxMemReset",
+     "word": 3943292652
+    }
+   ]
   }
  }
 }

@@ -11,6 +11,10 @@ void bb_gb_retro_config(bb_retro_desc *, const bb_retro_core *);
  * launch->id.key (a file swapped since identification fails) and their full CRC32 becomes launch->id.crc, the
  * identity the save service records in states. NULL: no check (tests). */
 void bb_gb_retro_session(bb_launch *);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+#include "gb_cart.h"
+bool bb_gb_loaded_caption(bb_gb_caption *);
+#endif
 /* Pick the original Game Boy look (0 = black and white). Call after config. */
 /* The settings card's header names where a value comes from in one short word (the long "Source: ..." line was cut off):
  * "This game", "System" or "Default", from the shared profile's own wording. */

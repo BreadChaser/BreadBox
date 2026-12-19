@@ -11,8 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "bb_paths.h"
 #define COLD __attribute__((noinline,section(".psx3d_cold.text")))
-#define TEMP APP_SD_ROOT "/sd-throughput.tmp"
+#define TEMP BBP_SD_BENCH_FILE
 #define TOTAL (32u*1024*1024)
 #define BUFFER (1024*1024)
 extern void log_printf(const char *,...);
@@ -24,7 +25,7 @@ typedef struct {
 } sd_bench;
 static unsigned busy;
 static const unsigned chunks[]={16*1024,64*1024,256*1024,1024*1024};
-static const char *names[]={"stdio-default","stdio-256k","FSFILE","FSFILE-preallocated"};
+static const char *names[]={"stdio-default","stdio-32k","stdio-64k","stdio-256k","stdio-unbuf","FSFILE","FSFILE-preallocated"};
 static COLD bool close_file(sd_bench *b)
 {
  bool ok=true;
@@ -34,12 +35,12 @@ static COLD bool close_file(sd_bench *b)
 }
 static COLD bool open_file(sd_bench *b,bool write)
 {
- if(b->api<2) {
+ if(b->api<5) {
   int fd=open(TEMP,write?O_WRONLY|O_CREAT|O_EXCL:O_RDONLY,0600);
   if(fd<0)return false;
   if(write)b->owned=true;
   b->file=fdopen(fd,write?"wb":"rb");if(!b->file){close(fd);return false;}
-  if(b->api==1 && setvbuf(b->file,(char *)b->stdio_buffer,_IOFBF,256*1024))return false;
+  if(b->api && setvbuf(b->file,b->api==4?NULL:(char *)b->stdio_buffer,b->api==4?_IONBF:_IOFBF,b->api==4?0:b->api==1?32*1024:b->api==2?64*1024:256*1024))return false;
   return true;
  }
  FS_Path path=fsMakePath(PATH_ASCII,TEMP+5);
@@ -47,7 +48,7 @@ static COLD bool open_file(sd_bench *b,bool write)
   rc=FSUSER_CreateFile(archive,path,0,0);FSUSER_CloseArchive(archive);if(R_FAILED(rc))return false;b->owned=true;}
  Result rc=FSUSER_OpenFileDirectly(&b->handle,ARCHIVE_SDMC,fsMakePath(PATH_EMPTY,""),path,write?FS_OPEN_WRITE:FS_OPEN_READ,0);
  if(R_FAILED(rc))return false;
- if(write && b->api==3){u64 start=svcGetSystemTick();rc=FSFILE_SetSize(b->handle,TOTAL);
+ if(write && b->api==6){u64 start=svcGetSystemTick();rc=FSFILE_SetSize(b->handle,TOTAL);
   log_printf("sd-bench: preallocate chunk=%u us=%llu ok=%d\n",chunks[b->test],(unsigned long long)((svcGetSystemTick()-start)/(SYSCLOCK_ARM11/1000000)),R_SUCCEEDED(rc));}
  return R_SUCCEEDED(rc);
 }
@@ -67,7 +68,7 @@ static COLD void step(void *ctx)
   b->phase=1;b->ticks=b->max_ticks=0;b->at=0;
  } else if(b->phase==1 || b->phase==3) {
   bool write=b->phase==1;u32 got=0;u64 start=svcGetSystemTick();bool ok;
-  if(b->api<2)ok=(write?fwrite(b->buffer,1,n,b->file):fread(b->buffer,1,n,b->file))==n;
+  if(b->api<5)ok=(write?fwrite(b->buffer,1,n,b->file):fread(b->buffer,1,n,b->file))==n;
   else {Result rc=write?FSFILE_Write(b->handle,&got,b->at,b->buffer,n,0):FSFILE_Read(b->handle,&got,b->at,b->buffer,n);ok=R_SUCCEEDED(rc) && got==n;}
   u64 elapsed=svcGetSystemTick()-start;b->ticks+=elapsed;if(elapsed>b->max_ticks)b->max_ticks=elapsed;
   if(!ok){b->failed=true;finish(b);return;}
@@ -83,7 +84,7 @@ static COLD void step(void *ctx)
   if(!ok){b->failed=true;finish(b);return;}
   if(write){if(!open_file(b,false)){b->failed=true;finish(b);return;}b->phase=3;b->at=0;b->ticks=b->max_ticks=0;}
   else {if(unlink(TEMP)){b->failed=true;finish(b);return;}b->owned=false;
-   if(++b->test==4){b->test=0;b->api++;}if(b->api==4){finish(b);return;}b->phase=0;}
+   if(++b->test==4){b->test=0;b->api++;}if(b->api==sizeof names/sizeof *names){finish(b);return;}b->phase=0;}
  }
  if(!bb_index_defer_low(step,b)){b->failed=true;finish(b);}
 }

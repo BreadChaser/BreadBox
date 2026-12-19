@@ -17,13 +17,13 @@
 #include "rewind.h"
 #include "presets.h"
 #include "app_main.h"
+#include "bb_platform.h"
 #include "statefile.h"
 typedef int s32;
 typedef struct { pthread_mutex_t m; pthread_cond_t c; bool set; } LightEvent;
 typedef pthread_t *Thread;
 #define RESET_ONESHOT 0
 #define CUR_THREAD_HANDLE 0
-#define U64_MAX UINT64_MAX
 bool g_new3ds = true;
 game_preset_options_t game_capabilities(void) { return (game_preset_options_t){ .rewind = true }; }
 
@@ -96,7 +96,7 @@ static Thread threadCreate(void (*fn)(void *), void *arg, size_t stack, int prio
 	if (pthread_create(t, NULL, trampoline, s)) { free(t); free(s); return NULL; }
 	return t;
 }
-static void threadJoin(Thread t, u64 timeout) { (void)timeout; pthread_join(*t, NULL); }
+void bb_platform_join_save(void *thread) { assert(!pthread_join(*(Thread)thread, NULL)); }
 static void threadFree(Thread t) { free(t); }
 static void *test_malloc(size_t n)
 {

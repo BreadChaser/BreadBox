@@ -25,8 +25,9 @@ gba=(root/'systems/gba/gba.c').read_text()
 # starts its own held dim once the core is ready.
 assert 'if(on)ui_swap_hold();' in function('boot_begin',gba)
 gba_progress=function('prepare_progress',gba)
-body='\n'.join(function(n) for n in ['motion_now','ui_pause_frame','ui_swap_pause_keys','swap_sound','ui_swap_keys','ui_swap_rearm','ui_swap_confirm_keys_for','ui_swap_confirm_keys','ui_swap_enter','ui_swap_hold','ui_swap_release','draw_cover','swap_cover','ui_swap_cover','ui_swap_launch_cover','ui_resume_sample','ui_pause_motion','ui_pause_open','ui_pause_close'])
-assert re.search(r'case M_EXIT:\s+if \(k & KEY_A\) \{\s+ui_swap_cover\(\);\s+config_game_store\(\);',emu)
+body='\n'.join(function(n) for n in ['motion_now','ui_pause_frame','ui_swap_pause_keys','swap_sound','ui_swap_keys','ui_swap_rearm','ui_swap_confirm_keys_for','ui_swap_confirm_keys','ui_swap_enter','ui_swap_hold','ui_swap_release','draw_cover','ui_swap_cover','ui_resume_sample','ui_pause_motion','ui_pause_open','ui_pause_close'])
+body+='\n'+function('ui_swap_launch_cover',(root/'app/ui/r15_screens.c').read_text())
+assert re.search(r'case M_EXIT:\s+if \(k & KEY_A\) \{\s+ui_swap_cover\(\);bb_pause_quit_mark\(\);\s+config_game_store\(\);',emu)
 assert function('home_action',(root/'app/ui/home.c').read_text()).index('ui_swap_launch_cover();') < function('home_action',(root/'app/ui/home.c').read_text()).index('launch_leave();')
 # Keep the behavioral normalizer regression tied to the two production callers.
 for relative in ['systems/ps1/emu.c','app/ui/bb_pause.c']:
@@ -93,7 +94,7 @@ static void sfx_flush(void){}__attribute__((unused)) static void sfx_new_frame(v
 static void ui_motion_shade(float a,int width){assert(width==400||width==320);assert(a>=0 && a<=1);alpha=a;draws++;}
 static unsigned prepare_percent, progress_draws;
 static unsigned cover_stage;
-static bool keep_launch_page;
+
 static void ui_trace_begin(const char *name,int n,int focus,int top)
 {assert(!strcmp(name,"Covered") && !n && !focus && !top && !cover_stage);cover_stage=1;}
 static void video_gpu_idle(void){assert(cover_stage==2);cover_stage=3;}
@@ -105,8 +106,7 @@ static void video_present_vsync(bool game,void (*top)(void *),void (*bottom)(voi
  if(cover_stage==1){
   int previous=draws;
   top(arg);assert(alpha==1);
-  if (keep_launch_page) assert(!bottom && draws==previous+1);
-  else { bottom(arg); assert(alpha==1 && draws==previous+2); }
+  bottom(arg); assert(alpha==1 && draws==previous+2);
   assert(ui_resume_pending==0);cover_stage=2;
  }else{assert(top==ui_menu_top && bottom==draw_prepare);progress_draws++;}
 }
@@ -126,9 +126,8 @@ int main(void){
  assert(cover_stage==4 && ui_resume_pending==(UI_MOTION_PHASE_WAIT<<24));
  draw_pair();assert(alpha==UI_MOTION_DIM_ALPHA);
  cover_stage=0;gpu=false;ui_swap_cover();assert(!cover_stage);gpu=true;
- keep_launch_page=true; swap_cover(true);
- assert(cover_stage==4 && ui_resume_pending==(UI_MOTION_PHASE_WAIT<<24));
- keep_launch_page=false;
+ cover_stage=2;ui_resume_pending=0;ui_swap_launch_cover();
+ assert(cover_stage==4 && !ui_resume_pending); // transfer retired, no black frame
  for(int hz=30;hz<=60;hz+=30){
   tick=1000000;swap_keys=swap_buffer=ui_resume_pending=0;draws=game_frames=0;
   assert(ui_pause_open());assert(pause_progress==0);

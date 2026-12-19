@@ -16,7 +16,8 @@ public:
 	~Nes_Cart();
 	
 	// Load iNES file
-	const char * load_ines( Auto_File_Reader );
+	const char * load_ines( Auto_File_Reader, bool pal );
+	bool pal() const { return pal_; }
 	static const char not_ines_file [];
 	
 	// to do: support UNIF?
@@ -70,6 +71,7 @@ private:
 	long prg_size_;
 	long chr_size_;
 	unsigned mapper;
+	bool pal_;
 	long round_to_bank_size( long n );
 };
 

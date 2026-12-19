@@ -45,7 +45,7 @@ def link_and_run(root, build, archive, prefix, cflags, sanitizer, runner, games,
     subprocess.run([sys.executable, root / 'tools/build/retro-bindings.py',
                     'gb', '', bindings, '', '--restore-data', '--session-memory'], check=True)
     sources = [tests / 'gb_arena.c', bindings, 'systems/common/retro_host.c',
-               'systems/gb/gb_retro.c', 'systems/gb/gb_cart.c', 'systems/gb/gb_mem.c']
+               'systems/gb/gb_retro.c', 'systems/gb/gb_cart.c', 'systems/common/gb_mem.c']
     objects = []
     for i, source in enumerate(sources):
         output = build / f'gb-arena-{i}.o'

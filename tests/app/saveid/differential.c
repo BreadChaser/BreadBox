@@ -1,12 +1,12 @@
-// Save names, this branch against trunk (B1B-OWNER-TABLE.md). Trunk 1b975a54's systems/ps1/saveid.c and this
-// branch's are linked side by side (diff_side.c) and run on the same saves folders, launch after launch: the game
+// Save names from the reference and current PlayStation implementations. The reference and current code
+// are linked side by side (diff_side.c) and run on the same saves folders, launch after launch: the game
 // twice, then each library twin once. After every launch the two folders must hold exactly the same files (every
 // name, .id, .id.bak and .id.tmp told apart, with the same bytes) and the two launches must have decided the same
 // (save name, "created"). The one allowed difference is a refusal by the branch where trunk consumed an incomplete
 // record: the base record (it decides whose the base name is), the record of the family trunk chose, or one trunk
 // changed, moved or removed (its recovery renames a .bak). One trunk only read and passed over is not consumed. A refused branch launch changes no file and opens no memory card. A failed listing of the saves
 // folder (injected) may refuse too. A sequence stops at its first refusal.
-// Folders: every reviewer sequence of ps1-owner-2..6, verbatim, and random ones, under varied game file names (the
+// Folders: fixed ownership sequences and random ones, under varied game file names (the
 // stem: G, empty, dots, spaces, long, brackets, case-only differences); dot files are part of every comparison.
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -395,7 +395,7 @@ static void add_card(fixture_t *fx, const char *name, int ncodes, const char *co
 	add(fx, name, c, n);
 }
 
-// ---------------------------------------------------------------- the reviewers' sequences, verbatim
+// ---------------------------------------------------------------- fixed ownership sequences
 
 static const char *const ONLY92[] = { "SLUS-00092" };
 static const char *const MIXED[] = { "SLUS-00091", "SLUS-00092" };

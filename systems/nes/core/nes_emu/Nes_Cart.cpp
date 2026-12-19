@@ -2,6 +2,7 @@
 // Nes_Emu 0.7.0. http://www.slack.net/~ant/
 
 #include "Nes_Cart.h"
+#include "../../nes_header.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,7 @@ void Nes_Cart::clear()
 	prg_size_ = 0;
 	chr_size_ = 0;
 	mapper = 0;
+	pal_ = false;
 }
 
 long Nes_Cart::round_to_bank_size( long n )
@@ -82,36 +84,27 @@ const char * Nes_Cart::resize_chr( long size )
 
 // iNES reading
 
-struct ines_header_t {
-	uint8_t signature [4];
-	uint8_t prg_count; // number of 16K PRG banks
-	uint8_t chr_count; // number of 8K CHR banks
-	uint8_t flags;     // MMMM FTBV Mapper low, Four-screen, Trainer, Battery, V mirror
-	uint8_t flags2;    // MMMM --XX Mapper high 4 bits
-	uint8_t zero [8];  // if zero [7] is non-zero, treat flags2 as zero
-};
-BOOST_STATIC_ASSERT( sizeof (ines_header_t) == 16 );
-
-const char * Nes_Cart::load_ines( Auto_File_Reader in )
+const char * Nes_Cart::load_ines( Auto_File_Reader in, bool pal )
 {
 	RETURN_ERR( in.open() );
-	
-	ines_header_t h;
-	RETURN_ERR( in->read( &h, sizeof h ) );
-	
-	if ( 0 != memcmp( h.signature, "NES\x1A", 4 ) )
+
+	uint8_t data [BB_NES_HEADER_BYTES];
+	uint64_t file_size = in->remain();
+	RETURN_ERR( in->read( data, sizeof data ) );
+
+	bb_nes_header h;
+	if ( !bb_nes_header_read( data, sizeof data, file_size, &h ) )
 		return not_ines_file;
-	
-	if ( h.zero [7] ) // handle header defaced by a fucking idiot's handle
-		h.flags2 = 0;
-	
-	set_mapper( h.flags, h.flags2 );
-	
-	if ( h.flags & 0x04 ) // skip trainer
-		RETURN_ERR( in->skip( 512 ) );
-	
-	RETURN_ERR( resize_prg( h.prg_count * 16 * 1024L ) );
-	RETURN_ERR( resize_chr( h.chr_count * 8 * 1024L ) );
+	if ( !bb_nes_layout_supported( &h ) )
+		return "Unsupported cartridge layout";
+	set_mapper( h.flags6, h.flags7 );
+	pal_ = pal;
+
+	if ( h.trainer_bytes )
+		RETURN_ERR( in->skip( h.trainer_bytes ) );
+
+	RETURN_ERR( resize_prg( h.prg_bytes ) );
+	RETURN_ERR( resize_chr( h.chr_bytes ) );
 	
 	RETURN_ERR( in->read( prg(), prg_size() ) );
 	RETURN_ERR( in->read( chr(), chr_size() ) );

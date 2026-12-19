@@ -11,6 +11,7 @@
 #include <string.h>
 #include <citro2d.h>
 #include "shelf.h"
+#include "bb_forwarder_ui.h"
 #include "ui_card_internal.h"
 #include "ui_card_slide.h"
 
@@ -150,7 +151,7 @@ static void targets(const int *games,int n)
   assert(shelf_card_letter_hit(&view,UI_BOTTOM_SCREEN_WIDTH-1,y+h/2)==LETTER_STRIP_EMPTY);
  }
  if(n<UI_LETTERS_SHOWN)assert(shelf_card_letter_hit(&view,UI_ROOM_TAB_X+5,UI_ROOM_TAB_Y+n*UI_ROOM_TAB_H+5)==LETTER_STRIP_EMPTY);
- /* below the column, down to the action bar (the reviewer's tap at screen (300,198) among them): nothing, never A */
+ /* below the column, down to the action bar (including screen (300,198)): nothing, never A */
  assert(shelf_card_letter_hit(&view,UI_ROOM_TAB_X+5,UI_ROOM_TAB_BOTTOM+1)==LETTER_STRIP_EMPTY);
  assert(shelf_card_letter_hit(&view,UI_ROOM_TAB_LEFT,BAR_TOP-1)==LETTER_STRIP_EMPTY);
  {float sx=300,sy=198;ui_room_card_unturn(&sx,&sy);assert(sx>=UI_ROOM_TAB_LEFT && shelf_card_letter_hit(&view,sx,sy)==LETTER_STRIP_EMPTY);}
@@ -185,7 +186,7 @@ static void titles(void)
  shelf_of(one,3);
  title_at(10);assert(!strcmp(title_drawn,"Kirby") && title_x==UI_CARD_TEXT_X && !clips);
  for(float t=10;t<40;t+=.5f){title_at(t);assert(title_x==UI_CARD_TEXT_X);}   /* fits: never moves, never clipped */
- /* the reviewer's 95 "W": drawn whole, scrolling, never "..." */
+ /* 95 copies of "W": drawn whole, scrolling, never "..." */
  char ws[96];memset(ws,'W',95);ws[95]=0;
  const char *wide[]={ws,"Ape","Zone"};shelf_of(wide,3);
  title_at(100);assert(!strcmp(title_drawn,ws) && !strstr(title_drawn,UI_FIT_ELLIPSIS) && clips);
@@ -260,6 +261,68 @@ static void hint_under_facts(void)
  view.sort=SHELF_SORT_AZ;
 }
 
+#if R15_SAVE_SLOTS
+static void (*work)(void *);
+static void *job;
+static unsigned found, seen_slot, seen_used, later_epoch;
+static bool moving;
+unsigned bb_later_epoch(void){return later_epoch;}
+bool bb_later_continue_idle(void){return !moving;}
+bool bb_index_defer_low(void (*fn)(void *),void *arg){work=fn;job=arg;return true;}
+bool bb_index_cancelled(void){return false;}
+static bool (*read_cancel)(void *);
+static void *read_context;
+void safe_set_read_cancel(bool (*cancel)(void *),void *context)
+{
+ assert(!!cancel==!!context && !!cancel!=!!read_cancel);
+ read_cancel=cancel;
+ read_context=context;
+}
+unsigned bb_continue_slot_seen(bool reset){
+ unsigned old=seen_slot;
+ if(reset) seen_slot=seen_used=0;
+ return old;
+}
+unsigned bb_continue_used_seen(void){return seen_used;}
+static bool cart_check(const char *path,uint32_t *saved,bool (*cancel)(void *),void *arg){
+ (void)saved;assert(cancel==read_cancel && arg==read_context && !cancel(arg) && !strcmp(path,"selected"));
+ seen_slot=1; seen_used=found?0x81:0;return false;
+}
+static bool disc_check(const char *path,char *name,size_t cap,const char *key,unsigned seen[2]){
+ assert(name && cap>=512);
+ assert(read_cancel && !read_cancel(read_context) && !strcmp(path,"selected") && !strcmp(key,"disc"));
+ seen[0]=found;seen[1]=found?0x81:0;return found;
+}
+static void delayed_answer(void){
+ const bb_legacy_continue_ops legacy={.card_lookup=disc_check};
+ const bb_shell_ops ops[]={{.continue_path=cart_check},{.legacy_continue=&legacy}};
+ for(int i=0;i<2;i++)for(found=0;found<=1;found++){
+  const bb_system_t sys={.shell=&ops[i]};
+  bool occ[3]={0}; char row[32];
+  shelf_card_selection s={.displayed=3};
+  bb_save_slots_forget(); work=NULL;
+  shelf_card_answer(&s,bb_save_slots_active(&sys,"selected",i?"ps1:disc":"gba:cart",occ));
+  r15_row_view slots=bb_save_slots_row(row,sizeof row,s.displayed);
+  assert(work && !s.displayed && !strcmp(slots.label,"Save slots") && !strcmp(slots.value,">"));
+  work(job);
+  assert(!read_cancel && !read_context);
+  /* A move queued before the card took the answer. Drop it and wait for a fresh look. */
+  work=NULL; moving=true; later_epoch++;
+  const char *key=i?"ps1:disc":"gba:cart";
+  assert(!bb_save_slots_active(&sys,"selected",key,occ) && !work);
+  moving=false; later_epoch++;
+  assert(!bb_save_slots_active(&sys,"selected",key,occ) && work);
+  work(job);
+  assert(!read_cancel && !read_context);
+  shelf_card_answer(&s,bb_save_slots_active(&sys,"selected",i?"ps1:disc":"gba:cart",occ));
+  slots=bb_save_slots_row(row,sizeof row,s.displayed);
+  assert(s.displayed==(int)found && occ[0]==found && !strcmp(slots.value,found?"Slot 1 of 3 >":">"));
+  shelf_card_slots_result(&s,BB_SLOT_UI_CHOSE_2);
+  shelf_card_answer(&s,1); assert(s.displayed==2);
+ }
+}
+#endif
+
 int main(void)
 {
  facts();
@@ -291,6 +354,82 @@ int main(void)
  view.sort=SHELF_SORT_RECENT;assert(!shelf_card_letters(&view,text) && shelf_card_letter_hit(&view,UI_ROOM_TAB_X+5,UI_ROOM_TAB_Y+5)==-1);
  view.sort=SHELF_SORT_AZ;view.pto=1;assert(!shelf_card_letters(&view,text));
  view.pto=0;row.n=0;assert(!shelf_card_letters_on(&view));
+ for(int row=0;row<R15_GC_ROWS_MAX;row++) {
+  for(u32 lr=KEY_L;lr;lr=lr==KEY_L?KEY_R:0) {
+   int selected=row;
+   u32 k=lr,held=lr;
+   assert(shelf_game_card_step(&selected,&k,&held,true,R15_GC_ROWS_MAX)==0);
+   assert(selected==row && k==lr && held==lr);
+  }
+ }
+ /* Regression: Game Card physical D-pad Up/Down, L/R pass-through, A row dispatch, and X/Y/B pass-through.
+    Folders builds: Continue, Play from postcard, Save slots (the PSX3D import is in Settings and inside Save slots). */
+#if R15_SAVE_SLOTS
+ delayed_answer();
+ {
+  int gc_row=0;
+  u32 k=KEY_DDOWN|KEY_A,held=KEY_DDOWN;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==1 && gc_row==1 && !(k&(KEY_DDOWN|KEY_A)) && !(held&KEY_DDOWN));
+  k=KEY_DDOWN;held=KEY_DDOWN;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==1 && gc_row==2 && !(held&KEY_DDOWN));
+  k=KEY_A;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==3 && !(k&KEY_A)); /* row 2 -> Save slots */
+  k=KEY_DDOWN;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==1 && gc_row==0);   /* wrap 2 -> 0 */
+  k=KEY_DUP;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==1 && gc_row==2);   /* wrap 0 -> 2 */
+  gc_row=0;k=KEY_A;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==0 && (k&KEY_A));   /* row 0 -> launch */
+  gc_row=1;k=KEY_A;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==7 && !(k&KEY_A));   /* row 1 opens the postcard board */
+  k=KEY_X|KEY_Y|KEY_B;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==0 && k==(KEY_X|KEY_Y|KEY_B));
+  /* Premature A while lifting on Save slots must strip KEY_A (never fall through to launch). */
+  gc_row=2;k=KEY_A;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,false,R15_GC_ROWS_SHOWN)==5 && !(k&KEY_A));
+  gc_row=-2;k=KEY_L;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==0 && gc_row==0 && k==KEY_L);
+  gc_row=99;k=KEY_DUP;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==1 && gc_row==2);
+  assert(R15_GC_ROW_IMPORT<0 && R15_GC_ROWS_SHOWN==3);
+  /* The Home Menu shortcut row is the fourth: reached by Down from Save slots, A opens it (6), early A is held (5),
+     wraps to Continue, and a card without the shortcut screen (3 rows) never opens it. */
+  assert(R15_GC_ROW_SHORTCUT==R15_GC_ROWS_SHOWN);
+  gc_row=2;k=KEY_DDOWN;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_MAX)==1 && gc_row==R15_GC_ROW_SHORTCUT);
+  k=KEY_A;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_MAX)==6 && !(k&KEY_A));
+  k=KEY_A;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,false,R15_GC_ROWS_MAX)==5 && !(k&KEY_A));
+  k=KEY_DDOWN;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_MAX)==1 && gc_row==0);
+  gc_row=R15_GC_ROW_SHORTCUT;k=KEY_A;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==0 && gc_row==0);
+  assert((int)R15_GC_ROWS_MAX<=(int)R15_GAME_CARD_ROWS && BB_CARD_SHORTCUT_NEW);
+ }
+#else
+ /* Without Save Slots: two rows without the shortcut screen (Continue, Play from postcard), no slot change, L/R left for the box, A always launches. */
+ {
+  int gc_row=0;
+  u32 k=KEY_DDOWN,held=KEY_DDOWN;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==1 && gc_row==1);
+  k=KEY_DDOWN;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==1 && gc_row==0);   /* wrap 1 -> 0 */
+  k=KEY_DUP;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==1 && gc_row==1);   /* wrap 0 -> 1 */
+  gc_row=0;k=KEY_A;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==0 && (k&KEY_A));   /* row 0 -> launch */
+  gc_row=1;k=KEY_A;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==7 && !(k&KEY_A));   /* row 1 opens the postcard board */
+  gc_row=1;k=KEY_A;held=0;
+  assert(shelf_game_card_step(&gc_row,&k,&held,false,R15_GC_ROWS_SHOWN)==5 && !(k&KEY_A));  /* a postcard request during the lift does not launch */
+  for(int stale=2;stale<=3;stale++) {   /* a row left from a wider card clamps to Continue */
+   gc_row=stale;k=KEY_DDOWN;held=0;
+   assert(shelf_game_card_step(&gc_row,&k,&held,true,R15_GC_ROWS_SHOWN)==1 && gc_row==1);
+  }
+  assert(R15_GC_ROW_SLOTS<0 && R15_GC_ROW_IMPORT<0 && R15_GC_ROWS_SHOWN==2 && R15_CONTINUE_RAIL_COUNT==3);
+ }
+#endif
  puts("shelf card: tabs, bars on the rules, facts, layout and the scrolling title ok");
  return 0;
 }

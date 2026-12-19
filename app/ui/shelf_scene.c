@@ -426,7 +426,7 @@ static bool room_slot(const shelf_box *b, float slot[3])
 	float off;
 	int i = (int)(b - shelf_scene_view->rows[shelf_scene_view->prow].box);
 	if (i < 0 || i >= FLOW_MAX || !row_place(shelf_scene_view->prow, shelf_scene_view->prow == shelf_scene_view->row ? shelf_scene_view->cur : shelf_scene_view->pidx, &c, &g, &off)) return false;
-	slot[0] = g.xin0 + shelf_scene_flowed.lx[i] - off; slot[1] = g.base; slot[2] = 5 + b->w / 2;
+	slot[0] = g.xin0 + shelf_scene_flowed.lx[i] - off; slot[1] = g.base; slot[2] = UI_SHELF_SPINE_Z_MM + b->w / 2;
 	return true;
 }
 
@@ -594,7 +594,7 @@ static void room_spine_xrange(const float m[16], float base, float height, float
 {
  for(int side=-1;side<=1;side+=2) {
   float a=1.06f*m[12]+side*m[4], by=1.06f*m[13]+side*m[5];
-  float c=(1.06f*m[14]+side*m[6])*5+1.06f*m[15]+side*m[7];
+  float c=(1.06f*m[14]+side*m[6])*UI_SHELF_SPINE_Z_MM+1.06f*m[15]+side*m[7];
   c+=fmaxf(by*base,by*(base+height));
   if(a>.000001f)*lo=fmaxf(*lo,-c/a);
   else if(a<-.000001f)*hi=fminf(*hi,-c/a);
@@ -602,9 +602,9 @@ static void room_spine_xrange(const float m[16], float base, float height, float
 }
 static bool room_spine_project(const float m[16],float x,float y,float *sx,float *sy)
 {
- float w=m[12]*x+m[13]*y+m[14]*5+m[15];if(w<30)return false;
- *sx=200-200*(m[4]*x+m[5]*y+m[6]*5+m[7])/w;
- *sy=120-120*(m[0]*x+m[1]*y+m[2]*5+m[3])/w;return true;
+ float w=m[12]*x+m[13]*y+m[14]*UI_SHELF_SPINE_Z_MM+m[15];if(w<30)return false;
+ *sx=200-200*(m[4]*x+m[5]*y+m[6]*UI_SHELF_SPINE_Z_MM+m[7])/w;
+ *sy=120-120*(m[0]*x+m[1]*y+m[2]*UI_SHELF_SPINE_Z_MM+m[3])/w;return true;
 }
 static int room_collect_pose(int r,const room_pose *p,int *indices,int cap,int *tested)
 {
@@ -732,7 +732,8 @@ static void warm_case(void)
 	// the boxes beside it come next (asked after it, so they rank behind it): taking one of them out is then instant
 	const shelf_row *row = &shelf_scene_view->rows[shelf_scene_view->row];
 	int at = shelf_scene_view->sel[shelf_scene_view->row];
-	for (int d = 1; d <= 2; d++)
+	int reach = covers_shelf_preload_reach();
+	for (int d = 1; d <= reach; d++)
 		for (int side = 0; side < 2; side++) {
 			int i = at + (side ? -d : d);
 			if (i >= 0 && i < row->n && row->box[i].cover >= 0)
@@ -813,7 +814,7 @@ static BB_MENU_CODE void room_top(void)
 			lib.plastic = cased;   // one system to a row (box_light.c)
 			u32 col = box_color(b);
 			room_box *o = &L.box[n++];
-			*o = (room_box){ x, g.base, 5 - UI_SHELF_TIP_MM * near, b->t, b->h, b->w, NULL, 0, 0, 0, 0,
+			*o = (room_box){ x, g.base, UI_SHELF_SPINE_Z_MM - UI_SHELF_TIP_MM * near, b->t, b->h, b->w, NULL, 0, 0, 0, 0,
 				b->color ? shelf_scene_mix(col, 0xff000000, .25f) : shelf_scene_mix(placeholder(b, 1), placeholder(b, 0), .55f),
 				side_color(b), 1 + (cased ? .35f : 0) * near };
 			int c = shelf_scene_cell_of(b);
@@ -826,7 +827,7 @@ static BB_MENU_CODE void room_top(void)
 		// a row its system does not fill: a bookend after its last box (the right end only)
 		// (oiled wood as the far view's, room_shelf_texture)
 		if (n < ROOM_BOXES && cnt > 0 && shelf_scene_flowed.cub[cnt - 1] == j && shelf_scene_flowed.cw[j] + 6 + 4 <= g.inner)
-			L.box[n++] = (room_box){ g.xin0 + shelf_scene_flowed.cw[j] + 2 + 3, g.base, 5, 6, BOOKEND_H, 120, NULL, 0, 0, 0, 0,
+			L.box[n++] = (room_box){ g.xin0 + shelf_scene_flowed.cw[j] + 2 + 3, g.base, UI_SHELF_SPINE_Z_MM, 6, BOOKEND_H, 120, NULL, 0, 0, 0, 0,
 				0xff386496, 0xff284a70, 1 };
 		lib.nbox = n;
 		// Once the highlighted cubby is painted, keep those same boxes on the way in.
@@ -869,6 +870,6 @@ void shelf_scene_top(const shelf_view *v)
 		shelf_scene_state.eyes += ui_eye != 0;
 		return;
 	}
-	// no room (it did not load) or nothing to show yet: the page colour (home shows the room's error card)
+	// No shelf to show yet: keep the page color.
 	C2D_DrawRectSolid(0, 0, Z, 400, 240, theme()->surface);
 }

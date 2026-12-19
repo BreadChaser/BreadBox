@@ -15,6 +15,7 @@ BB_MENU_OBJECT;
 #define SPEED_SESSION
 #endif
 #include "retro_rewind.h"
+#include "control_actions.h"
 
 static bool ff_on SPEED_SESSION, rw_hold SPEED_SESSION, previous_toggle SPEED_SESSION, ff_arm SPEED_SESSION;
 static uint32_t blocked SPEED_SESSION;
@@ -48,15 +49,16 @@ uint32_t bb_speed_input(uint32_t held, uint32_t ff, uint32_t rw)
 	rw_hold = rw && !(rw & blocked) && (held & rw) == rw;
 	if (rw_hold)
 		consumed |= rw;
-	if (toggle && !previous_toggle)
+	if ((toggle && !previous_toggle) || control_mapped_speed.toggle)
 		ff_on = !ff_on;
 	previous_toggle = toggle;
+	rw_hold |= control_mapped_speed.rewind;
 	if (rw_hold)
 		ff_on = false;   /* rewind takes priority over fast forward */
 	return held & ~consumed;
 }
 
-bool bb_speed_ff(void) { return ff_on && !rw_hold; }
+bool bb_speed_ff(void) { return (ff_on || control_mapped_speed.hold) && !rw_hold; }
 bool bb_speed_rewinding(void) { return rw_hold; }
 void bb_speed_ff_next(void) { ff_arm = true; }
 
@@ -74,6 +76,8 @@ int bb_speed_rewind_frame(bool *restart)
 		return BB_SPEED_REWIND_STEPPED;
 	if (!step)
 		return BB_SPEED_REWIND_END;
+	if (step == BB_REWIND_REFUSED)
+		return BB_SPEED_REWIND_REFUSED;
 	*restart = r == BB_STATE_PARTLY;   /* never play on in a half-restored game */
 	return BB_SPEED_REWIND_FAILED;
 }
@@ -84,6 +88,8 @@ int bb_speed_back(void)
 	bb_state_result r = BB_STATE_OK;
 	while (done < pause_steps && bb_rewind_active()) {
 		int step = bb_rewind_step(&r);
+		if (step == BB_REWIND_REFUSED)   // the card did not take the game's save: no second try for the other steps
+			return done ? (int)done : BB_SPEED_BACK_REFUSED;
 		if (step < 0)
 			return r == BB_STATE_PARTLY ? BB_SPEED_RESTART : -1;
 		if (!step)

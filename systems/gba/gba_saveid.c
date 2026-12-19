@@ -1,9 +1,13 @@
 #include "gba_saveid.h"
+#include "gba_saveid_record.h"
 #include "gba_save_scan.h"
 #include "cold_code.h"
 #include "gba_cart.h"
 #ifdef __3DS__
+#include "app_log.h"
 #include "gba_cart_vfs.h"
+#include "gba_bios_choice.h"
+#include "bb_platform.h"
 #endif
 #include "app_policy.h"
 #include "safefile.h"
@@ -14,6 +18,12 @@
 #include <sys/stat.h>
 #include <zlib.h>
 #include <errno.h>
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+#include <dirent.h>
+#include <unistd.h>
+#endif
+#include "bb_paths.h"
+#include "bb_move.h"
 
 void gba_saveid_header(const unsigned char h[192], uint32_t crc, char id[GBA_ID_LEN])
 {
@@ -38,7 +48,7 @@ static void digest_key(const unsigned char *digest,char id[GBA_ID_LEN])
     }
     id[23]=0;
 }
-void gba_saveid_key(const gba_cart_id *cart,char id[GBA_ID_LEN])
+BB_MENU_CODE void gba_saveid_key(const gba_cart_id *cart,char id[GBA_ID_LEN])
 {
     digest_key(cart->digest,id);
 }
@@ -52,6 +62,20 @@ static bool select_owner(const char *path,char id[GBA_ID_LEN]);
 static bool launch_decided;
 #endif
 static char active_path[512],active_key[GBA_ID_LEN];
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+static char *route_folder BB_LATE_BSS;
+static size_t route_cap BB_LATE_BSS;
+BB_MENU_CODE void gba_saveid_route_scope(char *folder,size_t cap)
+{
+    route_folder=folder;route_cap=folder?cap:0;
+    if (route_cap) route_folder[0]=0;
+    gba_saveid_owner_memo(folder!=NULL);   /* this launch's record reads share one answer */
+}
+BB_MENU_CODE const char *gba_saveid_progress_folder(const char *key)
+{
+    return route_cap && route_folder[0] && key && active_path[0] && !strcmp(key,active_key) ? route_folder : NULL;
+}
+#endif
 /* The last completed launch already resolved its receipt and checked its
  * writable owner. Home can reuse that choice after matching the cartridge. */
 static char preview_key[GBA_ID_LEN];
@@ -110,7 +134,8 @@ bool gba_saveid_resolve(const char *path,unsigned char h[192],uint32_t *crc,uint
 #ifdef __3DS__
     verified=gba_cart_launch_pending(path) && gba_cart_launch_identify(path,&opening);
 #else
-    verified=gba_cart_identify_peer(path,&opening);
+    verified=gba_cart_identify(path,&opening);
+    if(verified)gba_cart_remember(path,&opening);
 #endif
     if(!verified)return false;
     gba_saveid_key(&opening,id);
@@ -123,6 +148,7 @@ bool gba_saveid_resolve(const char *path,unsigned char h[192],uint32_t *crc,uint
     gba_save_scan_begin();
     safe_startup_probe(gba_save_scan_absent);
     select_owner(gba_cart_launch_source(),id);
+    log_printf("launch: gba select_owner done\n");
     gba_legacy_library_clear();
     launch_decided=true;
 #endif
@@ -152,29 +178,26 @@ bool gba_saveid_path(const char *path,char id[GBA_ID_LEN])
     return gba_saveid_preview(path,h,&crc,id);
 }
 
-#define SAVE_DIR APP_SD_ROOT "/saves/gba"
+BB_MENU_CODE bool gba_saveid_settings_path(const char *path,char id[GBA_ID_LEN])
+{
+    if(path)return gba_saveid_path(path,id);
+    if(!active_path[0])return false;
+    strcpy(id,active_key);
+    return true;
+}
+
 static bool owner_path(char *path,size_t cap,const char *id)
 {
     return strlen(id)==GBA_ID_LEN-1 && (!strncmp(id,"gb3-",4) || !strncmp(id,"gb4-",4)) &&
         strspn(id+4,"0123456789ABCDEFGHJKMNPQRSTVWXYZ")==GBA_ID_LEN-5 &&
-        snprintf(path,cap,SAVE_DIR "/%s.owner",id)<(int)cap;
+        bbp_path(path,cap,BBP_IDENTITY,BBP_GAME(GBA_SYSTEM_ID,id),0,".owner")<(int)cap;
 }
-typedef struct { unsigned char digest[GBA_DIGEST_BYTES]; uint32_t crc; } owner_record;
 static bool owner_valid(const void *p)
 {
     const owner_record *rec=p;
     return rec->crc==crc32(0,rec->digest,sizeof(rec->digest));
 }
 static const safe_format_t owner_fmt={.size=sizeof(owner_record),.head=sizeof(owner_record),.valid=owner_valid};
-static bool read_current(const char *path, void *data, size_t size, bool *missing)
-{
-    FILE *f=fopen(path,"rb");
-    if(missing)*missing=!f && errno==ENOENT;
-    if(!f)return false;
-    bool ok=fread(data,1,size,f)==size && fgetc(f)==EOF && !ferror(f);
-    return fclose(f)==0 && ok;
-}
-
 bool gba_saveid_owner(const char *id,unsigned char *digest)
 {
     char path[512],key[GBA_ID_LEN];
@@ -188,9 +211,27 @@ bool gba_saveid_owner(const char *id,unsigned char *digest)
     return ok;
 }
 
+__attribute__((noinline,section(".bb_menu.text.gba_saveid_settings_key"))) bool gba_saveid_settings_key(const gba_cart_id *cart,char id[GBA_ID_LEN])
+{
+    char path[512];
+    if(!gba_saveid_preferred(cart,id) || !owner_path(path,sizeof(path),id))return false;
+    safe_info_t info;
+    owner_record *rec=safe_load(path,&owner_fmt,0,&info);
+    if(!rec)return info.outcome==SAFE_ABSENT;
+    bool ok=!memcmp(rec->digest,cart->digest,sizeof(rec->digest));
+    free(rec);
+    return ok;
+}
+
 const unsigned char *gba_saveid_session_owner(const char *id)
 {
-    return active_path[0] && !strcmp(id,active_key) ? opening.digest : NULL;
+    const unsigned char *owner=active_path[0] && !strcmp(id,active_key) ? opening.digest : NULL;
+#ifdef __3DS__
+    /* The launcher asks once, after core load and before opening the save service. */
+    return gba_bios_finish_launch(owner);
+#else
+    return owner;
+#endif
 }
 /* A first record's private stage: a write cut off by a power cut never reads as the record's own .tmp (a damaged
  * .tmp beside no record stopped every later launch of the game). The import's staging name, nothing new on the card. */
@@ -202,10 +243,10 @@ static BB_MENU_CODE bool first_stage(char stage[SAFE_PATH_CAP],const char *path)
  * no mkdir when the listing opened the folder. Staged, read back, then renamed into place (never over a record). */
 static BB_MENU_CODE bool publish_listed_owner(const char *path,const owner_record *record)
 {
-    const char *dirs[]={APP_SD_ROOT,APP_SD_ROOT "/saves",SAVE_DIR};
-    if(!gba_save_scan_folder_listed(SAVE_DIR))
-        for(unsigned i=0;i<sizeof(dirs)/sizeof(*dirs);i++)
-            if(mkdir(dirs[i],0777) && errno!=EEXIST)return false;
+    char folder[SAFE_PATH_CAP];
+    bbp_path(folder,sizeof(folder),BBP_FOLDER_SAVES,BBP_GAME(GBA_SYSTEM_ID,NULL),0,NULL);
+    if(!gba_save_scan_folder_listed(folder) && ((mkdir(BBP_ROOT,0777) && errno!=EEXIST) ||
+        !bbp_make_folders(BBP_FOLDER_SAVES,BBP_GAME(GBA_SYSTEM_ID,NULL), true)))return false;
     gba_save_scan_changed(path);
     char stage[SAFE_PATH_CAP];
     return first_stage(stage,path) && safe_publish_fresh(path,stage,record,sizeof(*record),NULL,0);
@@ -213,7 +254,7 @@ static BB_MENU_CODE bool publish_listed_owner(const char *path,const owner_recor
 /* An owner record's first write cut off (0.9.4, or 0.9.5 before the private stage) left only a damaged .tmp: no
  * record and no .bak, so none ever stood here (a replace keeps one of them). Its bytes go aside as .tmp.bad and the
  * record is written again: it holds the cartridge's own digest, nothing of the player's. */
-static BB_MENU_CODE bool first_write_cut(const char *path)
+BB_MENU_CODE bool gba_first_write_cut(const char *path)
 {
     unsigned present;
     char temp[SAFE_PATH_CAP];
@@ -229,8 +270,7 @@ static bool ensure_owner(const char *id,const gba_cart_id *cart)
     record.crc=crc32(0,record.digest,sizeof(record.digest));
     if(gba_save_scan_absent(path))return publish_listed_owner(path,&record);
     owner_record current;
-    bool missing;
-    if(read_current(path,&current,sizeof(current),&missing) && owner_valid(&current))
+    if(safe_read_exact(path,&current,sizeof(current))==SAFE_NAME_PRESENT && owner_valid(&current))
         return !memcmp(&current,&record,sizeof(record));
     safe_info_t info;
     owner_record *rec=safe_load(path,&owner_fmt,0,&info);
@@ -239,10 +279,8 @@ static bool ensure_owner(const char *id,const gba_cart_id *cart)
         free(rec);
         return same;
     }
-    if(info.outcome!=SAFE_ABSENT && (info.outcome!=SAFE_DAMAGED || !first_write_cut(path)))return false;
-    const char *dirs[]={APP_SD_ROOT,APP_SD_ROOT "/saves",SAVE_DIR};
-    for(unsigned i=0;i<sizeof(dirs)/sizeof(*dirs);i++)
-        if(mkdir(dirs[i],0777) && errno!=EEXIST)return false;
+    if(info.outcome!=SAFE_ABSENT && (info.outcome!=SAFE_DAMAGED || !gba_first_write_cut(path)))return false;
+    if((mkdir(BBP_ROOT,0777) && errno!=EEXIST) || !bbp_make_folders(BBP_FOLDER_SAVES,BBP_GAME(GBA_SYSTEM_ID,NULL), true))return false;
     gba_save_scan_changed(path);
     return safe_write(path,&owner_fmt,&record,true) &&
         safe_verify(path,&record,sizeof(record));
@@ -283,20 +321,30 @@ void gba_saveid_continue_key(const gba_cart_id *cart, char id[GBA_ID_LEN])
     if (!found) gba_saveid_preferred(cart, id);
 }
 
-typedef struct {
-    char path[512];
-    gba_cart_id cart;
-    uint32_t crc;
-} played_cart;
-
-static bool played_valid(const void *data,size_t size)
+/* A whole record: its own check holds, it names a path and a cartridge (a copy torn to zeros names neither). */
+__attribute__((section(".bb_menu.text.sd_played_valid"))) bool gba_played_record_valid(const void *data,size_t size)
 {
     const played_cart *record=data;
-    return size==sizeof(*record) && memchr(record->path,0,sizeof(record->path)) &&
-        record->crc==crc32(0,data,offsetof(played_cart,crc));
+    if (size!=sizeof(*record) || !memchr(record->path,0,sizeof(record->path)) || !record->path[0]) return false;
+    unsigned char any=0;
+    for (unsigned i=0;i<GBA_DIGEST_BYTES;i++) any|=record->cart.digest[i];
+    return any && record->crc==crc32(0,data,offsetof(played_cart,crc));
 }
 
 extern bool gba_legacy_import(const char *,const char *,const gba_cart_id *,char *);
+
+__attribute__((section(".bb_menu.text.gba_rom_owner_path")))
+void gba_rom_owner_path(const char *path,char file[512])
+{
+    uint64_t key=UINT64_C(14695981039346656037);
+    for(const unsigned char *p=(const void *)path;*p;p++) {
+        unsigned char c=*p>='A' && *p<='Z'?*p+'a'-'A':*p;
+        key=(key^c)*UINT64_C(1099511628211);
+    }
+    char stem[24];
+    snprintf(stem,sizeof(stem),"%016llx",(unsigned long long)key);
+    bbp_path(file,512,BBP_IDENTITY,BBP_GAME(GBA_SYSTEM_ID,stem),0,".rom-owner");
+}
 
 static bool adopt_progress(const char *path,const char *id,const gba_cart_id *cart,char picked[GBA_ID_LEN])
 {
@@ -305,24 +353,19 @@ static bool adopt_progress(const char *path,const char *id,const gba_cart_id *ca
     strcpy(record.path,path);
     record.cart=*cart;
     record.crc=crc32(0,(const void *)&record,offsetof(played_cart,crc));
-    uint64_t key=UINT64_C(14695981039346656037);
-    for(const unsigned char *p=(const void *)path;*p;p++) {
-        unsigned char c=*p>='A' && *p<='Z'?*p+'a'-'A':*p;
-        key=(key^c)*UINT64_C(1099511628211);
-    }
     char file[512];
-    snprintf(file,sizeof(file),SAVE_DIR "/%016llx.rom-owner",(unsigned long long)key);
-    const safe_format_t fmt={.size=sizeof(record),.deep=played_valid};
+    gba_rom_owner_path(path,file);
+    const safe_format_t fmt={.size=sizeof(record),.deep=gba_played_record_valid};
     /* The launch's listing showed the record and both recovery names absent: a first launch, with no open of them. */
     bool listed=gba_save_scan_absent(file);
     played_cart current;
-    bool missing=listed;
-    if(!listed && read_current(file,&current,sizeof(current),&missing) && played_valid(&current,sizeof(current)) &&
+    safe_name_t present=listed?SAFE_NAME_ABSENT:safe_read_exact(file,&current,sizeof(current));
+    if(present==SAFE_NAME_PRESENT && gba_played_record_valid(&current,sizeof(current)) &&
        !strcasecmp(current.path,path) && !memcmp(current.cart.digest,cart->digest,sizeof(cart->digest)))
         return gba_legacy_import(path,id,cart,picked);
     /* A complete directory read distinguishes a first launch from an open
      * failure and checks both recovery names without reopening each one. */
-    if(listed || (missing && gba_legacy_save_copies_absent(strrchr(file,'/')+1))) {
+    if(listed || (present==SAFE_NAME_ABSENT && gba_legacy_save_copies_absent(strrchr(file,'/')+1))) {
         if(!gba_legacy_import(path,id,cart,picked))return false;
         /* A question during the import ends the listing: then the name is checked on the card again. */
         char stage[SAFE_PATH_CAP];
@@ -336,15 +379,46 @@ static bool adopt_progress(const char *path,const char *id,const gba_cart_id *ca
     played_cart *old=safe_load(file,&fmt,0,&info);
     bool known=old && !info.weak && !strcasecmp(old->path,record.path);
     bool same=known && !memcmp(old->cart.digest,cart->digest,sizeof(cart->digest));
-    /* A new revision at the same path carries the old progress over (gba_legacy_replace applies the adoption rule). */
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+    /* All replacements were resolved by the folder route, including an absent previous folder.
+     * A released path hint may point at a long-retired flat copy. Never use it as another source. */
+    free(old);
+    if(known && !same)return gba_legacy_import(path,id,cart,picked);
+#else
     bool carries=known && !same && !memcmp(old->cart.header+0xac,cart->header+0xac,4);
     bool replaced=!carries || gba_legacy_replace(path,id,cart,&old->cart);
     free(old);
-    if(!replaced)return true;
+    if(!replaced)return false;
+#endif
     if(!gba_legacy_import(path,id,cart,picked))return false;
     if(!same && (known || info.outcome==SAFE_ABSENT))safe_write(file,&fmt,&record,true);
     return true;
 }
+
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+#ifndef BB_USE_FOLDERS_MODULE
+#include "gba_saveid_folders.inc"
+#endif
+
+BB_MENU_CODE bool gba_saveid_settings_route(const char *path,char id[GBA_ID_LEN],char *folder,size_t cap)
+{
+    gba_cart_id cart;
+    if (cap) folder[0]=0;
+    if (!path || !gba_cart_identify(path,&cart)) return false;
+    bbp_route_result route=gba_saveid_progress_route(path,&cart,folder,cap,false);
+    if (route==BBP_ROUTE_BLOCKED) return false;
+    if (route==BBP_ROUTE_LEGACY) return gba_saveid_open(path,id);
+    digest_key(cart.digest,id);
+    open_crc=cart.crc;
+    return true;
+}
+#ifdef __3DS__
+static BB_MENU_CODE void record_launch_owner(void *arg)
+{
+    (void)gba_record_rom_owner(arg,&opening);
+}
+#endif
+#endif
 
 static bool select_owner(const char *path,char id[GBA_ID_LEN])
 {
@@ -353,13 +427,43 @@ static bool select_owner(const char *path,char id[GBA_ID_LEN])
     if(!verified)return false;
     verified=false;
     digest_key(opening.digest,expected);
-    if(strcmp(id,expected) || strlen(path)>=sizeof(active_path) ||
-       !ensure_owner(id,&opening) || !launch_step(GBA_STEP_OWNER))return false;
+    if(strcmp(id,expected) || strlen(path)>=sizeof(active_path))return false;
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+    if (route_cap) {
+        if (!gba_finish_adoption_record(path,&opening) || !launch_step(GBA_STEP_OWNER)) return false;
+        bbp_route_result route=gba_saveid_progress_route(path,&opening,route_folder,route_cap,true);
+        if (route==BBP_ROUTE_BLOCKED) return false;   /* Back on a save card: sys_gba asks bbp_route_declined() */
+        if (route==BBP_ROUTE_NEW) {
+#ifdef __3DS__
+            int written=bb_launch_after_folder(record_launch_owner,(void *)path);
+            if (written<0) {
+                extern bool gba_save_declined;
+                gba_save_declined=true;
+                return false;
+            }
+            if (!written)
+#endif
+            (void)gba_record_rom_owner(path,&opening);
+            goto selected;
+        }
+        gba_rev_status rev=gba_adopt_folder_revision(path,&opening,route_folder,route_cap);
+        if (rev==GBA_REV_ERROR) return false;
+        if (rev==GBA_REV_ADOPTED) goto selected;
+    }
+#endif
+    if(!ensure_owner(id,&opening) || !launch_step(GBA_STEP_OWNER))return false;
     if(!adopt_progress(path,expected,&opening,id))return false;
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+    /* An earlier folder-only record can outrank the released record the import just made. */
+    if(route_cap && !gba_record_rom_owner(path,&opening))return false;
+#endif
     if(strcmp(id,expected)) {
         unsigned char owner[GBA_DIGEST_BYTES];
         if(!gba_saveid_owner(id,owner) || memcmp(owner,opening.digest,sizeof(owner)))strcpy(id,expected);
     }
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+selected:
+#endif
     if(!launch_step(GBA_STEP_DONE))return false;   /* the last card work of the launch: its only 100% */
     strcpy(active_path,path);
     strcpy(active_key,id);
@@ -372,28 +476,48 @@ static bool select_owner(const char *path,char id[GBA_ID_LEN])
     return true;
 }
 
+#ifdef __3DS__
+static BB_MENU_CODE bool finish_launch_owner(const char *path,char id[GBA_ID_LEN])
+{
+    if(!active_path[0] || strcmp(path,active_path) || strcmp(id,active_key))return false;
+    gba_bios_prepare_session(id);
+    return true;
+}
+#endif
+
 bool gba_saveid_migrate(const char *path,char id[GBA_ID_LEN])
 {
 #ifdef __3DS__
     if(launch_decided) {
         launch_decided=false;
-        return active_path[0] && !strcmp(path,active_path) && !strcmp(id,active_key);
+        return finish_launch_owner(path,id);
     }
 #endif
     return select_owner(path,id);
 }
 
+BB_MENU_CODE bool gba_saveid_settings_open(const char *path,char id[GBA_ID_LEN])
+{
+    /* An indexed cart can be configured before its first boot. An existing
+     * owner must still match, and only a launch can claim or migrate progress. */
+    gba_cart_id cart;
+    unsigned char owner[GBA_DIGEST_BYTES];
+    bool ok=false;
+    if((gba_cart_cached_for_launch(path,&cart) || (gba_cart_identify(path,&cart) && (gba_cart_remember(path,&cart),true))) &&
+       gba_saveid_preferred(&cart,id)) {
+        char file[512];
+        unsigned present;
+        ok=gba_saveid_owner(id,owner) ? !memcmp(owner,cart.digest,sizeof(owner)) :
+            owner_path(file,sizeof(file),id) && safe_candidates(file,&present)==SAFE_NAME_ABSENT;
+    }
+    open_crc=ok?cart.crc:0;
+    return ok;
+}
+
 bool gba_saveid_open(const char *path,char id[GBA_ID_LEN])
 {
 #ifdef __3DS__
-    /* Per-game options in the library can edit an existing owner. A first
-     * launch handles any migration or ROM verification under its progress UI. */
-    gba_cart_id cart;
-    unsigned char owner[GBA_DIGEST_BYTES];
-    bool ok=gba_cart_cached_for_launch(path,&cart) && gba_saveid_preferred(&cart,id) &&
-           gba_saveid_owner(id,owner) && !memcmp(owner,cart.digest,sizeof(owner));
-    open_crc=ok?cart.crc:0;
-    return ok;
+    return gba_saveid_settings_open(path,id);
 #else
     unsigned char h[192];uint32_t crc,size;
     return gba_saveid_resolve(path,h,&crc,&size,id) && gba_saveid_migrate(path,id);

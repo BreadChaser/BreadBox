@@ -19,7 +19,7 @@ void ui_prose_line(const ui_prose_t *p, int i, char *out, size_t cap);
 #define WRAP_KEPT_BYTES 320
 #define WRAP_KEPT_LINES 16
 #define WRAP_LINE_BYTES 256
-typedef struct { char text[WRAP_KEPT_BYTES]; float size, width; unsigned short at[WRAP_KEPT_LINES], len[WRAP_KEPT_LINES]; int n; bool used; } ui_wrap_kept_t;
+typedef struct { char text[WRAP_KEPT_BYTES]; float size, width; const void *face; unsigned gen; unsigned short at[WRAP_KEPT_LINES], len[WRAP_KEPT_LINES]; int n; bool used; } ui_wrap_kept_t;
 /* Text wrapped by width at a size: broken after a space when one fits, else between whole characters (a path, a title
  * without spaces); paragraph breaks kept. Draws lines first..first+count-1 from (x, y), step apart; returns the number of
  * lines the whole text takes. The line breaks of a few texts are kept: asking again for the same words measures nothing. */

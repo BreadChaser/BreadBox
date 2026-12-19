@@ -30,6 +30,9 @@ bool bb_rewind_active(void);
 void bb_rewind_capture(void);   /* after each emulated frame */
 /* one step back: 1 done, 0 the history is used up, -1 the step could not be
  * loaded (history dropped; *result says whether the game was half-restored) */
+/* 1 a step back, 0 none to go back to, -1 failed, BB_REWIND_REFUSED: the save the game just made did not reach the card (no step, no history
+ * used; the card's own notice is up: callers say nothing of their own, and the next step asks again) */
+#define BB_REWIND_REFUSED (-3)
 int bb_rewind_step(bb_state_result *result);
 void bb_rewind_reset(void);     /* a state was loaded or the game reset */
 size_t bb_rewind_bytes(void);   /* history held now */

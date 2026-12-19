@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <zlib.h>
 #ifndef __3DS__
 #include <dirent.h>
@@ -37,16 +38,25 @@ PSX3D_COLD void ui_notice_bar(const char *s,int frames)
 
 // The staging name is never a published record. The two numbered names are
 // rotated without changing the newest one until its replacement is published.
-#define NOTICE_NAME "postcard-failed"
+#define NOTICE_NAME BBP_NOTICE_NAME
 enum { NOTICE_LEGACY, NOTICE_A, NOTICE_B, NOTICE_STAGE, NOTICE_FILES };
-static const char notice_paths[NOTICE_FILES][sizeof(PSX3D_DIR "/" NOTICE_NAME ".stage")] BB_MENU_CONST = {
- PSX3D_DIR "/" NOTICE_NAME, PSX3D_DIR "/" NOTICE_NAME ".1",
- PSX3D_DIR "/" NOTICE_NAME ".2", PSX3D_DIR "/" NOTICE_NAME ".stage"
+static const char logs_notice_paths[NOTICE_FILES][sizeof(BBP_NOTICE_FILE ".stage")]
+ __attribute__((section(".bb_menu.text.logs_notice_paths"))) = {
+ BBP_NOTICE_FILE, BBP_NOTICE_FILE ".1",
+ BBP_NOTICE_FILE ".2", BBP_NOTICE_FILE ".stage"
 };
-static const char postcard_failure_store_log[] BB_MENU_CONST = "save: could not keep the postcard failure notice\n";
+static const char notice_paths[NOTICE_FILES][sizeof(BBP_LEGACY_NOTICE_FILE ".stage")] BB_MENU_TEXT_CONST = {
+ BBP_LEGACY_NOTICE_FILE, BBP_LEGACY_NOTICE_FILE ".1",
+ BBP_LEGACY_NOTICE_FILE ".2", BBP_LEGACY_NOTICE_FILE ".stage"
+};
+static const char *notice_path(int file, bool legacy)
+{
+ return legacy?notice_paths[file]:logs_notice_paths[file];
+}
+static const char postcard_failure_store_log[] BB_MENU_TEXT_CONST = "save: could not keep the postcard failure notice\n";
 static const char postcard_failure_unknown[] BB_MENU_CONST = UI_PC_CHECK_SD;
 enum {
- POSTCARD_FAILURE_FRAMES = 180, NOTICE_TRIES = 3, NOTICE_NAME_OFFSET = sizeof(PSX3D_DIR),
+ POSTCARD_FAILURE_FRAMES = 180, NOTICE_TRIES = 3,
  NOTICE_MAGIC = 0x314e4242, NOTICE_WORDING = 1, NOTICE_DISMISSED = 2,
  NOTICE_HAS_RETIREMENT = 4, NOTICE_GAME_BYTES = 488
 };
@@ -76,12 +86,13 @@ typedef struct {
 
 static notice_ref postcard_failure_kept BB_LATE_BSS;
 static notice_ref postcard_failure_seen BB_LATE_BSS;
-static notice_record postcard_failure_pending BB_LATE_BSS;
+static notice_record postcard_failure_pending BB_MENU_BSS;
 static bool postcard_failure_waiting BB_LATE_BSS;
 static bool postcard_failure_expire BB_LATE_BSS;
 static bool postcard_failure_retire BB_LATE_BSS;
 static bool postcard_failure_match_retry BB_LATE_BSS;
 static bool postcard_failure_cleanup BB_LATE_BSS;
+static bool postcard_failure_migration_pending BB_LATE_BSS;
 static time_t postcard_failure_retry_at BB_LATE_BSS;
 // Negative: archive wording. Above the usual frame count: check the SD card.
 static int postcard_failure_frames BB_LATE_BSS;
@@ -89,16 +100,18 @@ static bool postcard_failure_second_eye BB_LATE_BSS;
 extern bool gfxIs3D(void) __attribute__((weak));
 
 #ifdef __3DS__
-static const char notice_dir[] BB_MENU_CONST = APP_SD_PATH;
+static const char notice_dir[] BB_MENU_TEXT_CONST = BBP_ROOT_PATH;
+static const char logs_notice_dir[] __attribute__((section(".bb_menu.text.logs_notice_dir"))) =
+ BBP_ROOT_PATH BBP_LOGS_REL;
 
 // Use the kernel directory result directly: the stdio adapter reports EOF
 // as ENOENT, which is also how it translates a missing SD archive entry.
-static BB_MENU_CODE bool notice_list(unsigned *present)
+static __attribute__((noinline, optimize("Oz"), section(".bb_menu.text.sd_notice_list"))) bool notice_list(unsigned *present,bool legacy)
 {
  FS_Archive archive;
  if(R_FAILED(FSUSER_OpenArchive(&archive,ARCHIVE_SDMC,fsMakePath(PATH_EMPTY,""))))return false;
  Handle dir;
- bool ok=R_SUCCEEDED(FSUSER_OpenDirectory(&dir,archive,fsMakePath(PATH_ASCII,notice_dir)));
+ bool ok=R_SUCCEEDED(FSUSER_OpenDirectory(&dir,archive,fsMakePath(PATH_ASCII,legacy?notice_dir:logs_notice_dir)));
  if(ok){
   FS_DirectoryEntry entries[8];
   for(;;){
@@ -116,7 +129,7 @@ static BB_MENU_CODE bool notice_list(unsigned *present)
     if(j==sizeof(name) || entries[i].name[j])continue;
     name[j]=0;
     for(int k=0;k<NOTICE_FILES;k++)
-     if(!strcmp(name,notice_paths[k]+NOTICE_NAME_OFFSET))*present|=1u<<k;
+     if(!strcmp(name,notice_path(k,legacy)+(legacy?sizeof(BBP_ROOT):sizeof(BBP_LOGS_DIR))))*present|=1u<<k;
    }
   }
   ok=R_SUCCEEDED(FSDIR_Close(dir)) && ok;
@@ -124,23 +137,23 @@ static BB_MENU_CODE bool notice_list(unsigned *present)
  return R_SUCCEEDED(FSUSER_CloseArchive(archive)) && ok;
 }
 #else
-static BB_MENU_CODE bool notice_list(unsigned *present)
+static __attribute__((noinline, optimize("Oz"), section(".bb_menu.text.sd_notice_list"))) bool notice_list(unsigned *present,bool legacy)
 {
- DIR *dir=opendir(PSX3D_DIR);
+ DIR *dir=opendir(legacy?BBP_ROOT:BBP_LOGS_DIR);
  if(!dir)return false;
  struct dirent *entry;
  while((errno=0,(entry=readdir(dir))))
   for(int k=0;k<NOTICE_FILES;k++)
-   if(!strcmp(entry->d_name,notice_paths[k]+NOTICE_NAME_OFFSET))*present|=1u<<k;
+   if(!strcmp(entry->d_name,notice_path(k,legacy)+(legacy?sizeof(BBP_ROOT):sizeof(BBP_LOGS_DIR))))*present|=1u<<k;
  bool ok=errno==0;
  return closedir(dir)==0 && ok;
 }
 #endif
 
-static BB_MENU_CODE bool notice_bytes(int file,unsigned char *bytes,size_t cap,size_t *len)
+static __attribute__((noinline, optimize("Oz"), section(".bb_menu.text.sd_notice_bytes"))) bool notice_bytes(int file,unsigned char *bytes,size_t cap,size_t *len,bool legacy)
 {
  for(int attempt=0;attempt<NOTICE_TRIES;attempt++){
-  FILE *f=fopen(notice_paths[file],"rb");
+  FILE *f=fopen(notice_path(file,legacy),"rb");
   if(!f)continue;
   *len=fread(bytes,1,cap,f);
   bool ok=!ferror(f);
@@ -154,11 +167,11 @@ static BB_MENU_CODE uint32_t notice_crc(const notice_record *record)
  return crc32(0,(const unsigned char *)record,offsetof(notice_record,crc));
 }
 
-static BB_MENU_CODE bool notice_decode(int file,notice_record *record)
+static BB_MENU_CODE __attribute__((optimize("Oz"))) bool notice_decode(int file,notice_record *record,bool legacy)
 {
  unsigned char bytes[sizeof(*record)+1];
  size_t len;
- if(!notice_bytes(file,bytes,sizeof(bytes),&len))return false;
+ if(!notice_bytes(file,bytes,sizeof(bytes),&len,legacy))return false;
  if(file==NOTICE_LEGACY){
   if(len>2 || (len && bytes[0]>1) || (len==2 && bytes[1]>BB_SLOT_LAST+1))return false;
   record->flags=len?bytes[0]:0;
@@ -178,15 +191,15 @@ static BB_MENU_CODE bool notice_decode(int file,notice_record *record)
 
 // Two consecutive generations can straddle zero. Equal, different records
 // and a half-range separation cannot be ordered without guessing.
-static BB_MENU_CODE bool notice_read(notice_scan *scan)
+static BB_MENU_CODE __attribute__((optimize("Oz"))) bool notice_read(notice_scan *scan,bool legacy)
 {
  *scan=(notice_scan){.newest=-1};
- if(!notice_list(&scan->present))return false;
+ if(!notice_list(&scan->present,legacy))return false;
  bool ok=true;
  for(int file=NOTICE_LEGACY;file<NOTICE_STAGE;file++){
   if(!(scan->present&(1u<<file)))continue;
   notice_record current={0};
-  if(!notice_decode(file,&current)){ok=false;continue;}
+  if(!notice_decode(file,&current,legacy)){ok=false;continue;}
   if(scan->newest>NOTICE_LEGACY){
    uint32_t delta=current.seq-scan->record.seq;
    if(!delta){
@@ -230,44 +243,44 @@ static BB_MENU_CODE bool notice_at_least(const notice_scan *scan)
  return delta && delta<UINT32_C(0x80000000);
 }
 
-static BB_MENU_CODE bool notice_latest(notice_scan *scan)
+static BB_MENU_CODE __attribute__((optimize("Oz"))) bool notice_latest(notice_scan *scan)
 {
- if(!notice_read(scan) || !notice_at_least(scan))return false;
+ if(!notice_read(scan,false) || !notice_at_least(scan))return false;
  postcard_failure_seen=notice_reference(scan);
  return true;
 }
 
-static BB_MENU_CODE bool notice_stage(const notice_scan *scan,notice_record *next)
+static BB_MENU_CODE bool notice_stage_bytes(const notice_scan *scan,const void *record,size_t size)
 {
- unsigned char bytes[sizeof(*next)+1];
+ unsigned char bytes[sizeof(notice_record)+1];
  size_t len;
- if((scan->present&(1u<<NOTICE_STAGE)) && !notice_bytes(NOTICE_STAGE,bytes,sizeof(bytes),&len))
+ if((scan->present&(1u<<NOTICE_STAGE)) && !notice_bytes(NOTICE_STAGE,bytes,sizeof(bytes),&len,false))
   return false;
- next->crc=notice_crc(next);
- FILE *f=fopen(notice_paths[NOTICE_STAGE],"w+b");
+ FILE *f=fopen(logs_notice_paths[NOTICE_STAGE],"w+b");
  if(!f)return false;
- bool ok=fwrite(next,1,sizeof(*next),f)==sizeof(*next) && !fflush(f) && !fsync(fileno(f)) &&
-  !fseek(f,0,SEEK_SET) && fread(bytes,1,sizeof(bytes),f)==sizeof(*next) && !ferror(f) &&
-  !memcmp(bytes,next,sizeof(*next));
+ bool ok=fwrite(record,1,size,f)==size && !fflush(f) && !fsync(fileno(f)) &&
+  !fseek(f,0,SEEK_SET) && fread(bytes,1,sizeof(bytes),f)==size && !ferror(f) &&
+  !memcmp(bytes,record,size);
  return fclose(f)==0 && ok;
 }
 
-static BB_MENU_CODE bool notice_publish(notice_scan *scan,notice_record *next)
+static BB_MENU_CODE __attribute__((optimize("Oz"))) bool notice_publish(notice_scan *scan,notice_record *next)
 {
  int target=scan->newest==NOTICE_A?NOTICE_B:NOTICE_A;
  next->magic=NOTICE_MAGIC;
  next->seq=scan->newest<=NOTICE_LEGACY?1:scan->record.seq+1;
- if(!notice_stage(scan,next))return false;
+ next->crc=notice_crc(next);
+ if(!notice_stage_bytes(scan,next,sizeof(*next)))return false;
  // A previous cleanup error can leave a legacy file beside a numbered
  // record. Retain at most two published names, including the new one.
  if(scan->newest>NOTICE_LEGACY && (scan->present&(1u<<NOTICE_LEGACY))){
-  if(remove(notice_paths[NOTICE_LEGACY]))return false;
+  if(remove(logs_notice_paths[NOTICE_LEGACY]))return false;
   scan->present&=~(1u<<NOTICE_LEGACY);
  }
  // The 3DS stdio rename may delete an existing destination. Prove it was
  // absent, or remove the inspected inactive name explicitly after verification.
- if((scan->present&(1u<<target)) && remove(notice_paths[target]))return false;
- if(rename(notice_paths[NOTICE_STAGE],notice_paths[target]))return false;
+ if((scan->present&(1u<<target)) && remove(logs_notice_paths[target]))return false;
+ if(rename(logs_notice_paths[NOTICE_STAGE],logs_notice_paths[target]))return false;
  scan->present=(scan->present&~(1u<<NOTICE_STAGE))|(1u<<target);
  scan->newest=target;
  scan->record=*next;
@@ -291,7 +304,7 @@ static BB_MENU_CODE void notice_clean(const notice_scan *scan)
  unsigned older=(scan->present&((1u<<NOTICE_STAGE)-1))&~(1u<<scan->newest);
  postcard_failure_cleanup=older!=0;
  for(int file=NOTICE_LEGACY;file<NOTICE_STAGE;file++)
-  if(older&(1u<<file))(void)remove(notice_paths[file]);
+  if(older&(1u<<file))(void)remove(logs_notice_paths[file]);
 }
 
 static BB_MENU_CODE bool notice_dismiss(notice_scan *scan)
@@ -361,9 +374,8 @@ BB_MENU_CODE void ui_postcard_failure_sync(bool closing)
  }else if(postcard_failure_cleanup)notice_clean(&scan);
 }
 
-BB_MENU_CODE void ui_postcard_failure(unsigned slot,bool keep,bool postcard_wording)
+BB_MENU_CODE void ui_postcard_failure(unsigned slot,bool closing,bool postcard_wording)
 {
- (void)keep;
  // Replacing the pending game key also cancels an unverified matching-save retry.
  if(postcard_failure_match_retry){
   postcard_failure_match_retry=false;
@@ -380,7 +392,7 @@ BB_MENU_CODE void ui_postcard_failure(unsigned slot,bool keep,bool postcard_word
  postcard_failure_expire=false;
  __atomic_store_n(&postcard_failure_frames,postcard_wording?-POSTCARD_FAILURE_FRAMES:POSTCARD_FAILURE_FRAMES,
   __ATOMIC_RELAXED);
- notice_keep_pending();
+ if(!closing)notice_keep_pending();
 }
 
 BB_MENU_CODE void ui_postcard_saved(unsigned slot)
@@ -421,7 +433,35 @@ static const char notice_boot_log[] BB_MENU_CONST = "notice: startup scan ok=%d 
 static const char notice_draw_log[] BB_MENU_CONST = "notice: drawn %s\n";
 #endif
 
-BB_MENU_CODE void ui_postcard_failure_restore(void)
+/* Preserve the old notice and its retirement watermark. Publish the verified
+ * record in Logs before the normal restore, leaving the old card files intact. */
+BB_MENU_CODE __attribute__((optimize("Oz"))) void ui_postcard_failure_migrate(void)
+{
+ struct stat st;
+ if(!stat(BBP_NOTICE_MIGRATION_DIR,&st))return;
+ postcard_failure_migration_pending=true;
+ notice_scan now,old;
+ if(!notice_read(&now,false))return;
+ if(now.newest<0){
+  if(!notice_read(&old,true))return;
+  if(old.newest>=0){
+   bool legacy=old.newest==NOTICE_LEGACY;
+   size_t size=sizeof(old.record);
+   unsigned char bytes[sizeof(old.record)+1];
+   const void *record=&old.record;
+   if(legacy){
+    if(!notice_bytes(NOTICE_LEGACY,bytes,sizeof bytes,&size,true) || size>2)return;
+    record=bytes;
+   }
+   int target=legacy?NOTICE_LEGACY:NOTICE_A;
+   if(!notice_stage_bytes(&now,record,size) || rename(logs_notice_paths[NOTICE_STAGE],logs_notice_paths[target]))return;
+  }
+ }
+ postcard_failure_migration_pending=false;
+ mkdir(BBP_NOTICE_MIGRATION_DIR,0777);
+}
+
+BB_MENU_CODE __attribute__((optimize("Oz"))) void ui_postcard_failure_restore(void)
 {
  postcard_failure_kept=postcard_failure_seen=(notice_ref){0};
  postcard_failure_waiting=postcard_failure_expire=postcard_failure_retire=postcard_failure_cleanup=false;
@@ -434,7 +474,7 @@ BB_MENU_CODE void ui_postcard_failure_restore(void)
  uint64_t start=svcGetSystemTick();
 #endif
  bool ok=notice_latest(&scan);
- if(!ok)frames=2*POSTCARD_FAILURE_FRAMES;
+ if(!ok || postcard_failure_migration_pending)frames=2*POSTCARD_FAILURE_FRAMES;
  else if(scan.newest>=0){
   postcard_failure_kept=notice_reference(&scan);
   if(postcard_failure_kept.live){
@@ -454,7 +494,7 @@ BB_MENU_CODE void ui_postcard_failure_restore(void)
 
 /* The settings file could not be written (config.c, after its tries): the save-failed line, once per failure */
 extern bool config_save_notice_take(void) __attribute__((weak));
-static const char settings_failure_text[] BB_MENU_CONST = "Not saved. Check the SD card.";
+static const char settings_failure_text[] BB_MENU_CONST = UI_NOT_SAVED;
 static int settings_failure_frames BB_LATE_BSS;
 static bool settings_failure_second_eye BB_LATE_BSS;
 static BB_MENU_CODE bool settings_failure_draw(void)

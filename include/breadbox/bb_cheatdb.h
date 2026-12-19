@@ -12,15 +12,44 @@
 #define BB_CHEATDB_MAX_KEY 128
 #define BB_CHEATDB_MAX_BLOCK (64u << 10)   /* sanity bound on one block's text (the largest shipped is 9.4 KB) */
 #define BB_CHEATDB_MAX_BLOCKS 4096         /* blocks in one game's table (the most shipped is 128) */
+#define BB_CHEAT_PACK_MAX (4u << 20)
+#define BB_CHEAT_PACK_ENTRIES 32768u
 #define BB_CHEATDB_ROW_TEXT 256            /* a row's description, with its end (the longest shipped is 211 bytes) */
+
+enum { BB_CHEATDB_PACK, BB_CHEATDB_PREVIOUS, BB_CHEATDB_BUILTIN };   /* which file bb_cheatdb_open_list opened */
 
 typedef struct {
  FILE *file;
+ struct bb_cheatdb_read_cache *read_cache;
  uint32_t key_len, count, index_offset, data_offset, file_size;
+ uint8_t source;   /* BB_CHEATDB_*: record numbers of one file mean nothing in another */
 } bb_cheatdb;
 
 /* Open and check the header (magic, version, sizes, index and data inside the file). false: missing or damaged. */
 bool bb_cheatdb_open(bb_cheatdb *db, const char *path);
+/* Only sections advertised by a checked installed pack may be opened from SD. With
+ * no such section the only open is the built-in file. Call from the main thread. */
+enum { BB_CHEAT_PACK_PS1 = 1, BB_CHEAT_PACK_GBA = 2, BB_CHEAT_PACK_GB = 4, BB_CHEAT_PACK_NES = 8 };
+void bb_cheatdb_set_packs(unsigned current, unsigned previous);
+/* Start *next at BB_CHEATDB_PACK. Retry only when an open or a later read failed.
+ * A valid database with no match is a definitive answer. */
+bool bb_cheatdb_open_next(bb_cheatdb *db, const char *builtin_path, unsigned *next);
+bool bb_cheatdb_open_list(bb_cheatdb *db, const char *builtin_path);
+/* Distinguishes a valid index miss from a failed read. */
+int bb_cheatdb_find_checked(bb_cheatdb *db, const uint8_t key[4], uint32_t *record);
+/* Check a downloaded list with the menu's reader. Start with a zeroed cursor.
+ * MORE keeps the file open for the next slice. Any other result closes it. */
+typedef struct {
+ bb_cheatdb db;
+ uint32_t record, block;
+ uint8_t key[BB_CHEATDB_MAX_KEY];
+} bb_cheatdb_cursor;
+enum bb_cheatdb_check { BB_CHEATDB_MORE, BB_CHEATDB_VALID, BB_CHEATDB_DAMAGE, BB_CHEATDB_IO };
+enum bb_cheatdb_check bb_cheatdb_verify(const char *path, const char *types, unsigned key_len,
+ bb_cheatdb_cursor *cursor, bool (*yield)(void));
+#ifdef BB_CHEAT_EXTENDED_KEY
+int bb_cheatdb_find_extended(bb_cheatdb *db, const uint8_t key[16], uint32_t *record);
+#endif
 void bb_cheatdb_close(bb_cheatdb *db);
 /* Index record i: its key (key_len bytes). */
 bool bb_cheatdb_record(bb_cheatdb *db, uint32_t i, uint8_t *key);

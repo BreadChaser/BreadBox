@@ -24,6 +24,7 @@ enum {
 	SFX_COUNT
 };
 void uisound_init(void);
+bool uisound_ready(void);   // false: neither NDSP nor CSND started (sound is off)
 void uisound_exit(void);
 bool uisound_stop_reads(u64 timeout);   // after a self-update's commit, before uisound_exit; false: still reading
 void music_unload(void);

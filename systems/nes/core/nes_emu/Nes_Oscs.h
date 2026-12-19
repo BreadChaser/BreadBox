@@ -97,6 +97,7 @@ struct Nes_Triangle : Nes_Osc
 struct Nes_Noise : Nes_Envelope
 {
 	int noise;
+	bool pal_mode;
 	Blip_Synth<blip_med_quality,1> synth;
 	
 	void run( nes_time_t, nes_time_t );

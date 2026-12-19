@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "app_paths.h"
+#include "bb_paths.h"
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <mbedtls/sha256.h>
@@ -13,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #define SELF_TITLE APP_TITLE_ID
-#define CIA_TEMP PSX3D_DIR "/update.cia.part"
+#define CIA_TEMP BBP_DEV_UPDATE_FILE
 
 static bool lan_url(const char *url)
 {
@@ -34,7 +35,7 @@ static bool lan_url(const char *url)
 }
 static bool consume_switch_url(void)
 {
-	FILE *in = fopen(PSX3D_DIR "/switches.txt", "r");
+	FILE *in = fopen(BBP_SWITCHES_FILE, "r");
 	if (!in)
 		return true; // remote-only invocation need not create a file
 	// Most remote updates have no startup URL. Avoid rewriting their credentials.
@@ -44,7 +45,7 @@ static bool consume_switch_url(void)
 		if (!strncmp(word, "update=", 7)) has_update = true;
 	if (!has_update) { bool ok = !ferror(in); fclose(in); return ok; }
 	rewind(in);
-	FILE *out = fopen(PSX3D_DIR "/switches.update.tmp", "w");
+	FILE *out = fopen(BBP_SWITCHES_TMP_FILE, "w");
 	if (!out) {
 		fclose(in);
 		return false;
@@ -60,10 +61,10 @@ static bool consume_switch_url(void)
 		ok = false;
 	if (ok) {
 		// 3DS FS rename does not replace an existing FAT file.
-		const char *path = PSX3D_DIR "/switches.txt", *backup = PSX3D_DIR "/switches.update.bak";
+		const char *path = BBP_SWITCHES_FILE, *backup = BBP_SWITCHES_BAK_FILE;
 		remove(backup);
 		ok = !rename(path, backup);
-		if (ok && rename(PSX3D_DIR "/switches.update.tmp", path)) {
+		if (ok && rename(BBP_SWITCHES_TMP_FILE, path)) {
 			rename(backup, path);
 			ok = false;
 		}
@@ -212,7 +213,7 @@ bool dev_update(const char *args, char *result, size_t capacity)
 	am = true;
 	failure = "cannot open staged CIA";
 	if (R_FAILED(rc = FSUSER_OpenFileDirectly(&source, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, ""),
-	                                          fsMakePath(PATH_ASCII, APP_SD_PATH "/update.cia.part"),
+	                                          fsMakePath(PATH_ASCII, BBP_NO_SDMC(BBP_DEV_UPDATE_FILE)),
 	                                          FS_OPEN_READ, 0)))
 		goto done;
 	AM_TitleInfo info;

@@ -1,0 +1,26 @@
+{
+  "name": "setup_view",
+  "sources": [
+    "setup_view.c"
+  ],
+  "headers": [
+    "bb_setup_view_io.h"
+  ],
+  "trampoline_ofiles": [
+    "bb_setup_view.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_setup_view_draw"
+  ],
+  "api_header": "12_setup_view.h",
+  "export": {
+    "field": "setup_view",
+    "type": "bb_setup_view_api",
+    "table": "setup_view_api",
+    "methods": [
+      "draw"
+    ]
+  },
+  "runtime_inc": "12_setup_view_runtime.inc",
+  "host_test": "12_setup_view_test.inc"
+}

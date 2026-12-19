@@ -11,9 +11,13 @@
 #include "platform_video.h"
 #include "uisound.h"
 #include "ui.h"
+#ifdef __3DS__
+#include "r15_screens.h"
+#endif
 #include "ui_pause.h"
 #include "ui_card_scroll.h"
 #include "ui_fixture.h"
+#include "ui_trace.h"
 #include "bb_settings.h"
 #include "bb_update.h"
 #include "whatsnew.h"
@@ -43,8 +47,10 @@ static PSX3D_COLD int prepare(char *text,ui_fit_line *out)
  return count;
 }
 
+#ifndef __3DS__
 static PSX3D_COLD void row(int i,void *ud,ui_card_row_t *r)
 {notes_card *c=ud;r->label=c->lines[i];}
+#endif
 
 #include "components/whatsnew.inc"
 
@@ -52,6 +58,10 @@ static PSX3D_COLD void bottom(void *ud)
 {
  (void)ud;notes_card *c=current;
  ui_card_t card={.title=bb_whatsnew_title()};
+#ifdef BB_UI_FIXTURES   /* the dev remote's status names this screen (the room's own present draws no trace of its own) */
+ ui_trace_begin(card.title,c->count,0,0);
+ ui_trace_button(KEY_A,"Done",0,0,0,0);
+#endif
  notes_paper(c->list,c->count,-1,&card,bar,1);
 }
 
@@ -90,8 +100,13 @@ PSX3D_COLD void bb_whatsnew_open(void)
  bool presented=false, done=false;
  while(aptMainLoop()) {
   if(dev_tick(false) || dev_ui_pending())break;
-  input_poll();u32 k=ui_swap_keys(ui_bar_input(bar,1,input_keys_down()),UI_SWAP_MENU);
-  if(k&(KEY_A|KEY_B)){sfx_play(SFX_SELECT);done=true;break;}
+  input_poll();
+#ifdef __3DS__
+  u32 k=ui_swap_keys(r15_bar_card_touch(bar,1,false,0,NULL,input_keys_down()),UI_SWAP_MENU);
+#else
+  u32 k=ui_swap_keys(ui_bar_input(bar,1,input_keys_down()),UI_SWAP_MENU);
+#endif
+  if(presented && (k&(KEY_A|KEY_B))){sfx_play(SFX_SELECT);done=true;break;}   /* never closed unseen: a press before its first frame is dropped */
   ui_card_scroll_input(&c.scroll,c.list,c.count,k,input_contact());
   music_update();
   if(gspHasGpuRight()) {
@@ -103,9 +118,11 @@ PSX3D_COLD void bb_whatsnew_open(void)
  current=NULL;log_printf("whatsnew: closed\n");
 }
 
+PSX3D_COLD bool bb_whatsnew_waiting(void){return notes.lines && bb_whatsnew_due();}
+
 PSX3D_COLD void bb_whatsnew_room(int screen,bool ready,void (*present)(void (*)(void *)))
 {
  room_present=present;
- if(screen==DEV_UI_WHATSNEW || (ready && notes.lines && bb_update_startup_ready() && bb_whatsnew_due()))bb_whatsnew_open();
+ if(screen==DEV_UI_WHATSNEW || (ready && bb_whatsnew_waiting()))bb_whatsnew_open();
  room_present=NULL;   /* only this opening is the room's own card: from Settings > Updates the page turns like every other */
 }

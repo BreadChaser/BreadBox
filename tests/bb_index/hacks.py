@@ -4,7 +4,7 @@
 Builds 250 synthetic games in one folder: ordinary ROMs, 30 hacks that keep one game code and title (BPEE,
 "POKEMON EMER") but differ in content, and the header oddities hacks ship with. Runs the real index scan
 (tests/bb_index/check.c list) and checks that every file mGBA would play is listed once, under its own key.
-Usage: hacks.py <dir with ./check> <repo root>"""
+Usage: hacks.py <dir with ./check> <repo root> [--fixtures-only]"""
 from pathlib import Path
 import re, subprocess, sys, zipfile
 
@@ -73,6 +73,9 @@ for i in range(20):
 # Not games: a .sav and a text file stay out.
 (folder / 'Emerald hack 00.sav').write_bytes(bytes(131072))
 (folder / 'readme.txt').write_text('hi')
+
+if sys.argv[3:] == ['--fixtures-only']:
+    raise SystemExit(0)
 
 out = subprocess.run(['./check', 'list', 'hacks/roms'], cwd=tmp, capture_output=True, text=True, check=True).stdout
 rows = [line.split('\t') for line in out.splitlines() if '\t' in line]

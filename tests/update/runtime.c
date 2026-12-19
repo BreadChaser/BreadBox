@@ -128,7 +128,15 @@ Result FSUSER_OpenFileDirectly(Handle *h,int archive,FS_Path root,FS_Path path,i
 Result AM_GetCiaFileInfo(int media,AM_TitleInfo *info,Handle h){(void)media;assert(h==1);*info=(AM_TitleInfo){cia_title,candidate};if(lose_power_telemetry)telemetry_ok=mcu_ok=false;return fail()?-1:0;}
 Result AM_StartCiaInstall(int media,Handle *h){(void)media;starts++;if(fail())return -1;*h=2;return 0;}
 Result FSFILE_Read(Handle h,u32 *n,u64 off,void *buf,u32 count){assert(h==1);read_count++;if(fail())return -1;fseek(source_file,off,SEEK_SET);*n=fread(buf,1,count,source_file);return 0;}
-Result FSFILE_Write(Handle h,u32 *n,u64 off,const void *buf,u32 count,int flags){(void)off;(void)buf;(void)flags;assert(h==2);if(fail())return -1;*n=count;return 0;}
+static bool hold_install_write;
+Result FSFILE_Write(Handle h,u32 *n,u64 off,const void *buf,u32 count,int flags)
+{
+ (void)off;(void)buf;(void)flags;assert(h==2);
+ while(__atomic_load_n(&hold_install_write,__ATOMIC_ACQUIRE))usleep(1000);
+ if(fail())return -1;
+ *n=count;
+ return 0;
+}
 Result AM_FinishCiaInstall(Handle h){assert(h==2);finishes++;return fail()?-1:0;}
 Result AM_CancelCIAInstall(Handle h){assert(h==2);cancels++;return 0;}
 void FSFILE_Close(Handle h){assert(h==1);fclose(source_file);source_file=NULL;}
@@ -144,9 +152,13 @@ static bool index_busy,index_ready;
 bool bb_index_busy(void){return index_busy;}
 bool bb_index_complete(void){return index_ready;}
 bool bb_index_visible_checkpoint(void){return false;}
-static u64 fake_time=100;static bool sleep_advances;
-/* sleep_advances: the fake clock jumps, but real time passes too so the other thread is scheduled */
-void svcSleepThread(long long n){if(sleep_advances){fake_time+=(u64)(n/1000000);usleep(100);}else usleep(1000);}
+static u64 fake_time=100;static bool sleep_advances, synchronous_drain;
+void svcSleepThread(long long n)
+{
+ if(sleep_advances)fake_time+=(u64)(n/1000000);
+ /* Threaded fixtures still yield to their worker. The synchronous drain has none. */
+ if(!synchronous_drain)usleep(sleep_advances?100:1000);
+}
 u64 osGetTime(void){return fake_time;}
 #define SYSCLOCK_ARM11 268123480
 u64 svcGetSystemTick(void){return fake_time*(SYSCLOCK_ARM11/1000);}
@@ -213,12 +225,39 @@ void ui_bar_draw(const ui_button_t *b,int n){(void)b;(void)n;}
 void video_present_vsync(bool game,void (*top)(void *),void (*bottom)(void *),void *ud){(void)game;top(ud);bottom(ud);assert(!bb_update_committed());}
 /* Route the fixed dev discovery origin to the ephemeral local fixture port. */
 #include <curl/curl.h>
+#include <arpa/inet.h>
+int bb_dns_refuse_lookup(void *resolver,void *unused,void *also_unused);   /* bb_dns.h comes with update.c, after the wrappers: its inline hand-over uses them */
 static struct curl_slist *discovery_connect;
 static CURL *test_curl_init(void)
 {CURL *c=curl_easy_init();if(c && discovery_connect){curl_easy_setopt(c,CURLOPT_CONNECT_TO,discovery_connect);curl_easy_setopt(c,CURLOPT_PROXY,"");}return c;}
+/* Production hands curl an address for every name (CURLOPT_RESOLVE) and refuses any other lookup; a CONNECT_TO
+ * target ("host:port:target:tport") is then a name too: its address joins production's list (freed with it). */
+static void test_resolve_targets(struct curl_slist *list)
+{
+ for(const struct curl_slist *e=discovery_connect;e && list;e=e->next){
+  const char *t=strchr(e->data,':');t=t?strchr(t+1,':'):NULL;if(!t)continue;t++;
+  char host[64];size_t n=strcspn(t,":");if(!n || n>=sizeof(host) || t[n]!=':')continue;memcpy(host,t,n);host[n]=0;
+  char entry[256];struct in_addr ip;snprintf(entry,sizeof(entry),"%.63s:%.16s:%.63s",host,t+n+1,inet_pton(AF_INET,host,&ip)==1?host:"127.0.0.1");
+  assert(curl_slist_append(list,entry));
+ }
+}
 #ifdef BB_UPDATE_RELEASE_TEST
+static int update_progress_stop(void *unused,curl_off_t a,curl_off_t b,curl_off_t c,curl_off_t d);
 /* Observe the options passed by production, preserving their values for real TLS. */
 static unsigned transport_options;
+static char transport_resolve[512];       /* production's "host:port:address" entries of the last transfer */
+static unsigned release_requests;         /* transfers production handed to curl */
+static long fixture_connect_ms, fixture_total_ms;
+static long transport_connect_s, transport_total_s;
+static unsigned fixture_body_seen;
+static bool fixture_refuse_proxy_option;
+static size_t update_receive(char *p,size_t a,size_t b,void *ud);
+static size_t test_receive(char *p,size_t a,size_t b,void *ud)
+{
+ size_t n=update_receive(p,a,b,ud);
+ if(n)__atomic_store_n(&fixture_body_seen,1,__ATOMIC_RELEASE);
+ return n;
+}
 static char transport_request[2048];
 static void test_curl_option(CURLoption option,uintptr_t value)
 {
@@ -231,14 +270,38 @@ static void test_curl_option(CURLoption option,uintptr_t value)
  case CURLOPT_REDIR_PROTOCOLS_STR:assert(!strcmp((const char *)value,"https"));transport_options|=32;break;
  case CURLOPT_FOLLOWLOCATION:assert(value==1);transport_options|=64;break;
  case CURLOPT_MAXREDIRS:assert(value==5);transport_options|=128;break;
+ /* every name curl may meet is looked up by the updater; curl itself never starts a lookup */
+ case CURLOPT_RESOLVE:{
+  if(!value)break;   /* the list let go of once a transfer is over (bb_dns_curl_done) */
+  transport_resolve[0]=0;
+  for(const struct curl_slist *e=(const struct curl_slist *)value;e;e=e->next){strcat(transport_resolve,e->data);strcat(transport_resolve," ");}
+  assert(value && strlen(transport_resolve)<sizeof(transport_resolve)-100);transport_options|=256;
+  break;}
+ case CURLOPT_RESOLVER_START_FUNCTION:assert(value==(uintptr_t)bb_dns_refuse_lookup);transport_options|=512;break;
+ case CURLOPT_XFERINFOFUNCTION:assert(value==(uintptr_t)update_progress_stop);transport_options|=1024;break;
+ case CURLOPT_NOPROGRESS:assert(value==0);transport_options|=2048;break;
+ case CURLOPT_CONNECTTIMEOUT:transport_connect_s=(long)value;break;
+ case CURLOPT_TIMEOUT:transport_total_s=(long)value;break;
+ case CURLOPT_WRITEFUNCTION:assert(value==(uintptr_t)update_receive);break;
  default:break;
  }
 }
 #undef curl_easy_setopt
-#define curl_easy_setopt(c,o,v) (test_curl_option((o),(uintptr_t)(v)),curl_easy_setopt((c),(o),(v)))
-static CURLMcode test_curl_add(CURLM *m,CURL *c)
-{assert(transport_options==255);transport_options=0;return curl_multi_add_handle(m,c);}
-#define curl_multi_add_handle test_curl_add
+#define curl_easy_setopt(c,o,v) (test_curl_option((o),(uintptr_t)(v)),(o)==CURLOPT_RESOLVE?test_resolve_targets((struct curl_slist *)(uintptr_t)(v)):(void)0,\
+ (o)==CURLOPT_PROXY && fixture_refuse_proxy_option ? CURLE_UNKNOWN_OPTION : curl_easy_setopt((c),(o),(v)))
+CURLMcode __real_curl_multi_add_handle(CURLM *multi,CURL *easy);
+CURLMcode __wrap_curl_multi_add_handle(CURLM *multi,CURL *easy)
+{
+ assert(transport_options==4095 && transport_connect_s==10 && transport_total_s==45);
+ transport_options=0;transport_connect_s=0;transport_total_s=0;release_requests++;
+ assert((curl_easy_setopt)(easy,CURLOPT_WRITEFUNCTION,test_receive)==CURLE_OK);
+ if(fixture_connect_ms)assert(curl_easy_setopt(easy,CURLOPT_CONNECTTIMEOUT_MS,fixture_connect_ms)==CURLE_OK);
+ if(fixture_total_ms)assert(curl_easy_setopt(easy,CURLOPT_TIMEOUT_MS,fixture_total_ms)==CURLE_OK);
+ return __real_curl_multi_add_handle(multi,easy);
+}
+#else
+#undef curl_easy_setopt
+#define curl_easy_setopt(c,o,v) ((o)==CURLOPT_RESOLVE?test_resolve_targets((struct curl_slist *)(uintptr_t)(v)):(void)0,curl_easy_setopt((c),(o),(v)))
 #endif
 #define curl_easy_init test_curl_init
 #include "../../app/services/app_version.c"
@@ -346,7 +409,7 @@ int main(int argc,char **argv)
    bb_update_shutdown();bb_writers_release_exclusive();
    puts("PASS: retained final save explains READY, Settings never installs, resolution resumes the approved update in the room without asking again");return 0;
   }
-  sleep_advances=true;
+  sleep_advances=true;synchronous_drain=true;
   for(unsigned scenario=0;scenario<6;scenario++){
    stage();index_pending=scenario==1 || scenario==3;stop_ok=scenario!=0 && scenario!=2;
    save_settles=scenario!=4;log_stops=scenario!=5;abandoned=false;
@@ -436,16 +499,7 @@ int main(int argc,char **argv)
  keys[0]=KEY_DOWN;keys[1]=KEY_A;key_index=0;bb_update_settings();assert(update_check_now);
  game=true;key_index=0;bb_update_settings();assert(!key_index);game=false;
  f=fopen(RECEIPT,"w");assert(f);fprintf(f,"%u 1.0.0\n",installed);fclose(f);update_initialize_job(NULL);assert(!strcmp(update_notice,"Updated to 1.0.0"));assert(access(RECEIPT,F_OK));
- /* Release notes wait until the installed receipt has been presented in the room. */
- {
-  bool was_diagnostic=diagnostic,was_bench=dev_bench;diagnostic=false;dev_bench=false;
-  u64 before=fake_time;update_notice_until=0;
-  assert(!bb_update_startup_ready());
-  update_notice_until=fake_time+5000;assert(!bb_update_startup_ready());
-  fake_time+=5000;assert(bb_update_startup_ready());
-  update_prefs_loaded=0;assert(!bb_update_startup_ready());update_prefs_loaded=1;
-  fake_time=before;update_notice_until=0;diagnostic=was_diagnostic;dev_bench=was_bench;
- }
+ /* The release notes do not wait for the updater or its receipt: they are decided from config alone (whatsnew_seen.c). */
  /* Exclusive writer reservation closes the check/start race. */
  assert(bb_writer_begin());assert(bb_writer_begin());assert(bb_writers_busy());
  assert(!bb_writers_try_exclusive());bb_writer_end();bb_writer_end();
@@ -459,7 +513,13 @@ int main(int argc,char **argv)
  assert(bb_writer_begin());assert(!bb_update_tick() && !update_thread);
  assert(stop_calls==before_stop); /* Do not cancel the importer holding this reservation. */
  bb_writer_end();
+ /* Keep the install in progress until the menu has run a frame, even if the
+  * host scheduler runs the tiny fixture's worker to its first write immediately. */
+ __atomic_store_n(&hold_install_write,true,__ATOMIC_RELEASE);
  assert(!bb_update_tick() && update_thread);
+ bb_update_install_frame();
+ assert(progress_frames);
+ __atomic_store_n(&hold_install_write,false,__ATOMIC_RELEASE);
  for(unsigned turn=0;!__atomic_load_n(&update_finish_ready,__ATOMIC_ACQUIRE);turn++){
   assert(turn<10000);bb_update_install_frame();usleep(1000);
  }

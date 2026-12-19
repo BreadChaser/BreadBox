@@ -43,6 +43,13 @@ typedef struct {long long size, mtime;} bb_gb_stamp;
 bool bb_gb_stamp_read(const char *path, bb_gb_stamp *);
 void bb_gb_home_remember(const char *path, const bb_gb_stamp *before, const char *listed, const char *key, uint32_t crc);
 bool bb_gb_home_key(const char *path, char key[BB_KEY_LEN], uint32_t *crc, bool (*cancel)(void *), void *arg);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+typedef struct { char title[17]; bool color; } bb_gb_caption;
+void bb_gb_caption_read(const uint8_t *header,bb_gb_caption *);
+bool bb_gb_sample(const char *,bb_content_id *,bb_gb_caption *);
+bool bb_gb_home_keys(const char *,char key[BB_KEY_LEN],uint32_t *,char sampled[BB_KEY_LEN],
+ bb_gb_caption *,bool (*cancel)(void *),void *);
+#endif
 bool bb_gb_storage_key_path(const char *path, char key[BB_KEY_LEN], uint32_t *crc, bool (*cancel)(void *), void *arg);
 bool bb_gb_key_from_bytes(const void *rom, size_t size, char key[BB_KEY_LEN]);
 bool bb_gb_identify(const char *, const bb_entry *, bb_content_id *, char *, size_t);

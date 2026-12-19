@@ -44,3 +44,5 @@ Page drawings: `components/doodle.inc` draws the player's drawing layer (a tinte
 pencil button in the sheet's corner and the drawing tray (the shared `ui_tabs_icons` over an opaque base, with its own
 pencil, eraser and undo shapes). `ui_card.c` calls it after the paper's lines and before every word; the list look's
 shelf list and its flat cards call it after their backdrop. `settings_ui.inc` and `shelf.inc` only name the page.
+
+`wording.py` fails when one of the shared reset, rewind or not-saved sentences is spelled out anywhere but include/breadbox/ui_words.h (systems/ps1/emu.c is frozen and its own literals must equal the shared text).

@@ -21,7 +21,8 @@ assert not changed, ('real recording metadata case', changed)
 left, right = metadata.literals(images.a, aa, size), metadata.literals(images.b, bb, size)
 expected = metadata.FORMAT.format(version=metadata.version(base_header)).encode()
 operand = next(offset for offset in left if metadata.string(images.a, compare.word(images.A, aa + offset)) == expected)
-other = next(offset for offset in left & right if offset != operand and
+path_operand, = metadata.DEV_PATHS['clip_start']
+other = next(offset for offset in left & right if offset not in (operand, path_operand) and
              metadata.string(images.a, compare.word(images.A, aa + offset)) is not None)
 
 
@@ -70,6 +71,10 @@ with tempfile.TemporaryDirectory() as td:
     replace_string(altered.a, aa + other, b'other_version=0.9.0')
     replace_string(altered.b, bb + other, b'other_version=0.9.2')
     assert other in metadata.words(altered, aa, bb, size, header, new_header)[1], 'another version-shaped string accepted'
+
+    altered = copy.deepcopy(pair)
+    replace_string(altered.b, bb + path_operand, b'sdmc:/3ds/BreadBox/Dev/unexpected')
+    assert path_operand in metadata.words(altered, aa, bb, size, header, new_header)[1], 'wrong developer path accepted'
 
     altered = copy.deepcopy(pair)
     put_word(altered.b, bb, compare.word(altered.B, bb) ^ 1)

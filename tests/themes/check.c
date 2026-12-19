@@ -66,6 +66,8 @@ enum { UI_ICON_SUN = 31, UI_ICON_MOON = 33 };
 #include "theme-body.c"
 #include "look_theme-body.c"
 #include "scene-body.c"
+// the board's palette follows the shared pack's Day-to-now change; this test has one pack, so Day and now are alike
+const bb_theme_pack *theme_pack_get(int index){static bb_theme_pack pack;(void)index;return &pack;}
 #include "postcard_palette.c"
 static double linear_channel(unsigned c)
 {

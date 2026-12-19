@@ -1,0 +1,34 @@
+{
+  "name": "page_turn",
+  "headers": ["page_turn.h"],
+  "sources": ["page_turn_model.c", "page_curl_draw.c"],
+  "trampoline_ofiles": ["page_turn_model.o", "page_curl_draw.o"],
+  "forbid_app_symbols": [
+    "mod_page_curl_map",
+    "mod_page_back_pick",
+    "clip_edge",
+    "ease_curl",
+    "mod_page_curl_draw",
+    "pc_back"
+  ],
+  "api_header": "03_page_turn.h",
+  "export": {
+    "field": "page_turn",
+    "type": "bb_page_turn_api",
+    "table": "page_turn_api",
+    "methods": [
+      "turn_open",
+      "turn_frame",
+      "curl_setup",
+      "curl_map",
+      "curl_clip",
+      "curl_band",
+      "curl_shade",
+      "curl_shadow",
+      "back_pick",
+      "curl_draw"
+    ]
+  },
+  "runtime_inc": "03_page_turn_runtime.inc",
+  "host_test": "03_page_turn_test.inc"
+}

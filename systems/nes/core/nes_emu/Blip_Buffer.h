@@ -6,6 +6,8 @@
 #ifndef BLIP_BUFFER_H
 #define BLIP_BUFFER_H
 
+#include <stdint.h>
+
 // Time unit at source clock rate
 typedef long blip_time_t;
 
@@ -128,6 +130,14 @@ private:
 public:
 	void SaveAudioBufferState();
 	void RestoreAudioBufferState();
+	
+	// The part of the buffer a frame later depends on, as plain bytes for the save state: read position,
+	// integrator and the samples still to come (what is left after a frame was read out).
+	enum { audio_state_samples = 192 };
+	enum { audio_state_bytes = 4 + 8 + 8 + 4 + 4 * audio_state_samples };
+	void write_audio_state( uint8_t* out ) const;
+	bool check_audio_state( uint8_t const* in ) const;
+	void read_audio_state( uint8_t const* in ); // only after check_audio_state succeeded
 };
 
 #ifdef HAVE_CONFIG_H

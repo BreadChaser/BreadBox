@@ -15,6 +15,7 @@
 #include "presets.h"
 #include "app_main.h"
 #include "clip.h"
+#include "cold_code.h"
 
 #define MAX_OPTIONS 128
 #define MAX_VALUES  80   // psxclock has 72 (Auto, 30..100): 64 cut off 93..100
@@ -116,7 +117,7 @@ static bool is_hidden(const char *key)
 static int visible[MAX_OPTIONS];
 static int nvisible;
 
-static void options_clear(void)
+BB_COLD_SIZE static void options_clear(void)
 {
 	for (int i = 0; i < nopts; i++) {
 		free(opts[i].key);
@@ -129,14 +130,14 @@ static void options_clear(void)
 	nopts = 0;
 }
 
-static bool retired_frameskip(const char *key)
+BB_COLD_SIZE static bool retired_frameskip(const char *key)
 {
 	return !strcmp(key, "pcsx_rearmed_frameskip_threshold") ||
 	       !strcmp(key, "pcsx_rearmed_frameskip_interval");
 }
 static void finish_register(void);
 
-void options_register(const struct retro_variable *vars)
+BB_COLD_SIZE void options_register(const struct retro_variable *vars)
 {
 	options_clear();
 	for (; vars && vars->key && nopts < MAX_OPTIONS; vars++) {
@@ -162,7 +163,7 @@ void options_register(const struct retro_variable *vars)
 	finish_register();
 }
 
-static void finish_register(void)
+BB_COLD_SIZE static void finish_register(void)
 {
 	for (int i = 0; i < nopts; i++) {
 		option_t *o = &opts[i];
@@ -181,7 +182,7 @@ static void finish_register(void)
 }
 
 // RETRO_ENVIRONMENT_SET_CORE_OPTIONS (v1): same options with descriptions
-void options_register_v1(const struct retro_core_option_definition *defs)
+BB_COLD_SIZE void options_register_v1(const struct retro_core_option_definition *defs)
 {
 	options_clear();
 	for (; defs && defs->key && nopts < MAX_OPTIONS; defs++) {
@@ -355,9 +356,8 @@ const char *options_desc(int i)
 }
 
 // Player-facing labels only; options_get still returns the original core value.
-const char *options_value(int i)
+static const char *value_label(const char *v)
 {
-	const char *v = options_get(options_key(i));
 	static const char *const labels[][2] = {
 		{ "enabled", "On" }, { "disabled", "Off" }, { "auto", "Auto" },
 		{ "manual", "Manual" }, { "game", "Game-controlled" },
@@ -374,9 +374,17 @@ const char *options_value(int i)
 		if (!strcmp(v, labels[j][0])) return labels[j][1];
 	return v;
 }
+const char *options_value(int i) { return value_label(options_get(options_key(i))); }
+// The player-facing name of value j of option i, in the order options_cycle steps through them (NULL past the end).
+const char *options_choice(int i, int j)
+{
+	const option_t *o = &opts[visible[i]];
+	return j >= 0 && j < o->nvalues ? value_label(o->values[j]) : NULL;
+}
+int options_value_count(int i) { return opts[visible[i]].nvalues; }
 
 // Step option i to the next/previous value and store it as an override.
-const char *options_cycle(int i, int dir)
+BB_COLD_SIZE const char *options_cycle(int i, int dir)
 {
 	option_t *o = &opts[visible[i]];
 	const char *cur = options_get(o->key);
@@ -397,7 +405,7 @@ const char *options_cycle(int i, int dir)
 
 // Full effective option manifest, including hidden core options. Clip replay
 // restores determinism options; presentation options remain benchmark choices.
-bool options_clip_snapshot(char *out, size_t size)
+BB_COLD_SIZE bool options_clip_snapshot(char *out, size_t size)
 {
     size_t used = 0;
     out[0] = 0;
@@ -423,7 +431,7 @@ static bool list_env(unsigned cmd, void *data)
 }
 void options_core_list(void) { retro_set_environment(list_env); }
 // key is one of the core's options and value one of its values
-bool options_supported(const char *key, const char *value)
+BB_COLD_SIZE bool options_supported(const char *key, const char *value)
 {
 	const option_t *o = find(key);
 	for (int j = 0; o && j < o->nvalues; j++)

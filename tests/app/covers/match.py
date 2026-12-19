@@ -47,7 +47,13 @@ driver = r'''
 #include "bb_system.h"
 #include "covers_match.h"
 static const bb_system_t gba = { .id = "gba" };
-const bb_system_t *bb_system_by_id(const char *id) { return !strcmp(id, "gba") ? &gba : NULL; }
+static const char *const gb_ext[] = {".gb", ".gbc", NULL};
+static const bb_system_t gb = {.id = "gb", .cover_db = "Game Boy|Game Boy Color", .extensions = gb_ext};
+const bb_system_t *bb_system_by_id(const char *id)
+{
+	if (!strcmp(id, "gba")) return &gba;
+	return !strcmp(id, "gb") ? &gb : NULL;
+}
 int main(void)
 {
 	char key[1024];
@@ -59,7 +65,7 @@ int main(void)
 		covers_url_escape(name, esc, sizeof(esc));
 		covers_cache_path(key, ".cv2", path, sizeof(path));
 		snprintf(gba_key, sizeof(gba_key), "gba/%s", key);
-		covers_cache_path(gba_key, ".png", gba_path, sizeof(gba_path));
+		covers_legacy_path(gba_key, ".png", gba_path, sizeof(gba_path));
 		snprintf(other, sizeof(other), "zzz/%s", key);
 		covers_cache_path(other, ".cv2", untouched, sizeof(untouched));   // an unknown system: nothing written
 		printf("%s\t%s\t%s\t%s\t%s\t%016llx\n", name, esc, path, gba_path, untouched, (unsigned long long)covers_name_hash(key));
@@ -79,6 +85,15 @@ int main(void)
 	char cut[8];
 	covers_url_escape("a&b c", cut, sizeof(cut));
 	printf("cut\t%s\n", cut);
+	char mono[512], color[512], own[512];
+	covers_cache_path("gb/0/Casper (USA)", ".cv2", mono, sizeof(mono));
+	covers_cache_path("gb/1/Casper (USA)", ".cv2", color, sizeof(color));
+	covers_cache_path("gb/1/Casper (USA)", ".png", own, sizeof(own));
+	printf("split-db\t%d\t%d\t%d\t%s\t%s\t%s\n",
+	       covers_database_for_path(gb.cover_db, gb.extensions, "roms/Casper (USA).gb"),
+	       covers_database_for_path(gb.cover_db, gb.extensions, "roms/Casper (USA).GBC"),
+	       covers_database_for_path(gb.cover_db, gb.extensions, "roms/Casper (USA).zip"),
+	       mono, color, own);
 	return 0;
 }
 '''
@@ -94,6 +109,7 @@ with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as td:
     keys = titles + hard
     out = subprocess.run([str(td / 'check')], input=('\n'.join(keys) + '\n').encode(), capture_output=True, check=True).stdout.split(b'\n')
 dir_ = out[0].split(b'\t')[1]
+cache_dir = dir_[:-len(b'/covers')] + b'/Cache/covers'
 assert dir_.endswith(b'/covers'), dir_
 hashes = set()
 for key, row in zip(keys, out[1:]):
@@ -101,7 +117,7 @@ for key, row in zip(keys, out[1:]):
     want = thumb(key)
     assert name == want and not any(c in name for c in SPECIAL.encode()), (key, name)
     assert esc == escape(want), (key, esc)
-    assert path == (dir_ + b'/' + want + b'.cv2' if len(want) + 4 < 280 else b''), (key, path)
+    assert path == ((cache_dir + b'/' + want + b'.cv2') if len(want) + 4 < 280 else b''), (key, path)
     gba = thumb(key)   # the part after "gba/" is sanitized the same way, in the system's own folder
     assert gba_path == (dir_ + b'/gba/' + gba + b'.png' if len(gba) + 4 < 280 else b''), (key, gba_path)
     assert untouched == b'untouched', (key, untouched)
@@ -114,5 +130,9 @@ assert out[len(keys) + 1] == b'db\t0\t1\t3\t1100\tbb', out[len(keys) + 1]   # em
 assert out[len(keys) + 2] == b'small\t', out[len(keys) + 2]
 assert out[len(keys) + 3] == b'tiny\ta_b', out[len(keys) + 3]
 assert out[len(keys) + 4] == b'cut\ta%26', out[len(keys) + 4]   # an escape that does not fit stops between whole %XX
+assert out[len(keys) + 5].split(b'\t') == [
+    b'split-db', b'0', b'1', b'-1',
+    cache_dir + b'/gb/0/Casper (USA).cv2', cache_dir + b'/gb/1/Casper (USA).cv2', cache_dir + b'/gb/Casper (USA).png',
+], out[len(keys) + 5]
 print(f'cover names PASS: {len(titles)} titles give their listed file names and escapes, {len(hard)} hard names; cache paths, '
       'hash, truncation and a too-small path buffer match the oracles; no collisions; built without 3DS headers')

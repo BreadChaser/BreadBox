@@ -10,7 +10,7 @@ roms,index,out=map(Path,sys.argv[1:]);out.mkdir(parents=True,exist_ok=True)
 start=time.monotonic()
 index_names={urllib.parse.unquote(html.unescape(x)).removesuffix('.png') for x in re.findall(r'href="([^"]+\.png)"',index.read_text())}
 exe=out/'matcher'
-subprocess.run(['cc','-std=gnu11','-DGBA_BOXART_TABLE="'+str(root/'assets/romfs/covers/gba-codes.txt')+'"','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),str(root/'tests/gba_covers/check.c'),str(root/'systems/gba/gba_boxart.c'),str(root/'app/ui/boxart.c'),str(root/'app/ui/safefile.c'),'-lminizip','-lz','-o',str(exe)],check=True)
+subprocess.run(['cc','-std=gnu11','-DGBA_BOXART_TABLE="'+str(root/'assets/romfs/covers/gba-codes.txt')+'"','-I'+str(root/'app/ui'),'-I'+str(root/'include/breadbox'),'-I'+str(root/'platform/3ds'),str(root/'tests/gba_covers/check.c'),str(root/'systems/gba/gba_boxart.c'),str(root/'app/ui/boxart.c'),str(root/'app/ui/bb_names.c'),str(root/'app/ui/safefile.c'),'-lminizip','-lz','-o',str(exe)],check=True)
 rows=[]
 for p in sorted(roms.rglob('*')):
  if p.suffix.lower() not in ('.gba','.zip') or not p.is_file():continue

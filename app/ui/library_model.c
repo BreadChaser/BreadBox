@@ -1,3 +1,4 @@
+#include "ui_format.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,7 +16,7 @@ PSX3D_COLD bool bb_library_item(const bb_system_t *s, int row, bb_catalog_item *
 	if (ops && ops->catalog) return ops->catalog(row, item);
 	bb_entry e;
 	if (!bb_index_get(s, row, item->path, sizeof(item->path), &e)) return false;
-	snprintf(item->title, sizeof(item->title), "%s", e.title);
+	ui_copy_text(item->title, sizeof(item->title), e.title);
 	snprintf(item->key, sizeof(item->key), "%s", e.key);
 	item->cover_id = bb_system_cover_id(s, row);
 	return true;
@@ -48,7 +49,7 @@ PSX3D_COLD void bb_library_fill(bb_library_game *b, const bb_system_t *s, int ro
   .fav=playlog_favourite(item->key),.last=playlog_last(item->key),.seconds=playlog_seconds(item->key),
   .discs=item->discs>0 ? (unsigned char)(item->discs<255 ? item->discs : 255) : 1};
  snprintf(b->key,sizeof(b->key),"%s",item->key);
- snprintf(b->title,sizeof(b->title),"%s",item->title);
+ ui_copy_text(b->title,sizeof(b->title),item->title);
 }
 static int sort_mode;
 static PSX3D_COLD int compare(const void *a, const void *b)
@@ -91,15 +92,22 @@ PSX3D_COLD int bb_library_build(bb_library_row *rows, int max_rows, bb_library_g
    if(prepare)prepare(b,s,k,&item,r->n+1);
    else bb_library_fill(b,s,k,&item);
    r->n++;(*total)++;
-   if(b->last>newest){newest=b->last;snprintf(last_title,title_cap,"%s",b->title);}
+   if(b->last>newest){newest=b->last;ui_copy_text(last_title,title_cap,b->title);}
   }
  }
+ return bb_library_favorites(fav,games,count,max_games);
+}
+
+// System rows occupy the prefix. Only the copies after it change on a star toggle.
+PSX3D_COLD int bb_library_favorites(bb_library_row *fav, bb_library_game *games, int count, int max_games)
+{
+ fav->n=0;
  fav->box=games+count;
  int end=count;
  for(int i=0;i<end && count<max_games;i++)if(games[i].fav){games[count++]=games[i];fav->n++;}
  return count;
 }
-PSX3D_COLD bool bb_library_favorite(bb_library_game *games, int count, const bb_library_game *game, int *live_row)
+PSX3D_COLD bool bb_library_favorite(bb_library_game *games, int count, const bb_library_game *game)
 {
  bb_catalog_item item;
  int row=bb_library_resolve(game,&item);
@@ -107,7 +115,6 @@ PSX3D_COLD bool bb_library_favorite(bb_library_game *games, int count, const bb_
  bb_library_key(game->system,&item);
  bool on=playlog_toggle_favourite(item.key);
  for(int i=0;i<count;i++)if(games[i].system==game->system && games[i].row==game->row)games[i].fav=on;
- if(live_row)*live_row=row;
  return true;
 }
 PSX3D_COLD bool bb_library_launch(const bb_library_game *game, char *path, size_t cap, const char **why, int *live_row)
@@ -117,8 +124,7 @@ PSX3D_COLD bool bb_library_launch(const bb_library_game *game, char *path, size_
  int row=bb_library_resolve(game,&item);
  if(live_row)*live_row=row;
  if(row<0)return false;
- const bb_shell_ops *ops=game->system->shell;
- bool ok=ops && ops->launch ? ops->launch(row,path,cap) : snprintf(path,cap,"%s",item.path)<(int)cap;
+ bool ok=bb_library_launch_row(game->system,row,&item,path,cap);
  if(!ok && item.discs>1)*why=BB_LIBRARY_LAUNCH_DISCS;
  return ok;
 }

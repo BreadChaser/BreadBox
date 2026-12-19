@@ -184,7 +184,7 @@ class Versions(unittest.TestCase):
             return subprocess.run(['make', '-s', '-n', '-o', 'app', '-C', str(repo), 'MAKE=make -o app', *args],
                                   capture_output=True, text=True, env={**os.environ, **(env or {})})
         refusals = (
-            (('cia',), {}, 'needs VERSION=N'), (('cia-development',), {}, 'needs VERSION=N'),
+            (('cia',), {}, 'needs VERSION=N'), (('cia-development',), {}, 'needs VERSION=N'),   # explicit development target
             (('cxi',), {}, 'needs VERSION=N'), (('breadbox',), {}, 'needs VERSION=N'),
             (('cia', 'VERSION=' + release), {}, 'is not a test number'),
             (('cia-development', 'VERSION=' + after), {}, 'is not a test number'),
@@ -192,7 +192,7 @@ class Versions(unittest.TestCase):
             (('cia', 'TITLE_VERSION=' + after), {}, 'TITLE_VERSION is derived'),
             (('cia', 'VERSION=' + test_number, 'TITLE_VERSION=' + test_number), {}, 'TITLE_VERSION is derived'),
             (('cia',), {'TITLE_VERSION': release}, 'TITLE_VERSION is derived'),
-            (('cia-development',), {'BB_RELEASE_PACKAGE': '1'}, 'needs VERSION=N'),   # the reviewer's command
+            (('cia-development',), {'BB_RELEASE_PACKAGE': '1'}, 'needs VERSION=N'),
             (('release', 'VERSION=' + test_number), {}, 'takes no VERSION'),
             (('release',), {'VERSION': test_number}, 'takes no VERSION'),
             (('release', 'cia'), {}, 'runs alone'), (('release', 'cia-development'), {}, 'runs alone'))
@@ -212,7 +212,7 @@ class Versions(unittest.TestCase):
         self.assertEqual(set(re.findall(r'-ver (\S+)', out.stdout)), {'$(python3'}, out.stdout[-400:])
         self.assertIn('title-version.py encode', out.stdout)
         # The recipe that packages checks its own number, so goals and variables a caller sets cannot skip it
-        # (review of 423ab5b4: MAKECMDGOALS=app hid the goal from the parse-time check). Run for real with tools
+        # MAKECMDGOALS=app can hide the packaging goal at parse time. Run for real with tools
         # that would fail loudly if reached; the check stops it first.
         for args in (('cia', 'MAKECMDGOALS=app', 'VERSION=' + release), ('cxi', 'MAKECMDGOALS=app', 'VERSION=' + after),
                      ('cia', 'MAKECMDGOALS=app', 'VERSION=' + test_number, 'package_cia=', 'package_cxi=')):
@@ -223,8 +223,8 @@ class Versions(unittest.TestCase):
                 self.assertIn('is not a test-build number', result.stdout + result.stderr, args)
             self.assertNotIn('makerom', (result.stdout + result.stderr).lower(), args)
         # `make -i` ignores failed recipe lines: the checks and makerom are one shell command, so a failed check
-        # still keeps makerom from running (review of 0f612cfa: `make -i cia MAKECMDGOALS=app VERSION=25807`
-        # reached `makerom -ver 25807`). The release ELF check runs in that chain too, before packaging: a header
+        # still keeps makerom from running, including with `make -i cia MAKECMDGOALS=app VERSION=25807`.
+        # The release ELF check runs in that chain too, before packaging. A header
         # naming the next release cannot package an ELF that shows another version.
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
@@ -251,8 +251,8 @@ class Versions(unittest.TestCase):
 
     def test_published_release_still_builds(self):
         """Right after the tree's version ships (PUBLISHED gains it) the tree still says it and must build; test
-        numbers then sit above it (review of 22a96d34). Derived from the header and the table, so it holds for
-        0.9.6 and later too (review of 0f612cfa)."""
+        numbers then sit above it. Derived from the header and the table, so it holds for
+        0.9.6 and later too."""
         last = v.PUBLISHED[-1]
         v.check_release(last, v.encode(last))
         with self.assertRaises(ValueError):

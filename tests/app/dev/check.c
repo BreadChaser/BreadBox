@@ -13,8 +13,7 @@
 #include <sys/stat.h>
 typedef unsigned long long u64;
 #define PATH_LEN 512
-#define PSX3D_DIR "sdmc:/3ds/PSX3D"
-#define PSX3D_STATE_DIR PSX3D_DIR "/states"
+#include "bb_paths.h"
 typedef struct {
 	char title[256], cover_key[256];
 } game_t;
@@ -25,16 +24,13 @@ int config_screen_mode(void) { return sw_wsscreen < 0 ? 0 : sw_wsscreen; }
 const char *ws_identity(void) { return "gte"; }
 int game_auto_floor(void) { return 15; }
 int game_presets_pack(void) { return 1; }
-void presets_update_dev(const char *url, bool now) { (void)url; (void)now; }
-bool presets_update_due(void) { return false; }
-const char *presets_update_status(void) { return "idle"; }
-bool presets_update_dev_reset(void) { return true; }
 int game_preset_version(void) { return 0; }
 const char *game_preset_source(void) { return "none"; }
 static bool ui_active;
 bool settings_ui_key(const char *name) { return ui_active && !strcmp(name,"down"); }
 bool settings_ui_debug_key(const char *name) { return settings_ui_key(name); }
-bool input_remote_key(const char *name) { (void)name; return false; }
+static unsigned remote_keys;   /* keys that reached the shared input (the question card reads it) */
+bool input_remote_key(const char *name) { (void)name; remote_keys++; return false; }
 bool devnet_import_active(void) { return false; }
 void devnet_import_reply(const char *path, const char *sha256) { (void)path; (void)sha256; }
 bool sw_ff;
@@ -123,7 +119,10 @@ bool bb_sd_bench_start(void){sd_starts++;return true;}
 // BreadBox's registry and session as the remote sees them: one PS1 system whose states go to the fake below.
 #include "bb_registry.h"
 bool emu_debug_state(int slot, bool save);
-static const bb_dev_ops test_dev = { .state = emu_debug_state };
+static bool session_takes_keys;
+static unsigned session_keys;
+static bool session_key(const char *name, unsigned frames) { (void)name; (void)frames; session_keys += session_takes_keys; return session_takes_keys; }
+static const bb_dev_ops test_dev = { .state = emu_debug_state, .key = session_key };
 static const bb_system_t test_ps1 = { .id = "ps1", .dev = &test_dev };
 const bb_system_t *const bb_systems[] = { &test_ps1 };
 const unsigned bb_system_count = 1;
@@ -198,6 +197,12 @@ bool ui_fixture_command(const char *command, const char *args)
 	(void)args;
 	return false;
 }
+bool ui_fixture_question(const char *command, const char *args)
+{
+	(void)command;
+	(void)args;
+	return false;
+}
 const char *ui_trace_json(void) { return "{}"; }
 
 static void check_wall_camera(void)
@@ -227,24 +232,12 @@ static void sample(unsigned ms, float fps)
 	    .fps = fps, .target = 60, .emu = 10, .elapsed = 1000, .renderer = "", .audio = "audio off"};
 	dev_sample(&s, "pic gpu 1 none 0 cpu 0; lum 10", 10, 5, 1, 2);
 }
-#ifdef BB_REMOTE_RUN_FAILED_REPLY
-/* What main.c does after a run failed before its game started (start_game). */
-static void dev_game_failed(const char *why)
-{
-	size_t cap;
-	char *reply = dev_load_failed_reply(&cap);
-	if (reply) {
-		snprintf(reply, cap, "%s", why && why[0] ? why : "game failed to load");
-		dev_game_ended(false);
-	}
-}
-#endif
 
 int main(void)
 {
 	mkdir("sdmc:", 0777);
 	mkdir("sdmc:/3ds", 0777);
-	mkdir(PSX3D_DIR, 0777);
+	mkdir(BBP_ROOT, 0777);
 	assert(!dev_tick(false));
 	dev_init();
 	assert(!init_calls); // disabled is inert
@@ -292,7 +285,7 @@ int main(void)
 	sample(5000, 30);
 	assert(!batch_active && run_index == 2 && !shot_calls);
 	dev_game_ended(true);
-	FILE *f = fopen(PSX3D_DIR "/bench/results.tsv", "r");
+	FILE *f = fopen(BBP_BENCH_TSV_FILE, "r");
 	assert(f);
 	char buf[8192];
 	size_t n = fread(buf, 1, sizeof(buf) - 1, f);
@@ -467,18 +460,18 @@ int main(void)
 	 * next command (Game Boy builds). Without it the load stays unanswered and the remote stops. */
 	command("load sdmc:/roms/GB/Tetris.gb", false);
 	assert(dev_next_game(path, save, title) && command_loading);
-	dev_game_failed("Could not start the game\nCould not fit the cartridge in memory.");
-	assert(strstr(response, "false") && strstr(response, "Could not fit the cartridge in memory.") && !command_loading && !running);
+	assert(dev_reply_load_failure("Could not start the game\nNot enough memory to start this system."));
+	assert(strstr(response, "false") && strstr(response, "Not enough memory to start this system.") && !command_loading && !running);
 	command("load sdmc:/roms/GB/Tetris.gb", false);
 	assert(dev_next_game(path, save, title) && command_loading);   /* the remote takes the next load */
 	dev_game_started(title, true);
 	assert(strstr(response, "true") && !command_loading);
 	response[0] = 0;
-	dev_game_failed("ignored");   /* a run that started (and answered) is not answered twice */
+	assert(!dev_reply_load_failure("ignored"));   /* a run that started (and answered) is not answered twice */
 	assert(!response[0] && running);
 	dev_game_ended(true);
 	response[0] = 0;
-	dev_game_failed("ignored");   /* nothing waiting: nothing sent */
+	assert(!dev_reply_load_failure("ignored"));   /* nothing waiting: nothing sent */
 	assert(!response[0]);
 	puts("dev remote: a load whose run failed before starting is answered with the reason; the remote stays open PASS");
 #endif
@@ -490,6 +483,19 @@ int main(void)
 	publish_status();
 	assert(strstr(status, "\"launch_linear_largest\":10354688,\"launch_heap_largest\":8912896"));
 	puts("dev remote: status carries the launch's linear and heap room PASS");
+#endif
+#ifndef DEV_CHECK_OWN_REGISTRY   /* the registry whose session hands keys out (tests/gba/remote.py brings its own) */
+ if(running)dev_game_ended(true);
+ assert(!running && !batch_active);
+ /* The session's own key handler takes a key only once its game runs. While a question card (the GBA Continue question)
+  * is up the session has started but no frame, so it used to claim the key, answer ok and never act: the press was lost. */
+ session_takes_keys=true;session_keys=0;remote_keys=0;
+ command("ui-key b",false);assert(!session_keys);assert(remote_keys==1);   /* the card's input gets it */
+ dev_game_started("Test",true);
+ command("ui-key b",false);assert(strstr(response,"true") && session_keys==1 && remote_keys==1);
+ dev_game_ended(true);
+ command("ui-key b",false);assert(session_keys==1 && remote_keys==2);
+ session_takes_keys=false;
 #endif
 	dev_shutdown();
 	puts("developer lifecycle, batch averaging, state validation and safe failures: PASS");

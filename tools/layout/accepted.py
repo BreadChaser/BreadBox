@@ -12,25 +12,51 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 GATES = ('frontend', 'system', 'core')
+KEYS = {'gate', 'reason', 'evidence', 'base', 'new', 'change', 'new_page_offset', 'page_reason', 'symbol',
+        'new_literal_strings', 'new_hash', 'new_kind_names'}
 
 
 def manifest_path():
     return Path(os.environ.get('ACCEPTED_CHANGES') or HERE / 'accepted-changes.json')
 
 
+def profile_path():
+    """A layout profile's own records (folders by default, empty for loose). Its entries replace the
+    manifest's entries of the same key for that build only, so a change that exists only in that profile never
+    touches the default build's records."""
+    default = None if os.environ.get('ACCEPTED_CHANGES') else HERE / 'accepted-changes-folders.json'
+    p = os.environ.get('ACCEPTED_CHANGES_PROFILE', default)
+    return Path(p) if p else None
+
+
 def _text(v):
     return isinstance(v, str) and bool(v.strip())
+
+
+def _no_duplicates(pairs):
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError('duplicate key ' + repr(next(k for k in keys if keys.count(k) > 1)))
+    return dict(pairs)
 
 
 def load(gate, errors):
     """{name: entry} of this gate; validation problems are appended to errors."""
     try:
-        data = json.loads(manifest_path().read_text())
+        data = json.loads(manifest_path().read_text(), object_pairs_hook=_no_duplicates)
         functions = data['functions']
         assert isinstance(functions, dict)
     except Exception as e:
         errors.append(f'accepted-changes manifest {manifest_path()} unusable: {e}')
         return {}
+    if profile_path():
+        try:
+            extra = json.loads(profile_path().read_text())['functions']
+            assert isinstance(extra, dict)
+            functions = {**functions, **extra}
+        except Exception as e:
+            errors.append(f'accepted-changes profile {profile_path()} unusable: {e}')
+            return {}
     mine = {}
     for entry_key, e in functions.items():
         name = e.get('symbol', entry_key) if isinstance(e,dict) else entry_key
@@ -51,9 +77,19 @@ def load(gate, errors):
                 errors.append(f'accepted-changes: {name}: unresolved placeholder in "{key}"')
         for side in ('base', 'new'):
             s = e.get(side)
-            if not (isinstance(s, dict) and isinstance(s.get('size'), int) and s['size'] > 0
+            if not (isinstance(s, dict) and set(s) == {'size', 'fingerprint'} and isinstance(s.get('size'), int) and s['size'] > 0
                     and isinstance(s.get('fingerprint'), str) and re.fullmatch(r'[0-9a-f]{64}', s['fingerprint'])):
                 errors.append(f'accepted-changes: {name}: "{side}" needs size and a sha256 fingerprint')
+        unknown = sorted(set(e) - KEYS)
+        if unknown:
+            errors.append(f'accepted-changes: {name}: unknown key {unknown}')
+        if 'new_hash' in e and not (e['new_hash'] == 'release-relative' and 'new_literal_strings' in e):
+            errors.append(f'accepted-changes: {name}: "new_hash" is only "release-relative", beside "new_literal_strings"')
+        kinds = e.get('new_kind_names', [])
+        if 'new_kind_names' in e and not (e.get('new_hash') == 'release-relative' and isinstance(kinds, list) and kinds
+                                          and all(isinstance(k, str) and re.fullmatch(r'[A-Za-z_.$][A-Za-z0-9_.$]*', k) for k in kinds)
+                                          and kinds == sorted(set(kinds))):
+            errors.append(f'accepted-changes: {name}: "new_kind_names" is a sorted list of distinct symbol names, beside new_hash release-relative')
         if 'new_literal_strings' in e:
             strings = e['new_literal_strings']
             size = e.get('new', {}).get('size', 0) if isinstance(e.get('new'), dict) else 0

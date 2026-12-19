@@ -48,7 +48,7 @@ muts={
 }
 card_muts={
  'core card read before owner': ('	if (cards_open)\n		core_card_open(mcd - 1);', '	if (1)\n		core_card_open(mcd - 1);'),
- 'refused start reads cards': ('	if (saveid_unreadable) {\n		/* The start is refused', '	if (0) {\n		/* The start is refused'),
+ 'refused start reads cards': ('	if (saveid_unreadable) {\n		/* The owner check refuses the start', '	if (0) {\n		/* The owner check refuses the start'),
  'shadow failed repair': ('	srm_dirty = r == CARD_UNSAVED;', '	srm_dirty = false;'),
  'no retry delay': ('	if (srm_dirty && osGetTime() < srm_retry_at)', '	if (0)'),
  'tolerant card': ('	if (!card) {\n		switch (info.outcome)', '	if (!card) {\n		FILE *f = fopen(path, "rb"); if (f) { fread(data, 1, size, f); fclose(f); }\n		switch (info.outcome)'),
@@ -56,19 +56,22 @@ card_muts={
  'directory unchecked': ('	for (int f = 0; f < 16; f++) {\n		u8 x = 0;', '	for (int f = 0; f < 1; f++) {\n		u8 x = 0;'),
  'damaged plays on': ('	srm_locked = srm_trouble != CARD_TROUBLE_NONE;\n	srm_dirty = r == CARD_UNSAVED;   // never', '	srm_locked = srm_trouble == CARD_TROUBLE_MEMORY;\n	srm_dirty = r == CARD_UNSAVED;   // never'),
  'no pin before format': ('	if (history_add(h->group, HIST_CARD_PIN, h->ext, old, size))', '	if (0)'),
- 'no session copy': ('	history_add(h->group, HIST_CARD_SESSION, h->ext, data, size);', '	(void)0;'),
- 'later day copy kept': ('			twin_day |= e->kind == HIST_CARD_DAY && j > i && day_of(all[j].when) == day_of(e->when);', '			twin_day |= e->kind == HIST_CARD_DAY && j < i && day_of(all[j].when) == day_of(e->when);'),
- 'ring unbounded': ('			if (++ring > HIST_RING && strcmp(e->path, keep))', '			if (0)'),
- 'budget drops the newest': ('				if (!b->e.path[0] || (keep && !strcmp(b->e.path, keep)))', '				if (!b->e.path[0])'),
+ 'no session copy': ('	history_card_start(h->group, h->ext, data, size);', '	(void)0;'),
+ 'later day copy kept': ('		twin_day |= e->kind == HIST_CARD_DAY && j > i && day_of(all[j].when) == day_of(e->when);', '		twin_day |= e->kind == HIST_CARD_DAY && j < i && day_of(all[j].when) == day_of(e->when);'),
+ 'ring unbounded': ('hist_entry_t *victim = state_ring_victim(&states, added);', 'hist_entry_t *victim = NULL;'),
+ 'budget drops the newest': ('\t\t\tif (!b->e.path[0] || (keep && !strcmp(b->e.path, keep)) || (spare && !strcmp(b->e.path, spare)))', '\t\t\tif (!b->e.path[0])'),
  'file time in name ignored': ('		e->when = (time_t)when;', '		e->when = 0;'),
- 'put back keeps nothing': ('	history_add(t.h->group, HIST_CARD_PIN, t.h->ext, t.image?t.image:t.mem, t.size);   // the card as it is now', '	(void)0;'),
+ 'put back keeps nothing': ('	bool pinned = (!t.prefix || image) && card_pin_live(t.h, image ? image : t.mem, t.size, e->path);', '	bool pinned = true;'),
  'card read error is new': ('		case SAFE_ABSENT:\n			return CARD_OK;', '		case SAFE_ABSENT: case SAFE_UNREADABLE:\n			return CARD_OK;'),
  'image kept on new format': ('	if (prefix != c->prefix || (prefix && !c->image)) {', '	if (prefix && !c->image) {'),
  'raw card size unknown': ('	if (at == SAFE_NAME_PRESENT && card_size_known(sz))', '	if (at == SAFE_NAME_PRESENT && card_prefix(sz > 0 ? (size_t)sz : 0))'),
 }
 tmp = tempfile.mkdtemp(prefix='save-mutations-')
 missed = 0
-hist=open('app/ui/history.c').read()
+# Include the resident trim in the temporary source so it too can be mutated.
+hist=open('app/ui/history.c').read().replace(
+    '#include "../../modules/resident/history_budget.c"',
+    open('modules/resident/history_budget.c').read())
 def run(name, safefile, cards_src, hist_src=None):
     global missed
     open(tmp+'/safefile.c','w').write(safefile)
@@ -80,7 +83,7 @@ def run(name, safefile, cards_src, hist_src=None):
     wrap=['-Wl,--wrap=stat,--wrap=fopen']   # SD errors on one file (io_errors.c, cards.c)
     for test, extra, link in (('check', [], []), ('io_errors', [], ['-Wl,--wrap=stat,--wrap=fopen,--wrap=nanosleep']),
                               ('cards', [tmp+'/cards.c', tmp+'/history.c','app/ui/bb_final.c'], wrap),
-                              ('history', [tmp+'/history.c'], [])):
+                              ('history', [tmp+'/history.c'], ['-DBBP_ROOT="."'])):
         r=subprocess.run(flags+['tests/app/save/'+test+'.c',tmp+'/safefile.c',*extra,*link,'-o',tmp+'/t'],capture_output=True,text=True)
         if r.returncode: print(name,'BUILD FAIL',r.stderr[:300]); missed += 1; return
         caught |= subprocess.run([tmp+'/t'],capture_output=True,text=True).returncode != 0

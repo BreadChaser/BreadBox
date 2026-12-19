@@ -5,6 +5,13 @@
 #include "doodle.h"
 #include "safefile.h"
 #include "ui_style.h"
+#include "r15_chrome.h"
+
+_Static_assert(UI_CARD_Z_RULE < UI_CARD_Z_SELECT && UI_CARD_Z_SELECT + UI_Z_STEP < UI_CARD_Z_DOODLE &&
+               UI_CARD_Z_DOODLE < UI_Z_TEXT, "card ink must clear both marker and edge");
+_Static_assert(UI_LIST_EDGE_Z < UI_LIST_Z_DOODLE && UI_LIST_Z_DOODLE < UI_Z_TEXT, "list ink");
+_Static_assert(R15_Z_FRAME < R15_Z_ROW_MARK && R15_Z_ROW_MARK < UI_CARD_Z_DOODLE_R15 &&
+               UI_CARD_Z_DOODLE_R15 < R15_Z_RAIL && UI_CARD_Z_DOODLE_R15 < R15_Z_TEXT, "notebook ink");
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
@@ -191,8 +198,11 @@ static void damaged(void)
 	fwrite(f, 1, sizeof(f), w); fclose(w);
 	CHECK(!doodle_load(&b, "settings/customize") && doodle_empty(&b));
 	struct stat st;
-	CHECK(stat(path, &st) == 0);
-	remove(path);
+	CHECK(!b.blocked && stat(path, &st) != 0);
+	char bad[SAFE_PATH_CAP + 5];
+	snprintf(bad, sizeof(bad), "%s.bad", path);
+	CHECK(slurp(bad, (char *)b.file, sizeof(b.file)) == sizeof(f) && !memcmp(b.file, f, sizeof(f)));
+	remove(bad);
 }
 
 static void undo_and_full(void)
@@ -298,7 +308,12 @@ static void power_cuts(void)
 			others_put();
 			if (kind != 1) { static doodle_t w; w = old; CHECK(doodle_save(&w)); }
 			static doodle_t saving;
-			if (kind == 2) { saving = old; doodle_clear(&saving); } else saving = now;
+			if (kind == 1) saving = now;
+			else {
+				CHECK(doodle_load(&saving, keys[0]));
+				if (kind == 2) doodle_clear(&saving);
+				else circle(&saving, DOODLE_SHARP, 200, 120, 25, NULL);
+			}
 			saving.changed = true;
 			ios = 0;
 			volatile bool finished = false;
@@ -317,7 +332,7 @@ static void power_cuts(void)
 			// the app's own route after a restart: list the folder, then read the page only if the listing says so
 			doodle_index_scan();
 			const bool got = doodle_index_maybe(keys[0]) && doodle_load(&back, keys[0]);
-			if (!got) doodle_init(&back, keys[0]);
+			if (!got && !doodle_index_maybe(keys[0])) doodle_init(&back, keys[0]);
 			{   // the cut left no <page>.bbd: the drawing came back from the crash-safe copy, through the listing
 				char main_name[SAFE_PATH_CAP];
 				struct stat st;
@@ -333,7 +348,9 @@ static void power_cuts(void)
 			}
 			others_check();
 			// and the next save after the cut puts the new drawing in place
+			CHECK(!back.blocked);   // a torn first file was set aside automatically
 			saving = kind == 2 ? old : now;
+			saving.loaded = got;
 			if (kind == 2) doodle_clear(&saving);
 			saving.changed = true;
 			CHECK(doodle_save(&saving));
@@ -393,12 +410,14 @@ static void long_names(void)
 	CHECK(doodle_save(&a));
 	CHECK(doodle_load(&b, one) && b.strokes == 1);
 	CHECK(!doodle_load(&b, two) && doodle_empty(&b));
-	doodle_clear(&b); doodle_init(&b, one); b.changed = true; CHECK(doodle_save(&b));
+	doodle_init(&b, one); b.changed = true; CHECK(!doodle_save(&b));
+	CHECK(doodle_load(&b, one));
+	doodle_clear(&b); CHECK(doodle_save(&b));
 }
 
 // Drawing mode's input: only a touch that starts on the page draws; the tray, the opening tap and buttons never do.
-enum { T = 1 << 20, B = 2, Y = 2048, L = 512, R = 256 };
-static const doodle_keys keys = { T, B, Y, L, R };
+enum { T = 1 << 20, B = 2, Y = 2048, X = 1024, L = 512, R = 256 };
+static const doodle_keys keys = { T, B, Y, L, R, X };
 static int step(doodle_editor *e, uint32_t down, uint32_t held, int x, int y, bool *first)
 {
 	return doodle_editor_step(e, &keys, down, held, x, y, first);
@@ -417,6 +436,8 @@ static void routing(void)
 	CHECK(step(&e, T, T, 100, 100, &first) == DOODLE_DO_DRAW && first);
 	CHECK(step(&e, 0, T, 110, 105, &first) == DOODLE_DO_DRAW && !first);
 	CHECK(step(&e, 0, T, 110, 230, &first) == DOODLE_DO_DRAW && !first);
+	CHECK(step(&e, X, T | X, 110, 230, &first) == DOODLE_DO_ERASE_PAGE && e.lift && !e.pen);
+	CHECK(step(&e, 0, T, 110, 105, &first) == DOODLE_DO_DRAW && first);
 	CHECK(step(&e, 0, 0, 0, 0, &first) == DOODLE_DO_NOTHING && e.lift && !e.pen);
 	// a touch that starts on the tray picks a tool and never draws, even dragged up onto the page
 	CHECK(step(&e, T, T, 96, 220, &first) == DOODLE_DO_TOOL && e.tool == DOODLE_SHARP);
@@ -497,6 +518,32 @@ static void card_full(void)
 	doodle_clear(&b); CHECK(doodle_save(&b));
 }
 
+static void recover_drawing(void)
+{
+	static doodle_t saved, page;
+	char path[SAFE_PATH_CAP], other[SAFE_PATH_CAP + 8];
+	doodle_path(path, sizeof(path), "collection");
+	doodle_init(&saved, "collection");
+	circle(&saved, DOODLE_SOFT, 40, 40, 5, NULL);
+	CHECK(doodle_save(&saved));
+	for (int src = SAFE_BACKUP; src <= SAFE_TEMP; src++) {
+		CHECK(safe_candidate_path(other, path, src) && !rename(path, other));
+		put(path, "torn");
+		CHECK(doodle_load(&page, "collection") && page.loaded && !page.blocked);
+		CHECK(!memcmp(saved.file, page.file, sizeof(page.file)));
+		CHECK(!rename(other, path));
+	}
+	put(path, "torn");
+	CHECK(!doodle_load(&page, "collection") && !page.blocked);
+	snprintf(other, sizeof(other), "%s.bad", path);
+	char got[8];
+	CHECK(slurp(other, got, sizeof(got)) == 4 && !memcmp(got, "torn", 4));
+	circle(&page, DOODLE_SOFT, 50, 50, 5, NULL);
+	CHECK(doodle_save(&page) && doodle_load(&saved, "collection") && saved.strokes == 1);
+	CHECK(slurp(other, got, sizeof(got)) == 4 && !memcmp(got, "torn", 4));
+	doodle_clear(&saved); CHECK(doodle_save(&saved)); remove(other);
+}
+
 // Files that are not a drawing: too big, too small, a header or stroke that lies (with a correct check).
 static void bad_files(void)
 {
@@ -511,7 +558,8 @@ static void bad_files(void)
 		memset(f, 0, sizeof(f));
 		memcpy(f, a.file, DOODLE_FILE_BYTES);
 		FILE *w = fopen(path, "wb"); CHECK(w); fwrite(f, 1, sizes[i], w); fclose(w);
-		CHECK(!doodle_load(&b, "game/bad") && doodle_empty(&b));
+		CHECK(!doodle_load(&b, "game/bad") && doodle_empty(&b) && !b.blocked);
+		CHECK(access(path, F_OK) != 0);
 	}
 	remove(path);
 	const unsigned at = DOODLE_HEAD + 1 + a.file[DOODLE_HEAD];   // the first stroke
@@ -711,7 +759,9 @@ static void listing_memory(void)
 	CHECK(doodle_index_count() == 1 && doodle_index_maybe("game/x"));   // a leftover copy counts: the load decides
 	static doodle_t a;
 	CHECK(!doodle_load(&a, "game/x") && doodle_empty(&a));
-	CHECK(doodle_clear_all() == 1 && files_in(root) == 0);
+	CHECK(!a.blocked && doodle_clear_all() == 0 && files_in(root) == 1);
+	doodle_index_scan();
+	CHECK(doodle_index_count() == 0);   // .tmp.bad is preserved, never a page
 	snprintf(name, sizeof(name), "%s/ 1234567.bbd", root); put(name, "x");   // not a page name
 	snprintf(name, sizeof(name), "%s/+1234567.bbd", root); put(name, "x");
 	snprintf(name, sizeof(name), "%s/0x123456.bbd", root); put(name, "x");
@@ -766,6 +816,7 @@ int main(void)
 	routing();
 	memory_fallback();
 	card_full();
+	recover_drawing();
 	bad_files();
 	check_value();
 	long_moves();

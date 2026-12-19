@@ -21,8 +21,8 @@ int main(int argc, char **argv)
 	bb_later_file *r = calloc(1, sizeof(*r));
 	assert(r);
 	r->path = "later_lifetime_no_such_file";
-	bb_later(slow_job, NULL);   /* holds the thread, so the read below is still queued when it is cancelled */
-	bb_later_read(r);
+	bb_later(BB_JOB_STATE, slow_job, NULL);   /* holds the thread, so the read below is still queued when it is cancelled */
+	bb_later_read(BB_JOB_ROOM_READ, r);
 	bb_later_cancel(r);
 	assert(bb_later_state(r) == BB_LATER_FAILED);
 	if (freed) {

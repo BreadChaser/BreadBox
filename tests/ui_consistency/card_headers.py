@@ -105,8 +105,9 @@ int main(void) {
 def audit():
     failures = []
     paper=(root/'app/ui/ui_card.c').read_text()
-    sheet=function('room_sheet_begin',paper)
-    if 'ui_card_header(ui_text_ex,UI_CARD_TEXT_X' not in sheet:
+    sheet=function('room_sheet_with_look',paper)
+    if ('room_sheet_with_look(' not in function('room_sheet_begin',paper) or
+            'ui_card_header(ui_text_ex,UI_CARD_TEXT_X' not in sheet):
         failures.append('Room sheet must draw its title through the shared header')
     for name in ('ui_card_draw_body','ui_room_card_art','ui_room_card_text'):
         if 'room_sheet_begin(' not in function(name,paper):

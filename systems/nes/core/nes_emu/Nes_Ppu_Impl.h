@@ -176,10 +176,10 @@ private:
 inline void Nes_Ppu_Impl::set_nt_banks( int bank0, int bank1, int bank2, int bank3 )
 {
 	uint8_t* nt_ram = impl->nt_ram;
-	nt_banks [0] = &nt_ram [bank0 * 0x400];
-	nt_banks [1] = &nt_ram [bank1 * 0x400];
-	nt_banks [2] = &nt_ram [bank2 * 0x400];
-	nt_banks [3] = &nt_ram [bank3 * 0x400];
+	nt_banks [0] = &nt_ram [(bank0 & 3) * 0x400]; // four pages exist
+	nt_banks [1] = &nt_ram [(bank1 & 3) * 0x400]; // four pages exist
+	nt_banks [2] = &nt_ram [(bank2 & 3) * 0x400]; // four pages exist
+	nt_banks [3] = &nt_ram [(bank3 & 3) * 0x400]; // four pages exist
 }
 
 inline int Nes_Ppu_Impl::map_palette( int addr )
@@ -239,7 +239,7 @@ inline void Nes_Ppu_Impl::begin_frame()
 {
 	palette_changed = 0x18;
 	palette_size = 0;
-	palette_offset = palette_begin * 0x01010101;
+	palette_offset = (unsigned long) palette_begin * 0x01010101;
 	addr_inc = w2000 & 4 ? 32 : 1;
 }
 

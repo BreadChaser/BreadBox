@@ -2,6 +2,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "gba_cart.h"
+#include "bb_paths.h"
+#include "gba_paths.h"
 #include "bb_after_game.h"
 #include "gba_sd_stamp.h"
 #include "cold_code.h"
@@ -9,6 +11,12 @@
 #include <3ds.h>
 #include "gba_cart_vfs.h"
 #include "gba_saveid.h"
+#include "safefile.h"
+#define open_read_zip safe_zip_open
+#define CART_READ_CANCELED() safe_read_cancelled(NULL)
+#else
+#define open_read_zip unzOpen64
+#define CART_READ_CANCELED() false
 #endif
 
 #include <stdio.h>
@@ -87,7 +95,7 @@ static int valid_header(const unsigned char h[192])
     return nintendo_header(h) || mgba_rom(h);
 }
 
-/* THE LOOSE-HEADER FILE (issue #9; reviews of f4578dda..e04287ac), the one predicate every save-adoption path consults
+/* THE LOOSE-HEADER FILE (issue #9), the one predicate every save-adoption path consults
  * (tools/architecture/loose-header-guard.py lists and enforces them): a file listed only by mGBA's rule, not by the
  * Nintendo check (a ROM hack that renamed its title without fixing the complement, or has no logo). It ADOPTS no old
  * save (no replacement inheritance, no 0.9.4 or file-name save, no Continue or postcard), is ASKED nothing, MARKS
@@ -128,6 +136,25 @@ static gba_cart_result zip_find(unzFile z, int *is_gba, unz_file_info64 *chosen,
 
 /* Keep decompression bounded even when the stored game has trailing data. */
 #define ARCHIVE_ROM_LIMIT (512u * 1024u * 1024u)
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+/* Read only. The import overlay drains the member and checks both closes. */
+BB_MENU_CODE void *gba_cart_import_zip(const char *path, uint64_t *size)
+{
+    unzFile zip = unzOpen64(path);
+    if (!zip) return NULL;
+    unz_file_info64 info;
+    unz64_file_pos pos;
+    int has;
+    if (zip_find(zip, &has, &info, &pos) == GBA_CART_OK && has && !(info.flag & 1) &&
+        info.uncompressed_size >= 192 && info.uncompressed_size <= ARCHIVE_ROM_LIMIT &&
+        unzGoToFilePos64(zip, &pos) == UNZ_OK && unzOpenCurrentFile(zip) == UNZ_OK) {
+        *size = info.uncompressed_size;
+        return zip;
+    }
+    unzClose(zip);
+    return NULL;
+}
+#endif
 /* The extracted copy is written through this buffer, its full size reserved first. On the Old 3DS
  * a 32 MiB file written in small stdio pieces takes 140-220 s (one SD allocation per piece, slower
  * as the file grows); with a 256 KiB buffer it takes about 6 s (sd-bench, 2026-11-20). */
@@ -254,7 +281,7 @@ static bool cart_header(const char *path, unsigned char header[192], bool catalo
         return ok;
     }
     if (suffix_eq(path, ".zip")) {
-        unzFile z = unzOpen64(path);
+        unzFile z = open_read_zip(path);
         unz_file_info64 fi;
         int has;unz64_file_pos pos;
         if (!z) return false;
@@ -298,29 +325,37 @@ void gba_cart_forget_extraction(const char *path)
 }
 static int ensure_cache(void)
 {
-    const char *dirs[]={"sdmc:/3ds","sdmc:/3ds/BreadBox","sdmc:/3ds/BreadBox/cache",GBA_CART_CACHE_DIR};
+    char rom_dir[160];
+    bbp_path(rom_dir,sizeof(rom_dir),BBP_ROM_CACHE_DIR,BBP_GAME(GBA_SYSTEM_ID,NULL),0,NULL);
+    const char *dirs[]={BBP_PARENT_DIR,BBP_ROOT,BBP_CACHE_DIR,rom_dir};
     for(unsigned i=0;i<sizeof(dirs)/sizeof(*dirs);i++)
         if(mkdir(dirs[i],0777) && errno!=EEXIST)return 0;
-    remove("sdmc:/3ds/BreadBox/cache/game.gba"); /* obsolete single-slot cache */
-    DIR *d=opendir(GBA_CART_CACHE_DIR);struct dirent *e;
+    remove(BBP_OBSOLETE_ROM_FILE); /* obsolete single-slot cache */
+    DIR *d=opendir(rom_dir);struct dirent *e;
     if(d){while((e=readdir(d))) {
         if(strlen(e->d_name)==25 && !strcmp(e->d_name+16,".gba.part") &&
            strspn(e->d_name,"0123456789abcdef")==16) {
-            char part[180];snprintf(part,sizeof(part),GBA_CART_CACHE_DIR "/%.25s",e->d_name);remove(part);
+            char part[180],stem[26];snprintf(stem,sizeof(stem),"%.25s",e->d_name);bbp_path(part,sizeof(part),BBP_ROM_CACHE,BBP_GAME(GBA_SYSTEM_ID,stem),0,NULL);remove(part);
         }
     }closedir(d);}
 
     return 1;
 }
 static bool same_file(const struct stat *, const struct stat *);
-static bool hash_zip(const char *path,gba_cart_id *id);
+/* A full hash can be cancelled: the Continue and Settings workers (folder builds)
+ * and a shortcut start's search pass their own callback. */
+#define HASH_CANCEL_PARAMS ,bool (*cancel)(void *),void *arg
+#define HASH_CANCEL_ARGS ,cancel,arg
+#define HASH_NO_CANCEL ,NULL,NULL
+#define HASH_CANCELLED (cancel && cancel(arg))
+static bool hash_zip(const char *path,gba_cart_id *id HASH_CANCEL_PARAMS);
 static bool cart_hash_add(gba_cart_hash *hash, const void *bytes, size_t count, bool checksum);
 static bool cart_hash_finish(gba_cart_hash *hash, gba_cart_id *id, const uint32_t *verified_crc);
 static bool hash_stored_prefix(unzFile zip, unz64_file_pos *pos, gba_cart_id *id);
 static bool zip_cache_matches(const char *zip,const char *raw)
 {
     gba_cart_id source, copy;
-    return hash_zip(zip,&source) && gba_cart_identify(raw,&copy) &&
+    return hash_zip(zip,&source HASH_NO_CANCEL) && gba_cart_identify(raw,&copy) &&
         !memcmp(source.digest,copy.digest,sizeof(source.digest));
 }
 
@@ -339,7 +374,8 @@ static void cache_identity(const char *path,const struct stat *st,const unz_file
         path);
     uint64_t hash=UINT64_C(14695981039346656037);
     for(const unsigned char *p=(const unsigned char *)identity;*p;p++)hash=(hash^*p)*UINT64_C(1099511628211);
-    snprintf(cached_rom,sizeof(cached_rom),GBA_CART_CACHE_DIR "/%016llx.gba",(unsigned long long)hash);
+    char stem[17];snprintf(stem,sizeof(stem),"%016llx",(unsigned long long)hash);
+    bbp_path(cached_rom,sizeof(cached_rom),BBP_ROM_CACHE,BBP_GAME(GBA_SYSTEM_ID,stem),0,".gba");
 }
 static int cache_hit(const char *identity,unsigned long long bytes)
 {
@@ -390,12 +426,14 @@ static bool check_cached_zip(const char *path, unzFile zip, unz64_file_pos *pos,
 static int cache_room(unsigned long long incoming)
 {
     (void)incoming;
-    DIR *d=opendir(GBA_CART_CACHE_DIR);if(!d)return 0;
+    char rom_dir[160];
+    bbp_path(rom_dir,sizeof(rom_dir),BBP_ROM_CACHE_DIR,BBP_GAME(GBA_SYSTEM_ID,NULL),0,NULL);
+    DIR *d=opendir(rom_dir);if(!d)return 0;
     struct dirent *e;int ok=1;
     while((e=readdir(d))) {
         size_t n=strlen(e->d_name);
         if(n!=20 || strcmp(e->d_name+16,".gba") || strspn(e->d_name,"0123456789abcdef")!=16)continue;
-        char file[180],meta[190];snprintf(file,sizeof(file),GBA_CART_CACHE_DIR "/%.20s",e->d_name);
+        char file[180],meta[190],stem[21];snprintf(stem,sizeof(stem),"%.20s",e->d_name);bbp_path(file,sizeof(file),BBP_ROM_CACHE,BBP_GAME(GBA_SYSTEM_ID,stem),0,NULL);
         if(!strcmp(file,cached_rom))continue;
         snprintf(meta,sizeof(meta),"%s.meta",file);
         if(remove(file))ok=0;
@@ -411,6 +449,8 @@ static gba_cart_result prepare(const char *path, const char **rom_path, gba_cart
     *rom_path = NULL;
     if (suffix_eq(path, ".7z")) return GBA_CART_UNSUPPORTED;
     if (suffix_eq(path, ".gba")) {
+        /* A sampled hit can skip header preparation, never the full
+         * cartridge check in gba_cart_launch_identify. */
         if (expected && gba_cart_cached_for_launch(path,expected)) {
             *verified_hit=true;
             *rom_path=path;
@@ -518,7 +558,7 @@ gba_cart_result gba_cart_prepare_progress(const char *path,const char **rom_path
     gba_cart_result result=gba_cart_prepare_verified(path,rom_path,&expected,&hit,
                                                      progress?gba_launch_progress_extract:NULL);
     if(result==GBA_CART_OK)gba_cart_launch_begin(path,*rom_path,&expected,hit,progress?gba_launch_progress_check:NULL);
-    if(hit)gba_launch_progress_quiet();   /* a known cartridge: no card unless old saves are copied */
+    if(hit)gba_launch_progress_quiet();   /* skip preliminary steps until the full check starts */
     return result;
 #else
     return prepare(path,rom_path,NULL,NULL,progress);
@@ -573,7 +613,6 @@ const char *gba_cart_error(gba_cart_result r)
 }
 
 /* Reproduce the 0.9.4 lookup key without trusting its old owner records. */
-#define FP_DIR "sdmc:/3ds/BreadBox/cache/gba-id"
 #define FP_BLOCK 4096u
 #define FP_SAMPLES 5u
 static void fp32(unsigned char *p, uint32_t v)
@@ -632,7 +671,8 @@ static bool cache_key(FILE *f,const char *source,const struct stat *st,host_cach
     /* Two successive ZIP extracts can have distinct names but reuse the
      * same inode, size and coarse timestamps after the first is evicted. */
     for(p=(const unsigned char *)source;*p;p++)hash=(hash^*p)*UINT64_C(1099511628211);
-    snprintf(path,160,FP_DIR "/%016llx.crc-fletcher64",(unsigned long long)hash);
+    char stem[17];snprintf(stem,sizeof(stem),"%016llx",(unsigned long long)hash);
+    bbp_path(path,160,BBP_ID_CACHE,BBP_GAME(GBA_SYSTEM_ID,stem),0,".crc-fletcher64");
     return true;
 }
 static bool identity_cache_read(const char *path,const host_cache *key,gba_cart_id *id)
@@ -649,7 +689,9 @@ static bool identity_cache_read(const char *path,const host_cache *key,gba_cart_
 }
 static void identity_cache_write(const char *path,host_cache *record,const gba_cart_id *id)
 {
-    const char *dirs[]={"sdmc:/3ds","sdmc:/3ds/BreadBox","sdmc:/3ds/BreadBox/cache",FP_DIR};
+    char id_dir[160];
+    bbp_path(id_dir,sizeof(id_dir),BBP_ID_CACHE_DIR,BBP_GAME(GBA_SYSTEM_ID,NULL),0,NULL);
+    const char *dirs[]={BBP_PARENT_DIR,BBP_ROOT,BBP_CACHE_DIR,id_dir};
     for(size_t i=0;i<sizeof(dirs)/sizeof(*dirs);i++)
         if(mkdir(dirs[i],0777) && errno!=EEXIST)return;
     record->id=*id;
@@ -720,7 +762,8 @@ static bool path_cache_name(const char *path, char name[160])
     if(!gba_cart_is_path(path) || strlen(path)>=sizeof(((path_cache *)0)->path))return false;
     uint64_t hash=UINT64_C(14695981039346656037);
     for(const unsigned char *p=(const void *)path;*p;p++)hash=(hash^*p)*UINT64_C(1099511628211);
-    return snprintf(name,160,FP_DIR "/%016llx.hint-v2",(unsigned long long)hash)<160;
+    char stem[17];snprintf(stem,sizeof(stem),"%016llx",(unsigned long long)hash);
+    return bbp_path(name,160,BBP_ID_CACHE,BBP_GAME(GBA_SYSTEM_ID,stem),0,".hint-v2")<160;
 }
 
 static bool read_hint(const char *name,const char *path,path_cache *cache,uint64_t *stamp,bool *missing)
@@ -740,11 +783,9 @@ static bool read_hint(const char *name,const char *path,path_cache *cache,uint64
         cache->cart.size>=192 && cache->cart.size<=GBA_CART_MAX_BYTES && valid_header(cache->cart.header);
 }
 
-/* A launch can open the saves for writing, so it also reads the header, one
- * window in the middle of every MiB and the tail: a same-size replacement
- * that keeps the FAT time and the five legacy windows must also keep these.
- * About 34 more short reads for 32 MiB on the same open file. Cold: it must
- * not move the pinned frontend code. */
+/* Strict sampled hint (header, one window in the middle of every MiB, tail,
+ * and 7-day full-check expiry). Used by launches, settings, library peers and
+ * cached-ZIP checks. Cold: must not move pinned code. */
 #define FP_DENSE_STRIDE (1024u*1024u)
 #define FP_FULL_CHECK_SECONDS (7*24*60*60)
 static PSX3D_COLD bool dense_windows(int fd,uint64_t size,size_t span,unsigned char *buf,uint32_t *dense)
@@ -782,7 +823,8 @@ static bool disk_sample(const char *path,uint64_t size,uint64_t stamp,uint32_t *
     size_t span=size<sizeof(buf)?(size_t)size:sizeof(buf);
     for(unsigned i=0;ok && i<FP_SAMPLES;i++) {
         uint64_t at=(size-span)*i/(FP_SAMPLES-1);
-        ok=at<=LONG_MAX && lseek(fd,(off_t)at,SEEK_SET)==(off_t)at && read(fd,buf,span)==(ssize_t)span;
+        ok=!CART_READ_CANCELED() && at<=LONG_MAX && lseek(fd,(off_t)at,SEEK_SET)==(off_t)at &&
+           !CART_READ_CANCELED() && read(fd,buf,span)==(ssize_t)span;
         if(ok)windows[i]=crc32(0,buf,span);
     }
     if(ok && dense)ok=dense_windows(fd,size,span,buf,dense);
@@ -832,13 +874,12 @@ bool gba_cart_cached_for_launch(const char *path,gba_cart_id *id)
     return cached(path,id,true,NULL);
 }
 
-/* Stage, read back and put a hint in place. One writer at a time: the launch thread, or the save service's later
- * thread after a game, which a launch always waits for (bb_save_settle). missing: the hint's first read
+/* Stage, read back and put a hint in place. missing: the hint's first read
  * found no such file, so there is no current hint to keep as .bak and nothing to look up again (each lookup walks
  * cache/gba-id, which holds a hint per cartridge ever checked, before a GBA game's first frame). The folders are made
  * only when the stage cannot be created for want of them. A .bak an older interrupted write left beside a missing hint is
  * never read; the next rewrite of the hint removes it. */
-static BB_MENU_CODE void write_hint(const char *name,const char *path,const path_cache *cache,uint64_t extract_stamp,
+static __attribute__((noinline, section(".bb_menu.text.sd_write_hint"))) void write_hint(const char *name,const char *path,const path_cache *cache,uint64_t extract_stamp,
                                     bool missing)
 {
     char tmp[176],bak[176];
@@ -849,7 +890,9 @@ static BB_MENU_CODE void write_hint(const char *name,const char *path,const path
     snprintf(bak,sizeof(bak),"%s.bak",name);
     FILE *f=fopen(tmp,"wb");
     if(!f && errno==ENOENT) {
-        const char *dirs[]={"sdmc:/3ds","sdmc:/3ds/BreadBox","sdmc:/3ds/BreadBox/cache",FP_DIR};
+        char id_dir[160];
+        bbp_path(id_dir,sizeof(id_dir),BBP_ID_CACHE_DIR,BBP_GAME(GBA_SYSTEM_ID,NULL),0,NULL);
+        const char *dirs[]={BBP_PARENT_DIR,BBP_ROOT,BBP_CACHE_DIR,id_dir};
         for(size_t i=0;i<sizeof(dirs)/sizeof(*dirs);i++)
             if(mkdir(dirs[i],0777) && errno!=EEXIST)return;
         f=fopen(tmp,"wb");
@@ -917,9 +960,14 @@ static BB_MENU_CODE void store_hint(const path_cache *cache,uint64_t extract_sta
     uint64_t old_stamp;
     bool missing;
     if(!path_cache_name(cache->path,name))return;
+    /* Setup can overlap a settings or shortcut lookup. Never share a staging file or
+     * block a menu on a cache write. Losing a hint only costs a future full read. */
+    static unsigned storing BB_LATE_BSS;
+    if(__atomic_exchange_n(&storing,1,__ATOMIC_ACQUIRE))return;
     bool exists=read_hint(name,cache->path,&old,&old_stamp,&missing);
-    if(exists && extract_stamp==old_stamp && !memcmp(cache,&old,sizeof(old))) {retain_hint(&old);return;}
-    write_hint(name,cache->path,cache,extract_stamp,missing);
+    if(exists && extract_stamp==old_stamp && !memcmp(cache,&old,sizeof(old)))retain_hint(&old);
+    else write_hint(name,cache->path,cache,extract_stamp,missing);
+    __atomic_store_n(&storing,0,__ATOMIC_RELEASE);
 }
 
 static void remember(const char *path,const gba_cart_id *id,const char *extract)
@@ -977,12 +1025,17 @@ void gba_cart_remember_archive(const char *path,const char *extract,const gba_ca
     remember(path,id,extract);
 }
 
-bool gba_cart_identify_peer(const char *path,gba_cart_id *id)
+BB_MENU_CODE bool gba_cart_identify_peer_cancel(const char *path,gba_cart_id *id,bool (*cancel)(void *),void *arg)
 {
     if(gba_cart_cached_for_launch(path,id))return true;
-    if(!gba_cart_identify(path,id))return false;
+    if(!gba_cart_identify_cancel(path,id,cancel,arg))return false;
     gba_cart_remember(path,id);
     return true;
+}
+
+bool gba_cart_identify_peer(const char *path,gba_cart_id *id)
+{
+    return gba_cart_identify_peer_cancel(path,id,NULL,NULL);
 }
 
 static size_t raw_read(void *arg,unsigned char *data,size_t bytes)
@@ -1093,7 +1146,33 @@ bool gba_cart_hash_finish(gba_cart_hash *hash,gba_cart_id *id)
     return cart_hash_finish(hash,id,NULL);
 }
 
-static bool hash_cart(void *source,size_t (*read)(void *,unsigned char *,size_t),gba_cart_id *id)
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+#ifdef __3DS__
+extern bool bb_slot_check_poll(unsigned done,unsigned total);
+#else
+extern bool bb_slot_check_poll(unsigned done,unsigned total) __attribute__((weak));
+#endif
+typedef struct { unsigned done,total; bool back; } menu_read;
+static BB_MENU_CODE bool menu_cancel(void *arg)
+{
+    menu_read *m=arg;
+    return m->back=!bb_slot_check_poll(m->done,m->total);
+}
+static BB_MENU_CODE bool checkpoint(unsigned done,unsigned total HASH_CANCEL_PARAMS)
+{
+    if(cancel==menu_cancel) {
+        menu_read *m=arg;
+        m->done=done;
+        m->total=total;
+    }
+    return HASH_CANCELLED;
+}
+#else
+#define checkpoint(...) HASH_CANCELLED
+#endif
+
+static bool hash_cart(void *source,size_t (*read)(void *,unsigned char *,size_t),gba_cart_id *id,
+                      uint64_t member_size HASH_CANCEL_PARAMS)
 {
     const size_t chunk=256*1024;
     unsigned char *buf=malloc(chunk);
@@ -1102,18 +1181,21 @@ static bool hash_cart(void *source,size_t (*read)(void *,unsigned char *,size_t)
     bool ok=hash!=NULL;
     for(size_t total=0;ok && total<id->size;) {
         size_t bytes=id->size-total<chunk?id->size-total:chunk;
-        ok=read(source,buf,bytes)==bytes && gba_cart_hash_add(hash,buf,bytes);
+        /* The first block already contains the header. Never drain the mapped window for a banked video. */
+        ok=!checkpoint(total,read==raw_read?id->size:(unsigned)member_size HASH_CANCEL_ARGS) &&
+           read(source,buf,bytes)==bytes &&
+           (total || !gba_cart_needs_banks(member_size,buf)) && gba_cart_hash_add(hash,buf,bytes);
         total+=bytes;
     }
     free(buf);
     return gba_cart_hash_finish(hash,ok?id:NULL);
 }
 
-static bool hash_zip(const char *path,gba_cart_id *id)
+static bool hash_zip(const char *path,gba_cart_id *id HASH_CANCEL_PARAMS)
 {
     struct stat before,after;
     if(stat(path,&before))return false;
-    unzFile zip=unzOpen64(path);
+    unzFile zip=open_read_zip(path);
     if(!zip)return false;
     unz_file_info64 info;
     unz64_file_pos pos;
@@ -1125,13 +1207,14 @@ static bool hash_zip(const char *path,gba_cart_id *id)
         memset(id,0,sizeof(*id));
         uint32_t mapped=gba_cart_mapped_bytes(info.uncompressed_size);
         id->size=mapped;
-        ok=hash_cart(zip,member_read,id) && !gba_cart_needs_banks(info.uncompressed_size,id->header);
+        ok=hash_cart(zip,member_read,id,info.uncompressed_size HASH_CANCEL_ARGS);
         /* CRC validation needs the complete ZIP member, including ignored bytes. */
         unsigned char tail[4096];
         uint64_t remaining=info.uncompressed_size-mapped;
         while(ok && remaining) {
             unsigned count=remaining<sizeof(tail)?(unsigned)remaining:sizeof(tail);
-            ok=unzReadCurrentFile(zip,tail,count)==(int)count;
+            ok=!checkpoint(info.uncompressed_size-remaining,info.uncompressed_size HASH_CANCEL_ARGS) &&
+                unzReadCurrentFile(zip,tail,count)==(int)count;
             remaining-=count;
         }
         if(ok)ok=unzReadCurrentFile(zip,tail,1)==0 &&
@@ -1147,13 +1230,14 @@ static bool hash_stored_prefix(unzFile zip, unz64_file_pos *pos, gba_cart_id *id
     if (unzGoToFilePos64(zip,pos)!=UNZ_OK || unzOpenCurrentFile(zip)!=UNZ_OK)
         return false;
     *id=(gba_cart_id){.size=GBA_CART_MAX_BYTES};
-    bool ok=hash_cart(zip,member_read,id);
+    bool ok=hash_cart(zip,member_read,id,id->size HASH_NO_CANCEL);
     return unzCloseCurrentFile(zip)==UNZ_OK && ok;
 }
 
-bool gba_cart_identify(const char *path,gba_cart_id *id)
+BB_MENU_CODE bool gba_cart_identify_cancel(const char *path,gba_cart_id *id HASH_CANCEL_PARAMS)
 {
-    if(suffix_eq(path,".zip"))return hash_zip(path,id);
+    if(HASH_CANCELLED)return false;
+    if(suffix_eq(path,".zip"))return hash_zip(path,id HASH_CANCEL_ARGS);
     if(!suffix_eq(path,".gba"))return false;
     FILE *f=fopen(path,"rb");
     if(!f)return false;
@@ -1169,7 +1253,7 @@ bool gba_cart_identify(const char *path,gba_cart_id *id)
 #endif
     if(ok && !hit) {
         id->size=gba_cart_mapped_bytes(before.st_size);
-        ok=hash_cart(f,raw_read,id) && !gba_cart_needs_banks(before.st_size,id->header) &&
+        ok=hash_cart(f,raw_read,id,before.st_size HASH_CANCEL_ARGS) &&
             (before.st_size>GBA_CART_MAX_BYTES || fgetc(f)==EOF) && !ferror(f);
     }
     if(ok)ok=!fstat(fileno(f),&after) && same_file(&before,&after) &&
@@ -1180,6 +1264,65 @@ bool gba_cart_identify(const char *path,gba_cart_id *id)
 #endif
     return ok;
 }
+
+bool gba_cart_identify(const char *path,gba_cart_id *id)
+{
+    return gba_cart_identify_cancel(path,id,NULL,NULL);
+}
+
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+
+/* Only this menu's last full read can be reused. A persistent preview, even one
+ * loaded into last_hint, cannot supply this answer. Never publish a menu hint
+ * to the launch, extraction or save code. */
+BB_MENU_CODE int gba_cart_menu_check(const char *path,gba_cart_id *id,bool launch)
+{
+#ifndef __3DS__
+    if(!bb_slot_check_poll)return gba_cart_identify(path,id);
+#endif
+#ifdef __3DS__
+    /* The library worker's read-only look never draws or polls input: its own cancel ends the read. */
+    if(safe_read_bound())return gba_cart_identify_cancel(path,id,safe_read_cancelled,NULL)?1:0;
+#endif
+    static path_cache *recent BB_LATE_BSS;
+    menu_read m={.total=1};
+    if(menu_cancel(&m))return -1;
+    if(!launch && recent && !strcmp(recent->path,path) && hint_matches(path,recent,true)) {
+        *id=recent->cart;
+        return menu_cancel(&m)?-1:1;
+    }
+    if(!gba_cart_identify_cancel(path,id,menu_cancel,&m))return m.back?-1:0;
+    if(!recent)recent=malloc(sizeof *recent);
+    uint64_t unused;
+    if(recent && !hint_record(path,id,NULL,recent,&unused))recent->path[0]=0;
+    m.done=m.total;
+    return menu_cancel(&m)?-1:1;
+}
+
+/* Fast owner proof for an existing .rom-owner record: opens path once, verifies mapped size,
+ * 192-byte header (inside window 0), and the 5-window legacy sample (~20 KiB total read). */
+BB_MENU_CODE bool gba_cart_sample_matches(const char *path,const gba_cart_id *expected)
+{
+    if(!path || !expected || !suffix_eq(path,".gba") || expected->size<192)return false;
+    int fd=open(path,O_RDONLY);
+    if(fd<0)return false;
+    struct stat st;
+    bool ok=!fstat(fd,&st) && S_ISREG(st.st_mode) && (uint64_t)st.st_size>=192 &&
+        gba_cart_mapped_bytes((uint64_t)st.st_size)==expected->size;
+    unsigned char buf[FP_BLOCK];
+    uint32_t windows[FP_SAMPLES];
+    uint32_t size=expected->size;
+    size_t span=size<sizeof(buf)?(size_t)size:sizeof(buf);
+    for(unsigned i=0;ok && i<FP_SAMPLES;i++) {
+        uint64_t at=(uint64_t)(size-span)*i/(FP_SAMPLES-1);
+        ok=at<=LONG_MAX && lseek(fd,(off_t)at,SEEK_SET)==(off_t)at && read(fd,buf,span)==(ssize_t)span;
+        if(ok && i==0 && memcmp(buf,expected->header,192))ok=false;
+        if(ok)windows[i]=crc32(0,buf,span);
+    }
+    if(close(fd))ok=false;
+    return ok && legacy_sample(size,windows)==expected->sample;
+}
+#endif
 
 bool gba_cart_fingerprint(const char *path,unsigned char h[192],uint32_t *crc)
 {

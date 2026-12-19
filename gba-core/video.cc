@@ -99,6 +99,7 @@ extern "C" void gba_stereo_config(u16 *right, unsigned strength) {
 extern "C" unsigned gba_stereo_flags(void) { return stereo_frame_flags; }
 extern "C" int gba_stereo_valid(void) { return stereo_right && stereo_strength && stereo_frame_different && stereo_admitted; }
 
+static void hole_frame_start(void);   // the 3D hole fill's per-frame state (below)
 static void stereo_frame_depths(void) {
   int prio[4], order[4], count=0, next[8]={0};
   for (int bg=0;bg<4;bg++) {
@@ -146,6 +147,7 @@ static void stereo_frame_depths(void) {
   }
   memset(stereo_votes,0,sizeof(stereo_votes));
   memset(stereo_obj_votes,0,sizeof(stereo_obj_votes));
+  hole_frame_start();
 }
 
 #define get_screen_pixels()   gba_screen_pixels
@@ -1951,6 +1953,18 @@ typedef enum
   BLEND_DARK,   // Same but with darken effecg
 } blendtype;
 
+static inline __attribute__((always_inline)) void record_backdrop_column(
+    u32 &columns, u32 top, u32 x) {
+  if (__builtin_expect(top == 0, 0)) {
+    u32 column = x >> 3;
+#if defined(ARM_ARCH) && !defined(__aarch64__)
+    // ARM otherwise hoists the variable shift into the opaque-pixel path.
+    asm volatile("" : "+r"(column));
+#endif
+    columns |= 1u << column;
+  }
+}
+
 // Applies blending (and optional brighten/darken) effect to a bunch of
 // color-indexed pixel pairs. Depending on the mode and the pixel target
 // number, blending, darken/brighten or no effect will be applied.
@@ -1958,8 +1972,8 @@ typedef enum
 // Bit 9 is set if the pixel belongs to a 1st target layer
 // Bit 10 is set if the pixel belongs to a 2nd target layer
 // Bit 11 is set if the pixel belongs to a ST-object
-template <blendtype bldtype, bool st_objs>
-static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
+template <blendtype bldtype, bool st_objs, bool stereo_mask=false>
+static u32 merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
   CPU_TIME(2);
   u32 bldalpha = read_ioreg(REG_BLDALPHA);
   u32 brightf = MIN(16, read_ioreg(REG_BLDY) & 0x1F);
@@ -1969,6 +1983,7 @@ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
   bool can_saturate = blend_a + blend_b > 16;
   if(cpu_blend)prepare_blend_products(blend_a,blend_b);
 
+  u32 backdrop_columns=0;
   if (can_saturate) {
     // If blending can result in saturation, we need to clamp output values.
     while (start < end) {
@@ -1978,7 +1993,8 @@ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
       // Otherwise, apply other color effects if 1st bit is set.
       bool force_blend = (pixpair & 0x04000800) == 0x04000800;
       bool do_blend    = (pixpair & 0x04000200) == 0x04000200;
-      if ((st_objs && force_blend) || (do_blend && bldtype == BLEND_ONLY)) {
+      if (stereo_mask ? ((pixpair&0x04000000) && (pixpair&0xa00)) :
+          ((st_objs && force_blend) || (do_blend && bldtype == BLEND_ONLY))) {
         // Top pixel is 1st target, pixel below is 2nd target. Blend!
         u32 sum;
         if(cpu_blend) sum=blend_products[0][pixpair&0x1ff]+blend_products[1][(pixpair>>16)&0x1ff];
@@ -2006,7 +2022,9 @@ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
         dst[start++] = effect_brightness_call(palette_ram_converted[pixpair & 0x1FF], brightf, bldtype == BLEND_BRIGHT);
       }
       else {
-        dst[start++] = palette_ram_converted[pixpair & 0x1FF];   // No effects
+        const u32 top=pixpair&511;
+        if (stereo_mask) record_backdrop_column(backdrop_columns, top, start);
+        dst[start++] = palette_ram_converted[top];   // No effects
       }
     }
   } else {
@@ -2014,7 +2032,8 @@ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
       u32 pixpair = src[start];
       bool do_blend    = (pixpair & 0x04000200) == 0x04000200;
       bool force_blend = (pixpair & 0x04000800) == 0x04000800;
-      if ((st_objs && force_blend) || (do_blend && bldtype == BLEND_ONLY)) {
+      if (stereo_mask ? ((pixpair&0x04000000) && (pixpair&0xa00)) :
+          ((st_objs && force_blend) || (do_blend && bldtype == BLEND_ONLY))) {
         // Top pixel is 1st target, pixel below is 2nd target. Blend!
         u32 sum;
         if(cpu_blend) sum=blend_products[0][pixpair&0x1ff]+blend_products[1][(pixpair>>16)&0x1ff];
@@ -2031,10 +2050,13 @@ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
         dst[start++] = effect_brightness_call(palette_ram_converted[pixpair & 0x1FF], brightf, bldtype == BLEND_BRIGHT);
       }
       else {
-        dst[start++] = palette_ram_converted[pixpair & 0x1FF];   // No effects
+        const u32 top=pixpair&511;
+        if (stereo_mask) record_backdrop_column(backdrop_columns, top, start);
+        dst[start++] = palette_ram_converted[top];   // No effects
       }
     }
   }
+  return backdrop_columns;
 }
 
 // Applies brighten/darken effect to a bunch of color-indexed pixels.
@@ -2676,6 +2698,70 @@ static const u8 active_layers[] = {
   0,
 };
 
+#include "stereo_hole.inc"
+
+static inline __attribute__((always_inline)) void stereo_restore_offsets(const u16 *scroll, const s32 *ax, const s32 *ay) {
+  for(unsigned bg=0;bg<4;bg++) write_ioreg(REG_BGxHOFS(bg),scroll[bg]);
+  memcpy(affine_reference_x,ax,2*sizeof(*ax));
+  memcpy(affine_reference_y,ay,2*sizeof(*ay));
+}
+
+// The compositor's alpha blend of one stacked row, with its own copy in the menu gap pool (flatten: the pinned compositor keeps
+// its inlined copies). The ST-object form gives the same pixels on a row without semi-transparent objects.
+__attribute__((noinline,flatten,optimize("O2"),section(".bb_menu.text.gba_hole_blend")))
+static u32 stereo_blend_row(u16 *out, u32 *pixels, unsigned first, unsigned last) {
+  return merge_blend<BLEND_ONLY,true,true>(first,last,out,pixels);
+}
+
+// Preserve the stacked rows only in the stereo blend path. They serve as
+// the compositor's ordinary temporary buffers and then as coverage input.
+HOLE_SLOT(window_rows) static void stereo_window_rows(u16 *left, u16 *right, const u16 *scroll,
+    const s32 *ax, const s32 *ay, const int *half, bool different, u16 dispcnt) {
+  const u16 blend=read_ioreg(REG_BLDCNT);
+  const bool indexed=different && hole_scan_row(read_ioreg(REG_VCOUNT)) &&
+    (dispcnt&0xe007)<3 && layer_count &&
+    ((blend&0xc0)==0x40) && (blend&0x3f) && (blend&0x3f00) &&
+    ((read_ioreg(REG_BLDALPHA)&0x1f1f)!=0x001f);
+  auto stacked=indexed ? static_cast<u32 (*)[240]>(__builtin_alloca(sizeof(u32[2][240]))) : nullptr;
+  u32 backdrop_columns[2];
+  // Opaque to the optimizer: constant arguments would make private copies of the compositor's pinned functions.
+  unsigned first=0, last=240, layers=0x3f;
+  asm("" : "+r"(first), "+r"(last), "+r"(layers));
+  for(int eye=-1;eye<=1;eye+=2) {
+    stereo_eye=eye;
+    if(eye==1 && !different) {
+      memcpy(right,left,240*sizeof(u16));
+      break;
+    }
+    for(unsigned bg=0;bg<4;bg++) {
+      const int shift=half[bg]*eye;
+      write_ioreg(REG_BGxHOFS(bg),(scroll[bg]-shift)&511);
+      if(bg>=2) {
+        affine_reference_x[bg-2]=ax[bg-2]-shift*(s16)read_ioreg(REG_BGxPA(bg));
+        affine_reference_y[bg-2]=ay[bg-2]-shift*(s16)read_ioreg(REG_BGxPC(bg));
+      }
+      stereo_obj_shift[bg]=half[4+bg]*eye;
+    }
+    u16 *out=eye<0 ? left : right;
+    if(indexed) {
+      u32 *pixels=stacked[eye>0];
+      tile_mode_renderers.stacked(first,last,pixels,layers);
+      backdrop_columns[eye>0]=stereo_blend_row(out,pixels,first,last);
+    } else {
+      render_scanline_window(out);
+    }
+  }
+  stereo_eye=0;
+  stereo_row_cache=false;
+  memset(stereo_obj_shift,0,sizeof(stereo_obj_shift));
+  stereo_restore_offsets(scroll,ax,ay);
+  if(indexed) {
+    if(backdrop_columns[0]|backdrop_columns[1]) stereo_hole_row(stacked,backdrop_columns);
+  } else if(different) {
+    stereo_hole_row();
+  }
+}
+
 void update_scanline(void)
 {
   CPU_TIME(0);
@@ -2767,31 +2853,17 @@ void update_scanline(void)
         (read_ioreg(REG_BGxCNT(bg))&0x40)) stereo_row_cache=false;
     bool plain=stereo_row_cache && !(dispcnt&0x6000) && !(read_ioreg(REG_BLDCNT)&0xc0) &&
         !obj_alpha_count[vcount];
-    if(plain && different) stereo_plain_row(screen_offset,stereo_right+vcount*240,
-        video_mode,scroll,ax,ay,half);
-    for(int eye=-1;(!plain || !different) && eye<=1;eye+=2) {
-      stereo_eye=eye;
-      if (eye==1 && !different) {
-        memcpy(stereo_right+vcount*240,screen_offset,240*sizeof(u16));
-        break;
-      }
-      for(unsigned bg=0;bg<4;bg++) {
-        int shift=half[bg]*eye;
-        write_ioreg(REG_BGxHOFS(bg),(scroll[bg]-shift)&511);
-        if(bg>=2) {
-          affine_reference_x[bg-2]=ax[bg-2]-shift*(s16)read_ioreg(REG_BGxPA(bg));
-          affine_reference_y[bg-2]=ay[bg-2]-shift*(s16)read_ioreg(REG_BGxPC(bg));
-        }
-        stereo_obj_shift[bg]=half[4+bg]*eye;
-      }
-      render_scanline_window(eye<0 ? screen_offset : stereo_right+vcount*240);
+    u16 *right=stereo_right+vcount*240;
+    if(plain && different) {
+      stereo_plain_row(screen_offset,right,video_mode,scroll,ax,ay,half);
+      stereo_row_cache=false;
+      stereo_restore_offsets(scroll,ax,ay);
+      memset(stereo_obj_shift,0,sizeof(stereo_obj_shift));
+      stereo_hole_row();
+    } else {
+      stereo_window_rows(screen_offset,right,scroll,ax,ay,half,different,dispcnt);
     }
     stereo_frame_different |= different;
-    stereo_eye=0; stereo_row_cache=false;
-    memset(stereo_obj_shift,0,sizeof(stereo_obj_shift));
-    for(unsigned bg=0;bg<4;bg++) write_ioreg(REG_BGxHOFS(bg),scroll[bg]);
-    memcpy(affine_reference_x,ax,sizeof(ax));
-    memcpy(affine_reference_y,ay,sizeof(ay));
   }
   } // CPU path: fallback or validation mode
 #ifdef GBA_STEREO_DEBUG

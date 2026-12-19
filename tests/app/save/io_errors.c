@@ -319,8 +319,19 @@ static void loads(void)
 // Writing over copies the card errs on, then a full card, a failed close or
 // failed renames: every original byte stays; an unreadable <name> is never
 // moved aside or renamed onto; an unreadable sole .tmp is never truncated.
+static void refuse_archive(const char *path, void *ctx) { (void)path; (void)ctx; }
 static void writes(void)
 {
+	clean();
+	snprintf(ctx, sizeof(ctx), "refused history move");
+	put("card", A, SIZE);
+	put("card.bak", B, SIZE);
+	safe_format_t blocked = FMT;
+	blocked.retire = refuse_archive;
+	CHECK(!safe_write("card", &blocked, N, true));
+	CHECK(content("card") == 'A' && content("card.bak") == 'B');
+	CHECK(safe_write("card", &FMT, N, true));
+	CHECK(content("card") == 'N' && content("card.bak") == 'A' && kept('B'));
 	for (int hook = 0; hook < 2; hook++)
 	for (size_t t = 0; t < 3; t++)
 		for (size_t e = 0; e < 2; e++)

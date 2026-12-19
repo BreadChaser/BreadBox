@@ -2,8 +2,8 @@
 #include <math.h>
 #include "stubs.h"
 
-typedef struct { u32 key; const char *label; u8 icon; bool active; } ui_button_t;
-enum { UI_ICON_NONE, UI_ICON_CHECK, UI_BAR_MAX = 6 };
+typedef struct ui_button { u32 key; const char *label; u8 icon; bool active; } ui_button_t;
+enum { UI_ICON_NONE, UI_ICON_CHECK, UI_ICON_CROSS, UI_ICON_TRASH, UI_BAR_MAX = 6 };   /* TRASH: the folder build's Earlier saves bar */
 #define UI_SWAP_MENU 0u
 void ui_begin(void);
 void ui_menu_top(void *ud);

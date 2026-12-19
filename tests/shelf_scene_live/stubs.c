@@ -9,9 +9,10 @@ NOTHING(C3D_AlphaTest) NOTHING(C3D_AlphaBlend)
 NOTHING(C3D_RenderTargetDelete) NOTHING(C3D_TexSetFilter) NOTHING(C3D_TexSetWrap)
 /* covers: nothing arrived, nothing on the card */
 NOTHING(covers_arriving) NOTHING(covers_cached_art_ready) NOTHING(covers_full) NOTHING(covers_get) NOTHING(covers_logo)
-NOTHING(covers_logo_due) NOTHING(covers_preload) NOTHING(covers_pump) NOTHING(covers_release_name) NOTHING(covers_return_offered)
+NOTHING(covers_logo_due) NOTHING(covers_preload) NOTHING(covers_shelf_preload_reach) NOTHING(covers_pump) NOTHING(covers_release_name) NOTHING(covers_return_offered)
 NOTHING(covers_return_waits) NOTHING(covers_small) NOTHING(covers_small_known) NOTHING(covers_small_settled) NOTHING(covers_spine_due)
 NOTHING(covers_spine_get) NOTHING(covers_spine_offer) NOTHING(covers_spine_on_card) NOTHING(covers_folder_for) NOTHING(covers_spine_clear)
+NOTHING(covers_spine_held)
 NOTHING(cover_game) NOTHING(spine_logo_bytes) NOTHING(spine_logo_identity) NOTHING(spine_logo_known_absent)
 /* the room's GPU side and the hands: nothing drawn, no clip */
 NOTHING(room_hands_camera) NOTHING(room_hands_draw) NOTHING(room_hands_light) NOTHING(room_hands_open) NOTHING(room_hands_use_track)

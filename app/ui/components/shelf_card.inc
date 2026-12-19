@@ -95,3 +95,78 @@ PSX3D_COLD bool shelf_card_details(const shelf_view *v, ui_text_fn text, const c
   text(NULL,UI_ROOM_SKETCH_X,UI_PAPER_TOP(UI_ROOM_NOTE_Y+i*UI_CARD_ROW,size),size,note_ink,UI_LOOK_ZERO,lines[i]);
  return count>UI_LOOK_ONE;
 }
+
+BB_MENU_CODE bool shelf_r15_draw_bottom(const shelf_view *v)
+{
+#ifdef __3DS__
+ if (!v) return false;
+ const bool fresh = v->notice && v->notice[UI_LOOK_ZERO] && v->t - v->notice_t < UI_LOOK_NOTICE_TIME;
+ char count_buf[UI_ROOM_FACTS_MAX];
+ if (v->level == SHELF_ALL) {
+  // The Collection wall: one clean row per shelf, the whole collection's size as the eyebrow.
+  shelf_wall_ctx wctx = { .v = v };
+  ui_format_games(count_buf, sizeof(count_buf), v->total);
+  r15_bar_card_draw_cb(NULL, "Collection", count_buf, fresh ? v->notice : NULL,
+                       v->nrows, v->hsel, shelf_wall_row, &wctx,
+                       shelf_wall_bar, SHELF_WALL_BUTTONS);
+  return true;
+ }
+ const shelf_row *row = &v->rows[v->row];
+ const shelf_box *b = row->n > UI_LOOK_ZERO ? &row->box[v->sel[v->row]] : NULL;
+ Tex3DS_SubTexture sub;
+ C3D_Tex *cov_tex = (b && b->cover >= UI_LOOK_ZERO) ? covers_get(b->cover, &sub) : NULL;
+ C2D_Image cov_img = { cov_tex, &sub };
+ const bool has_snap = b && (b->seconds > UI_LOOK_ZERO || b->last >= UI_CLOCK_EARLIEST);
+ r15_art_source art_src = (has_snap && cov_tex != NULL) ? R15_ART_SNAPSHOT
+                         : (cov_tex != NULL) ? R15_ART_COVER : R15_ART_SKETCH;
+ const void *img_ptr = cov_tex ? (const void *)&cov_img : NULL;
+ const bool card_out = v->pto == UI_LOOK_ONE || v->pull > UI_LOOK_OUT_THRESHOLD;
+ if (card_out && b) {
+  bool occ[R15_SLOT_PILL_COUNT] = { false, false, false };
+#if R15_SAVE_SLOTS
+  shelf_card_slots(b, occ);   /* the game's Slots.ini, read off the menu thread (never a disk guess) */
+  char slot_val[UI_ROOM_FACTS_MAX];
+#endif
+  const char *postcards = bb_card_postcards_value(b, shelf_card_launch_slot(&shelf_slots));
+  r15_row_view gc_rows[R15_GC_ROWS_MAX] = {
+   { "Continue", ">", false, false, true },
+   { "Play from postcard", postcards, false, *postcards != '>', false },
+#if R15_SAVE_SLOTS
+   bb_save_slots_row(slot_val, sizeof(slot_val), shelf_slots.displayed),
+#endif
+   bb_forwarder_shortcut_row(BB_CARD_SHORTCUT_NEW),
+  };
+  r15_draw_game_card_screen(b->title, art_src, img_ptr, shelf_slots.displayed, occ, b->fav,
+                            gc_rows, shelf_card_rows(), shelf_game_card_row);
+  return true;
+ }
+ // The System Shelf: the chosen game on its taped cover (never badged a save slot here), its title
+ // and facts on the ruled lines under the cover, the shelf's games as a list, and the scrolling
+ // A-Z thumb index beside the list.
+ const char *one = "", *two = "";
+ if (b) shelf_card_facts_shown(b, time(NULL), &one, &two);
+ ui_format_games(count_buf, sizeof(count_buf), row->n);
+ uint32_t mask = UI_LOOK_ZERO;
+ int active_letter = -UI_LOOK_ONE;
+ bool has_az = shelf_card_letters_on(v);
+ if (has_az && row->n > UI_LOOK_ZERO) {
+  int first[BB_LETTERS];
+  bb_library_letters(row, first);
+  for (int i = UI_LOOK_ZERO; i < BB_LETTERS && i < R15_AZ_COUNT; i++) {
+   if (first[i] >= UI_LOOK_ZERO) mask |= ((uint32_t)UI_LOOK_ONE << i);
+  }
+  active_letter = b ? bb_library_letter(b->title) : -UI_LOOK_ONE;
+ }
+ r15_draw_shelf_screen(row->name, fresh ? v->notice : count_buf,
+                       art_src, img_ptr, R15_ZERO,
+                       b ? b->title : row->name, one,
+                       row->n > UI_LOOK_ZERO, b && b->fav, true,
+                       has_az, active_letter, mask,
+                       NULL, shelf_one_row, (void *)row,
+                       row->n, row->n > UI_LOOK_ZERO ? v->sel[v->row] : -UI_LOOK_ONE);
+ return true;
+#else
+ (void)v;
+ return false;
+#endif
+}

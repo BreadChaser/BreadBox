@@ -1,0 +1,67 @@
+# Manifest texts and what a reader must do with them. Read by tests/datapack/check.py (tools/datapack/validate.py);
+# the format-1 app reader runs these in tests/app/datapack once introduced.
+#   ok          accepted
+#   bad         refused by every reader
+#   strict-bad  refused by validate.py only: an unknown key that the app ignores
+# Section files are not looked at here, only the manifest text.
+ok {"format":1,"pack":7,"date":"2026-12-12","app_min":25807,"builtin":false,"sections":[]}
+ok {"format":1,"pack":1,"date":"2026-12-12","app_min":0,"builtin":true,"sections":[]}
+ok  {  "format" : 1 , "pack" : 7 , "date" : "2026-12-12" , "app_min" : 0 , "builtin" : false , "sections" : [ ] }
+ok {"sections":[],"builtin":false,"app_min":0,"date":"2026-02-28","pack":999999,"format":1}
+ok {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"cheats-ps1.bbc"}]}
+ok {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"file":"x.dat","sha256":"0000000000000000000000000000000000000000000000000000000000000000","size":10,"format":9,"name":"future-thing"}]}
+ok {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"game-settings","format":1,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"game-settings.pack","version":16,"schema":1,"defaults":2}]}
+strict-bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[],"note":"hello"}
+strict-bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-gb","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"cheats-gb.bbc","extra":1}]}
+bad
+bad {}
+bad []
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]} x
+bad {"format":2,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":0,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":1000000,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":-1,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":1234567890,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":7.5,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":"7","date":"2026-12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":7,"pack":8,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":7,"date":"2026-13-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":7,"date":"2026-02-30","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":7,"date":"2026-12-1","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":7,"date":"2026\u002d12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":65536,"builtin":false,"sections":[]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":"false","sections":[]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":0,"sections":[]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":null,"sections":[]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":true,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"cheats-ps1.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"sections":[]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":{}}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[1]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[],}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"cheats-ps1.bbc"},]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":0,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"cheats-ps1.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":4194305,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"cheats-ps1.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"00000000000000000000000000000000000000000000000000000000000000","file":"cheats-ps1.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"000000000000000000000000000000000000000000000000000000000000000G","file":"cheats-ps1.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"000000000000000000000000000000000000000000000000000000000000000A","file":"cheats-ps1.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"../cheats-ps1.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"sub/cheats-ps1.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":".hidden"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"Cheats.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"manifest.json"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"Cheats","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"a.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"a.bbc"},{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"b.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-ps1","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"a.bbc"},{"name":"cheats-gb","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"a.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"game-settings","format":1,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"game-settings.pack"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"game-settings","format":1,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"game-settings.pack","version":0,"schema":1,"defaults":2}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-gb","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"cheats-gb.bbc","version":1}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-gb","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"cheats-gb.bbc","format":3}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-gb","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"cheats\gb.bbc"}]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"a","format":1,"size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"a1"},{"name":"b","format":1,"size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"b1"},{"name":"c","format":1,"size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"c1"},{"name":"d","format":1,"size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"d1"},{"name":"e","format":1,"size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"e1"},{"name":"f","format":1,"size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"f1"},{"name":"g","format":1,"size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"g1"},{"name":"h","format":1,"size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"h1"},{"name":"i","format":1,"size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"i1"}]}
+bad {"format":true,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":07,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[]}
+bad {"format":1,"pack":7,"date":"2026-12-12","app_min":0,"builtin":false,"sections":[{"name":"cheats-gb","format":3,"size":10,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","file":"a..bbc"}]}

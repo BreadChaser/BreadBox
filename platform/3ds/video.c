@@ -792,3 +792,5 @@ __attribute__((__noinline__, section(".psx3d_cold.text"))) void video_game_box(f
 	box[3] = h;
 }
 __attribute__((__noinline__, section(".psx3d_cold.text"))) void video_draw_game(void) { draw_game(0, false); }
+
+#include "video_startup.inc"

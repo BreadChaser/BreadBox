@@ -6,11 +6,13 @@ r=Path(__file__).resolve().parents[2];s=(r/'app/ui/shelf.c').read_text();h=(r/'a
 model=(r/'app/ui/library_model.h').read_text()
 hands_src=(r/'app/ui/room_hands.c').read_text()
 scene=(r/'app/ui/shelf_scene.c').read_text()
+presentation=(r/'app/ui/shelf_presentation.c').read_text()
+scan_error=presentation[presentation.index('BB_MENU_CODE bool shelf_present_scan_error('):presentation.index('PSX3D_COLD static void list_preload_neighbors(')]
 hands_file=next(line for line in hands_src.splitlines() if line.startswith('const hands_file *room_hands_file('))
 hands_pull=next(line for line in hands_src.splitlines() if line.startswith('void room_hands_pull('))
 case_ready=scene[scene.index('bool shelf_scene_case_ready('):scene.index('static void room_hands_cb(')]
 types=model[model.index('#define BB_LIBRARY_TITLE'):model.index('bool bb_library_item(')]
-types+=h[h.index('#define SHELF_TITLE'):h.index('int shelf_run(char *path, size_t cap);')]
+types+=h[h.index('#define SHELF_TITLE'):h.index('int shelf_run(char *path, size_t cap SHELF_SLOT_OUT);')]
 actions=(r/'app/ui/library_actions.c').read_text();actions=actions[actions.index('static const ui_button_t actions'):]
 
 helpers=s[s.index('static void pull('):s.index('// the box a game was started')]
@@ -46,13 +48,14 @@ typedef struct {char key[256],path[128],title[96];} bb_catalog_item;
 typedef struct {unsigned key;const char *label;int icon;bool on;} ui_button_t;
 typedef struct {int unused;} room_pose;
 enum {SFX_MOVE,SFX_BACK,SFX_SELECT,SFX_LAUNCH,SFX_JUMP,SFX_ERROR,UI_ICON_SORT,UI_ICON_RESCAN,UI_ICON_TOGGLE,UI_ICON_OPEN,UI_ICON_BACK,UI_ICON_STAR,UI_ICON_PLAY};
-enum {DEV_UI_SETTINGS=1,BB_SAVES_MENU,BB_SAVES_CLOSE,BB_SAVES_SUSPENDED,BB_SAVES_ASKED,BB_SAVES_WAITING,BB_INDEX_SCANNING,LIBRARY_EMPTY,LIBRARY_CANCELLED,ROOM_PACE_PRELOAD,ROOM_PACE_LOGIC,BB_INDEX_LIMITED,BB_INDEX_ERROR};
+enum {DEV_UI_SETTINGS=1,BB_SAVES_MENU,BB_SAVES_CLOSE,BB_SAVES_SUSPENDED,BB_SAVES_ASKED,BB_SAVES_WAITING,BB_INDEX_SCANNING,LIBRARY_EMPTY,LIBRARY_CANCELLED,ROOM_PACE_PRELOAD,ROOM_PACE_LOGIC,BB_INDEX_LIMITED,BB_INDEX_ERROR,BB_INDEX_COMPLETE};
 typedef int library_result;
 '''
 fakes=r'''
 static shelf_view view;static shelf_row rows[8];static shelf_box data[24],*boxes=data;static int nboxes=24;
 static int frame,frames,scenario,polls,builds,toggles,options,rescans,edge_sounds,settings_open,launch_calls;static bool hands=true,hands_late,case_warm=true,pull_drew_hands;
 enum { HANDS_ARRIVE=100, HANDS_TIMEOUT, HANDS_REPEAT, HANDS_ALREADY_LATE, CASE_WARMUP, SLOW_COVER, PULL_SCOPE, PULL_EXIT, CASE_WHILE_SKIPPED };
+#define HANDS_CAP_FRAMES ((int)(UI_SHELF_HANDS_WAIT_S*60))   /* the hands' wait in frames (the fake clock runs at 60) */
 static int case_warms,case_warms_while_waiting;
 typedef struct {int unused;} hands_file;
 static struct {bool ok,skip;hands_file f;} H={.ok=true};
@@ -66,7 +69,7 @@ static void return_try(bool arriving,bool expired){assert(!arriving && !expired)
 static void shelf_library_changed(void){invalidated=true;}
 static ui_follow follow,follow_back;   /* shelf.c's (a tentative definition twice) */
 static bool paused,worker_busy,cover_drain_pending;static unsigned catalog_key=1;
-static bool favorite_rebuild_pending;static unsigned generation=1;static struct {bool saved;} kept;static struct {int done;} restore;
+static bool favorite_rebuild_pending;static unsigned generation=1;
 #define return_catalog_ready() true
 static struct {char games_dir[16];} g_cfg;
 static bool g_new3ds,ui_wants_3d,ui_wants_plain,ui_room_eyes;
@@ -79,8 +82,10 @@ static void sfx_play(int s){sounds++;if(s==SFX_BACK)edge_sounds++;}
 static void sfx_cancel(void){}
 static bool bb_library_item(const bb_system_t *s,int row,bb_catalog_item *i){(void)s;snprintf(i->key,sizeof(i->key),"%d",row);return true;}
 static void bb_library_key(const bb_system_t*s,bb_catalog_item*i){(void)s;(void)i;}
-static bool bb_library_favorite(shelf_box *b,int n,const shelf_box *chosen,int *live){(void)b;(void)n;*live=chosen->row;toggles++;return true;}
-static void build(void){assert(view.pull<.002f || view.row!=0);builds++;generation=catalog_key;if(scenario==34 || scenario==35)strcpy(rows[1].box[0].key,"different-game");}
+static bool bb_library_favorite(shelf_box *b,int n,const shelf_box *chosen){(void)b;(void)n;(void)chosen;toggles++;return true;}
+static int build_frame=-1;static bool list_unseen;
+static void refresh_favorites(void){assert(view.pull<.002f || view.row!=0);}
+static void build(void){assert(view.pull<.002f || view.row!=0);builds++;build_frame=frame;generation=catalog_key;if(scenario==34 || scenario==35)strcpy(rows[1].box[0].key,"different-game");}
 static int bb_library_resolve(const shelf_box*b,bb_catalog_item*i){return bb_library_item(b->system,b->row,i)?b->row:-1;}
 bool aptMainLoop(void){return frame<frames;}
 static bool gspHasGpuRight(void){return true;}
@@ -92,7 +97,7 @@ static int stall_frame=-1;   /* a frame after which the clock jumped 2 s: sleep,
 static void video_present_vsync(bool b,void(*top)(void*),void(*bottom)(void*),void*p){(void)b;(void)top;(void)bottom;(void)p;check_frame();if(frame==stall_frame)clock_us+=2000000;frame++;clock_us+=16667;}
 static void input_poll(void){polls++;if(frame==hook_frame && host_apt_hook)host_apt_hook(hook_kind,NULL);if(frame==0){
  if(scenario==27 || scenario==39 || scenario==46 || scenario==47){view.pull=view.pto=1;view.pt0=-2;view.pdur=1;view.prow=view.row;view.pidx=view.sel[view.row];}
- if(scenario==1 || scenario==2 || scenario==3){view.pull=view.pto=1;view.side=scenario==3?1:2;view.pt0=-2;view.pdur=1;}
+ if(scenario==1 || scenario==2 || scenario==3 || scenario==180){view.pull=view.pto=1;view.side=scenario==3?1:2;view.pt0=-2;view.pdur=1;}
  if(scenario==4 || scenario==5 || scenario==6 || scenario==17 || scenario==31){view.row=0;view.prow=0;view.pto=0;view.pull=.8f;view.pfrom=1;view.pt0=-.1f;view.pdur=.7f;}
  if(scenario==7 || scenario==8 || scenario==16 || scenario==19 || scenario==33){view.pto=1;view.pull=.2f;view.pfrom=0;view.pt0=0;view.pdur=1;}
  if(scenario==8)ui_follow_begin(&follow,KEY_A,(u32)view.prow<<16|(u32)view.pidx,view.t);
@@ -112,13 +117,17 @@ static bool launch(char*p,size_t n){(void)p;(void)n;launch_calls++;launch_frame=
 #define ensure_built() ((void)0)
 #define ui_swap_enter() ((void)0)
 #define visit_begin() false
+#define bb_loading_begin(t,p) ((void)0)
+#define bb_loading_active() false
+#define bb_loading_end() ((void)0)
 #define ui_swap_launch_cover() ((void)0)
 static void gspWaitForVBlank(void){assert(0);}
 typedef struct {bool (*library_final)(void);} bb_shell_ops;
 static const struct {const struct {const bb_shell_ops *shell;} *sys;} ret;
 #define show_played() ((void)0)
 #define shelf_scene_in_room() true
-#define presets_update_poll() false
+#define datapack_poll() ((void)0)
+#define datapack_pause_validation() ((void)0)
 static bool modal_hit(int kind){if(modal_kind==kind && frame==modal_frame){modal_frame=-1;clock_us+=2000000;return true;}return false;}   /* once */
 #define covers_home_frame() modal_hit(1)
 #define aptSetHomeAllowed(x) ((void)0)
@@ -134,7 +143,12 @@ static bool prime_ready=true;static int settled_asks;
 #define music_stream(...) ((void)0)
 static void covers_resume(void){paused=false;}
 #define bb_after_game_reveal() ((void)0)
-static bool shelf_scene_launch;
+static bool shelf_scene_launch,shelf_scene_launch_settled;
+static bool built=true,settled_colors,capture_colors;
+static bool adapters_final=true;
+static bool shelf_adapters_final(void){return adapters_final;}
+static void shelf_colors_prepare_capture(bool capture,bool settled){capture_colors=capture;settled_colors=settled;}
+#define shelf_colors_queue_save() ((void)0)
 static int notes;static void covers_spine_note_shelf(void){notes++;}
 static void covers_priming(bool on){(void)on;}
 static void covers_spine_return(const void *sys){(void)sys;}
@@ -148,7 +162,7 @@ static bool room_theme=true;
 #define theme() 0
 #define room_pace_restart() ((void)0)
 static bool bb_index_poll(bool refresh){assert(refresh);return (scenario==37 || scenario==38) && frame==1;}
-#define bb_index_status() (modal_kind==3 && frame>=modal_from?BB_INDEX_ERROR:0)
+#define bb_index_status() (modal_kind==3 && frame>=modal_from?BB_INDEX_ERROR:BB_INDEX_COMPLETE)
 #define bb_index_scans() 1u
 typedef int bb_index_status_t;
 #define ui_confirm_action(...) modal_hit(3)
@@ -159,11 +173,15 @@ static int fake_saves(void){return modal_hit(2)?BB_SAVES_ASKED:0;}
 #define bb_platform_saves(...) fake_saves()
 #define settle_input() ((void)0)
 #define library_key() catalog_key
+static void bb_card_postcards_clear(void){}
+static void bb_card_postcards_leave(void){}
+static void bb_card_postcards_drain(const char *title,void (*top)(void *)){(void)title;(void)top;}
+static void bb_card_postcards_handoff(const char *path){(void)path;}
 #define room_scene_library_follow(...) ((void)0)
-#define restore_boxes() ((void)0)
-#define restore_colors_ready() true
-#define colors_forget() ((void)0)
-#define colors_covers_changed() ((void)0)
+#define shelf_colors_restore(...) ((void)0)
+#define shelf_colors_ready(...) true
+#define shelf_colors_forget(...) ((void)0)
+#define shelf_colors_covers_changed(...) ((void)0)
 #define refresh_played() ((void)0)
 #define room_hands_prepare_ms(...) ((void)0)
 #define room_hands_preload_step() true
@@ -174,6 +192,10 @@ static bool covers_stop(void){paused=true;return !worker_busy;}
 #define covers_library_end() ((void)0)
 #define bb_system_total() (scenario==26?0:24)
 #define bb_index_complete() true
+#define bb_index_busy() false
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+unsigned shelf_card_slot(void){return 0;}   /* shelf_card.c (Save Slots): the Active slot */
+#endif
 #define shelf_scene_launch_seconds(...) .5f
 static u32 ui_swap_keys(u32 keys,u32 mask){
  if(scenario!=39 || mask!=UI_SWAP_REMOTE)return keys;
@@ -186,6 +208,9 @@ static u32 ui_moved(u32 keys){return keys&~KEY_A;}   /* ui.c: a move with A is t
 #define shelf_scene_strip_hit(...) -1
 #define shelf_scene_card_hit(...) -1
 #define shelf_room_letter_hit(...) -1
+u32 shelf_r15_touch(shelf_view *v, u32 k, void (*draw_top)(void *)) __attribute__((weak));
+int shelf_r15_card_keys(shelf_view *v, u32 *kp, u32 *heldp, void (*draw_top)(void *)) __attribute__((weak));
+bool shelf_r15_rescan_held(const shelf_view *v) __attribute__((weak));
 #define bb_library_letter_jump(row,selected,direction) (selected)   /* one letter: L / R stay (tests/library_letters) */
 #define covers_stop_wait() covers_stop()
 #define covers_reset() ((void)0)
@@ -194,6 +219,7 @@ static bool take_folders;
 #define settings_ui_take_folders() take_folders
 static int cover_ready_frame;   /* the full-size cover is made from this frame on (a slow SD card: later than UI_SHELF_COVER_WAIT_S) */
 #define covers_full(...) (frame>=cover_ready_frame)
+#define covers_takeout_ready(...) covers_full(__VA_ARGS__)
 typedef int Tex3DS_SubTexture;
 typedef struct {const void *cover;} room_hands_case;
 static struct {const void *rt;unsigned who,tier;} shelf_scene_case_back;
@@ -221,6 +247,8 @@ static bool room_hands_case_warm(const room_hands_case *box,u64 budget){
 #define covers_offline_frames() 0
 #define ui_notice_offline(...) ((void)0)
 #define covers_pump() ((void)0)
+#define covers_collection_start() ((void)0)
+void shelf_log_leave(const shelf_view *v,int result){(void)v;(void)result;}
 #define shelf_scene_frame(...) ((void)0)
 #define music_update() ((void)0)
 #define room_pace_moment(...) ((void)0)
@@ -245,9 +273,10 @@ static void check_frame(void){
  if(scenario==36 && frame<30)assert(builds==0);
  if(scenario==HANDS_TIMEOUT){   /* the hands' file never comes (the later thread is busy): the take-out starts without it after the longer cap, never earlier, never by reading it here */
   if(frame==0){want_out=0;want_row=view.row;want_idx=view.sel[view.row];hands_loaded=false;}
-  if(frame<120)assert(view.pto==0 && want_out>=0);
+  if(frame<HANDS_CAP_FRAMES-1)assert(view.pto==0 && want_out>=0);
+  if(frame==HANDS_CAP_FRAMES+2)assert(view.pto==1);   /* a press after a game never waits longer than the cover wait */
  }
- if(scenario==CASE_WARMUP){if(frame<100)assert(view.pto==0);if(frame==100)case_warm=true;}
+ if(scenario==CASE_WARMUP){if(frame<HANDS_CAP_FRAMES-6)assert(view.pto==0);if(frame==HANDS_CAP_FRAMES-6)case_warm=true;}
  if(scenario==SLOW_COVER){
   if(view.t<=UI_SHELF_COVER_WAIT_S)assert(view.pto==0);
   if(frame==11){case_warms_while_waiting=case_warms;case_warm=true;}
@@ -260,7 +289,7 @@ static void check_frame(void){
   if(frame==125)case_warm=true;
  }
  if(scenario==HANDS_REPEAT){   /* a second A while the take-out waits for the hands does not start the wait again: out at the first press' cap */
-  if(frame==150)assert(view.pto==0 && want_out>=0);
+  if(frame==HANDS_CAP_FRAMES-2)assert(view.pto==0 && want_out>=0);
  }
  if(scenario==HANDS_ARRIVE){   /* A before the hands' file is loaded: the take-out waits for it (the file was read on the menu thread, 319 ms) */
   if(frame==0){want_out=0;want_row=view.row;want_idx=view.sel[view.row];hands_loaded=false;}
@@ -287,7 +316,7 @@ static void reset(int id,int count){
  room_hands_pull(true);hands_loaded=true;hands_late=pull_drew_hands=false;case_warm=true;case_warms=case_warms_while_waiting=0;
  memset(&shelf_scene_case_back,0,sizeof(shelf_scene_case_back));
 }
-static void go(void){char path[32];shelf_run(path,sizeof(path));}
+static void go(void){char path[32];unsigned slot=0;(void)slot;shelf_run(path,sizeof(path) SHELF_SLOT(&slot));}
 static void slow_cover(void){
  reset(SLOW_COVER,48);
  cover_ready_frame=1000;case_warm=false;keys[0]=KEY_A;
@@ -322,12 +351,13 @@ int main(int argc,char **argv){
   else return 2;
   return 0;
  }
+ reset(180,1);keys[0]=KEY_L;go();assert(view.side==1 && view.turn_steps==-1 && view.pto==1 && view.sel[1]==0); // card open, back to spine
  reset(1,1);keys[0]=KEY_R;go();assert(polls==1); // endpoint never pages
  reset(2,1);hands=false;keys[0]=KEY_R;go();assert(view.sel[1]==0 && view.pto==1); // fallback consumes
  reset(3,1);keys[0]=KEY_B;go(); // B from spine puts back, never turns first
  reset(4,2);keys[0]=KEY_Y;keys[1]=KEY_Y;go();assert(toggles==0 && builds==0); // second Y cannot rebuild returning Favorite
  reset(5,2);keys[0]=KEY_Y;keys[1]=KEY_B;go();assert(polls==2); // B polled and speeds pending return
- reset(6,3);keys[0]=KEY_Y;keys[1]=KEY_START;go();assert(polls==2 && toggles==1 && builds==1); // START polled, commits target and exits
+ reset(6,3);keys[0]=KEY_Y;keys[1]=KEY_START;go();assert(polls==2 && toggles==1 && builds==0); // START polled, commits target and exits
  reset(7,80);keys[0]=KEY_L;go();assert(view.side==3 && view.turn_steps==-1 && view.turn_queued==0 && view.sel[1]==0); // L during the lift: after it, round the other way to the edge
  reset(8,1);keys[0]=KEY_A;go(); // A while the box comes out hurries it and is kept
  reset(40,150);keys[0]=KEY_A;keys[3]=KEY_A;go();assert(launch_calls==1); // A, A quickly: take out, then play (the repeat is kept until the box is out)
@@ -396,7 +426,7 @@ int main(int argc,char **argv){
  reset(13,1);keys[0]=KEY_UP;go();assert(view.row==1);
  reset(14,1);keys[0]=KEY_DOWN;go();assert(view.row==1 && view.sel[1]==1);
  reset(16,1);keys[0]=KEY_X;go();assert(options==1 && builds==0); // early X opens options
- reset(17,90);keys[0]=KEY_Y;go();assert(toggles==1 && builds==1 && !favorite_pending);
+ reset(17,90);keys[0]=KEY_Y;go();assert(toggles==1 && builds==0 && !favorite_pending);
  reset(19,80);keys[0]=KEY_R;keys[3]=KEY_L;go();assert(view.side==0 && view.turn_queued==0); // R then L during the lift: no turn
  reset(33,80);keys[0]=KEY_R;keys[2]=KEY_R;go();assert(view.side==2 && view.turn_steps==2 && view.turn_queued==0); // two presses during the lift: half round, once
  reset(20,2);view.sel[1]=4;keys[0]=KEY_LEFT;held_keys[0]=KEY_LEFT;keys[1]=KEY_CPAD_LEFT;held_keys[1]=KEY_LEFT|KEY_CPAD_LEFT;go();assert(view.sel[1]==3);
@@ -406,18 +436,22 @@ int main(int argc,char **argv){
  reset(26,90);view.level=SHELF_ALL;view.zoom=view.zto=0;keys[0]=KEY_Y;for(int i=0;i<90;i++)held_keys[i]=KEY_Y;go();assert(rescans==1 && !paused);
  reset(27,90);keys[0]=KEY_A;go();assert(paused && !cover_drain_pending); // launch never wakes a draining worker
  reset(39,90);keys[0]=KEY_A;go();
- assert(fade_started>.34f && fade_started<.38f && launched>=.5f && launched<.54f); // dim overlaps the last 150 ms of opening
+ assert(!fade_started && launched>=.5f && launched<.54f); // finish opening, keep the box until the game paints
  reset(28,1);catalog_key=2;view.pull=0;worker_busy=true;keys[0]=KEY_Y;go();assert(toggles==1 && builds==0 && favorite_rebuild_pending); // changed catalog cannot bypass slot invalidation
  reset(29,90);view.level=SHELF_ALL;view.zoom=view.zto=0;keys[0]=KEY_Y;for(int i=0;i<90;i++)held_keys[i]=KEY_Y;go();assert(rescans==1 && paused); // close transfers the rescan pause
- reset(31,90);keys[0]=KEY_Y;keys[1]=KEY_SELECT;go();assert(settings_open==1 && toggles==1 && builds==1 && !favorite_pending); // Settings during Favorite put-back preserves and completes the target
+ reset(31,90);keys[0]=KEY_Y;keys[1]=KEY_SELECT;go();assert(settings_open==1 && toggles==1 && builds==0 && !favorite_pending); // Settings during Favorite put-back preserves and completes the target
  reset(32,90);catalog_key=2;go();assert(builds==1 && generation==catalog_key); // populated early visit follows later publication
  reset(37,3);go();assert(builds==1 && generation==catalog_key); // presentation completes after shared counts are already final
+ /* a rebuilt list takes no row input until one frame of it has been presented: an A on the frame that rebuilt it answers a list the player has not seen */
+ reset(80,90);room_theme=false;catalog_key=2;go();room_theme=true;assert(builds==1 && launch_calls==0);int rb=build_frame;
+ reset(81,90);room_theme=false;catalog_key=2;keys[rb]=KEY_A;go();room_theme=true;assert(builds==1 && launch_calls==0); // that frame's A is no answer
+ reset(82,90);room_theme=false;catalog_key=2;keys[rb+1]=KEY_A;go();room_theme=true;assert(builds==1 && launch_calls==1); // the next frame's A is: not lost
  reset(38,2);worker_busy=true;go();assert(builds==0 && invalidated); // exit before a consumed notice can rebuild
  reset(34,2);go();assert(builds==0 && view.pidx==0 && view.pto==1); // first lift frames retain the picked game
  reset(35,2);go();assert(builds==0); // pending take-out blocks geometry too
  reset(HANDS_ARRIVE,8);go();assert(view.pto==1 && want_out<0 && pull_drew_hands);hands_loaded=true; // out once the hands are there, not before, and with them
  reset(HANDS_TIMEOUT,260);go();assert(view.pto==1 && want_out<0 && !pull_drew_hands && hands_late);hands_loaded=true;hands_late=false; // out without them after the cap; the load goes on, the menu remembers the wait did not pay
- reset(HANDS_REPEAT,230);hands_loaded=false;keys[0]=KEY_A;keys[100]=KEY_A;go();assert(view.pto==1 && want_out<0 && !pull_drew_hands);hands_loaded=true;hands_late=false; // the repeat A kept the first time: out at 3 s, not at 4.7 s
+ reset(HANDS_REPEAT,HANDS_CAP_FRAMES+40);hands_loaded=false;keys[0]=KEY_A;keys[HANDS_CAP_FRAMES/2]=KEY_A;go();assert(view.pto==1 && want_out<0 && !pull_drew_hands);hands_loaded=true;hands_late=false; // the repeat A kept the first time: out at the first press' cap, not later
  reset(HANDS_ALREADY_LATE,6);hands_loaded=false;hands_late=true;keys[0]=KEY_A;go();assert(view.pto==1 && !pull_drew_hands);hands_loaded=true;hands_late=false; // after one slow load the next box goes at once, without the hands
  reset(CASE_WARMUP,140);hands_loaded=true;case_warm=false;keys[0]=KEY_A;go();assert(view.pto==1 && pull_drew_hands);case_warm=true; // loaded, the take-out waits for the case texture's budgeted frames (no 34-84 ms bake in one frame)
  reset(36,32);catalog_key=36;go();assert(builds==1); // real 30-frame settling
@@ -442,8 +476,13 @@ int main(int argc,char **argv){
  reset(64,20);room_theme=false;take_folders=true;keys[0]=KEY_SELECT;notes=0;settled_asks=0;go();room_theme=true;take_folders=false;
  assert(frame<frames && notes==0 && settled_asks==0); // left early to the folders, the app still running
  // a game started from a list look keeps no shelf (a Room frame earlier this session left a stale view)
- reset(65,20);room_theme=false;shelf_scene_launch=true;keys[0]=KEY_A;keys[2]=KEY_A;go();room_theme=true;assert(launch_calls==1 && !shelf_scene_launch);
- reset(66,300);shelf_scene_launch=false;keys[0]=KEY_A;keys[150]=KEY_A;go();assert(launch_calls==1 && shelf_scene_launch); // the Room look: kept for the return as before
+ reset(65,20);room_theme=false;shelf_scene_launch=true;keys[0]=KEY_A;keys[2]=KEY_A;go();room_theme=true;assert(launch_calls==1 && !shelf_scene_launch && !capture_colors && !settled_colors);
+ reset(66,300);shelf_scene_launch=false;keys[0]=KEY_A;keys[150]=KEY_A;go();
+ assert(launch_calls==1 && shelf_scene_launch && shelf_scene_launch_settled && settled_colors && capture_colors);
+ reset(67,300);prime_ready=false;keys[0]=KEY_A;keys[150]=KEY_A;go();prime_ready=true;
+ assert(launch_calls==1 && shelf_scene_launch && !shelf_scene_launch_settled && !settled_colors);
+ reset(68,300);adapters_final=false;keys[0]=KEY_A;keys[150]=KEY_A;go();adapters_final=true;
+ assert(launch_calls==1 && shelf_scene_launch && !shelf_scene_launch_settled && !settled_colors);
  shelf_scene_launch=false;
  puts("Shipped shelf_run with fake HID/clock/catalog: endpoints, fallback, return identity, pending START/B, lift, hold/touch rescan and shelf bounds PASS");
 }
@@ -453,7 +492,7 @@ with tempfile.TemporaryDirectory() as td:
  settled=s[s.index('static bool library_settled(int still)'):s.index('static void first_view(void)')].replace('library_settled(', 'real_library_settled(')+ '\nstatic bool library_settled(int still){return scenario!=36 || real_library_settled(still); }\n'
  deadline='\n'.join(line for line in s.splitlines() if line.startswith('#define SHELF_RETURN_'))+'\n'
  follow_src=(r/'app/ui/ui_follow.c').read_text().replace('#include "ui_follow.h"','').replace('#include "cold_code.h"','')
- source=prefix+types+actions+fakes+'\n'+hands_file+'\n'+hands_pull+'\n'+case_ready+follow_src+deadline+settled+s[s.index("static bool cover_drain_pending;"):s.index("// The shelves",s.index("static bool cover_drain_pending;"))].replace("static bool cover_drain_pending;", "")+helpers+bars+run+main
+ source=prefix+types+actions+fakes+'\n'+hands_file+'\n'+hands_pull+'\n'+case_ready+follow_src+deadline+settled+s[s.index("static bool cover_drain_pending;"):s.index("bool shelf_scene_launch_settled BB_LATE_BSS;",s.index("static bool cover_drain_pending;"))].replace("static bool cover_drain_pending;", "")+helpers+bars+scan_error+run+main
  (p/'test.c').write_text(source)
  subprocess.run(['cc','-std=gnu11','-Werror=implicit-function-declaration','-Wno-unused-variable','-fsanitize=address,undefined','-I'+str(r/'tests/app/host'),'-I'+str(r/'include/breadbox'),'-I'+str(r/'app/ui'),str(p/'test.c'),'-lm','-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test'),*sys.argv[1:]],check=True)

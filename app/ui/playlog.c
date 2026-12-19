@@ -22,9 +22,10 @@
 #include "safefile.h"
 #include "bb_save.h"
 #include "bb_index.h"
+#include "bottom_dim.h"
 
-#define PLAYLOG_FILE PSX3D_SAVE_DIR "/playlog.ini"
-#define FAVS_FILE PSX3D_SAVE_DIR "/favourites.ini"
+#define PLAYLOG_FILE BBP_PLAYLOG_FILE
+#define FAVS_FILE BBP_FAVOURITES_FILE
 #define MAX_LOG 1024
 #define TEXT_FILE_MAX (1024 * 1024)
 #define NAME_LEN 96
@@ -233,7 +234,9 @@ static bool pl_write_text(const char *path, const char *text, size_t len)
 	bool ok = f != NULL;
  for(size_t at=0;ok && at<len;) {
   size_t n=len-at>65536?65536:len-at;
-  ok=safe_checkpoint() && (safe_observe_io("playlog:fwrite",path,false),fwrite(text+at,1,n,f)==n);at+=n;
+  if(!safe_checkpoint()){ok=false;break;}
+  safe_observe_io("playlog:fwrite",path,false);
+  size_t wrote=fwrite(text+at,1,n,f);safe_worker_note(wrote);ok=wrote==n;at+=n;
  }
  if(f)ok=safe_finish(f,path,ok);
 	bb_writer_end();
@@ -285,7 +288,7 @@ static void pl_run(void *unused)
 	pl_give();
 }
 // false: no room to keep a marker (the migration is not done now: the next library open)
-static bool pl_ask(unsigned what, const char *marker)
+static BB_MENU_CODE bool pl_ask(unsigned what, const char *marker)
 {
 	pl_take();
 	bool ok = !marker || pl_room();
@@ -294,8 +297,16 @@ static bool pl_ask(unsigned what, const char *marker)
 		if (marker) snprintf(pl_marks[pl_nmarks++], sizeof(pl_path), "%s", marker);
 	}
 	pl_give();
-	if (ok && !__atomic_exchange_n(&pl_queued, 1, __ATOMIC_ACQ_REL))
-		bb_later(pl_run, NULL);
+	if (ok && !__atomic_exchange_n(&pl_queued, 1, __ATOMIC_ACQ_REL)) {
+#if defined(__3DS__) || defined(BB_SAVE_CLOSE_TEST)
+		if (aptShouldClose()) {
+			if (!bb_later_try(BB_JOB_PLAYLOG, pl_run, NULL))
+				__atomic_store_n(&pl_queued, 0, __ATOMIC_RELEASE);
+			return true;
+		}
+#endif
+		bb_later(BB_JOB_PLAYLOG, pl_run, NULL);
+	}
 	return ok;
 }
 // what a failed job left asked for (log, favourites, markers): written now (exit, tests)
@@ -308,6 +319,12 @@ void playlog_flush(void)
 	bool any = pl_want || pl_nmarks;
 	pl_give();
 	if (any) pl_ask(0, NULL);
+}
+/* The close worker already owns the queue after the save drain. */
+BB_MENU_CODE void playlog_flush_now(void)
+{
+ load();
+ if(playlog_pending())pl_run(NULL);
 }
 static bool save_log(void) { return pl_log_writable && pl_ask(1, NULL); }
 static bool save_favs(void) { return pl_favs_writable && pl_ask(2, NULL); }
@@ -407,6 +424,7 @@ void playlog_begin(const char *name)
 
 void playlog_pause(bool paused)
 {
+	bottom_dim_resume_for(BD_PAUSE);   /* wake both on entry to Pause and on return */
 	if (!cur_name[0])
 		return;
 	if (paused) {
@@ -430,6 +448,7 @@ u32 playlog_played(void)
 
 void playlog_end(void)
 {
+	bottom_dim_resume_for(BD_GAME_END);
 	if (!cur_name[0] || !log_ents)
 		return;
 	if (run_since)
@@ -467,8 +486,7 @@ static void adopt_key(const char *old, const char *next, bool checked)
     load();if(!log_ents || !favs)return;
     {char scoped[NAME_LEN];const char *o=metadata_key(old,scoped);if(!find(o,false) && !playlog_favourite(o))return;}
     char marker[192];struct stat st;
-    snprintf(marker,sizeof(marker),PSX3D_SAVE_DIR "/%s.playlog-id",next);
-    for(char *p=marker+strlen(PSX3D_SAVE_DIR)+1;*p;p++)if(*p==':')*p='_';
+    bbp_path(marker,sizeof(marker),BBP_PLAYLOG_MARK,BBP_LOOSE(next),0,NULL);
     if(pl_migrated(next))return;   /* queued or written this session: its marker is the writer's */
     if(!checked) {safe_recover(marker); if(!stat(marker,&st))return;}
     load();if(!log_ents || !favs)return;
@@ -518,8 +536,7 @@ static void adoption_read(void *unused)
  if(!a || bb_index_cancelled()){adoption_queued=false;pl_give();return;}
  a->state=1;pl_give();
  char marker[192];struct stat st;
- snprintf(marker,sizeof(marker),PSX3D_SAVE_DIR "/%s.playlog-id",a->key);
- for(char *p=marker+strlen(PSX3D_SAVE_DIR)+1;*p;p++)if(*p==':')*p='_';
+ bbp_path(marker,sizeof(marker),BBP_PLAYLOG_MARK,BBP_LOOSE(a->key),0,NULL);
  u64 start=svcGetSystemTick();
  safe_recover(marker);u64 recovered=svcGetSystemTick();
  bool exists=false;

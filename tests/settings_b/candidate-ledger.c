@@ -1,9 +1,11 @@
+#include "../common/controls_screen_stub.h"
 #define APP_BREADBOX
 #define SETTINGS_NAV_TEST
 #define SETTINGS_B_MODEL_TEST
 #define main harness_main
 #include "../app/host/check.c"
 #undef main
+bool aptShouldClose(void){return false;}
 bool cheats_widescreen(bool on){(void)on;return ws_available();}
 bool ws_load(const char *p,const char *s,uint32_t h,int c){(void)p;(void)s;(void)h;(void)c;return false;}
 bool rewind_active(void){return false;}bool rewind_start(void){return false;}void rewind_stop(void){}
@@ -44,7 +46,7 @@ static void value_follow(unsigned index,const bb_settings_row *first)
 {
  char seen_value[16][64],seen_text[16][320];int seen=0;
  for(int step=0;step<16;step++){
-  bb_settings_row r;assert(model_read(index,&r) && r.id==first->id);
+  bb_settings_row r;assert(bb_ps1_settings.read(index,&r) && r.id==first->id);
   const char *t=bb_text_value(r.desc_key,r.value);if(!t)t=bb_text(r.desc_key);
   assert(t && ui_desc_fits(t));
   bool again=false;for(int k=0;k<seen;k++)again|=!strcmp(seen_value[k],r.value);
@@ -52,7 +54,7 @@ static void value_follow(unsigned index,const bb_settings_row *first)
   for(int k=0;k<seen;k++)if(bb_text_value(r.desc_key,seen_value[k]) && bb_text_value(r.desc_key,r.value)){
    if(!strcmp(seen_text[k],t)){fprintf(stderr,"same text for two values: %s / %s '%s'\n",seen_value[k],r.value,first->label);assert(0);}}
   snprintf(seen_value[seen],sizeof(seen_value[0]),"%s",r.value);snprintf(seen_text[seen],sizeof(seen_text[0]),"%s",t);seen++;
-  model_change(first->id,1);
+  bb_ps1_settings.change(first->id,1);
  }
  assert(seen>=2);follow_rows++;
 }
@@ -70,9 +72,9 @@ int main(void){
  for(int newer=0;newer<2;newer++)for(int scope=0;scope<3;scope++)for(int debug=0;debug<2;debug++) {
   g_new3ds=newer;config_reset_defaults();g_cfg.debug=debug;
   if(scope){config_game_begin("Golden");if(scope==2)game_presets_disc_log("CD-ROM ID: SLUS99901\n");else game_presets_reset();}
-  bb_settings_context context={.game=scope!=0,.running=scope!=0,.title="Golden"};assert(model_open(&context));
+  bb_settings_context context={.game=scope!=0,.running=scope!=0,.title="Golden"};assert(bb_ps1_settings.open(&context));
   for(unsigned i=0;i<model_count;i++) {
-   bb_settings_row row;assert(model_read(i,&row));assert(row.desc_key && bb_text(row.desc_key) && strchr(bb_text(row.desc_key),'.'));if(!ui_desc_fits(bb_text(row.desc_key))){fprintf(stderr,"too long for the tag: %s\n",row.desc_key);too_long++;}
+   bb_settings_row row;assert(bb_ps1_settings.read(i,&row));assert(row.desc_key && bb_text(row.desc_key) && strchr(bb_text(row.desc_key),'.'));if(!ui_desc_fits(bb_text(row.desc_key))){fprintf(stderr,"too long for the tag: %s\n",row.desc_key);too_long++;}
    if(row.id==CATEGORY_ROW+CAT_CHEATS)continue;
    printf("%d\t%d\t%d\tmodel\t%s\n",newer,scope,debug,row.label);
    if(row.kind==BB_ROW_VALUE && bb_text_value(row.desc_key,row.value) && row.id!=F_REWIND)value_follow(i,&row);

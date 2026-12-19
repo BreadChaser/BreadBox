@@ -1,0 +1,46 @@
+{
+  "name": "cheatdb",
+  "sources": [
+    "bb_cheatdb.c"
+  ],
+  "trampoline_ofiles": [
+    "bb_cheatdb.o"
+  ],
+  "forbid_app_symbols": [
+    "mod_bb_cheatlist_open",
+    "cdb_block_text",
+    "cdb_index"
+  ],
+  "api_header": "08_cheatdb.h",
+  "export": {
+    "field": "cheatdb",
+    "type": "bb_cheatdb_api",
+    "table": "cheatdb_api",
+    "methods": [
+      "hash",
+      "open",
+      "set_packs",
+      "open_next",
+      "open_list",
+      "close",
+      "record",
+      "entries",
+      "find_checked",
+      "find",
+      "list_open",
+      "list_close",
+      "list_count",
+      "list_row",
+      "list_code",
+      "list_each",
+      "type_note",
+      "fold",
+      "verify"
+    ]
+  },
+  "runtime_inc": "08_cheatdb_runtime.inc",
+  "host_test": "08_cheatdb_test.inc",
+  "headers": [
+    "bb_cheatdb.h"
+  ]
+}

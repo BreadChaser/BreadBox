@@ -37,8 +37,22 @@ bool covers_small_settled(int game);   // menu thread: a spine's small cover is 
 struct bb_system;
 void covers_spine_return(const struct bb_system *sys);
 void covers_preload(int game);   // a neighbour of the selection: its full cover is read from the card now, so taking it out is instant; never downloaded
+int covers_shelf_preload_reach(void);  // Room shelf neighbor cover preload reach (+/-d around selection)
+int covers_list_preload_reach(void);   // List-view neighbor cover preload reach (+/-d around selection, 0 = off)
 
-bool covers_full(int game);   // BreadBox: its full-size cover is shown (or none is coming)
+bool covers_full(int game);           // its full-size cover is shown (or none is coming)
+bool covers_takeout_ready(int game);  // a generated front is also ready to take out
+#include "cover_progress.h"
+/* A menu-frame copy. False leaves the caller's previous snapshot intact. */
+bool covers_transfers(bb_art_transfer out[BB_COVER_TRANSFERS]);
+typedef enum { BB_COVER_READY, BB_COVER_QUEUED, BB_COVER_GETTING, BB_COVER_OFFLINE, BB_COVER_NO_MATCH } bb_cover_status;
+/* Percent -1 means a size is unavailable. Ahead counts eligible cover slots
+ * in front of this one in the foreground queue, excluding active transfers. */
+bool covers_selected_status(int game,bb_cover_status *status,int *percent,unsigned *ahead);
+void covers_collection_start(void);   /* offer the settled library to the cover worker */
+bool covers_collection_progress(bb_cover_totals *out);
+/* Logo jobs still on the shelf's request list. A library-wide cover fill is separate. */
+bool covers_spine_progress(bb_cover_totals *out);
 void covers_reset(void);
 // UI-thread transaction: drain workers before mutating library entries.
 bool covers_library_begin(void);
@@ -74,6 +88,9 @@ const char *covers_stop_pending(void); /* NULL: paused and drained; otherwise th
 void covers_resume(void);
 
 void covers_release_gpu(void);
+bool covers_spine_trim(size_t want);   // a drawing needs linear memory: spine logos go (already painted), all or nothing; 0: the drawing let it go
+bool covers_spine_held(void);   // a drawing holds memory the logos gave: a painted spine does not ask for its logo again
+bool covers_kept_shelf_release(void);  // optional retained linear block during a launch
 bool covers_spine_kept_for(const struct bb_system *sys);   // a return to sys's shelf has the shelf kept at its launch
 void covers_kept_shelf_seat(void);   // a game start, once the menu's linear memory is released: the shelf kept for the return gets its linear block, at the low end
 bool covers_cached_art_ready(void);

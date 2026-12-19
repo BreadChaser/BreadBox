@@ -1,4 +1,4 @@
-/* What trunk 54e161321 (before the launch listing answered these names) left on the card after the two first
+/* What the reference build left on the card after the two first
  * launches in check.c, by name, size and FNV-1a hash (the cache folder aside): this build must leave the same bytes,
  * and 0.9.4 reads them. */
 static const char *const fresh_card[]={

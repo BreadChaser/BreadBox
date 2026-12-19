@@ -2,7 +2,7 @@
  * file are the user's own and never part of the repository; the gate runs check.c's carts instead).
  * routes ROM KEYS FRAMES STEP RUN BIOSDIR (BIOSDIR/gba_bios.bin = the retail BIOS, BIOSDIR/empty = no file)
  * Plays the route FRAMES frames under the retail BIOS and under the built-in one, keeps a stamped state every STEP
- * frames, and loads each into a session of the other BIOS as the app does (gba_state_bios_check, load,
+ * frames, and loads each into a session of the other BIOS as the app does (gba_state_bios_prepare, load,
  * gba_state_bios_switch), as is (what 0.9.4 did) and into the same BIOS (control); each then runs RUN frames against
  * the original's own continuation (picture hash per frame). A load that never finishes is a freeze (the recompiler can
  * spin without reaching the frame guard), so each load runs in a child process with a time limit (LOAD_S). */
@@ -109,8 +109,9 @@ int main(int argc,char **argv)
   start(b_retail,b_retail?file:none);frame=0;run_frame();
   int verdict=-1;bool ok=true;const char *why=NULL;
   if(h==2){
-   gba_state_bios_verdict v=gba_state_bios_check(k->state,size,&why);verdict=v;
-   ok=v!=GBA_STATE_BIOS_REFUSE && retro_unserialize(k->state,size) && gba_state_bios_switch(v);
+   gba_state_bios_verdict v=gba_state_bios_prepare(k->state,size,&why);verdict=v;
+   ok=v!=GBA_STATE_BIOS_REFUSE && retro_unserialize(k->state,size) &&
+      gba_state_bios_switch(gba_state_bios_check(k->state,size,&why));
   } else ok=retro_unserialize(k->state,size);
   frame=k->at;unsigned same=0,first_diff=run;bool froze=false;
   if(ok)for(unsigned i=0;i<run;i++){

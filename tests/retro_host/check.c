@@ -4,6 +4,7 @@
 #include <string.h>
 #include "retro_host.h"
 #include "../../systems/gba/gba_timing.h"
+#include "retro_state.h"
 static bool duplicate,allow_activate=true;
 static unsigned lifecycle;
 static bool activate(void){return allow_activate;}
@@ -32,7 +33,11 @@ static void *memory(unsigned id){assert(id==RETRO_MEMORY_SAVE_RAM);return ram;}
 static size_t memory_size(unsigned id){(void)id;return sizeof(ram);}
 static size_t state_size(void){return sizeof(state);}
 static bool serialize(void *p,size_t n){assert(n==sizeof(state));memcpy(p,state,n);return true;}
-static bool unserialize(const void *p,size_t n){memcpy(state,p,n);memset(ram,0xff,sizeof(ram));return state[0]!=0xee;}
+static bool unserialize(const void *p,size_t n)
+{
+ if(*(const unsigned char *)p==0xdd){assert(env(BB_RETRO_STATE_UNTOUCHED,NULL));return false;}
+ memcpy(state,p,n);memset(ram,0xff,sizeof(ram));return state[0]!=0xee;
+}
 static bool picture(const void *p,unsigned w,unsigned h,size_t pitch,enum retro_pixel_format f)
 {assert(p && w==8 && h==8 && pitch==16 && f==RETRO_PIXEL_FORMAT_RGB565);frames++;return true;}
 static void sound(const int16_t *p,size_t n){assert(p && n==2);memcpy(delivered,p,sizeof(delivered));audio_count++;}
@@ -142,6 +147,13 @@ int main(void)
  assert(h.audio_frames==20020 && h.audio_nonzero==2 && h.audio_hash!=2166136261u);
  char buf[32];size_t n;assert(!bb_retro_state_save(&h,buf,31,&n));assert(bb_retro_state_save(&h,buf,32,&n));
  memset(ram,0x5a,sizeof(ram));assert(bb_retro_state_load(&h,buf,n,true)==BB_STATE_OK);assert(ram[0]==0x5a);
+ buf[0]=0xdd;
+ unsigned state_ticks=tick_reads;
+ assert(bb_retro_state_load(&h,buf,n,true)==BB_STATE_DAMAGED);
+ assert(bb_retro_state_load(&h,buf,n,false)==BB_STATE_DAMAGED);
+ assert(!h.invalid && !state[0] && ram[0]==0x5a && tick_reads==state_ticks);
+ assert(!env(BB_RETRO_STATE_UNTOUCHED,NULL));
+ assert(bb_retro_step(&h,0) && bb_retro_state_save(&h,buf,n,NULL));
  buf[0]=0xee;assert(bb_retro_state_load(&h,buf,n,true)==BB_STATE_PARTLY);
  unsigned stopped=runs;size_t unchanged=0;
  assert(h.invalid && !bb_retro_step(&h,0));bb_retro_run_frame(&h,0,false);assert(runs==stopped);

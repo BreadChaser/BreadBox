@@ -9,7 +9,8 @@
 #include <stdint.h>
 #define BB_SPEED_FF_EXTRA 3          /* more frames per shown frame while fast-forwarding (as GBA and PS1) */
 #define BB_SPEED_RESTART (-2)        /* bb_speed_back: failed half-way, the game must be restarted */
-enum { BB_SPEED_REWIND_OFF, BB_SPEED_REWIND_STEPPED, BB_SPEED_REWIND_END, BB_SPEED_REWIND_FAILED };
+#define BB_SPEED_BACK_REFUSED (-3)  /* bb_speed_back: the card did not take the game's save (its notice is up): no step, say nothing */
+enum { BB_SPEED_REWIND_OFF, BB_SPEED_REWIND_STEPPED, BB_SPEED_REWIND_END, BB_SPEED_REWIND_FAILED, BB_SPEED_REWIND_REFUSED };
 
 void bb_speed_begin(uint32_t held, bool slow_capture);                                  /* the game and its Continue state loaded */
 void bb_speed_pause(uint32_t held);                                  /* back from the pause card */

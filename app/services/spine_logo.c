@@ -5,7 +5,8 @@
 #include <time.h>
 #include <dirent.h>
 #ifdef __3DS__
-BB_MENU_OBJECT_TEXT_CONST;
+BB_MENU_OBJECT;
+BB_MENU_TEXT_STRINGS;
 #endif
 
 /* Transparent logo plus an alpha-only keyline, packed as RGBA4 tiles on the lane.
@@ -365,7 +366,7 @@ void spine_cards_scan(void)
 	for (unsigned s = 0; s < bb_system_count; s++) {
 		if (!bb_systems[s]->spine_art) continue;
 		char dir[PATH_LEN];
-		snprintf(dir, sizeof(dir), COVER_DIR "/%s", bb_systems[s]->id);
+		snprintf(dir, sizeof(dir), BBP_SHELF_SYSTEM_FMT, bb_systems[s]->id);
 		DIR *d = opendir(dir);
 		struct dirent *e;
 		while (d && (e = readdir(d))) {
@@ -473,6 +474,29 @@ static void remember_missing(const char *path, const cover_record *r, time_t now
 	                   (long long)now + SPINE_MISS_TTL, r->key, r->path, r->group) > 0);
 }
 
+static __attribute__((noipa,section(".bb_menu.text.setup_spine_download")))
+bool spine_download_checked(cover_lane *lane,const cover_record *r,const char *miss_path,
+                            time_t now,bool cache_only,bool *retry,spine_logo_pixels *logo)
+{
+	if (sw_nonet) return false;
+	if (now > 0 && known_missing(miss_path, r, now)) { lane->confirmed_miss = true; return false; }
+	if (cache_only) {
+		*retry = true;
+		return false;
+	}
+	enum spine_logo_answer answer = covers_spine_download(lane, r, logo);
+	if (answer != SPINE_LOGO_FOUND) {
+		lane->confirmed_miss = answer == SPINE_LOGO_MISSING;
+		*retry = answer == SPINE_LOGO_RETRY || (answer == SPINE_LOGO_STOP && covers_paused);
+		if (answer == SPINE_LOGO_MISSING && now > 0 && !covers_paused && !covers_quit) {
+			covers_folder_for(miss_path);
+			remember_missing(miss_path, r, now);
+		}
+		return false;
+	}
+	return true;
+}
+
 bool covers_spine_load(cover_lane *lane, const cover_record *r, bool cache_only, bool *retry, cover_t *out)
 {
 	spine_logo_pixels logo = {0};
@@ -482,7 +506,7 @@ bool covers_spine_load(cover_lane *lane, const cover_record *r, bool cache_only,
 	const char *system = r->system->id;
 	char path[PATH_LEN], other[PATH_LEN];
 	u64 hash = disk_hash(r);
-	snprintf(path, sizeof(path), COVER_DIR "/%s/%016llx.slg3", system, (unsigned long long)hash);
+	snprintf(path, sizeof(path), BBP_SPINE_LOGO_FMT, system, (unsigned long long)hash, ".slg3");
 	bool legacy = false;
 	// The finished listing says this release has no logo file: no card read (one took 350 ms on the White after a
 	// game, queued in front of the logos a return waits for).
@@ -498,27 +522,14 @@ bool covers_spine_load(cover_lane *lane, const cover_record *r, bool cache_only,
 		cards_remove(hash);   // not (or no longer) on the card: a return does not wait for it
 		LightLock_Unlock(&covers_list_lock);
 		if (on_card && (cache_only || sw_nonet)) {
-			snprintf(other, sizeof(other), COVER_DIR "/%s/%016llx.slg2", system, (unsigned long long)hash);
+			snprintf(other, sizeof(other), BBP_SPINE_LOGO_FMT, system, (unsigned long long)hash, ".slg2");
 			legacy = read_logo(other, r, true, &logo);
 			if (legacy) { covers_lock(); cards_add(hash); LightLock_Unlock(&covers_list_lock); }
 		}
 		if (!legacy) {
 			time_t now = time(NULL);
-			snprintf(other, sizeof(other), COVER_DIR "/%s/%016llx.slg2-none", system, (unsigned long long)hash);
-			if (sw_nonet || (now > 0 && known_missing(other, r, now))) return false;
-			if (cache_only) {
-				*retry = true;
-				return false;
-			}
-			enum spine_logo_answer answer = covers_spine_download(lane, r, &logo);
-			if (answer != SPINE_LOGO_FOUND) {
-				*retry = answer == SPINE_LOGO_RETRY || (answer == SPINE_LOGO_STOP && covers_paused);
-				if (answer == SPINE_LOGO_MISSING && now > 0 && !covers_paused && !covers_quit) {
-					covers_folder_for(other);
-					remember_missing(other, r, now);
-				}
-				return false;
-			}
+			snprintf(other, sizeof(other), BBP_SPINE_LOGO_FMT, system, (unsigned long long)hash, ".slg2-none");
+			if (!spine_download_checked(lane,r,other,now,cache_only,retry,&logo)) return false;
 			if (covers_paused || covers_quit) {
 				free(logo.data);
 				*retry = covers_paused;

@@ -20,4 +20,6 @@ int options_index(const char *key);
 const char *options_game_key(const char *key);
 const char *options_desc(int i);
 const char *options_value(int i);
+const char *options_choice(int i, int j);   // the name of value j (the order options_cycle steps in); NULL past the end
+int options_value_count(int i);
 const char *options_cycle(int i, int dir);

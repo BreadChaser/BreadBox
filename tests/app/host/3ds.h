@@ -34,6 +34,8 @@ size_t linearSpaceFree(void);
 #define KEY_CPAD_DOWN (1u<<29)
 #define KEY_CPAD_LEFT (1u<<30)
 #define KEY_CPAD_RIGHT (1u<<31)
+void *linearAlloc(size_t bytes);
+void linearFree(void *p);
 
 typedef int APT_HookType;
 typedef void (*aptHookFn)(APT_HookType, void *);

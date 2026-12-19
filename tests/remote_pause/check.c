@@ -26,6 +26,8 @@ int main(void)
  c.keys[2] = KEY_X;
  c.profile.value[BB_CONTROL_PAUSE] = 1;   /* the default Pause hotkey: X */
 
+ uint32_t pad[16],a,b;
+ bb_controls_map(&c,pad,&a,&b);
  assert(actions_now(&c) == 0);
  hw_held = hw_down = KEY_X;   /* a real press */
  assert(actions_now(&c) & 1);

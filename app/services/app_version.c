@@ -121,3 +121,12 @@ PSX3D_COLD bool bb_app_release_installed(void)
 {
 	return bb_app_release_state() == 1;
 }
+
+BB_MENU_CODE unsigned bb_app_data_version(void)
+{
+	unsigned value = 0, major, minor, patch;
+	if (installed_title(&value) >= 0) return value;
+	if (sscanf(BB_VERSION, "%u.%u.%u", &major, &minor, &patch) != 3) return 0;
+	value = bb_title_version_encode(major, minor, patch);
+	return value == BB_TITLE_VERSION_INVALID ? 0 : value;
+}

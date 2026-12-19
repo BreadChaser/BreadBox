@@ -34,8 +34,8 @@ PSX3D_COLD void ui_trace_library(const shelf_view *v,const ui_button_t *actions,
 }
 PSX3D_COLD void ui_trace_postcards(const pc_view *v,void (*bounds)(const pc_view *,int,float *,float *,float *,float *,float *))
 {
- ui_trace_begin(v->saving?"Save postcard":"Load postcard",PC_SLOTS+v->has_continue,v->sel,0);
- for(int i=0;i<PC_CARDS;i++)if(i<PC_SLOTS || v->has_continue) {
+ ui_trace_begin(v->saving?"Save postcard":"Load postcard",PC_CARDS,v->sel,0);   // the strip and the twelve slots, every system
+ for(int i=0;i<PC_CARDS;i++) {
   char name[24],value[64];snprintf(name,sizeof(name),"%d",i);
   snprintf(value,sizeof(value),"%d/%d/%d",v->card[i].used,v->confirm_replace,v->confirm_delete);ui_trace_row(i,name,value,0);
   float x,y,w,h,tilt;bounds(v,i,&x,&y,&w,&h,&tilt);ui_trace_target(i,x-w/2,y-h/2,w,h);

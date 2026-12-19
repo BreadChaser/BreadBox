@@ -37,6 +37,7 @@ namespace gambatte
       , wramdataend_(0)
       , oamDmaSrc_(oam_dma_src_off)
       , mbc2Ram_(false)
+      , romDataTransform_(0)
    {
    }
 
@@ -73,6 +74,7 @@ namespace gambatte
 
       std::memset(rdisabledRamw(), 0xFF, 0x2000);
 
+      romDataTransform_ = 0;
       oamDmaSrc_    = oam_dma_src_off;
       rmem_[0x3]    = rmem_[0x2] = rmem_[0x1] = rmem_[0x0] = romdata_[0];
       rmem_[0xC]    = wmem_[0xC] = wramdata_[0] - 0xC000;
@@ -91,10 +93,31 @@ namespace gambatte
       disconnectOamDmaAreas();
    }
 
+   void MemPtrs::mapSwitchableRom()
+   {
+      rmem_[0x5] = rmem_[0x4] = romDataTransform_ ? 0 : romdata_[1];
+      rmem_[0x7] = rmem_[0x6] = romDataTransform_ ? 0 : romdata_[2];
+   }
+
    void MemPtrs::setRombank(const unsigned bank)
    {
-      romdata_[1] = romdata() + bank * 0x4000ul - 0x4000;
-      rmem_[0x7] = rmem_[0x6] = rmem_[0x5] = rmem_[0x4] = romdata_[1];
+      romdata_[2] = romdata_[1] = romdata() + bank * 0x4000ul - 0x4000;
+      mapSwitchableRom();
+      disconnectOamDmaAreas();
+   }
+
+   void MemPtrs::setRomDataTransform(const unsigned char *table)
+   {
+      romDataTransform_ = table;
+      mapSwitchableRom();
+      disconnectOamDmaAreas();
+   }
+
+   void MemPtrs::setRomHalf(unsigned half, unsigned bank)
+   {
+      const unsigned area = 4 + half * 2;
+      romdata_[1 + half] = romdata() + bank * 0x2000ul - area * 0x1000;
+      mapSwitchableRom();
       disconnectOamDmaAreas();
    }
 
@@ -123,7 +146,7 @@ namespace gambatte
    void MemPtrs::setOamDmaSrc(const OamDmaSrc oamDmaSrc)
    {
       rmem_[0x3] = rmem_[0x2] = rmem_[0x1] = rmem_[0x0] = romdata_[0];
-      rmem_[0x7] = rmem_[0x6] = rmem_[0x5] = rmem_[0x4] = romdata_[1];
+      mapSwitchableRom();
       rmem_[0xB] = rmem_[0xA] = mbc2Ram_ ? 0 : rsrambankptr_;
       wmem_[0xB] = wmem_[0xA] = mbc2Ram_ ? 0 : wsrambankptr_;
       rmem_[0xC] = wmem_[0xC] = wramdata_[0] - 0xC000;

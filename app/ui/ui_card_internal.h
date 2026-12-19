@@ -6,6 +6,7 @@
 typedef struct { u32 paper, edge, ink, soft, rule, lines, stamp, blue, green, focus_icon, dark; float dim_opacity; u32 wall, light; } paper_t;
 typedef struct { char label[256], value[256]; float lx, lsize, vx, vsize, vw; const char *full; } card_fit_t;   /* full: the whole label, before it is fitted */
 void ui_card_paper(paper_t *paper);
+void ui_card_paper_chosen(paper_t *paper);   /* Customize > Paper: the chosen paper's colours over the room's (nothing while the theme's own paper is in use) */
 void ui_card_fit(const ui_card_row_t *row, float lift, card_fit_t *fit);
 u32 ui_card_tone(const paper_t *paper, int tone);
 float ui_card_frame_step(flist_t *f);

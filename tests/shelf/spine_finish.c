@@ -31,6 +31,8 @@ static u32 expected_seed, expected_inlay;
 static const char *release_name;
 static int expected_cover = 65536;   // the box under test: 65536 + row for a system, the row itself for a library row
 static unsigned offers;
+static bool spine_held;   // a drawing holds the memory the logos gave (covers_spine_trim)
+bool covers_spine_held(void) { return spine_held; }
 static bool offered;
 static const shelf_box *box_under_test;
 
@@ -298,6 +300,18 @@ int main(void)
 	logo_lowres = false;
 	bake_logo();
 	assert(shelf_scene_state.cell[0].game_logo == 2);
+	// A drawing took the logos' memory: the painted spine does not ask for its logo again until the drawing lets go.
+	logo_ready = offered = false;
+	unsigned asked = offers;
+	spine_held = true;
+	shelf_scene_state.frame++;
+	shelf_scene_bake_pending();
+	assert(offers == asked && shelf_scene_state.cell[0].game_logo == 2);
+	spine_held = false;
+	shelf_scene_state.frame++;
+	shelf_scene_bake_pending();
+	assert(offers == asked + 1);
+	logo_ready = true;
 
 	// A dark logo already contrasts with the stock. An unknown publisher uses the band label.
 	view.layout++;

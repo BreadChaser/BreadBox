@@ -290,12 +290,11 @@ static inline unsigned stereoBaseFlags(PPUPriv const &p, unsigned color, unsigne
 
 static void stereoFinishRow(unsigned y);
 
-static void stereoBackgroundEdge(PPUPriv const &p) {
-	bb_gb_stereo_row &row = *stereoRequest.row;
+/* BB_GB_STEREO_EDGE background pixels starting at background column x0 (of the 256 wide map) on this row. */
+static void stereoEdgeRun(PPUPriv const &p, unsigned x, uint16_t *out, uint8_t *outFlags) {
 	unsigned const y = (p.lyCounter.ly() + p.scy) & 255;
 	unsigned char const *map = p.vram + (p.lcdc << 7 & 0x400) + (y >> 3) * 32 + 0x1800;
 	unsigned const sign = ~p.lcdc & 0x10 ? 128 : 0;
-	unsigned x = (p.scx - BB_GB_STEREO_EDGE) & 255;
 	for (unsigned i = 0; i < BB_GB_STEREO_EDGE;) {
 		unsigned const tile = (map[x >> 3] ^ sign) + sign;
 		unsigned const attr = p.cgb ? map[0x2000 + (x >> 3)] : 0;
@@ -310,14 +309,21 @@ static void stereoBackgroundEdge(PPUPriv const &p) {
 		colors >>= (x & 7) * 2;
 		do {
 			unsigned const color = (lcdcBgEn(p) || p.cgb) ? colors & 3 : 0;
-			row.edge[i] = p.bgPalette[(attr & 7) * 4 + color];
-			row.edge_flags[i] = color && lcdcBgEn(p)
+			out[i] = p.bgPalette[(attr & 7) * 4 + color];
+			outFlags[i] = color && lcdcBgEn(p)
 			    ? BB_GB_BG_BLOCKS | (attr & attr_bgpriority ? BB_GB_BG_PRIORITY : 0) : 0;
 			colors >>= 2;
 			++i;
 			x = (x + 1) & 255;
 		} while (i < stop);
 	}
+}
+
+static void stereoBackgroundEdge(PPUPriv const &p) {
+	bb_gb_stereo_row &row = *stereoRequest.row;
+	stereoEdgeRun(p, (p.scx - BB_GB_STEREO_EDGE) & 255, row.edge, row.edge_flags);
+	/* the left eye moves the background left: it needs the strip past column 159 too */
+	stereoEdgeRun(p, (p.scx + BB_GB_STEREO_WIDTH) & 255, row.edge_right, row.edge_right_flags);
 }
 
 /* Only active capture needs a scanline boundary. Finalize the previous row
@@ -1010,55 +1016,14 @@ static unsigned long nextM2Time(PPUPriv const &p)
 }
 
 #ifdef VIDEO_RGB565
-static constexpr uint16_t stereoGpuFlags(unsigned flags) {
-	return ((flags & BB_GB_WINDOW) ? 0xf000 : 0)
-	     | ((flags & BB_GB_BG_PRIORITY) ? 0x0a00 : (flags & BB_GB_BG_BLOCKS) ? 0x0500 : 0)
-	     | ((flags & BB_GB_OBJ) ? ((flags & BB_GB_OBJ_BEHIND) ? 0xf0 : 0x0f) : 0);
-}
-
-static void stereoStoreRow(bb_gb_stereo_planes &planes, const bb_gb_stereo_row &row, unsigned y) {
-#define FLAGS4(n) stereoGpuFlags(n), stereoGpuFlags(n+1), stereoGpuFlags(n+2), stereoGpuFlags(n+3)
-	static constexpr uint16_t flags[32] = {
-		FLAGS4(0), FLAGS4(4), FLAGS4(8), FLAGS4(12), FLAGS4(16), FLAGS4(20), FLAGS4(24), FLAGS4(28)
-	};
-#undef FLAGS4
-	std::memcpy(planes.base[y], row.base, sizeof(row.base));
-	std::memcpy(planes.base[y] + BB_GB_STEREO_TEXTURE - BB_GB_STEREO_EDGE, row.edge, sizeof(row.edge));
-	for (unsigned x = 0; x < BB_GB_STEREO_EDGE; ++x)
-		planes.flags[y][BB_GB_STEREO_TEXTURE - BB_GB_STEREO_EDGE + x] = flags[row.edge_flags[x]];
-	if (!stereoFeatures) {
-		// A row with only the background has no window gate or sprite priority.
-		std::memset(planes.flags[y], 0, 2 * BB_GB_STEREO_WIDTH);
-		return;
-	}
-	if (stereoFeatures & BB_GB_OBJ)
-		std::memcpy(planes.object[y] + stereoFirstObject, row.object + stereoFirstObject,
-		            (stereoLastObject - stereoFirstObject + 1) * sizeof(*row.object));
-
-	int first = 0, end = BB_GB_STEREO_WIDTH;
-	if (!(stereoFeatures & BB_GB_WINDOW)) {
-		// Only background pixels under either shifted object range need priority tags.
-		int const spread = (2 * stereoRequest.strength + 128) / 256;
-		int const bg = (BB_GB_STEREO_EDGE * stereoRequest.strength + 128) / 256;
-		first = std::max(0, stereoFirstObject - spread - bg);
-		end = std::min<int>(BB_GB_STEREO_WIDTH, stereoLastObject + spread + 1);
-		std::memset(planes.flags[y], 0, first * sizeof(uint16_t));
-		std::memset(planes.flags[y] + end, 0, (BB_GB_STEREO_WIDTH - end) * sizeof(uint16_t));
-	}
-	for (int x = first; x < end; ++x)
-		planes.flags[y][x] = flags[row.flags[x]];
-}
-
 __attribute__((noinline, cold)) static void stereoFinishRow(unsigned y) {
 	if (y == stereoRows && stereoColumns == BB_GB_STEREO_WIDTH && y < BB_GB_STEREO_HEIGHT) {
-		if (stereoRequest.planes)
-			stereoStoreRow(*stereoRequest.planes, *stereoRequest.row, y);
-		/* The CPU compositor (the console's default, BB_GB_LAYER3D_GPU=0): the right eye as one finished picture. */
+		/* Both eyes as finished pictures in the caller's buffers; the core's own picture row stays the flat one. */
 		unsigned const strength = stereoRequest.strength;
-		if (stereoRequest.right)
-			stereoRow(*stereoRequest.row, stereoRequest.right + y * BB_GB_STEREO_WIDTH,
-		          (BB_GB_STEREO_EDGE * strength + 128) / 256,
-		          (2 * strength + 128) / 256, -static_cast<int>((2 * strength + 128) / 256),
+		StereoShifts const r = stereoShifts(strength, true), l = stereoShifts(strength, false);
+		stereoRow(*stereoRequest.row, stereoRequest.right + y * BB_GB_STEREO_WIDTH, r.bg, r.scenery, r.actor,
+		          stereoFeatures, stereoFirstObject, stereoLastObject);
+		stereoRow(*stereoRequest.row, stereoRequest.left + y * BB_GB_STEREO_WIDTH, l.bg, l.scenery, l.actor,
 		          stereoFeatures, stereoFirstObject, stereoLastObject);
 		++stereoRows;
 	}

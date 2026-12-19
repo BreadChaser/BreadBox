@@ -13,7 +13,7 @@ launch, and running out of it ends the session, never the app.
   `bb_gb_mem_close` closes what the core left open (files, folders, linear blocks), reports, and the block is freed in
   one step.
 
-## Who and when (`systems/gb/gb_mem.c`, `tools/build/core_memory.py`)
+## Who and when (`systems/common/gb_mem.c`, `tools/build/core_memory.py`)
 
 - **Who.** `core.mk` sets `gb_CORE_SESSION_MEMORY := 1`. In the core's own relocatable object (core-blob.py, and the
   host tests the same way) every call to malloc, calloc, realloc, free, strdup, every form of operator new and
@@ -75,16 +75,13 @@ launch, and running out of it ends the session, never the app.
 
 ## Stereo buffers
 
-With the 3D slider up and enough time to draw a second eye, the CPU compositor allocates a 46,904-byte linear block
-for the finished 160×144 picture and scanline record. It allocates one 256×256 RGB565 linear texture (128 KiB) on
-the next frame. The mono texture supplies postcards and rewind pictures. Lowering the slider or returning to flat
-frees both right-eye allocations after the queue retires. If allocation fails, play continues in mono and retries
+With the 3D slider up and enough time to draw a second eye, the CPU compositor allocates one linear block
+for the two finished 160×144 pictures and scanline record (93,008 bytes). It allocates two 256×256 RGB565 linear
+textures (128 KiB each) on the next frame. The flat texture supplies postcards, rewind pictures and the pause card.
+Lowering the slider or returning to flat frees all of them after the queue retires. If allocation fails, play continues in mono and retries
 with a delay that grows from three seconds to one minute.
 On close, the runner discards unsubmitted work. A texture with a known retired reader can be freed in place.
 Otherwise its memory stays allocated until process exit.
-The PICA compositor (`BB_GB_LAYER3D_GPU=1`, not shipped) instead takes three 256×256
-input planes (about 385 KiB) and about 1,152 KiB of VRAM for its textures and stencil buffer, and waits for the
-previous GPU queue before overwriting the planes.
 
 ## Tests
 

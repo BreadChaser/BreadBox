@@ -156,11 +156,12 @@ void GB::setDmgPaletteColor(unsigned palNum, unsigned colorNum, unsigned rgb32) 
 	p_->cpu.setDmgPaletteColor(palNum, colorNum, rgb32);
 }
 
-bool GB::loadState(const void *data, size_t size) {
+bool GB::loadState(const void *data, size_t size, uint_least32_t lcdPhase) {
    SaveState state{};
    p_->cpu.setStatePtrs(state);
 
    if (StateSaver::loadState(state, data, size)) {
+      state.mem.lcdPhase = lcdPhase;
       p_->cpu.loadState(state);
       p_->cpu.mem_.bootloader.choosebank(state.mem.ioamhram.get()[0x150] != 0xFF);
       return true;
@@ -168,11 +169,12 @@ bool GB::loadState(const void *data, size_t size) {
    return false;
 }
 
-void GB::saveState(void *data) {
+uint_least32_t GB::saveState(void *data) {
    SaveState state{};
    p_->cpu.setStatePtrs(state);
    p_->cpu.saveState(state);
    StateSaver::saveState(state, data);
+   return state.mem.lcdPhase;
 }
 
 size_t GB::stateSize() const {

@@ -1,5 +1,5 @@
 /* Fault injection on the real app/ui/page_turn.c (a copy built next to the stub headers in this folder): every allocation and
- * hook fallback the review asked for, one scenario per process (the turn's state block is a static pointer).
+ * hook fallback, one scenario per process (the turn's state block is a static pointer).
  *   state-null      calloc fails for the state block: no turn, the plain present, nothing dereferenced
  *   work-null       the work block fails: plain frame
  *   linear-second   linearAlloc fails for the second picture: the first is given back, plain frame
@@ -17,6 +17,9 @@
 #include "ui_style.h"
 #include "ui_guard.h"
 #include "uisound.h"
+#include "r15_chrome.h"
+
+const bb_theme_pack *theme_pack_active(void) { return NULL; }
 
 size_t f_linear_free = 8u << 20, f_heap_largest = 8u << 20, f_heap_total = 8u << 20;
 static float last_open;
@@ -31,6 +34,11 @@ bool sw_framelog;
 void (*video_pre_draw)(void);
 static u64 tick;
 static int top_calls, bottom_calls;
+static struct { const void *target; int draw_count; } snapshots[2];
+static const void *curl_picture, *still_picture;
+static page_curl_look curl_sheet;
+static bool curl_clip;
+static int stills;
 static bool frame_clock_only;
 
 extern void *__real_calloc(size_t, size_t);
@@ -55,7 +63,15 @@ size_t bb_mem_heap_largest(void) { return f_heap_largest; }          /* the larg
 void log_printf(const char *fmt, ...) { (void)fmt; }
 void C2D_Flush(void) { f_flushes++; }
 u32 C2D_Color32(u8 r, u8 g, u8 b, u8 a) { return (u32)r | (u32)g << 8 | (u32)b << 16 | (u32)a << 24; }
-void C3D_SyncTextureCopy(u32 *in, u32 indim, u32 *out, u32 outdim, u32 size, u32 flags) { f_copies++; (void)in; (void)indim; (void)out; (void)outdim; (void)size; (void)flags; }
+void C3D_SyncTextureCopy(u32 *in, u32 indim, u32 *out, u32 outdim, u32 size, u32 flags)
+{
+ if (in == video_menu_bottom_pixels()) {
+  assert(size == UI_BOTTOM_SCREEN_WIDTH * UI_SCREEN_HEIGHT * sizeof(u32));
+  snapshots[f_copies % 2].target = out;
+  snapshots[f_copies % 2].draw_count = bottom_calls;
+ }
+ f_copies++;
+}
 static C3D_Context ctx = { { (void *)&ctx, 240, 400 } };
 C3D_Context *C3Di_GetContext(void) { return &ctx; }
 void C3D_TexDelete(C3D_Tex *t) { linearFree(t->data); t->data = NULL; }
@@ -63,7 +79,8 @@ Tex3DS_Texture Tex3DS_TextureImport(const void *in, size_t n, C3D_Tex *tex, void
 const Tex3DS_SubTexture *Tex3DS_GetSubTexture(Tex3DS_Texture t, size_t i) { (void)t; (void)i; return NULL; }
 void Tex3DS_TextureFree(Tex3DS_Texture t) { (void)t; }
 u64 svcGetSystemTick(void) { return frame_clock_only ? tick : (tick += SYSCLOCK_ARM11 / 60); }
-bool gspHasGpuRight(void) { return true; }
+static bool f_gpu_right = true;
+bool gspHasGpuRight(void) { return f_gpu_right; }
 bool aptMainLoop(void) { return true; }
 void video_gpu_idle(void) {}
 float theme_anim_scale(void) { return anim_scale; }
@@ -75,16 +92,28 @@ const theme_room_t *theme_room(const theme_t *t) { (void)t; return &rm; }
 u32 theme_alpha(u32 c, float a) { (void)a; return c; }
 void ui_card_paper(paper_t *p) { memset(p, 0, sizeof(*p)); }
 float ui_card_tilt(void) { return 0; }
-void page_curl_draw(C3D_Tex *pic, float open, const page_curl_look *look) { (void)pic; (void)look; last_open = open; f_curls++; }
-void page_picture_still(C3D_Tex *pic, float x0, float y0, float x1, float y1, bool shown) { (void)pic; (void)x0; (void)y0; (void)x1; (void)y1; (void)shown; }
-void page_clip(bool on) { (void)on; }
+void page_curl_draw(C3D_Tex *pic, float open, const page_curl_look *look)
+{
+ assert(curl_clip);
+ curl_picture = pic->data;
+ curl_sheet = *look;
+ last_open = open;
+ f_curls++;
+}
+void page_picture_still(C3D_Tex *pic)
+{
+ assert(curl_clip);
+ still_picture = pic->data;
+ stills++;
+}
+void page_clip(bool on) { curl_clip = on; }
 void page_fan(C3D_Tex *tex, u32 mode, int n, const float pos[][2], const float uv[][2], const u32 *colour) { (void)tex; (void)mode; (void)n; (void)pos; (void)uv; (void)colour; }
 static struct { void (*fn)(void *); void *arg; } later_q[64];
 static int later_n;
-void bb_later(void (*fn)(void *), void *arg) { assert(later_n < 64); later_q[later_n].fn = fn; later_q[later_n++].arg = arg; }
+void bb_later(int kind, void (*fn)(void *), void *arg) { (void)kind; assert(later_n < 64); later_q[later_n].fn = fn; later_q[later_n++].arg = arg; }
 static void read_run(void *arg) { bb_later_file *r = arg; if (r->state != BB_LATER_QUEUED) return; r->buf = calloc(1, 16); r->size = 16; r->state = BB_LATER_DONE; }
 void f_later_run(void) { for (int i = 0; i < later_n; i++) later_q[i].fn(later_q[i].arg); later_n = 0; }
-void bb_later_read(bb_later_file *r) { r->state = BB_LATER_QUEUED; f_later_reads++; bb_later(read_run, r); }
+void bb_later_read(int kind, bb_later_file *r) { r->state = BB_LATER_QUEUED; f_later_reads++; bb_later(kind, read_run, r); }
 int bb_later_state(bb_later_file *r) { return r->state; }
 void bb_later_cancel(bb_later_file *r) { if (r->state == BB_LATER_QUEUED) r->state = BB_LATER_FAILED; }
 extern int __real_stat(const char *path, struct stat *st);
@@ -110,11 +139,45 @@ static void frames(int n)
 	}
 }
 
+static void whole_page(void)
+{
+ frames(1);
+ const r15_rect rails[] = {
+  { 0, 0, R15_RAIL_W, UI_SCREEN_HEIGHT },
+  { UI_BOTTOM_SCREEN_WIDTH - R15_RAIL_W, 0, R15_RAIL_W, UI_SCREEN_HEIGHT }
+ };
+ const page_route routes[] = { PAGE_SETTINGS_OPEN, PAGE_SETTINGS_BACK };
+ for (int i = 0; i < 2; i++) {
+  int old = f_copies % 2, copies = f_copies, draws = bottom_calls, blits = stills;
+  assert(ui_page_navigate(routes[i]));
+  frames(1);
+
+  assert(!curl_clip);
+  assert(curl_sheet.x0 == 0 && curl_sheet.y0 == 0 && curl_sheet.tilt == 0);
+  assert(curl_sheet.w == UI_BOTTOM_SCREEN_WIDTH && curl_sheet.h == UI_SCREEN_HEIGHT);
+  for (int side = 0; side < 2; side++) {
+   const r15_rect *rail = &rails[side];
+   assert(rail->x >= curl_sheet.x0 && rail->y >= curl_sheet.y0);
+   assert(rail->x + rail->w <= curl_sheet.x0 + curl_sheet.w);
+   assert(rail->y + rail->h <= curl_sheet.y0 + curl_sheet.h);
+  }
+  assert(f_copies == copies + 2 && bottom_calls == draws + 1);
+  assert(snapshots[old].draw_count == draws && snapshots[old ^ 1].draw_count == draws + 1);
+  assert(curl_picture == snapshots[old ^ i].target);
+  assert(stills == blits + i);
+  if (i) assert(still_picture == snapshots[old].target);
+  frames(30);
+ }
+ ui_page_turn_release();
+}
+
 int main(int argc, char **argv)
 {
 	assert(argc == 2);
 	const char *s = argv[1];
-	if (!strcmp(s, "state-null")) {
+	if (!strcmp(s, "whole-page")) {
+		whole_page();
+	} else if (!strcmp(s, "state-null")) {
 		f_calloc_fail = 1;
 		assert(ui_page_turn_switch("pageturn=curl"));   /* the switches live in a small static now: they need no heap block */
 		ui_page_navigate(PAGE_SETTINGS_OPEN);
@@ -122,6 +185,19 @@ int main(int argc, char **argv)
 		frames(3);
 		assert(f_present == before + 3 && top_calls == 3 && f_curls == 0);   /* the plain present, its top pass kept */
 		assert(!ui_page_turn_busy());
+		ui_page_turn_release();
+	} else if (!strcmp(s, "no-gpu-right")) {
+		/* HOME > Close while a question is open: the GPU right is gone, the question has returned, its caller presents
+		 * once more. Nothing may reach the video layer, with or without a page turn armed. */
+		frames(2);
+		int before = f_present, tops = top_calls, bottoms = bottom_calls;
+		f_gpu_right = false;
+		ui_page_navigate(PAGE_QUESTION_BACK);
+		frames(5);
+		assert(f_present == before && top_calls == tops && bottom_calls == bottoms && f_curls == 0);
+		f_gpu_right = true;   /* the right is back (HOME returned): frames go out again */
+		frames(2);
+		assert(f_present == before + 2);
 		ui_page_turn_release();
 	} else if (!strcmp(s, "work-null")) {
 		f_calloc_fail = 2;                    /* the state block is had, the work block and every later one is not */

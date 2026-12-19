@@ -16,6 +16,10 @@
 #define ui_guard_keys(keys, age, min_age) ((age) < (min_age) ? (keys) & ~(KEY_A | KEY_X | KEY_Y) : (keys))
 #define UI_GUARD_STALL_TICKS 500
 typedef struct { unsigned skip, since, last; bool timed; } ui_guard_t;
+/* A touch counts for a button that has just come on screen only once a scan has seen no finger down with the button
+ * there: a finger already resting where it appears is not a press. Call once per scan with whether a finger is down;
+ * it returns whether a touch press may count now. The same release latch the question cards keep (`released`). */
+static inline bool ui_touch_armed(bool *armed, bool finger_down) { if (!finger_down) *armed = true; return *armed; }
 static inline void ui_guard_arm(ui_guard_t *g, unsigned skip) { g->skip = skip; g->timed = false; }
 /* Once per poll while the question is up; now: ui_motion_clock() (milliseconds, 24 bits). Returns how long it has been visible. */
 static inline unsigned ui_guard_age(ui_guard_t *g, unsigned now)

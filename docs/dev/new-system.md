@@ -163,15 +163,13 @@ See [the shared host contract](libretro-host.md) for lifecycle and extension det
 
 ## Experimental shared-host proof
 
-`make BB_EXPERIMENTAL_NES=1` includes QuickNES; the default target
-still contains PS1 and GBA only. Core source, provenance/licenses, descriptor,
+QuickNES is included by default (`BB_EXPERIMENTAL_NES=0` leaves it out).
+Core source, provenance/licenses, descriptor,
 probe/identity and the CC0 test-cartridge generator all live in `systems/nes/`.
 `bash tests/retro_host/quicknes.sh` runs the real core through the shared host,
 checking replay, state and battery round trips. `retro_host` tests cover pitched
 and unaligned RGB565/XRGB8888/0RGB1555 conversion and rational pacing.
 The shared runner supplies the pause menu, Continue, Undo and backups.
-The conservative NES memory declaration is not a physical-console measurement.
-Do not enable NES in a shipping target before that measurement.
 
 System extensions may supply environment values, special video composition,
 frame hooks, preparation/release, battery generation and opt-in RTC blobs.

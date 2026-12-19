@@ -32,7 +32,7 @@ it); otherwise the game is asked again next session. The state file's stamp
 
 A PNG next to the ROM wins, followed by the ROM directory's `covers/<stem>.png`,
 then `3ds/BreadBox/covers/gba/<sanitized stem>.png`. Those overrides are checked
-before cached downloads, including when the network is disabled. Removing or
+before downloads stored in `3ds/BreadBox/Cache/covers/`, including when the network is disabled. Removing or
 changing an override refreshes its converted texture on the next library open.
 
 The cartridge-code table `assets/romfs/covers/gba-codes.txt` is adapted from

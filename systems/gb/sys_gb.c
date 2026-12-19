@@ -6,6 +6,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 
+#include "ui_words.h"
 #include "app_main.h"
 #include "app_config.h"
 #include "bb_packages.h"
@@ -15,10 +16,12 @@
 #include "bb_feature_ui.h"
 #include "bb_pause.h"
 #include "bb_save.h"
+#include "safefile.h"
 #include "bb_index.h"
 #include "cold_code.h"
 #include "gb_blob.h"
 #include "gb_cart.h"
+#include "gb_boxart.h"
 #include "gb_mem.h"
 #include "core/libgambatte/include/gambatte_cheat_code.h"
 #include "gb_retro.h"
@@ -28,6 +31,10 @@
 #include "system_3d.h"
 
 #include "../../build/systems/gb/loadable.h"
+#include "bb_paths.h"
+#include "bb_move.h"
+#include "bb_progress_owner.h"
+#include "gb_paths.h"
 
 /* The whole adapter goes to the layout's gaps: a Game Boy build keeps the shipping layout (docs/dev/loadable-core.md). */
 BB_MENU_OBJECT;
@@ -64,23 +71,21 @@ static const bb_setting_desc settings[] = {
  {.key = "filter", .label = "Smoothing", .kind = BB_SET_TOGGLE,
   .category = BB_CAT_DISPLAY, .models = BB_MODEL_ALL, .flags = BB_SET_LIVE,
   .desc_key = "gb.smoothing"},
- {.key = "audio", .label = "Audio", .kind = BB_SET_TOGGLE,
-  .category = BB_CAT_AUDIO, .models = BB_MODEL_ALL, .flags = BB_SET_LIVE, .def = {1, 1},
-  .desc_key = "gb.audio"},
- /* Index 3: read once at launch (the common runner owns 0-2). */
+ /* Read once at launch (the common runner owns 0-1). */
  {.key = "palette", .label = "Palette", .values = palettes, .kind = BB_SET_CHOICE,
   .category = BB_CAT_DISPLAY, .models = BB_MODEL_ALL, .nvalues = BB_GB_PALETTES,
   .desc_key = "gb.palette"},
- /* Index 4: read once at game start (the history's memory is made then). */
+ /* Read once at game start (the history's memory is made then). */
  {.key = "rewind", .label = "Rewind", .kind = BB_SET_TOGGLE,
-  .category = BB_CAT_ADVANCED, .models = BB_MODEL_ALL, .def = {0, 1},
+  .category = BB_CAT_SAVES, .models = BB_MODEL_ALL, .def = {0, 1},
   .desc_key = "gb.rewind"},
- /* Index 5: opens the Button mappings page (buttons, hotkeys, and the FF / Rewind keys), as the GBA page does. */
+ /* Opens the Button mappings page (buttons, hotkeys, and the FF / Rewind keys), as the GBA page does. */
  {.key = "buttons", .label = "Button mappings", .kind = BB_SET_ACTION,
   .category = BB_CAT_CONTROLS, .models = BB_MODEL_ALL,
-  .desc_key = "gb.buttons"}
+  .desc_key = "gb.buttons"},
+ {.key="cheats",.label="Cheats",.kind=BB_SET_ACTION,.category=BB_CAT_CHEATS,.models=BB_MODEL_ALL}
 };
-enum { SETTING_PALETTE = 3, SETTING_REWIND = 4, SETTING_BUTTONS = 5 };
+enum { SETTING_PALETTE = 2, SETTING_REWIND, SETTING_BUTTONS, SETTING_CHEATS };
 
 /* Shipping variants (build/3ds/Makefile): a New 3DS only system, and a "(beta)" name. */
 #ifdef BB_GB_NEW_ONLY
@@ -95,7 +100,10 @@ enum { SETTING_PALETTE = 3, SETTING_REWIND = 4, SETTING_BUTTONS = 5 };
 #endif
 
 #define SETTING_COUNT (sizeof(settings) / sizeof(settings[0]))
-static bb_profile profile;
+static bb_profile profile BB_MENU_BSS;
+#if BB_PROGRESS_PATHS
+static bb_content_id cheat_cart BB_LATE_BSS;
+#endif
 static char settings_key[BB_KEY_LEN] BB_MENU_DATA = {0};
 static bool color_game;   /* the game whose settings are open is a Game Boy Color cartridge: no palette row */
 static bool running;      /* a game runs: the settings it opens are its own, and its file said what it is */
@@ -122,6 +130,218 @@ static void settings_open(const char *key)
   color_game = listed_color(key);
 }
 
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+typedef struct { char magic[BBP_OWNER_MARKER_BYTES],key[BB_KEY_LEN]; uint32_t crc; } gb_owner;
+_Static_assert(BB_KEY_LEN == BBP_OWNER_ID_BYTES, "Game Boy owner identity size");
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) void path_stem(const char *path,char *out,size_t cap)
+{
+ const char *leaf=strrchr(path,'/');
+ leaf=leaf?leaf+1:path;
+ const char *dot=strrchr(leaf,'.');
+ snprintf(out,cap,"%.*s",dot?(int)(dot-leaf):(int)strlen(leaf),leaf);
+}
+
+typedef struct {
+ gb_owner owner;
+ char tag[26];
+ bbp_game game;
+ bbp_cartridge_owner check;
+ bbm_game move;
+ bbp_folder_owner spec;
+} gb_route_ctx;
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) bool build_gb_route(gb_route_ctx *c,const char *full,const char *sampled,
+ const char *save_dir,const char *title,const bb_gb_caption *caption)
+{
+ if(strncmp(full,"GB3-",4) || strlen(full)!=30 || strncmp(sampled,"GB-",3))return false;
+ c->owner=(gb_owner){.magic="BBGBFOL1"};
+ snprintf(c->owner.key,sizeof c->owner.key,"%s",full);
+ c->owner.crc=bb_gb_crc32(0,c->owner.key,sizeof c->owner.key);
+ snprintf(c->tag,sizeof c->tag,"%s%s%.8s",caption->title,caption->title[0]?"-":"",full+4);
+ c->game=(bbp_game){.system=bb_system_gb.id,.key=full,.save_dir=save_dir};
+ c->check=(bbp_cartridge_owner){&c->owner,sizeof c->owner.magic};
+ static const bbm_left_behind gb_left={0};   /* Game Boy writes no identity records in its old folders */
+ c->move=(bbm_game){.old=&c->game,.profile_key=sampled,.left_behind=&gb_left};
+ c->spec=(bbp_folder_owner){.system_folder=BBP_SYSTEM_FOLDER_GB,.title=title,.tag=c->tag,
+  .owner_record=&c->owner,.owner_bytes=sizeof c->owner,.verify=bbp_verify_cartridge_owner,.context=&c->check,.move=&c->move};
+ return true;
+}
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) bbp_route_result progress_route(char *out,size_t cap,const char *full,const char *sampled,const char *save_dir,
+ const char *title,const bb_gb_caption *caption,bool create,bool batch)
+{
+ gb_route_ctx c;
+ if(!build_gb_route(&c,full,sampled,save_dir,title,caption))return BBP_ROUTE_BLOCKED;
+ c.spec.batch=batch;   /* a batch move (first-start setup) never ends or keeps a session's reservation */
+#if defined(__3DS__) || defined(BB_LAUNCH_PUBLISH_TEST)
+ c.spec.launch_publish=bbm_publish_empty_wait;   /* a first Play's folder behind the loading card, as GBA (a batch never uses it) */
+#endif
+ return bbp_route_key_family(out,cap,&c.spec,&c.game,sampled,create);
+}
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) void open_routed_profile(const char *sampled,const char *folder)
+{
+ const bbp_game game={.system=bb_system_gb.id,.key=sampled,.progress_dir=folder};
+ snprintf(settings_key,sizeof settings_key,"%s",sampled);
+ bb_profile_open_game(&profile,&game,"settings",settings,SETTING_COUNT,g_new3ds?BB_NEW:BB_OLD);
+}
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) bool settings_route(const char *path,const char *key,bool in_game)
+{
+ if(in_game)return true;
+ if(!path && !key){settings_open(NULL);return true;}
+ bb_content_id sampled={0},full={0};
+ bb_gb_stamp before,after;
+ bb_gb_caption caption;
+ char folder[512];
+ if(!path || !bb_gb_stamp_read(path,&before) || !bb_gb_sample(path,&sampled,&caption) ||
+    !bb_gb_storage_key_path(path,full.key,&full.crc,NULL,NULL) ||
+    !bb_gb_stamp_read(path,&after) || before.size!=after.size || before.mtime!=after.mtime)
+  return false;
+ bbp_route_result route=progress_route(folder,sizeof folder,full.key,sampled.key,NULL,"",&caption,false,false);
+ if(route==BBP_ROUTE_BLOCKED)return false;
+ cheat_cart=full;
+ color_game=caption.color;
+ open_routed_profile(sampled.key,route==BBP_ROUTE_NEW?folder:NULL);
+ return true;
+}
+
+typedef struct {
+ char path[512];
+ bb_content_id sampled,full;
+ bb_gb_caption caption;
+} gb_batch_id;
+typedef struct {
+ gb_batch_id *items;
+ unsigned count,cap;
+ bool has_legacy,legacy_checked;
+} gb_batch_cache;
+static gb_batch_cache *gb_batch BB_LATE_BSS;
+static bool gb_scope_open BB_LATE_BSS;
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) void gb_batch_cleanup(void)
+{
+ if(!gb_batch)return;
+ free(gb_batch->items);
+ free(gb_batch);
+ gb_batch=NULL;
+}
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) void plan_scope(bool open)
+{
+ if(!open) {
+  if(gb_scope_open){gb_scope_open=false;bbm_batch_cache_end();}
+  else if(gb_batch)gb_batch_cleanup();
+  return;
+ }
+ if(!gb_scope_open){bbm_batch_cache_begin();gb_scope_open=true;}
+ if(gb_batch)return;
+ bbm_batch_register_cleanup(gb_batch_cleanup);
+ gb_batch=calloc(1,sizeof *gb_batch);
+}
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) bool has_legacy(void)
+{
+ if(gb_batch && gb_batch->legacy_checked)return gb_batch->has_legacy;
+ bool any=bbm_system_has_legacy(bb_system_gb.id,false)!=BBP_LEGACY_CLEAR;
+ if(gb_batch){gb_batch->has_legacy=any;gb_batch->legacy_checked=true;}
+ return any;
+}
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) bool gb_resolve_batch(const char *path,
+ bb_content_id *sampled,bb_content_id *full,bb_gb_caption *caption)
+{
+ if(gb_batch) {
+  for(unsigned i=0;i<gb_batch->count;i++) {
+   if(!strcasecmp(gb_batch->items[i].path,path)) {
+    *sampled=gb_batch->items[i].sampled;*full=gb_batch->items[i].full;*caption=gb_batch->items[i].caption;
+    return true;
+   }
+  }
+ }
+ if(!bb_gb_sample(path,sampled,caption) || !bb_gb_storage_key_path(path,full->key,&full->crc,NULL,NULL))return false;
+ if(gb_batch) {
+  if(gb_batch->count==gb_batch->cap) {
+   unsigned next=gb_batch->cap?gb_batch->cap*2:16;
+   gb_batch_id *p=realloc(gb_batch->items,(size_t)next*sizeof *p);
+   if(p){gb_batch->items=p;gb_batch->cap=next;}
+  }
+  if(gb_batch->count<gb_batch->cap) {
+   gb_batch_id *e=&gb_batch->items[gb_batch->count++];
+   snprintf(e->path,sizeof e->path,"%s",path);
+   e->sampled=*sampled;e->full=*full;e->caption=*caption;
+  }
+ }
+ return true;
+}
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) bool plan_path(const char *path,bb_move_plan *out)
+{
+ bb_content_id sampled={0},full={0};
+ bb_gb_caption caption;
+ gb_route_ctx c;
+ if(out)memset(out,0,sizeof *out);
+ if(!path || !out)return false;
+ if(!has_legacy())return true;
+ if(!gb_resolve_batch(path,&sampled,&full,&caption) ||
+    !build_gb_route(&c,full.key,sampled.key,NULL,"",&caption))return false;
+ return bbm_plan_key_family(&c.spec,&c.game,sampled.key,out);
+}
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) int move_path(const char *path)
+{
+ bb_content_id sampled={0},full={0};
+ bb_gb_caption caption;
+ char folder[512],title[128];
+ if(!path || !gb_resolve_batch(path,&sampled,&full,&caption))return 3;
+ path_stem(path,title,sizeof title);
+ switch(progress_route(folder,sizeof folder,full.key,sampled.key,NULL,title,&caption,true,true)){   /* a batch move */
+ case BBP_ROUTE_NEW:return 0;
+ case BBP_ROUTE_LEGACY:return 2;
+ default:return 3;
+ }
+}
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) bbp_legacy_result check_gb_legacy(void *ctx)
+{
+ return bbp_legacy_progress(ctx, 2);
+}
+
+/* Earlier saves from the game's options before play (bbp_earlier_saves): 1 restored, 0 none chosen, -1 not. */
+BB_MENU_CODE static __attribute__((optimize("Oz"))) int earlier_saves(const char *path)
+{
+ bb_content_id sampled={0},full={0};
+ bb_gb_caption caption;
+ gb_route_ctx c;
+ char title[128];
+ if(!path || !bb_gb_sample(path,&sampled,&caption) || !bb_gb_storage_key_path(path,full.key,&full.crc,safe_read_cancelled,NULL))return -1;
+ path_stem(path,title,sizeof title);
+ if(!build_gb_route(&c,full.key,sampled.key,NULL,title,&caption))return -1;
+ bbp_game aliases[2]={c.game,c.game};
+ aliases[1].key=sampled.key;
+ c.spec.legacy_check=check_gb_legacy;
+ c.spec.legacy_context=aliases;
+ return bbp_earlier_saves(&c.spec);
+}
+
+BB_MENU_CODE static __attribute__((optimize("Oz"))) bool resolve_progress(const bb_launch *launch,const char *sampled,char *folder,size_t cap)
+{
+ bb_gb_caption caption;
+ if(!bb_gb_loaded_caption(&caption))return false;
+ bbp_route_result route=progress_route(folder,cap,launch->id.key,sampled,launch->save_dir,
+  launch->entry?launch->entry->title:"",&caption,true,false);
+ if(route==BBP_ROUTE_BLOCKED)return false;
+ color_game=caption.color;
+ open_routed_profile(sampled,route==BBP_ROUTE_NEW?folder:NULL);
+ bb_gb_retro_apply(color_game,(unsigned)profile.value[SETTING_PALETTE]);
+ const bb_retro_speed speed={.fast_forward=true,
+  .rewind_bytes=profile.value[SETTING_REWIND]?(g_new3ds?BB_GB_REWIND_BYTES:BB_GB_OLD_REWIND_BYTES):0};
+ bb_retro_ctr_speed(&speed);
+ return true;
+}
+#endif
+
 /* A negative value means the row does not apply to this game: the settings lists leave it out. */
 static int setting_value(unsigned index)
 {
@@ -132,20 +352,36 @@ static int setting_value(unsigned index)
  return index < SETTING_COUNT ? profile.value[index] : 0;
 }
 
+BB_MENU_CODE BB_COLD_SIZE static void options_cheats(bbp_game *game,const char *path)
+{
+#if BB_PROGRESS_PATHS
+ (void)path;
+ const bb_content_id *id=&cheat_cart;  /* verified together with the profile */
+#else
+ bb_content_id cart;
+ if(!bb_gb_storage_key_path(path,cart.key,&cart.crc,NULL,NULL))return;
+ const bb_content_id *id=&cart;
+#endif
+ game->key=id->key;
+ uint8_t key[4]={id->crc>>24,id->crc>>16,id->crc>>8,id->crc};
+ bb_cheats file={0};
+#if BB_PROGRESS_PATHS
+ bb_cheats_open_game(&file,game,NULL,NULL,"romfs:/cheats/gb.bbc",key,0,gambatte_cheat_code_valid);
+#else
+ bb_cheats_open_with(&file,game->system,game->key,NULL,NULL,"romfs:/cheats/gb.bbc",key,0,gambatte_cheat_code_valid);
+#endif
+ bb_menu_cheats_ui(&file);
+ bb_cheats_close(&file);
+}
+
 static void setting_change(unsigned index, int direction)
 {
  if(!profile.count)
   settings_open(NULL);
  if(index == SETTING_PALETTE && color_game)
   return;
- if(index == SETTING_BUTTONS) {
-  if(running)
-   bb_controls_ui(&bb_active_controls, true);
-  else {
-   bb_controls bindings;
-   bb_controls_device_open(&bindings, "gb", settings_key[0] ? settings_key : NULL, false);
-   bb_controls_ui(&bindings, false);
-  }
+ if(index == SETTING_BUTTONS || index == SETTING_CHEATS) {
+  bb_options_action(&profile,"gb",settings_key,index==SETTING_CHEATS?options_cheats:NULL,false);
   return;
  }
  bb_profile_change(&profile, index, direction);
@@ -155,6 +391,7 @@ static void setting_change(unsigned index, int direction)
 
 static void setting_clear(unsigned index)
 {
+ if(index==SETTING_BUTTONS){bb_options_action(&profile,"gb",settings_key,NULL,true);return;}
  bb_profile_clear(&profile, index);
  if(index == SETTING_PALETTE)
   bb_gb_retro_apply(color_game, (unsigned)profile.value[SETTING_PALETTE]);
@@ -246,9 +483,13 @@ static bb_run_result run(const bb_launch *launch, char *error, size_t cap)
  };
  bb_retro_ctr_cheat_db("romfs:/cheats/gb.bbc");   /* keyed by the CRC-32 of the cartridge bytes */
  bb_gb_retro_config(&desc, &bb_retro_gb);
- desc.system_dir = APP_SD_ROOT "/gb-system";   /* holds palettes/default.pal for the Gray look */
+ desc.system_dir = BBP_GB_SYSTEM_DIR;   /* holds palettes/default.pal for the Gray look */
  bb_gb_retro_gray_file(desc.system_dir);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ settings_open(NULL);
+#else
  settings_open(launch->id.key);
+#endif
  color_game = bb_gb_path_is_color(launch->path);   /* the file being run, whatever the library says */
  bb_gb_retro_palette(&desc, color_game ? 0 : (unsigned)profile.value[SETTING_PALETTE]);
  running = true;
@@ -284,7 +525,12 @@ static bb_run_result run(const bb_launch *launch, char *error, size_t cap)
 #ifdef BB_GB_LAYER3D
  bb_retro_ctr_stereo(&bb_gb_stereo_ops);
 #endif
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ const bb_retro_progress progress={.resolve=resolve_progress};
+ bb_run_result result=bb_retro_ctr_run_progress(&session,&desc,&progress,error,cap,NULL,0);
+#else
  bb_run_result result = bb_retro_ctr_run(&session, &desc, error, cap);
+#endif
 #ifdef BB_GB_LAYER3D
  bb_retro_ctr_stereo(NULL);
 #endif
@@ -308,12 +554,31 @@ static bb_run_result run(const bb_launch *launch, char *error, size_t cap)
 static bool continue_preview(const char *path, uint32_t *saved, bool (*cancel)(void *), void *arg)
 {
  bb_content_id id = {0};
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ char sampled[BB_KEY_LEN],folder[512];
+ bb_gb_caption caption;
+ if(!bb_gb_home_keys(path,id.key,&id.crc,sampled,&caption,cancel,arg))return false;
+ bbp_route_result route=progress_route(folder,sizeof folder,id.key,sampled,NULL,"",&caption,false,false);
+ if(route==BBP_ROUTE_BLOCKED)return false;
+ if(route==BBP_ROUTE_NEW)return bb_save_continue_read_at(&bb_system_gb,&id,folder,saved,cancel,arg);
+#else
  if(!bb_gb_home_key(path, id.key, &id.crc, cancel, arg))
   return false;
+#endif
  return bb_save_continue_read(&bb_system_gb, &id, saved, cancel, arg);
 }
 
-static const bb_shell_ops shell = {.continue_path = continue_preview};
+static const bb_shell_ops shell = {.continue_path = continue_preview,
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ .settings_route = settings_route,
+ .has_legacy = has_legacy,
+ .plan_scope = plan_scope,
+ .plan_path = plan_path,
+ .move_path = move_path,
+ .earlier_saves = earlier_saves,
+ .slot_shared_ports = bb_no_shared_ports,
+#endif
+};
 
 /* The shell asks for the reason when a file with a Game Boy name does not start (Game Boy builds, BB_REFUSAL_REASONS). */
 BB_MENU_CODE const char *bb_launch_refusal(const char *path)
@@ -329,6 +594,10 @@ BB_MENU_CODE bool bb_core_memory_failed(void)
 
 BB_MENU_CODE bool bb_core_cheat_code_valid(const char *code)
 {
+#ifdef BB_MULTIPLE_LOADABLE_CORES
+ if(bb_session_system() != &bb_system_gb)
+  return true;
+#endif
  return gambatte_cheat_code_valid(code);
 }
 
@@ -354,22 +623,24 @@ static bool rewind_change(int direction)
   return false;
  }
  if(state == BB_RETRO_REWIND_MEMORY) {
-  bb_pause_notice("Rewind unavailable: not enough memory.");
+  bb_pause_notice(UI_REWIND_NO_MEMORY);
   return false;
  }
  int steps = bb_speed_back();
  if(steps > 0)
   return true;
+ if(steps == BB_SPEED_BACK_REFUSED)
+  return false;   /* the card's own notice is up */
  if(!steps) {
   bb_pause_notice("Nothing to rewind yet. Play a little first.");
   return false;
  }
  if(steps == BB_SPEED_RESTART) {
-  bb_pause_notice(bb_retro_ctr_finish_failed_rewind() ? "Rewind failed: the game was restarted."
-                                                 : "Rewind failed. Restart the game to continue.");
+  bb_pause_notice(bb_retro_ctr_finish_failed_rewind() ? UI_REWIND_RESTARTED
+                                                 : UI_REWIND_RESTART_TO_CONTINUE);
   return true;
  }
- bb_pause_notice("Rewind failed: the game goes on from here.");
+ bb_pause_notice(UI_REWIND_GOES_ON);
  return true;
 }
 static const bb_pause_row pause_rows[] = {
@@ -406,11 +677,12 @@ const bb_system_t bb_system_gb = {
  .controls = true, .fast_forward = true, .rewind = true, .cheats = &bb_retro_ctr_cheats, .dev = &dev,
  .pause_rows = pause_rows, .npause_rows = sizeof(pause_rows) / sizeof(pause_rows[0]),
  .save = &bb_retro_ctr_save_ops, .shell = &shell,
- /* Game Boy and Game Boy Color pictures live in separate thumbnail databases (tried in this order). */
+ /* Multiple cover databases follow the order of the cartridge extensions. */
+ .cover_candidates = gb_boxart_candidates,
  .cover_db = "Nintendo - Game Boy|Nintendo - Game Boy Color", .spine_art = &spine_art, .package = &package,
  /* The arena's first BB_GB_LOADABLE_KIB: the core's image and its statics (core.mk, gb_blob.c). */
- .arena_start = ndrc_bss, .arena_end = ndrc_bss + BB_GB_LOADABLE_KIB * 1024u,
- /* Fixed overhead for the preliminary build. ROM storage is checked per launch. */
- .budget = {{.heap_kib = 2048, .linear_kib = 512, .exec_kib = 512},
-            {.heap_kib = 2048, .linear_kib = 512, .exec_kib = 512}}
+ .arena_start = ndrc_bss, .arena_end = ndrc_bss + BB_GB_LOADABLE_CLAIM_KIB * 1024u,
+ /* Shared runner overhead. The cartridge arena is sized and acquired separately. */
+ .budget = {{.heap_kib = 1024, .linear_kib = 512, .exec_kib = BB_GB_LOADABLE_CLAIM_KIB},
+            {.heap_kib = 1024, .linear_kib = 512, .exec_kib = BB_GB_LOADABLE_CLAIM_KIB}}
 };

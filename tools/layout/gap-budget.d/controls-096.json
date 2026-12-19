@@ -1,0 +1,4 @@
+{
+  "shipping": {"text": 1260, "rodata": -68, "data": 4, "late_bss": 88},
+  "folders_on": {"text": 1000, "rodata": -68, "data": 4, "late_bss": 88}
+}

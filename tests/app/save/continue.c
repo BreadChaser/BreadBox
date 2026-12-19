@@ -10,9 +10,10 @@
 #include <unistd.h>
 #include "bb_final.h"
 #include "history.h"
+#include "ps1_launch_routes.h"
 typedef uint16_t u16;typedef uint32_t u32;
 #define PATH_LEN 256
-#define PSX3D_COLD
+#define PSX3D_COLD_FN(name)
 #define PSX3D_STATE_DIR "."
 enum {STATE_AUTO=10,STATE_WHY_MANUAL,STATE_WHY_EXIT,STATE_WHY_TIMER};
 static unsigned state_reason;
@@ -41,9 +42,12 @@ static bool state_thumb_save_at(const char *p,int slot,const u16 *px,u32 saved)
 static void state_file_info(const char *p,unsigned *reason,unsigned *saved,unsigned *id)
 {(void)p;*reason=STATE_WHY_EXIT;*saved=1;*id=0;}
 bool history_adopt(const char *g,hist_kind_t k,const char *ext,const char *p,const char *thm,time_t saved,hist_entry_t *out)
-{assert(!strcmp(g,"original") && k==HIST_EXIT && !strcmp(ext,".sta") && saved);(void)p;(void)thm;(void)out;adoptions++;return true;}
+{assert(!strcmp(g,"original") && k==HIST_EXIT && !strcmp(ext,".sta") && saved);(void)thm;(void)out;
+ char archived[64];snprintf(archived,sizeof archived,"retired-%d",++adoptions);
+ return fault!=5 && !rename(p,archived);}
 static void log_printf(const char *fmt,...){(void)fmt;}
-static void bb_later(void (*fn)(void *),void *arg){assert(!queued);queued=fn;queued_arg=arg;}
+enum { BB_JOB_PS1_AUTO = 5 };
+static void bb_later(int kind,void (*fn)(void *),void *arg){assert(!queued && kind==BB_JOB_PS1_AUTO);queued=fn;queued_arg=arg;}
 #include "continue.inc"
 static void capture(unsigned char value){memset(core,value,sizeof(core));memset(core,0,32);memcpy(core,"STv4 PCSX",9);}
 static void durable(unsigned char value){unsigned char p[128];FILE *f=fopen("original.sta","rb");assert(f && fread(p,1,sizeof(p),f)==sizeof(p));fclose(f);assert(p[80]==value);}
@@ -63,8 +67,12 @@ int main(int argc,char **argv)
   assert(!fseek(old,80,SEEK_SET) && fgetc(old)==1);fclose(old);
  }
  assert(thumbs==8 && adoptions>0);
+ strcpy(game_name,"original");capture(7);fault=5;assert(state_save_auto_later());queued(queued_arg);queued=NULL;
+ assert(!bb_final_failed());durable(7);
+ FILE *prior=fopen("original.sta.bak","rb");assert(prior && !fseek(prior,80,SEEK_SET) && fgetc(prior)==1);fclose(prior);
+ fault=0;durable(7);
  strcpy(game_name,"original");capture(3);fault=1;assert(state_save_auto_later());queued(queued_arg);queued=NULL;
- assert(bb_final_failed());bb_final_discard();fault=0;durable(2);
- oom=true;assert(!state_save_auto_later());oom=false;assert(bb_final_failed() && !bb_final_retry());bb_final_discard();durable(2);
+ assert(bb_final_failed());bb_final_discard();fault=0;durable(7);
+ oom=true;assert(!state_save_auto_later());oom=false;assert(bb_final_failed() && !bb_final_retry());bb_final_discard();durable(7);
  puts("PS1 Continue: all file faults, destroyed core/context, immutable retry/history, discard and allocation refusal PASS");return 0;
 }
