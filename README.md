@@ -25,16 +25,16 @@
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/room-day.png" width="180" alt="The room in its Day style, with the Collection card on the touch screen"><br><sub>The room</sub></td>
-    <td align="center"><img src="docs/screenshots/collection.png" width="180" alt="The bookcase with a shelf for each system"><br><sub>Your Collection</sub></td>
-    <td align="center"><img src="docs/screenshots/shelf-game-boy.png" width="180" alt="A Game Boy shelf with box spines"><br><sub>Game Boy / Color shelf</sub></td>
-    <td align="center"><img src="docs/screenshots/settings.png" width="180" alt="The Settings card over a PlayStation shelf"><br><sub>Settings</sub></td>
+    <td align="center"><img src="docs/screenshots/room-day.png" width="180" alt="The room with the Continue card for Kirby on the touch screen"><br><sub>The room</sub></td>
+    <td align="center"><img src="docs/screenshots/shelf-nes.png" width="180" alt="The NES shelf with box spines and game list"><br><sub>NES shelf</sub></td>
+    <td align="center"><img src="docs/screenshots/game-card.png" width="180" alt="The CTR game card showing its 3D box, save slots, Play from postcard and Home Menu shortcut"><br><sub>Game card &amp; 3D box</sub></td>
+    <td align="center"><img src="docs/screenshots/customize.png" width="180" alt="Customize settings over the oscilloscope with theme, paper, button style and icon options"><br><sub>Themes, papers &amp; fonts</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/ps1-crash.png" width="180" alt="Crash Bandicoot on an Old 3DS"><br><sub>Crash Bandicoot on Old 3DS</sub></td>
-    <td align="center"><img src="docs/screenshots/gba-mario-kart.png" width="180" alt="Mario Kart: Super Circuit on an Old 3DS"><br><sub>Mario Kart: Super Circuit on Old 3DS</sub></td>
-    <td align="center"><img src="docs/screenshots/gbc-shantae.png" width="180" alt="Shantae on Game Boy Color"><br><sub>Shantae on Game Boy Color</sub></td>
-    <td align="center"><img src="docs/screenshots/room-night.png" width="180" alt="The room in its Night style"><br><sub>The room at night</sub></td>
+    <td align="center"><img src="docs/screenshots/ps1-old-3ds.png" width="180" alt="Spyro 2: Ripto's Rage! on an Old 3DS with L2, R2, L3, R3 and the touch right stick"><br><sub>Spyro 2 on Old 3DS</sub></td>
+    <td align="center"><img src="docs/screenshots/nes-mario3.png" width="180" alt="Super Mario Bros. 3 World 1 map on NES"><br><sub>Super Mario Bros. 3 on NES</sub></td>
+    <td align="center"><img src="docs/screenshots/controls.png" width="180" alt="The Controls diagram showing button assignments on a 3DS drawing"><br><sub>Controls diagram</sub></td>
+    <td align="center"><img src="docs/screenshots/pause.png" width="180" alt="The Pause menu over CTR with postcard and cheat options"><br><sub>Pause &amp; postcards</sub></td>
   </tr>
 </table>
 
@@ -65,20 +65,24 @@ All screenshots were taken on real consoles.
 - Widescreen fixes for some PlayStation games
 - Cheats for all four systems
 - Change buttons for each game, add Turbo, and put Quick Save and Quick Load on a button or a hotkey
+- Optional FPS and game speed counter while you play
+- Add any game to the 3DS HOME Menu as a shortcut with its own 3D box, art, spine and sound
 
 **A room instead of a menu**
-- The room is the main menu, in a Day or a Night style
+- The room is the main menu, with themes, papers, fonts, button styles and icon packs under **Settings → Customize**
 - Your Collection is a bookcase with one shelf per system; take a game out to see its box
+- Chinese and Japanese game names in your Collection
 - Box art downloads when BreadBox finds a match
 - Setup checks your SD card on first start, and a short welcome tour shows you around
 
 **Keeps your progress safe**
 - **Continue** saves your place when you quit and every few minutes while you play. BreadBox tells you when a save on quit fails
+- Three Save Slots per game and **Play from postcard** right on the game card
 - Twelve postcards per game for save states
 - Use Undo to bring back a deleted postcard
 - Earlier saves restores old copies and removed slots
 - Backups on the Load board list older Auto-saves and Game saves; putting back a Game save asks first and keeps a copy of what you had
-- Import a save from another emulator and keep the original file
+- Import a save from another emulator even before playing a game, keeping the original file; BreadBox scans common 3DS save folders and `/3ds/BreadBox/Saves/Import`, or lets you browse your SD card
 
 **And more**
 - Updates over Wi-Fi: Ask first, Automatic or Off
@@ -253,6 +257,8 @@ Developer documentation is indexed in [docs/dev/](docs/dev/README.md).
   contributors; open GBA BIOS by Normmatt and the VBA/VBA-M team
 - [Gambatte](https://github.com/libretro/gambatte-libretro): Sindre Aamås and
   the libretro contributors
+- [QuickNES](https://github.com/libretro/QuickNES_Core): Shay Green and the
+  libretro contributors
 - The PCSX-ReARMed 3DS port authors; devkitPro (libctru, citro2d, citro3d);
   [DSP1](https://github.com/zoogie/DSP1) by zoogie
 - Room hands: "Hand (low poly)" by scribbletoad (CC BY 4.0); menu sounds by
@@ -262,8 +268,9 @@ Developer documentation is indexed in [docs/dev/](docs/dev/README.md).
   [artwork, fonts and cheat sources](tools/art/CREDITS.md)
 
 The full list is in [CREDITS](CREDITS). The PlayStation emulator lives in
-`core/`, Game Boy Advance has its own emulator and renderer in `gba-core/`, and
-the Game Boy / Color emulator is in `systems/gb/core/`.
+`core/`, Game Boy Advance has its own emulator and renderer in `gba-core/`,
+the Game Boy / Color emulator is in `systems/gb/core/`, and the NES emulator
+is in `systems/nes/core/`.
 
 BreadBox is licensed under the [GPL-2.0-or-later](LICENSE). Keep LICENSE,
 CREDITS and the core and dependency notices when you share sources or binaries.
