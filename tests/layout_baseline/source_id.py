@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -86,4 +87,25 @@ with tempfile.TemporaryDirectory() as folder:
     except ValueError as error:
         assert 'no commit of this history' in str(error)
     del program
+
+# The public repository gets each release as one commit, without the commits before it. While this tree has the version of the
+# recorded reference, the recorded sources must therefore be its own: found where this tree is the only commit there is.
+# (A record of an earlier commit was found here and nowhere else: the 0.9.6.1 export stopped at it.)
+public = json.loads((ROOT / 'tools/layout/baseline.json').read_text())['public_reference']
+version = re.search(r'^#define BB_VERSION "([0-9.]+)"$', (ROOT / 'apps/breadbox/version.h').read_text(), re.M)[1]
+if public['version'] == version:
+    source_id.ROOT = ROOT
+    tracked = [path for path in source_id.git('ls-files', '-z').decode().split('\0') if path and (ROOT / path).is_symlink() | (ROOT / path).is_file()]
+    with tempfile.TemporaryDirectory() as folder:
+        source_id.ROOT = root = Path(folder)
+        for path in tracked:
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / path, root / path, follow_symlinks=False)
+        source_id.git('init', '-q')
+        source_id.git('add', '-A', '-f')
+        source_id.git('-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit', '-q', '-m', 'one commit')
+        assert source_id.commit_with(public['source_sha256']) == source_id.git('rev-parse', 'HEAD').decode().strip()
+    print(f'the {version} reference is this tree: found in a repository of one commit PASS')
+else:
+    print(f'the reference is {public["version"]}, this tree is {version}: its sources are in the public history of that release')
 print('source checksum: content only, records and tests left out, found again in history PASS')

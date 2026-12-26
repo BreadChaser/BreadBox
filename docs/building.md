@@ -175,7 +175,9 @@ the program is built from and its mode, whatever commit carries them. `python3 t
 are and says whether they are the recorded program (never with files git does not know beside them; build outputs that
 `.gitignore` names are not looked at); with a commit it does the same for that one. Tests, docs and the layout records are not
 counted, except the few files the build reads there (`USED`), the link profile `data-pins.json` among them. When the reference has to be built, its sources come from the commit
-of this repository's history that has that checksum (a shallow clone may not have it). The 0.9.0 reference before it stays there as `previous_public_reference`.
+of this repository's history that has that checksum (a shallow clone may not have it). A release is published as one
+commit, so while the tree has the version of the reference (`version`), the recorded sources are its own: a change to the program after the record needs a new
+record before the release (`tests/layout_baseline/source_id.py` checks it in a repository of one commit). The 0.9.0 reference before it stays there as `previous_public_reference`.
 The lineage of that one, tag `v0.9.0`, commit `39148a3c0e2a84ec82ce4ff95a14e9369c1162bd`: the first link is a recorded maintainer-side check of private artifacts, outside
 public CI: qualification first checked the original 2650 ELF against the frozen release
 ELF recorded by `qualification_target_elf_sha256`, using every unchanged exact

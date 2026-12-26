@@ -18,8 +18,8 @@ import source_id
 ROOT = Path(__file__).resolve().parents[2]
 # The accepted reference: the checksum of its sources (the older kind: its public commit), and the digest of its whole record
 # in baseline.json. Tools write both.
-SOURCE = '2b6c38057a2a0ca8cee16b0b596ed58a5b4aed85c917e438e7ffc6c7639d8c3c'
-RECORD = 'dafa60dae24cfefb413957a0dee3b9fd4744fb9352e834ffc626debdf23ab9d4'
+SOURCE = 'e98e807dd9965e50bd9e83faf954dc9e9627a18901d8809d5bfdaee34c552b09'
+RECORD = '9acf5d85f3220d61d203bb08f6a288b2c88099401240340c39c8fef1983c1d52'
 ARM = Path(os.environ.get('DEVKITARM', '/opt/devkitpro/devkitARM')) / 'bin/arm-none-eabi-'
 
 

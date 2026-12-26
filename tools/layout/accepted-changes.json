@@ -1,18 +1,4 @@
 {
  "comment": "Reviewed changes against the recorded 0.9.6.1 reference: one exact before/after record per function (accepted.py). The decisions against 0.9.0 are in history/; no check reads them as permission.",
- "functions": {
-  "audio_resample_step": {
-   "gate": "frontend",
-   "reason": "The sound stretch of a game that runs 2 to 15 % under full speed ended whenever its queue stood well over the target, and an ended stretch waits for a half-empty queue. Cut below zero it is now paused, not ended (slow != 0 instead of slow > 0).",
-   "evidence": "Same size and address, two instruction words differ (the comparison and its condition); no other function changes. Reviewed twice. tests/audio_reserve plays the frame times of four games recorded on an Old 3DS through the real output code: the stretch no longer ends while sound is missing. tests/audio_resample_test.c: paused stays below zero and resumes at the target; at full speed it still ends at exactly zero.",
-   "base": {
-    "size": 696,
-    "fingerprint": "bb26cb73aaf2d7436b14fccc9acfbb39253b901944b0b6bc6db8ff29133a5107"
-   },
-   "new": {
-    "size": 696,
-    "fingerprint": "a7fc1b2a1c1bf772cab686cec3002c30dc7e266b392ad6b0b71317b83c7cd240"
-   }
-  }
- }
+ "functions": {}
 }
