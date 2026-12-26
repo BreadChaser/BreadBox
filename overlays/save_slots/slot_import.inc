@@ -172,12 +172,11 @@ static const char *import_options(const transaction *tx, bb_sc_options *options,
 	bool nes = !strcmp(system, "nes"), dir;
 	if (!nes && strcmp(system, "gb")) return "This game can't import saves yet.";
 	const char *ext = strrchr(rom, '.');
-	if (nes && ext && !strcasecmp(ext, ".zip")) {
+	if (ext && !strcasecmp(ext, ".zip")) {
 		if (!io->cart_header || !io->cart_header(rom, header))
 			return "BreadBox couldn't read the game inside this ZIP file.";
-		return import_reason(bb_sc_nes_import_options(header, 16, options), 0);
-	}
-	if (io->stat(rom, &dir, &size) != BBFS_OK || dir ||
+		if (nes) return import_reason(bb_sc_nes_import_options(header, 16, options), 0);
+	} else if (io->stat(rom, &dir, &size) != BBFS_OK || dir ||
 	    !import_read(io, rom, header, nes ? 16 : sizeof header, false))
 		return "BreadBox couldn't read the game file.";
 	if (nes) {
@@ -404,7 +403,7 @@ static const char *import_confirm(const transaction *tx, const bb_slot_manifest 
 		bool switch_mode;
 		if (!tx->io->import_ports || !tx->io->import_ports(tx->req->game->progress_dir, &mask, &switch_mode) || mask > 3)
 			return "BreadBox couldn't read Memory card 1 and Memory card 2 in Options.";
-		if (pick) tx->req->shared_cards = mask;
+		tx->req->shared_cards = mask;
 		tx->req->target = pick + 1;
 		uint32_t snapshot = 0;
 		bbg_result mode = shared_snapshot(tx, m, &snapshot);

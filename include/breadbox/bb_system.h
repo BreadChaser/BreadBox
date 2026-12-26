@@ -117,6 +117,15 @@ static inline bool bb_budget_fits(const bb_budget *b, size_t heap_block, size_t 
 #define BB_SLOT_UNDO 11
 #define BB_SLOT_QUICK 12 /* private hotkey state, outside the postcard slots (bb_slots.h: those are 1..12 = files 0..9, 13, 14) */
 struct bb_postcard_launch;
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+/* A streamed cartridge can verify its slot once it has the full identity,
+ * before the progress route binds a folder or reads any player data. */
+typedef struct {
+ int (*check)(const bb_system_t *,const char *,unsigned);
+ unsigned request;
+ int refusal;
+} bb_loaded_slot;
+#endif
 typedef struct {
 	const char *save_name, *title; /* PS1 legacy save/display names, optional */
 	const char *path;          /* content path as listed, including archives/playlists */
@@ -128,6 +137,9 @@ typedef struct {
  bool resume;               /* shell Continue selection: no second prompt */
 	int8_t stereo;             /* -1 = setting, else forced value */
  const struct bb_postcard_launch *postcard; /* local, verified menu selection */
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ bb_loaded_slot *loaded_slot;
+#endif
 } bb_launch;
 
 typedef enum { BB_RUN_QUIT, BB_RUN_FAILED, BB_RUN_STALLED, BB_RUN_RELOAD } bb_run_result;
@@ -302,6 +314,7 @@ typedef struct {
  /* Setup plans this system from its own library rows (catalog/count: a game with all its discs), and only once
   * library_final() says the list is final; false: from the game index's entries. */
  bool setup_library_rows;
+ bool slot_after_open; /* run the slot check against the loaded cartridge */
  /* Slot Create/Copy under the folder lease. A missing or failed lookup blocks the operation. */
  bool (*slot_shared_ports)(const char *folder, unsigned *mask);
  /* Import reads through the selected system under that same lease. */
@@ -347,6 +360,7 @@ typedef struct {
 
 /* ---- The descriptor --------------------------------------------------------- */
 struct bb_settings_ops;
+struct bb_profile;
 /* Per-release art on carton spines. Eligibility and publisher identification
  * run on a cover lane. The menu uses only the optional publisher name table. */
 typedef struct {
@@ -358,6 +372,7 @@ typedef struct {
 	const char *(*publisher_name)(uint8_t id);
 } bb_spine_art;
 
+enum { BB_DIM_READ=-3, BB_DIM_SOURCE=-2, BB_DIM_CLEAR=-1, BB_DIM_AUTO, BB_DIM_ON, BB_DIM_OFF };
 struct bb_system {
  const struct bb_settings_ops *settings_model;
 	const bb_shell_ops *shell;
@@ -381,12 +396,15 @@ struct bb_system {
 	uint8_t models;            /* consoles it runs on */
 	uint8_t link;
 	uint8_t stereo;            /* BB_STEREO_* capability */
+	bool control_four_face;    /* X/Y face buttons (SNES, NDS); Pause hotkey defaults to Off */
+	bool rewind_old_off;       /* rewind is New 3DS only (GBA); sits in padding before stereo_available */
 	bool (*stereo_available)(void); /* model and settings capability, menus only */
 
 	/* library */
 	const char *const *extensions;                 /* NULL-terminated, lower case */
 	const char *const *folder_hints;               /* normalized content-folder hints */
 	unsigned char scan_priority; /* cheaper adapter scans first; default0 */
+	bool auto_dim_off;         /* Auto-dim bottom defaults Off on this system (sits in padding before probe_bytes) */
 	size_t probe_bytes;        /* header bytes the worker reads for probe() */
 	bb_probe_result (*probe)(const bb_probe_input *in, bb_entry *out);
 	/* optional second pass over this system's candidates (PS1 CUE/M3U/series) */
@@ -422,6 +440,8 @@ struct bb_system {
 	const bb_mp_ops *mp;
 	const bb_package *package;   /* optional (NULL = a plain carton); shelf theme only */
 	void (*picture_box)(float *box);   /* the game's picture on the top screen (x, y, w, h); NULL = all of it */
+    bool (*settings_profile)(struct bb_profile *held,bool system); /* switch the bound descriptor profile */
+    int (*dim_preference)(int command); /* BB_DIM_READ, BB_DIM_CLEAR or a stored choice */
 	const bb_spine_art *spine_art; /* NULL: the system uses the typeset spine */
 };
 enum { BB_STEREO_NONE, BB_STEREO_SCREEN, BB_STEREO_LAYERS };

@@ -21,6 +21,7 @@
 #include "cold_code.h"
 #include "gb_blob.h"
 #include "gb_cart.h"
+#include "cart_list_key.h"
 #include "gb_boxart.h"
 #include "gb_mem.h"
 #include "core/libgambatte/include/gambatte_cheat_code.h"
@@ -60,10 +61,14 @@ static bool stereo_available(void)
 #define GB_STEREO_AVAILABLE NULL
 #endif
 
-static const char *const extensions[] = {".gb", ".gbc", NULL};
+static const char *const extensions[] = {".gb", ".gbc", ".zip", NULL};
 static const char *const hints[] = {"game boy", "game boy color", "nintendo game boy", "nintendo game boy color", "gb", "gbc", NULL};
 static const char *const sizes[] = {"Original", "Fit", "Stretch"};
-static const char *const palettes[] = {"Gray", "Green", "Pocket"};
+static const char *const palettes[] = {
+ "Gray", "Green", "Pocket", "Auto", "SGB", "GB Light",
+ "Pastel", "Brown", "Blue", "Red", "Yellow", "Inverted"
+};
+_Static_assert(sizeof(palettes) / sizeof(palettes[0]) == BB_GB_PALETTES, "GB palette labels must match BB_GB_PALETTES");
 static const bb_setting_desc settings[] = {
  {.key = "screen_size", .label = "Screen size", .values = sizes, .kind = BB_SET_CHOICE,
   .category = BB_CAT_DISPLAY, .models = BB_MODEL_ALL, .flags = BB_SET_LIVE, .nvalues = 3, .def = {1, 1},
@@ -75,6 +80,9 @@ static const bb_setting_desc settings[] = {
  {.key = "palette", .label = "Palette", .values = palettes, .kind = BB_SET_CHOICE,
   .category = BB_CAT_DISPLAY, .models = BB_MODEL_ALL, .nvalues = BB_GB_PALETTES,
   .desc_key = "gb.palette"},
+ {.key = "show_fps", .label = "FPS counter", .kind = BB_SET_TOGGLE,
+  .category = BB_CAT_DISPLAY, .models = BB_MODEL_ALL, .flags = BB_SET_LIVE,
+  .desc_key = "gb.fps"},
  /* Read once at game start (the history's memory is made then). */
  {.key = "rewind", .label = "Rewind", .kind = BB_SET_TOGGLE,
   .category = BB_CAT_SAVES, .models = BB_MODEL_ALL, .def = {0, 1},
@@ -83,9 +91,11 @@ static const bb_setting_desc settings[] = {
  {.key = "buttons", .label = "Button mappings", .kind = BB_SET_ACTION,
   .category = BB_CAT_CONTROLS, .models = BB_MODEL_ALL,
   .desc_key = "gb.buttons"},
- {.key="cheats",.label="Cheats",.kind=BB_SET_ACTION,.category=BB_CAT_CHEATS,.models=BB_MODEL_ALL}
+ {.key="cheats",.label="Cheats",.kind=BB_SET_ACTION,.category=BB_CAT_CHEATS,.models=BB_MODEL_ALL,
+  .desc_key = "gb.cheats"},
+ BB_PROFILE_DIM_ROW
 };
-enum { SETTING_PALETTE = 2, SETTING_REWIND, SETTING_BUTTONS, SETTING_CHEATS };
+enum { SETTING_PALETTE = 2, SETTING_FPS, SETTING_REWIND, SETTING_BUTTONS, SETTING_CHEATS,SETTING_DIM };
 
 /* Shipping variants (build/3ds/Makefile): a New 3DS only system, and a "(beta)" name. */
 #ifdef BB_GB_NEW_ONLY
@@ -308,6 +318,14 @@ BB_MENU_CODE static __attribute__((optimize("Oz"))) bbp_legacy_result check_gb_l
  return bbp_legacy_progress(ctx, 2);
 }
 
+/* Scoped to the synchronous slot check, after the core verified every byte.
+ * Never trust a path, FAT timestamp or sampled key to select player data. */
+typedef struct {
+ const char *full,*sampled,*path;
+ const bb_gb_caption *caption;
+} gb_loaded_keys;
+static const gb_loaded_keys *loaded_keys BB_MENU_BSS;
+
 /* Earlier saves from the game's options before play (bbp_earlier_saves): 1 restored, 0 none chosen, -1 not. */
 BB_MENU_CODE static __attribute__((optimize("Oz"))) int earlier_saves(const char *path)
 {
@@ -315,11 +333,15 @@ BB_MENU_CODE static __attribute__((optimize("Oz"))) int earlier_saves(const char
  bb_gb_caption caption;
  gb_route_ctx c;
  char title[128];
- if(!path || !bb_gb_sample(path,&sampled,&caption) || !bb_gb_storage_key_path(path,full.key,&full.crc,safe_read_cancelled,NULL))return -1;
+ gb_loaded_keys keys={full.key,sampled.key,path,&caption};
+ if(!path)return -1;
+ if(loaded_keys && !strcmp(path,loaded_keys->path))keys=*loaded_keys;
+ else if(!bb_gb_sample(path,&sampled,&caption) ||
+         !bb_gb_storage_key_path(path,full.key,&full.crc,safe_read_cancelled,NULL))return -1;
  path_stem(path,title,sizeof title);
- if(!build_gb_route(&c,full.key,sampled.key,NULL,title,&caption))return -1;
+ if(!build_gb_route(&c,keys.full,keys.sampled,NULL,title,keys.caption))return -1;
  bbp_game aliases[2]={c.game,c.game};
- aliases[1].key=sampled.key;
+ aliases[1].key=keys.sampled;
  c.spec.legacy_check=check_gb_legacy;
  c.spec.legacy_context=aliases;
  return bbp_earlier_saves(&c.spec);
@@ -329,13 +351,21 @@ BB_MENU_CODE static __attribute__((optimize("Oz"))) bool resolve_progress(const 
 {
  bb_gb_caption caption;
  if(!bb_gb_loaded_caption(&caption))return false;
+ if(launch->loaded_slot){
+  bb_loaded_slot *slot=launch->loaded_slot;
+  const gb_loaded_keys keys={launch->id.key,sampled,launch->path,&caption};
+  loaded_keys=&keys;
+  slot->refusal=slot->check(&bb_system_gb,launch->path,slot->request);
+  loaded_keys=NULL;
+  if(slot->refusal)return false;
+ }
  bbp_route_result route=progress_route(folder,cap,launch->id.key,sampled,launch->save_dir,
   launch->entry?launch->entry->title:"",&caption,true,false);
  if(route==BBP_ROUTE_BLOCKED)return false;
  color_game=caption.color;
  open_routed_profile(sampled,route==BBP_ROUTE_NEW?folder:NULL);
  bb_gb_retro_apply(color_game,(unsigned)profile.value[SETTING_PALETTE]);
- const bb_retro_speed speed={.fast_forward=true,
+ const bb_retro_speed speed={.fast_forward=true,.fps_row=SETTING_FPS,
   .rewind_bytes=profile.value[SETTING_REWIND]?(g_new3ds?BB_GB_REWIND_BYTES:BB_GB_OLD_REWIND_BYTES):0};
  bb_retro_ctr_speed(&speed);
  return true;
@@ -494,7 +524,7 @@ static bb_run_result run(const bb_launch *launch, char *error, size_t cap)
  bb_gb_retro_palette(&desc, color_game ? 0 : (unsigned)profile.value[SETTING_PALETTE]);
  running = true;
  /* The runner allocates rewind history from the heap after the core's own arena has been acquired. */
- bb_retro_speed speed = {.fast_forward = true,
+ bb_retro_speed speed = {.fast_forward = true, .fps_row = SETTING_FPS,
   .rewind_bytes = setting_value(SETTING_REWIND) ? (g_new3ds ? BB_GB_REWIND_BYTES : BB_GB_OLD_REWIND_BYTES) : 0};
  bb_retro_ctr_speed(&speed);
  /* The runner records the full-content CRC of the bytes it runs in this copy of the launch. */
@@ -508,6 +538,7 @@ static bb_run_result run(const bb_launch *launch, char *error, size_t cap)
   * an earlier file at that path; the launch's own key then becomes the save family (gb_retro.c). */
  memset(&entry, 0, sizeof(entry));
  snprintf(entry.key, sizeof(entry.key), "%s", launch->id.key);
+ if(bb_gb_zip_path(launch->path))bb_cart_list_key(&entry,launch->path,"GB-LIST-%016llX");
  if(launch->path && launch->path[0])
   bb_gb_title_from_path(launch->path, entry.title, sizeof(entry.title));
  else
@@ -568,6 +599,17 @@ static bool continue_preview(const char *path, uint32_t *saved, bool (*cancel)(v
  return bb_save_continue_read(&bb_system_gb, &id, saved, cancel, arg);
 }
 
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+BB_MENU_CODE static bool import_header(const char *path,unsigned char *header)
+{
+ bb_gb_member member;
+ bb_gb_digest digest;
+ if(!bb_gb_zip_read(path,&member,NULL,0,&digest,NULL,NULL))return false;
+ memcpy(header,member.head,BB_GB_HEADER_SIZE);
+ return true;
+}
+#endif
+
 static const bb_shell_ops shell = {.continue_path = continue_preview,
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
  .settings_route = settings_route,
@@ -576,7 +618,8 @@ static const bb_shell_ops shell = {.continue_path = continue_preview,
  .plan_path = plan_path,
  .move_path = move_path,
  .earlier_saves = earlier_saves,
- .slot_shared_ports = bb_no_shared_ports,
+ .slot_after_open = true,
+ .slot_shared_ports = bb_no_shared_ports, .slot_cart_header = import_header,
 #endif
 };
 
@@ -663,6 +706,13 @@ BB_MENU_CODE static bool spine_art_eligible(const char *path)
 }
 static const bb_spine_art spine_art BB_MENU_TEXT_CONST = { .eligible = spine_art_eligible };
 
+static BB_MENU_CODE bool settings_profile(bb_profile *held,bool system)
+{
+ if(!bb_profile_select(&profile,held,system))return false;
+ if(!system)bb_gb_retro_apply(color_game,(unsigned)profile.value[SETTING_PALETTE]);
+ return true;
+}
+static BB_MENU_CODE int dim_preference(int command){return bb_profile_dim(&profile,command);}
 const bb_system_t bb_system_gb = {
  .abi = BB_SYSTEM_ABI, .id = "gb",
  /* Working display names for the opt-in build. */
@@ -671,7 +721,7 @@ const bb_system_t bb_system_gb = {
  .link = BB_LINK_STATIC, .stereo = GB_STEREO, .stereo_available = GB_STEREO_AVAILABLE,
  .extensions = extensions, .folder_hints = hints, .probe_bytes = BB_GB_HEADER_SIZE,
  .probe = bb_gb_probe, .identify = bb_gb_identify, .run = run,
- .settings = settings, .nsettings = SETTING_COUNT, .settings_open = settings_open,
+ .settings_profile=settings_profile,.dim_preference=dim_preference,.settings=settings, .nsettings = SETTING_COUNT-1, .settings_open = settings_open,
  .setting_value = setting_value, .setting_change = setting_change,
  .setting_clear = setting_clear, .setting_source = setting_source,
  .controls = true, .fast_forward = true, .rewind = true, .cheats = &bb_retro_ctr_cheats, .dev = &dev,

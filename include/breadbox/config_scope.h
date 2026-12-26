@@ -2,6 +2,14 @@
 #include <stdbool.h>
 #include <stdio.h>
 
+/* A menu or deferred writer can signal the existing Settings failure notice.
+ * Standalone profile readers and tools do not link the frontend. */
+extern void config_save_failed(void) __attribute__((weak));
+static inline void bb_scope_report_failure(void)
+{
+ if(config_save_failed)config_save_failed();
+}
+
 typedef enum { BB_SCOPE_MISSING, BB_SCOPE_READ, BB_SCOPE_UNREADABLE, BB_SCOPE_PARTIAL } bb_scope_read;
 
 static inline bool bb_scope_can_write(bb_scope_read result)

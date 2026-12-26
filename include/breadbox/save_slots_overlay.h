@@ -21,7 +21,7 @@
  * BB_SLOT_REMOVE beyond that is refused (BBG_HOLD) before anything moves, so Earlier saves always lists them all. */
 enum { BB_SLOT_REMOVED_LIMIT = 16 };
 typedef enum { BB_SLOT_RECOVER, BB_SLOT_CREATE, BB_SLOT_COPY, BB_SLOT_REMOVE, BB_SLOT_RESTORE, BB_SLOT_DISCARD, BB_SLOT_EXPORT,
-	BB_SLOT_COMPARE_EXPORT, BB_SLOT_QUERY, BB_SLOT_RENAME, BB_SLOT_PLAY, BB_SLOT_REMOVED, BB_SLOT_SELECT, BB_SLOT_IMPORT } bb_slot_action;
+	BB_SLOT_COMPARE_EXPORT, BB_SLOT_QUERY, BB_SLOT_RENAME, BB_SLOT_PLAY, BB_SLOT_REMOVED, BB_SLOT_SELECT, BB_SLOT_IMPORT, BB_SLOT_PICTURE } bb_slot_action;
 
 typedef struct {
 	uint32_t generation;    /* the archived playthrough (BB_SLOT_RESTORE's generation) */
@@ -69,7 +69,10 @@ typedef struct {
 	uint32_t export_id; /* written by export, supplied by compare */
 	unsigned shared_cards; /* PlayStation adaptor: bit 0/1 selects a shared card */
 	bool confirmed; /* guard handled by the menu before a remove or discard request */
-	bb_slot_removed *removed_out; /* BB_SLOT_REMOVED */
+	union {
+		bb_slot_removed *removed_out; /* BB_SLOT_REMOVED */
+		char *picture; /* BB_SLOT_PICTURE, caller owns BBG_PATH bytes */
+	};
 	unsigned removed_cap, removed_count;
 	const bb_slot_picker *picker;
 } bb_slot_request;
@@ -120,10 +123,11 @@ extern const bb_save_slots_imports *bb_save_slots_io;
 bbg_result bb_slot_replace(const bbg_dir *dir, const char *name, const void *data, size_t len, const char *aside);   /* overlay */
 
 unsigned bb_save_slots_entry(const bb_overlay_imports *imports, void *arg);
+bool bb_picture_browse(const bb_slot_picker *picker, char path[BBG_PATH]);
 bbg_result bb_save_slots_manage(bb_slot_request *request);
 /* Boot: the launch route plays the slot the card chose (bbp_set_slot_ops). */
 void bb_save_slots_launch_bind(void);
-/* After the launch's drain, before bb_session_begin (menu thread): verify and bind the slot the launch plays
+/* After the launch's drain, before bb_session_begin; with slot_after_open once the core has loaded the game (menu thread): verify and bind the slot the launch plays
  * (slot: the launch's request, 0 = the Active slot; bb_progress_owner.h). */
 struct bb_system;
 int bb_save_slots_prelaunch(const struct bb_system *system, const char *path, unsigned slot);   /* 0, or why not */

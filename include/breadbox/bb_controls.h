@@ -2,19 +2,31 @@
 #define BB_CONTROLS_H
 #include "bb_progress_build.h"
 #include "bb_profile.h"
+#include "control_actions.h"
 /* Physical slots use libctru key masks supplied by the device adapter. */
 #define BB_CONTROL_BUTTONS 14
-#define BB_CONTROL_ROWS 17
+#define BB_CONTROL_TOUCH 17
+#define BB_CONTROL_ROWS 23
+_Static_assert(BB_CONTROL_ROWS<=BB_PROFILE_MAX && BB_CONTROL_ROWS<=32,"profile mask");
+static inline uint32_t bb_touch_bit(unsigned slot){return 1u<<(16+slot+(slot>=4));}
 #define BB_CONTROL_PAUSE 14
 #define BB_CONTROL_SAVE 15
 #define BB_CONTROL_LOAD 16
+static inline unsigned bb_hotkey_row(unsigned id){return id<3?BB_CONTROL_PAUSE+id:BB_CONTROL_ROWS+id-3;}
 /* speed_ff_row / speed_rewind_row: the page also lists the app's FF keys / Rewind keys (bb_system_t.fast_forward /
- * .rewind; BB_RETRO_SPEED builds). Both sit in what was padding after speed_reserved: the size is unchanged. */
-typedef struct { bb_setting_desc schema[BB_CONTROL_ROWS]; bb_profile profile; uint32_t keys[BB_CONTROL_BUTTONS]; bool speed_reserved, speed_ff_row, speed_rewind_row, shoulders; } bb_controls;
-/* Saved target IDs stay stable even on systems without L and R. */
+ * .rewind; BB_RETRO_SPEED builds). Packed bitfields keep the struct size unchanged. */
+typedef struct { bb_setting_desc schema[BB_CONTROL_TOUCH]; bb_profile profile; uint32_t keys[BB_CONTROL_BUTTONS]; bool speed_reserved:1, speed_ff_row:1, speed_rewind_row:1, shoulders:1, four_face:1; } bb_controls;
+/* Cartridge touch rows have the same target catalogue as A. Keep their
+ * immutable metadata outside the instance so the pinned runner retains the offset of Y. */
+static inline int bb_touch_default(unsigned row)
+{
+ return row==BB_CONTROL_TOUCH+4?CV_RETRO_FF:row==BB_CONTROL_TOUCH+5?CV_RETRO_REWIND:0;
+}
+/* Saved target IDs stay stable across 2-face, shoulder and 4-face systems. */
 static inline bool bb_controls_target_available(const bb_controls *c,int id)
 {
- return id>=0 && id<=26 && (c->shoulders || (id!=3 && id!=4 && id!=13 && id!=14));
+ if(id>=CV_RETRO_X && id<=CV_RETRO_TURBO_Y)return c->four_face;
+ return id>=0 && id<=CV_RETRO_REWIND && (c->shoulders || (id!=3 && id!=4 && id!=13 && id!=14));
 }
 /* Keep the saved ID intact across unrelated edits. Only the effective action
  * used by the screen and the game falls back to None. */
@@ -59,13 +71,13 @@ static inline bool bb_controls_cycle(bb_controls *c,unsigned row,int dir,int (*m
  const char *(*warning)(const bb_controls *,unsigned),bool (*store)(bb_controls *,unsigned,int))
 {
  if(row>=BB_CONTROL_ROWS)return row<BB_CONTROL_ROWS+2 && store(c,row,dir);
- int count=c->schema[row].nvalues;
+ int count=c->schema[row>=BB_CONTROL_TOUCH?0:row].nvalues;
  int old=c->profile.value[row];
- int start=row<BB_CONTROL_BUTTONS?bb_controls_target(c,row):old;
+ int start=(row<BB_CONTROL_BUTTONS || row>=BB_CONTROL_TOUCH)?bb_controls_target(c,row):old;
  int step=dir<0?-1:1;
  for(int n=1;n<=count;n++) {
   int next=(start+count+n*step)%count;
-  if(row<BB_CONTROL_PAUSE) {
+  if(row<BB_CONTROL_PAUSE || row>=BB_CONTROL_TOUCH) {
    if(!bb_controls_target_available(c,next))continue;
   } else {
    if(next!=restored && (next==1 || next==2) && (mapped?mapped(next+1)>=0:bb_controls_target(c,next+1)))continue;

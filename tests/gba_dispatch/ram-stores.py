@@ -15,7 +15,9 @@ if not cc or not qemu:
     raise SystemExit(77)
 with tempfile.TemporaryDirectory() as folder:
     executable = Path(folder) / 'check'
-    subprocess.run([cc, '-O2', '-marm', '-static', '-Wl,--gc-sections', str(tests/'ram-stores.S'),
-                    '-I'+str(gba), str(gba/'gba_smc.c'), str(tests/'ram-stores.c'),
-                    '-o', str(executable)], check=True)
-    subprocess.run([qemu, str(executable)], check=True)
+    for trial in (0, 1):
+        subprocess.run([cc, '-O2', '-marm', '-static', '-Wl,--gc-sections',
+                        f'-DBB_GBA_TRIAL_GOLF={trial}', str(tests/'ram-stores.S'),
+                        '-I'+str(gba), str(gba/'gba_smc.c'), str(tests/'ram-stores.c'),
+                        '-o', str(executable)], check=True)
+        subprocess.run([qemu, str(executable)], check=True)

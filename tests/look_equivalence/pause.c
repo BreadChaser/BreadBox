@@ -167,7 +167,8 @@ static void game_rebase(void){}
 static void game_reset(void){reset_actions++;}
 void pc_card_clear(pc_card *c){memset(c,0,sizeof(*c));}
 bool pc_picture(pc_card *c,const u16 *p,unsigned w,unsigned h){(void)c;(void)p;(void)w;(void)h;return true;}
-void pc_open(pc_view *v,bool saving,bool cont,const char *title,const char *stamp){memset(v,0,sizeof(*v));v->saving=saving;v->has_continue=cont;v->game=title;v->stamp=stamp;}
+static bool board_opened_saving;   /* how the board last opened: bb_pause.c's slots_run keeps its view local */
+void pc_open(pc_view *v,bool saving,bool cont,const char *title,const char *stamp){board_opened_saving=saving;memset(v,0,sizeof(*v));v->saving=saving;v->has_continue=cont;v->game=title;v->stamp=stamp;}
 void pc_close(pc_view *v){(void)v;}
 void pc_notice(pc_view *v,const char *text){v->notice=text;v->notice_t=2.5f;sfx_play(SFX_ERROR);}
 void pc_animate(pc_view *v,int anim,int card){v->anim=anim;v->anim_card=card;sfx_play(anim==PC_ANIM_TOSS?SFX_TOSS:SFX_SAVE);if(anim==PC_ANIM_TOSS)deleted_actions++;}
@@ -373,7 +374,7 @@ int main(int argc,char **argv)
  bb_save_config save_config={.system=&system,.key="equivalence",.state_base="game",.battery_path="battery.sav",.identity=1,.content_bytes=512,.notice=bb_pause_notice,.picture=state_picture,.picture_buffer=picture_memory};char error[256];history_set_root("history");assert(bb_save_begin(&save_config,error,sizeof(error)));
  bb_pause_config pc={.system=&system,.title="Test game",.pause=game_pause,.rebase=game_rebase,.reset=game_reset,.settings=settings_child};bb_pause_begin(&pc);
  rows_build();
- /* Owner's order: Reset game above Quit game, then Settings, Controls, Cheats, the system's rows. */
+ /* Owner's order: Restart game above Quit game, then Settings, Controls, Cheats, the system's rows. */
  const int prefix[]={K_RESUME,K_SAVE,K_LOAD,K_RESET,K_QUIT,K_SETTINGS,K_CONTROLS,K_CHEATS};
  for(unsigned i=0;i<sizeof(prefix)/sizeof(*prefix);i++)assert(items[i].kind==prefix[i]);
  assert(items[nitems-1].kind==K_SYSTEM);
@@ -465,7 +466,7 @@ int main(int argc,char **argv)
   bb_system_t cart=system;cart.id=systems[i];config.system=&cart;
   board_frames=0;
   setup("pause-y-load","....y.....b....b...");
-  assert(!bb_pause_run() && board_frames && !slots.saving);
+  assert(!bb_pause_run() && board_frames && !board_opened_saving);
   fail_undo_write=true;
   pause_action(K_RESET,"reset-no-undo","a....a....b...");
   assert(!reset_actions && !strcmp(notice,quick_failed));

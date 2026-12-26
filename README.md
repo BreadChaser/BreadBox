@@ -48,7 +48,7 @@ on first start.
 All screenshots were taken on real consoles.
 
 > [!NOTE]
-> BreadBox 0.9.6 is a public beta. Speed and compatibility vary by game.
+> BreadBox 0.9.6.1 is a public beta. Speed and compatibility vary by game.
 > Demanding PlayStation games run slower on Old 3DS; some games have drawing problems.
 > See [Performance](#performance) and [Known issues](#known-issues).
 
@@ -57,7 +57,7 @@ All screenshots were taken on real consoles.
 **Four systems in one app**
 - PlayStation, drawn by the 3DS graphics chip, with tuned settings for specific games
 - Game Boy Advance, with battery saves, real-time clocks and a sunlight setting for Boktai
-- Game Boy and Game Boy Color, with battery saves, real-time clocks and palettes
+- Game Boy and Game Boy Color, with battery saves, real-time clocks and 12 palettes
 - NES games, with battery saves for supported games
 - No BIOS files needed: PlayStation and Game Boy Advance have built-in BIOS files; choose an added BIOS in Settings
 - Fast forward and rewind shortcuts for supported systems and models
@@ -65,14 +65,15 @@ All screenshots were taken on real consoles.
 - Widescreen fixes for some PlayStation games
 - Cheats for all four systems
 - Change buttons for each game, add Turbo, and put Quick Save and Quick Load on a button or a hotkey
-- Optional FPS and game speed counter while you play
+- Settings for one game or for a whole system: a switch at the top of the page chooses which
+- Optional FPS and game speed counter while you play, and an Audio boost for quiet games
 - Add any game to the 3DS HOME Menu as a shortcut with its own 3D box, art, spine and sound
 
 **A room instead of a menu**
 - The room is the main menu, with themes, papers, fonts, button styles and icon packs under **Settings → Customize**
 - Your Collection is a bookcase with one shelf per system; take a game out to see its box
-- Chinese and Japanese game names in your Collection
-- Box art downloads when BreadBox finds a match
+- Search your Collection; Chinese and Japanese game names
+- Box art downloads when BreadBox finds a match, or choose the front, spine and back yourself
 - Setup checks your SD card on first start, and a short welcome tour shows you around
 
 **Keeps your progress safe**
@@ -120,7 +121,7 @@ box art when it finds a match.
 |---|---|
 | PlayStation | `.cue/.bin`, `.chd`, `.pbp`, `.img`, `.mdf`, `.m3u` |
 | Game Boy Advance | `.gba`, or a `.zip` with one game inside |
-| Game Boy / Game Boy Color | `.gb`, `.gbc` |
+| Game Boy / Game Boy Color | `.gb`, `.gbc`, or a `.zip` with one `.gb` or `.gbc` game inside |
 | NES | `.nes`, or a `.zip` with one `.nes` game inside |
 
 `.iso` images are untested. The `.img` and `.mdf` checks cover raw, single-track
@@ -158,7 +159,7 @@ to choose an action from the list beside it. For game buttons, press **Y** or ta
 checkbox at the bottom of the list. Back on the drawing, **Y** resets buttons and touch
 controls and **L** opens Hotkeys. Hold a Quick Save or Quick Load button for half a second.
 
-On every system, press **Y** in Pause to open Load. If you choose **Reset game**, you can
+On every system, press **Y** in Pause to open Load. If you choose **Restart game**, you can
 use **Undo** in Pause to return to where you were.
 
 The fast forward and rewind shortcuts are in **Settings → Customize**. Old 3DS shows virtual L2
@@ -186,7 +187,7 @@ Every measured game, the scenes and the method: [docs/performance.md](docs/perfo
 - Demanding games run below full speed on the Old 3DS.
 - Real 3D (New 3DS) and some PlayStation picture effects have drawing problems.
 - A few Game Boy Advance games don't play: games that need the link cable, a
-  motion sensor or other extra cartridge hardware. See the [compatibility list](docs/compatibility.md#game-boy-advance).
+  motion sensor or other extra cartridge hardware. See the [compatibility list](docs/compatibility/game-boy-advance.md#not-supported).
 - The 64 MB Game Boy Advance Video cartridges do not start.
 - The first time you start a game, BreadBox creates its save folder, which can add about ten seconds on some SD cards, mostly on Old 3DS.
 - Multi-disc PlayStation games that still use saves from an older version keep playing from those saves without Save Slots for now.
@@ -206,8 +207,6 @@ and attach `log.txt` if you can.
   will run on the New 3DS only.
 - **Play together.** Play with a friend's 3DS over local wireless. The cushions
   in the room are already waiting for it.
-- **Game Boy Advance touch controls.** The on-screen buttons are off in 0.9 and
-  will come back redesigned.
 - **More tuned games.** Recommended settings for more PlayStation and Game Boy
   Advance games, on both the Old and the New 3DS.
 - **Motion sensor games.** Support for cartridges with a motion sensor, such as
@@ -216,7 +215,7 @@ and attach `log.txt` if you can.
 ## FAQ
 
 **Old 3DS or New 3DS?**
-Both are supported. New 3DS adds PlayStation and GBA rewind and PlayStation 3D.
+Both are supported. New 3DS adds PlayStation and GBA rewind and PlayStation 3D. Game Boy, Game Boy Color and NES have rewind on both models (off by default on Old 3DS).
 Speed depends on the game and scene; see [Performance](#performance).
 
 **Do I need a BIOS?**

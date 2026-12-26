@@ -19,6 +19,7 @@
 #include <strings.h>
 #include <curl/curl.h>
 #include "covers_png.h"
+#include "box_faces.h"
 #include "covers_pack.h"
 #include "boxart.h"
 #include "safefile.h"
@@ -114,7 +115,11 @@ void covers_finish_slot_work(slot_t *slot, int lane, bool spine, bool ok, bool r
 // Cover and thumbnail cache I/O on the worker lanes.
 void own_pngs_scan(void);
 bool own_png_maybe(const char *key);
-bool own_png_find(const char *key, const char *rom_path, char *own, size_t cap);
+typedef struct { char path[PATH_LEN]; bool selected; } own_picture;
+bool covers_user_load(const char *key, const own_picture *, const char *, cover_t *, bool *, void (*)(void));
+bool box_auto_front(const char *key, const char *rom_path, char *own, size_t cap);
+bool own_png_find(const char *key, const char *rom_path, own_picture *own, size_t cap);
+bool own_png_path(const char *key, const char *rom_path, char *own, size_t cap);
 void own_png_dirs_clear_locked(void);
 bool thumbs_load(void);
 u32 *decode_png(const void *data, size_t size, const char *file, int *w, int *h);
@@ -200,7 +205,7 @@ typedef struct {
 	bool valid;
 } own_png_dir_t;
 typedef struct {
-	int slot_count;            // covers_slots length (24 / 40 / 64, sized from bb_art_preload_budget)
+	int slot_count;            // covers_slots length (24 / 40 / 72 / 80, sized from bb_art_preload_budget)
 	int tslot_count;           // covers_tslots length (40 / 96 / 160)
 	int spine_slot_count;      // spine_slots length (34 / 48 / 68)
 	int pool_buffers;          // linear staging buffer count (6 / 8 / 12)

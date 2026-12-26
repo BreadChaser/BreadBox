@@ -287,6 +287,12 @@ static const struct { const char *name; void (*run)(int); } entries[] = {
 int main(int argc, char **argv)
 {
 	assert(argc == 2);
+	shelf_box first = {.key = "one", .cover = 7, .row = 2}, second = first;
+	strcpy(second.key, "two");
+	assert(back_who(&first) != back_who(&second));
+	second = first;
+	second.row++;
+	assert(back_who(&first) != back_who(&second));
 	FILE *f = fopen(argv[1], "rb");
 	assert(f);
 	fseek(f, 0, SEEK_END);

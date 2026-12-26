@@ -18,7 +18,9 @@ typedef struct {
  void (*geometry)(ui_play_layout *);
 } cd_panel_style;
 
-enum { BB_CONTROLS_DIAGRAM_ABI = 5 };
+enum { BB_CONTROLS_DIAGRAM_ABI = 6 };
+
+typedef enum { CD_NAV_BODY, CD_NAV_TOP, CD_NAV_PICKER, CD_NAV_HOTKEYS } cd_navigation;
 
 /* the look's colors (Room, PSX3D, Simple and every theme share these roles) */
 typedef struct { uint32_t ink, soft, paper, line, dim, body, screen, well, rim; } cd_palette;
@@ -54,7 +56,7 @@ typedef struct {
 typedef struct {
  bool (*apt_loop)(void);
  /* One frame: the page with its side bar and title, then draw(ud). Returns the keys that went down and the touch point. */
- uint32_t (*frame)(const char *title, const char *scope, const char *notice, const ui_button_t *bar, int nbar,bool modal,
+ uint32_t (*frame)(const char *title, const char *scope, const char *notice, const ui_button_t *bar, int nbar,cd_navigation nav,
                    void (*draw)(void *), void *ud, int *tx, int *ty);
  const bb_theme_pack *(*theme)(void);
  bool (*origin)(int *dx,cd_panel_style *);            /* screen offset and touch entry */

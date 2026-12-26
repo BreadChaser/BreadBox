@@ -133,14 +133,6 @@ namespace gambatte
       setColorCorrection(true);
    }
 
-   void LCD::doCgbColorChange(unsigned char *const pdata,
-         video_pixel_t *const palette, unsigned index, const unsigned data)
-   {
-      pdata[index] = data;
-      index >>= 1;
-      palette[index] = gbcToRgb32(pdata[index << 1] | pdata[(index << 1) + 1] << 8);
-   }
-
    void LCD::setVideoBuffer(video_pixel_t *const videoBuf, const int pitch)
    {
       ppu_.setFrameBuf(videoBuf, pitch);

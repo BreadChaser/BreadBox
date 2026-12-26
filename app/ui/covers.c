@@ -1256,6 +1256,13 @@ bool covers_library_begin(void)
 	return true;
 }
 
+// A picture read without a stop of its own belongs to a cover lane and ends when the lanes pause. While the library is
+// held they are drained and idle: then the reader is the holder itself (a HOME Menu shortcut's icon), and it needs the picture.
+BB_MENU_CODE bool covers_lane_read_stopped(void)
+{
+	return covers_quit || (covers_paused && !__atomic_load_n(&library_changes, __ATOMIC_ACQUIRE));
+}
+
 // covers_library_begin without waiting: false while the worker is still in a job (a download or a decode:
 // seconds on a cold card, the 2621 room froze 5.2 s on its first start). It is asked to stop and the caller
 // asks again next frame; true is the same state covers_library_begin leaves (end it with covers_library_end).

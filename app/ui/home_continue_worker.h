@@ -20,6 +20,7 @@ typedef struct {
 #endif
 } continue_job;
 void cont_probe(void *arg);
+bool bb_home_continue_defer(continue_job *j);
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
 unsigned bb_continue_slot_seen(bool reset);   // bb_continue_read.c
 const char *bb_continue_seen_state(uint32_t *crc);   // the Continue point it read (base; NULL: none), its checksum
@@ -35,11 +36,15 @@ unsigned bb_save_slots_epoch(void);   // bb_slot_look.c
 #define HOME_SLOTS_SEEN static unsigned home_slots_seen BB_LATE_BSS; HOME_CONT_SNAPSHOTS
 #define HOME_SLOTS_FOLLOW() do { home_cont_shown = home_cont_snap; unsigned e_ = bb_save_slots_epoch(); \
  if (e_ != home_slots_seen) { home_slots_seen = e_; cont_request_refresh(); } } while (0)
+#define HOME_SLOTS_SAVE(o) ((o)->cont_slot = home_cont_slot, (o)->cont_slots_seen = home_slots_seen)
+#define HOME_SLOTS_RESTORE(i) ((void)(home_cont_slot = (i)->cont_slot, home_slots_seen = (i)->cont_slots_seen))
 unsigned bb_continue_used_seen(void);   // bb_continue_read.c
 #else
 #define HOME_CONTINUE_SLOT(job, pill, chosen, shown) ((void)0)
 #define HOME_SLOTS_SEEN HOME_CONT_SNAPSHOTS
 #define HOME_SLOTS_FOLLOW() (home_cont_shown = home_cont_snap)
+#define HOME_SLOTS_SAVE(o) ((o)->cont_slot = 0u, (o)->cont_slots_seen = 0u)
+#define HOME_SLOTS_RESTORE(i) ((void)0)
 #endif
 #define HOME_CONT_SNAPSHOTS static unsigned home_cont_snap BB_LATE_BSS, home_cont_shown BB_LATE_BSS, home_press_snap BB_LATE_BSS
 #define HOME_SLOTS_FRESH() (home_cont_snap++)

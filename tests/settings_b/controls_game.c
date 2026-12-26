@@ -11,7 +11,7 @@
 
 const bb_system_t *bb_system_by_id(const char *id)
 {
- static const bb_system_t gba={.controls=true,.control_shoulders=true,.fast_forward=true,.rewind=true};
+ static const bb_system_t gba={.controls=true,.control_shoulders=true,.fast_forward=true,.rewind=true,.rewind_old_off=true};
  static const bb_system_t retro={.controls=true,.fast_forward=true,.rewind=true};
  static const bb_system_t extended={0};
  if(!strcmp(id,"ps1"))return &extended;

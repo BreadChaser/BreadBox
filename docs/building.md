@@ -30,6 +30,7 @@ make -j3 cia VERSION=N  # a test CIA (alias: make breadbox); N from the title nu
 make BB_EXPERIMENTAL_NES=0   # leaves out NES (QuickNES; on by default)
 make BB_EXPERIMENTAL_GB=0    # leaves out Game Boy and Game Boy Color (on by default)
 make BB_GB_LAYER3D=0         # leaves out layered 3D for Game Boy and Game Boy Color (on by default)
+make BB_EXPERIMENTAL_NDS=1   # adds the experimental clean-room Nintendo DS engine as a loadable image (off by default)
 ```
 
 Give `BANNERTOOL=/path/to/bannertool MAKEROM=/path/to/makerom` when they are not on the path.
@@ -63,14 +64,15 @@ once, in `tools/build/title-version.py`:
 
 - Releases 0.9.0 to 0.9.4 kept their published numbers (25615, 25631, 25647,
   25663, 25679). From 0.9.4 on, each patch release is 64 above the previous one:
-  0.9.5 = 25743, 0.9.6 = 25807. The 0.9 line holds releases up to 0.9.18; each
+  0.9.5 = 25743, 0.9.6 = 25807. A hotfix release has a fourth part and must be
+  listed in `HOTFIXES` first: 0.9.6.1 = 25808. The 0.9 line holds releases up to 0.9.18; each
   later minor line holds x.y.0 to x.y.15 from its fixed start (0.10.0 = 26639,
   1.0.0 = 32783).
 - Test build N under release R installs as R + N (N = 1..63; 1..15 under
   0.9.0-0.9.3) and shows as `R.N`, e.g. 25697 is 0.9.4.18. A test number is any
   number above the last published release that is not a release number, up to
   65422 (2.15.13.63, the last one below the last representable release
-  2.15.14); 25744 is 0.9.5.1 and 25808 is 0.9.6.1. A console on a test
+  2.15.14); 25744 is 0.9.5.1 and 25809 is 0.9.6.2. A console on a test
   number is not offered the releases at or below it, so only test consoles take
   them. Numbers below 0.9.0 (the Old 3DS's private 16xxx series)
   show as `test build N`.
@@ -167,16 +169,22 @@ commit `ffbe4132ae9099ef355b7db5703498f31def59a2`, ELF SHA-256
 It was installed and checked on Old 3DS; this was not a speed acceptance and its
 cold-start library stall was open. No new hardware acceptance is claimed here.
 
-The executable reference is now deliberately qualified from public 0.9.0 source,
-the `v0.9.0` tag commit `39148a3c0e2a84ec82ce4ff95a14e9369c1162bd`. Its pinned public archive,
-source epoch and build recipe are in `baseline.json`. The first link is a recorded maintainer-side check of private artifacts, outside
+The executable reference is the recorded 0.9.6.1 source.
+The record (`public_reference` in `baseline.json`) names those sources by content: one checksum over every tracked file
+the program is built from and its mode, whatever commit carries them. `python3 tools/layout/source_id.py` prints it for the files as they
+are and says whether they are the recorded program (never with files git does not know beside them; build outputs that
+`.gitignore` names are not looked at); with a commit it does the same for that one. Tests, docs and the layout records are not
+counted, except the few files the build reads there (`USED`), the link profile `data-pins.json` among them. When the reference has to be built, its sources come from the commit
+of this repository's history that has that checksum (a shallow clone may not have it). The 0.9.0 reference before it stays there as `previous_public_reference`.
+The lineage of that one, tag `v0.9.0`, commit `39148a3c0e2a84ec82ce4ff95a14e9369c1162bd`: the first link is a recorded maintainer-side check of private artifacts, outside
 public CI: qualification first checked the original 2650 ELF against the frozen release
 ELF recorded by `qualification_target_elf_sha256`, using every unchanged exact
 before/after decision in `accepted-2650.json`. All three gates then compared that
 frozen target against the public reconstruction with **no allowances**: sizes,
 cache offsets and instruction words match; only same-symbol literal addresses
 move. This preserves that lineage without exporting private Git history. Historical human notes are provenance, not required test inputs.
-`accepted-changes.json` now holds changes relative to this qualified public reference.
+`accepted-changes.json` holds changes relative to the 0.9.6.1 reference. The decisions against 0.9.0
+are in `tools/layout/history/`; no check reads them as permission.
 Frozen frontend/system lists retain all original names and add surviving functions
 from the verified public reference's own objects (`freeze-public.py`). Their
 checksums are bound to its metadata; qualification cannot drop an old pin.
@@ -419,8 +427,8 @@ unqualified candidate. `baseline_guard.py` continues to restrict `--record` to
 the original accepted hardware ELF; public-source qualification did not grant
 permission to erase the existing frozen name contract.
 
-SD game folders and Save Slots are on by default. Use `make BB_NEW_GAME_FOLDERS=0` for the loose fallback.
-CI runs `host-tests` (folders), then `host-tests-loose`. Both layouts must pass.
+SD game folders and Save Slots are the shipping layout (`BB_NEW_GAME_FOLDERS=1`).
+CI runs `host-tests` in the shipping folder-layout profile (with 0.9.5 save migration, import, and recovery suites active). `ci.sh tier1` runs gates, `include-graph`, affected host suites, and always-on save-safety/guard suites for fast branch feedback.
 
 `make host-tests` requires no built ELF or reference download. Real-ELF
 baseline negative controls belong to `ci.sh layout`, which always enforces the
@@ -439,11 +447,24 @@ missing tools instead of treating skips as passes. Tests use substitutes for SDK
 hardware services and cannot establish real GPU, audio, SD, or suspend behavior.
 
 `gpu-movie-conversion-host` checks PlayStation RGB24 movie conversion natively.
-`gpu-movie-conversion-arm` builds the same check for ARMv6K, requires the
-decoder's saturation instruction, and runs it under QEMU. Both suites are
+`gpu-movie-conversion-arm` runs the same check for ARMv6K under QEMU and compares
+the decoder's assembly (`core/libpcsxcore/mdec_arm.S`: inverse transform and
+24-bit colour) with the C versions. Both suites are
 required in CI. On a developer machine without ARM tools, explicitly select
 `bash tools/build/host-tests.sh gpu-movie-conversion-host` for the native suite
 alone. The ARM suite uses `ARM_TEST_CC` and `ARM_TEST_QEMU` when set.
+
+`gpu-movie-uploads` runs `systems/ps1/movie.c` against a small model of the GPU
+renderer with random uploads, drawing, copies and display flips. A 24-bit
+picture is shown from software VRAM, so while a movie runs its uploads wait and
+reach the renderer's copy of VRAM only before something uses it, black bars
+beside the picture go into software VRAM, and a picture nothing changed is not
+converted again. `vram-rows` compares `systems/ps1/vram_rows.c`, which copies the
+middle rows of a transfer to VRAM in one block, with gpulib's row by row way.
+`gpu-movie-session` runs both with the real gpulib and GPU renderer, linked like
+the product: frame skip, two games in one process, settings changes, the drawing
+thread, a movie's end under the pause menu. `gldbg=536870912` turns both files
+off for a comparison.
 
 The executable settings contract in [settings.md](settings.md) is consumed by
 the build and menu tests. Presets are validated by `tools/presets/check.py` and

@@ -12,7 +12,7 @@ include apps/breadbox.mk
 .DEFAULT_GOAL := all
 
 # Builds the PCSX-ReARMed core as a static library, then the BreadBox app.
-.PHONY: all core app cia cxi clean sdk-check host-tests title-version-check print-title-version source-epoch-check
+.PHONY: all core app image-only cia cxi clean sdk-check host-tests title-version-check print-title-version source-epoch-check
 
 all: app
 
@@ -74,11 +74,28 @@ EXTERN_SYMS += $(STEREO_WRAP_SYMS) $(addprefix __real_,$(STEREO_WRAP_SYMS)) psx3
 UPLOAD_WRAP_SYMS := pica_settle_rect renderer_update_caches
 WRAP_SYMS += $(UPLOAD_WRAP_SYMS)
 EXTERN_SYMS += $(UPLOAD_WRAP_SYMS) pica_drawn_blocks pica_drawn_tiles pica_rtt_detected
+# Movies: no work for the render target, no picture shown twice (systems/ps1/movie.c)
+MOVIE_WRAP_SYMS := renderer_do_cmd_list renderer_notify_screen_change pica_vram_copy pica_readback_rect pica_prepare_cpu_scanout vout_set_config vout_finish
+WRAP_SYMS += $(MOVIE_WRAP_SYMS)
+EXTERN_SYMS += $(MOVIE_WRAP_SYMS) pl_rearmed_cbs
+# Transfers to VRAM copy their rows in blocks (systems/ps1/vram_rows.c)
+WRAP_SYMS += GPUwriteDataMem
+EXTERN_SYMS += GPUwriteDataMem psx3d_vram2
+# Rewind captures GPU VRAM through the renderer's existing ordered queue.
+WRAP_SYMS += pica_readback_all
+EXTERN_SYMS += pica_readback_all pica_readback_all_sync pica_vram_target pica_pending_uploads renderer_flush_queues
 EXTERN_SYMS += pica_init pica_exit pica_game_begin pica_game_end pica_flush_vertices pica_frame_started pica_frame_ended \
 	pica_texmask pica_texmemo psx3d_skipgate pica_thread_call pica_thread_sync pica_state_lost pica_prepare_present pica_picture pica_stats pica_probe pica_debug pica_vertices pica_submit pica_prims pica_pmu pica_open_frame pica_async pica_double_buffer pica_wait_frame pica_frame_pending pica_dump_vram
 
 source-epoch-check:
 	+python3 tools/build/source-epoch.py
+
+# Optional ccache single-token compiler wrapper for core compilation (active only when CCACHE_DIR is set and BB_CCACHE != 0).
+ifneq ($(filter 0,$(BB_CCACHE)),0)
+ifneq ($(strip $(CCACHE_DIR)),)
+CORE_CC_ARGS := CC="$(CURDIR)/tools/build/ccache-arm-gcc" CXX="$(CURDIR)/tools/build/ccache-arm-g++"
+endif
+endif
 
 # The core archive is rebuilt only when an object changes. A changed symbol list must
 # rebuild it too, or an old archive keeps the old bindings (silently, for a wrap).
@@ -87,9 +104,10 @@ core: source-epoch-check
 	@printf '%s\n' "$(EXTERN_SYMS) | $(WRAP_SYMS)" | cmp -s - $(CORE_SYMS_STAMP) || { \
 		rm -f core/pcsx_rearmed_libretro_ctr.a core/pcsx_rearmed_libretro_ctr.o core/pcsx_rearmed_libretro_ctr1.o; \
 		rm -f core/libpcsxcore/cdriso.o core/libpcsxcore/cdrom-async.o \
-			build/3ds/$(APP_BUILD)/emu.o build/3ds/$(APP_BUILD)/disc_timing.o build/3ds/$(APP_BUILD)/devnet.o; \
+			build/3ds/$(APP_BUILD)/emu.o build/3ds/$(APP_BUILD)/disc_timing.o build/3ds/$(APP_BUILD)/devnet.o \
+			build/3ds/$(APP_BUILD)-*/emu.o build/3ds/$(APP_BUILD)-*/disc_timing.o build/3ds/$(APP_BUILD)-*/devnet.o; \
 		printf '%s\n' "$(EXTERN_SYMS) | $(WRAP_SYMS)" > $(CORE_SYMS_STAMP); }
-	$(MAKE) -C core -f Makefile.libretro platform=ctr CTR_GPU=pica EXTRA_EXTERN_SYMS="$(EXTERN_SYMS)" EXTRA_WRAP_SYMS="$(WRAP_SYMS)"
+	$(MAKE) -C core -f Makefile.libretro platform=ctr CTR_GPU=pica EXTRA_EXTERN_SYMS="$(EXTERN_SYMS)" EXTRA_WRAP_SYMS="$(WRAP_SYMS)" $(CORE_CC_ARGS)
 
 # Presets and defaults.ini (docs/settings.md section 6): a changed default stops
 # the build until every tested preset pins it or is retested.
@@ -102,18 +120,20 @@ ifneq ($(CORE_SYSTEMS),)
 system-cores: core
 	+python3 tools/build/core-blob.py $(CORE_SYSTEMS)
 	python3 tools/build/ps1-arena.py
-	python3 tools/build/system-linker.py $(SYSTEMS)
+	python3 tools/build/system-linker.py $(if $(BB_LAYOUT_CANDIDATE),--link-layout "$(BB_LAYOUT_CANDIDATE)") $(SYSTEMS)
 app: system-cores
 endif
 
 app: changelog-header title-version-check core
 	@python3 tools/presets/check.py
 	@python3 tools/build/core-loadable.py clean $(SYSTEMS)
-	@python3 tools/build/menu-overlay.py clean
 	@# Retire the shared RomFS artifact from older forwarder builds.
 	@rm -f assets/romfs/forwarder/template.cia
 	@if test -d assets/romfs/forwarder; then rmdir --ignore-fail-on-non-empty assets/romfs/forwarder; fi
 	$(MAKE) -C build/3ds $(if $(filter release,$(MAKECMDGOALS)),RELEASE=1)
+
+image-only:
+	$(MAKE) -C build/3ds image-only
 
 .PHONY: changelog-header
 changelog-header:
@@ -216,7 +236,7 @@ clean:
 	$(MAKE) -C build/3ds clean
 	rm -f $(CORE_SYMS_STAMP)
 	rm -rf build/systems build/modules build/overlays build/3ds/forwarder assets/romfs/modules assets/romfs/overlays
-	rm -f build/3ds/core-first-breadbox.ld build/3ds/$(APP_OUTPUT).cia build/3ds/$(APP_OUTPUT).cxi build/3ds/$(APP_OUTPUT).map build/3ds/$(APP_OUTPUT).modules.json build/3ds/$(APP_OUTPUT).smdh assets/romfs/forwarder/template.cia
+	rm -f build/3ds/core-first-breadbox.ld build/3ds/$(APP_OUTPUT).cia build/3ds/$(APP_OUTPUT).cxi build/3ds/$(APP_OUTPUT).map build/3ds/$(APP_OUTPUT).modules.json build/3ds/$(APP_OUTPUT).smdh assets/romfs/forwarder/template.cia assets/romfs/build-rev.txt
 
 .PHONY: breadbox
 breadbox: cia

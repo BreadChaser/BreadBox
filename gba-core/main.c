@@ -157,6 +157,81 @@ static bool run_guard_abort(void)
   return run_guard && !(run_guard_polls++ & 1023) && run_guard();
 }
 
+#if BB_GBA_TRIAL_SCHEDULER
+/* The CPU is asleep and nothing can observe the otherwise empty HBlank
+ * edge in VBlank. Account for it now, so the next scheduler iteration
+ * starts at line end with the usual timer-before-video ordering. */
+static inline void fold_sleeping_hblank(unsigned deadline)
+{
+  if (reg[CPU_HALT_STATE] != CPU_HALT || video_count <= 0 ||
+      deadline < (unsigned)video_count + 272 ||
+      serial_device_updates())
+    return;
+
+  u32 dispstat = read_ioreg(REG_DISPSTAT);
+  if ((dispstat & 0x13) != 0x01)  /* VBlank, before HBlank, HBlank IRQ off */
+    return;
+
+  /* Unusual loaded states can have a timer that will reload again even
+     without a scheduled overflow from its prescaler. */
+  for (unsigned i = 0; i < 4; i++)
+    if (timer[i].status != TIMER_INACTIVE && timer[i].count <= 0)
+      return;
+
+  write_ioreg(REG_DISPSTAT, dispstat | 2);
+  video_count += 272;
+}
+
+static __attribute__((noinline, noclone)) void gba_next_slice(unsigned completed_cycles)
+{
+  unsigned deadline = serial_next_event();
+  if (reg[CPU_HALT_STATE] == CPU_DMA) {
+    u32 dma_cyc = reg[REG_SLEEP_CYCLES];
+    if (dma_cyc & 0x80000000)
+      dma_cyc &= 0x7FFFFFFF;
+    else
+      dma_cyc -= MIN(dma_cyc, completed_cycles);
+    reg[REG_SLEEP_CYCLES] = dma_cyc;
+    if (!dma_cyc)
+      reg[CPU_HALT_STATE] = CPU_ACTIVE;
+    else
+      deadline = MIN(deadline, dma_cyc);
+  }
+
+  for (unsigned i = 0; i < 4; i++)
+    if (timer[i].status == TIMER_PRESCALE && (unsigned)timer[i].count < deadline)
+      deadline = timer[i].count;
+
+  fold_sleeping_hblank(deadline);
+  execute_cycles = MIN(MAX(video_count, 0), deadline);
+}
+#endif
+
+#if BB_GBA_TRIAL_IRQ
+/* An IRQ cannot wake the CPU or enter its handler without IE & IF. Keep
+ * the scheduler call site unchanged and leave the full mode checks shared. */
+static __attribute__((noipa)) u32 raise_pending_interrupts(void)
+{
+  if (!(read_ioreg(REG_IE) & read_ioreg(REG_IF)))
+    return 0;
+  return check_and_raise_interrupts();
+}
+#else
+#define raise_pending_interrupts check_and_raise_interrupts
+#endif
+
+#if BB_GBA_TRIAL_SERIAL
+/* Link peripherals have their own deadlines even without a pending SIO IRQ. */
+static __attribute__((noipa)) bool update_serial_if_active(unsigned completed_cycles)
+{
+  if (!serial_irq_cycles && !serial_device_updates())
+    return false;
+  return update_serial(completed_cycles);
+}
+#else
+#define update_serial_if_active update_serial
+#endif
+
 u32 function_cc update_gba(int remaining_cycles)
 {
   u32 changed_pc = 0;
@@ -171,7 +246,6 @@ u32 function_cc update_gba(int remaining_cycles)
 
   do
   {
-    unsigned i;
     // Number of cycles we ask to run - cycles that we did not execute
     // (remaining_cycles can be negative and should be close to zero)
     unsigned completed_cycles = execute_cycles - remaining_cycles;
@@ -182,7 +256,7 @@ u32 function_cc update_gba(int remaining_cycles)
     // Timers can trigger DMA (usually sound) and consume cycles
     dma_cycles = update_timers(&irq_raised, completed_cycles);
     // Check for serial port IRQs as well.
-    if (update_serial(completed_cycles))
+    if (update_serial_if_active(completed_cycles))
       irq_raised |= IRQ_SERIAL;
 
     // Video count tracks the video cycles remaining until the next event
@@ -311,11 +385,14 @@ u32 function_cc update_gba(int remaining_cycles)
       flag_interrupt(irq_raised);
 
     // Raise any pending interrupts. This changes the CPU mode.
-    if (check_and_raise_interrupts())
+    if (raise_pending_interrupts())
       changed_pc = 0x40000000;
 
     // Figure out when we need to stop CPU execution. The next event is
     // a video event or a timer event, whatever happens first.
+#if BB_GBA_TRIAL_SCHEDULER
+    gba_next_slice(completed_cycles);
+#else
     execute_cycles = MAX(video_count, 0);
     {
       u32 cc = serial_next_event();
@@ -338,12 +415,13 @@ u32 function_cc update_gba(int remaining_cycles)
         execute_cycles = MIN(execute_cycles, dma_cyc);  // Continue sleeping.
     }
 
-    for (i = 0; i < 4; i++)
+    for (unsigned i = 0; i < 4; i++)
     {
        if (timer[i].status == TIMER_PRESCALE &&
            timer[i].count < execute_cycles)
           execute_cycles = timer[i].count;
     }
+#endif
   } while(reg[CPU_HALT_STATE] != CPU_ACTIVE && !frame_complete);
 
   // We voluntarily limit this. It is not accurate but it would be much harder.

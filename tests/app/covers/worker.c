@@ -1006,10 +1006,10 @@ assert(covers_paused);covers_resume();assert(!covers_paused);covers_get(0,NULL);
 		// Rescan clears the ROM directory cache and detects a newly added ROM-adjacent PNG.
 		// Warm cache for roms/gba-fast (currently 0 PNGs), then drop Fast2.png there.
 		char probe_own[PATH_LEN];
-		assert(!own_png_find("gba/Fast2", "roms/gba-fast/Fast2.gba", probe_own, sizeof(probe_own)));
+		assert(!own_png_path("gba/Fast2", "roms/gba-fast/Fast2.gba", probe_own, sizeof(probe_own)));
 		f = fopen("roms/gba-fast/Fast2.png", "wb");
 		assert(f && fwrite(png_bytes, 1, png_len, f) == png_len && !fclose(f));
-		assert(!own_png_find("gba/Fast2", "roms/gba-fast/Fast2.gba", probe_own, sizeof(probe_own)));
+		assert(!own_png_path("gba/Fast2", "roms/gba-fast/Fast2.gba", probe_own, sizeof(probe_own)));
 		own_pngs_scan();
 		strcpy(gba_g.cover_key, "gba/Fast2");
 		strcpy(gba_disc, "roms/gba-fast/Fast2.gba");

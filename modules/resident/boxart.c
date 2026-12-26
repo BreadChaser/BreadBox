@@ -304,6 +304,9 @@ void boxart_title_key(const char *name, char *out, size_t len)
 			continue;
 		}
 		if (wl && wl <= sizeof(word) && !is_article(word, wl)) {
+			if (wl == 2 && word[0] == 'i' && word[1] == 'i') { word[0] = '2'; wl = 1; }
+			else if (wl == 3 && word[0] == 'i' && word[1] == 'i' && word[2] == 'i') { word[0] = '3'; wl = 1; }
+			else if (wl == 2 && word[0] == 'i' && word[1] == 'v') { word[0] = '4'; wl = 1; }
 			for (size_t i = 0; i < wl && n + 1 < len; i++)
 				out[n++] = word[i];
 		}
@@ -411,7 +414,7 @@ static bool serial_name(const char *idx_path, const char *names_path, const char
 
 // ---------------------------------------------------------------- fuzzy
 
-static const char *const regions[] = { "USA", "Europe", "Japan", "World", "Asia", "Australia", "Korea",
+static const char *const regions[] = { "USA", "Europe", "World", "Japan", "Asia", "Australia", "Korea",
 	"Germany", "France", "Spain", "Italy", "Netherlands", "Sweden", "Brazil" };
 #define NREGIONS ((int)(sizeof(regions) / sizeof(regions[0])))
 
@@ -499,30 +502,49 @@ static int fuzzy_pick(const char *names_path, const char *key, char out[][BOXART
 		return 0;
 	tags_t want;
 	get_tags(key, &want);
-	long best[2] = { -1, -1 };
-	char name[2][BOXART_NAME];
+	long best[2] = { -1, -1 }, sub_best[2] = { -1, -1 };
+	char name[2][BOXART_NAME], sub_name[2][BOXART_NAME];
 	char line[BOXART_NAME], lk[BOXART_NAME];
+	size_t want_len = strlen(want_key);
 	while (fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\r\n")] = 0;
 		boxart_title_key(line, lk, sizeof(lk));
-		if (strcmp(lk, want_key))
+		bool exact = !strcmp(lk, want_key);
+		bool sub = false;
+		if (!exact && best[0] < 0 && want_len >= 4) {
+			const char *dash = strstr(line, " - ");
+			if (dash) {
+				char main_title[BOXART_NAME];
+				size_t ml = (size_t)(dash - line);
+				if (ml >= sizeof(main_title)) ml = sizeof(main_title) - 1;
+				memcpy(main_title, line, ml);
+				main_title[ml] = 0;
+				boxart_title_key(main_title, lk, sizeof(lk));
+				sub = !strcmp(lk, want_key);
+			}
+		}
+		if (!exact && !sub)
 			continue;
 		long r = rank_name(line, &want);
-		if (best[0] < 0 || r < best[0]) {
-			best[1] = best[0];
-			memcpy(name[1], name[0], BOXART_NAME);
-			best[0] = r;
-			snprintf(name[0], BOXART_NAME, "%s", line);
-		} else if (best[1] < 0 || r < best[1]) {
-			best[1] = r;
-			snprintf(name[1], BOXART_NAME, "%s", line);
+		long *b = exact ? best : sub_best;
+		char (*nm)[BOXART_NAME] = exact ? name : sub_name;
+		if (b[0] < 0 || r < b[0]) {
+			b[1] = b[0];
+			memcpy(nm[1], nm[0], BOXART_NAME);
+			b[0] = r;
+			snprintf(nm[0], BOXART_NAME, "%s", line);
+		} else if (b[1] < 0 || r < b[1]) {
+			b[1] = r;
+			snprintf(nm[1], BOXART_NAME, "%s", line);
 		}
 	}
 	fclose(f);
+	const long *b = best[0] >= 0 ? best : sub_best;
+	char (*nm)[BOXART_NAME] = best[0] >= 0 ? name : sub_name;
 	int n = 0;
 	for (int i = 0; i < 2 && n < max; i++)
-		if (best[i] >= 0)
-			memcpy(out[n++], name[i], BOXART_NAME);   // both are NUL terminated: filled by snprintf
+		if (b[i] >= 0)
+			memcpy(out[n++], nm[i], BOXART_NAME);   // both are NUL terminated: filled by snprintf
 	return n;
 }
 

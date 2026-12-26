@@ -1,4 +1,5 @@
 #include "shelf_scene_internal.h"
+#include "shelf_workers.h"
 #include "spine_caps.h"
 #ifdef __3DS__
 #include "ui_line.h"
@@ -74,7 +75,7 @@ fail:
 
 bool shelf_scene_prepare(void) { return theme_room(theme()) && shelf_scene_prepare_gpu(); }
 
-// The held case's back: no real back scans, so one is
+// The held case's back: when no scan is available, one is
 // made in the style of the system's real ones for the chosen box: GBA the cover's colour with
 // the system band, PS1 a dark insert with the spine strips; the title, two screens cut from the
 // cover, blurb lines, a blank rating box. No codes, no numbers. One 256 x 256 render target
@@ -82,12 +83,15 @@ bool shelf_scene_prepare(void) { return theme_room(theme()) && shelf_scene_prepa
 // full-size cover arrives (~1-2 ms, once).
 static void back_release(void)
 {
+	bb_shelf_back_poll(NULL, NULL, NULL, NULL);
+	if (shelf_scene_case_back.scan.data) C3D_TexDelete(&shelf_scene_case_back.scan);
 	if (shelf_scene_case_back.rt) C3D_RenderTargetDelete(shelf_scene_case_back.rt);
 	if (shelf_scene_case_back.tex.data) C3D_TexDelete(&shelf_scene_case_back.tex);
 	memset(&shelf_scene_case_back, 0, sizeof(shelf_scene_case_back));
 }
 BB_MENU_CODE void shelf_scene_release(void)
 {
+	shelf_scene_clear_pre_draw();
 	back_release();
 	spine_caps_release();
 #ifndef BB_SHELF_FLAT_LOOK

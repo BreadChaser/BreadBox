@@ -60,6 +60,14 @@ static bool verified;
 static bool select_owner(const char *path,char id[GBA_ID_LEN]);
 #ifdef __3DS__
 static bool launch_decided;
+static BB_MENU_CODE bool owner_refused(const char *check)
+{
+    log_printf("gba: launch refused: %s\n",check);
+    return false;
+}
+#define OWNER_REFUSED(check) owner_refused(check)
+#else
+#define OWNER_REFUSED(check) false
 #endif
 static char active_path[512],active_key[GBA_ID_LEN];
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
@@ -132,12 +140,14 @@ static bool key_for(const char *path,gba_cart_id *cart,unsigned char h[192],uint
 bool gba_saveid_resolve(const char *path,unsigned char h[192],uint32_t *crc,uint32_t *size,char id[GBA_ID_LEN])
 {
 #ifdef __3DS__
-    verified=gba_cart_launch_pending(path) && gba_cart_launch_identify(path,&opening);
+    verified=false;
+    if(!gba_cart_launch_pending(path))return OWNER_REFUSED("prepared cartridge path changed");
+    verified=gba_cart_launch_identify(path,&opening);
 #else
     verified=gba_cart_identify(path,&opening);
     if(verified)gba_cart_remember(path,&opening);
 #endif
-    if(!verified)return false;
+    if(!verified)return OWNER_REFUSED("cartridge identity verification failed");
     gba_saveid_key(&opening,id);
     memcpy(h,opening.header,sizeof(opening.header));
     *crc=opening.crc;
@@ -147,8 +157,8 @@ bool gba_saveid_resolve(const char *path,unsigned char h[192],uint32_t *crc,uint
      * Choose it before the runner builds any progress paths. */
     gba_save_scan_begin();
     safe_startup_probe(gba_save_scan_absent);
-    select_owner(gba_cart_launch_source(),id);
-    log_printf("launch: gba select_owner done\n");
+    bool selected=select_owner(gba_cart_launch_source(),id);
+    log_printf("launch: gba select_owner done selected=%d\n",selected);
     gba_legacy_library_clear();
     launch_decided=true;
 #endif
@@ -424,22 +434,24 @@ static bool select_owner(const char *path,char id[GBA_ID_LEN])
 {
     char expected[GBA_ID_LEN];
     active_path[0]=0;
-    if(!verified)return false;
+    if(!verified)return OWNER_REFUSED("no verified cartridge for save-owner selection");
     verified=false;
     digest_key(opening.digest,expected);
-    if(strcmp(id,expected) || strlen(path)>=sizeof(active_path))return false;
+    if(strcmp(id,expected) || strlen(path)>=sizeof(active_path))
+        return OWNER_REFUSED("save identity changed or owner path is too long");
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
     if (route_cap) {
-        if (!gba_finish_adoption_record(path,&opening) || !launch_step(GBA_STEP_OWNER)) return false;
+        if (!gba_finish_adoption_record(path,&opening)) return OWNER_REFUSED("could not settle ROM owner record");
+        if (!launch_step(GBA_STEP_OWNER)) return OWNER_REFUSED("owner selection canceled");
         bbp_route_result route=gba_saveid_progress_route(path,&opening,route_folder,route_cap,true);
-        if (route==BBP_ROUTE_BLOCKED) return false;   /* Back on a save card: sys_gba asks bbp_route_declined() */
+        if (route==BBP_ROUTE_BLOCKED) return OWNER_REFUSED("save folder route blocked");
         if (route==BBP_ROUTE_NEW) {
 #ifdef __3DS__
             int written=bb_launch_after_folder(record_launch_owner,(void *)path);
             if (written<0) {
                 extern bool gba_save_declined;
                 gba_save_declined=true;
-                return false;
+                return OWNER_REFUSED("save folder owner write canceled");
             }
             if (!written)
 #endif
@@ -447,15 +459,16 @@ static bool select_owner(const char *path,char id[GBA_ID_LEN])
             goto selected;
         }
         gba_rev_status rev=gba_adopt_folder_revision(path,&opening,route_folder,route_cap);
-        if (rev==GBA_REV_ERROR) return false;
+        if (rev==GBA_REV_ERROR) return OWNER_REFUSED("could not settle cartridge revision");
         if (rev==GBA_REV_ADOPTED) goto selected;
     }
 #endif
-    if(!ensure_owner(id,&opening) || !launch_step(GBA_STEP_OWNER))return false;
-    if(!adopt_progress(path,expected,&opening,id))return false;
+    if(!ensure_owner(id,&opening))return OWNER_REFUSED("could not verify loose save owner");
+    if(!launch_step(GBA_STEP_OWNER))return OWNER_REFUSED("loose owner selection canceled");
+    if(!adopt_progress(path,expected,&opening,id))return OWNER_REFUSED("could not adopt loose progress");
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
     /* An earlier folder-only record can outrank the released record the import just made. */
-    if(route_cap && !gba_record_rom_owner(path,&opening))return false;
+    if(route_cap && !gba_record_rom_owner(path,&opening))return OWNER_REFUSED("could not record ROM owner");
 #endif
     if(strcmp(id,expected)) {
         unsigned char owner[GBA_DIGEST_BYTES];
@@ -464,7 +477,7 @@ static bool select_owner(const char *path,char id[GBA_ID_LEN])
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
 selected:
 #endif
-    if(!launch_step(GBA_STEP_DONE))return false;   /* the last card work of the launch: its only 100% */
+    if(!launch_step(GBA_STEP_DONE))return OWNER_REFUSED("final save-owner step canceled");
     strcpy(active_path,path);
     strcpy(active_key,id);
     open_crc=opening.crc;
@@ -479,7 +492,8 @@ selected:
 #ifdef __3DS__
 static BB_MENU_CODE bool finish_launch_owner(const char *path,char id[GBA_ID_LEN])
 {
-    if(!active_path[0] || strcmp(path,active_path) || strcmp(id,active_key))return false;
+    if(!active_path[0])return OWNER_REFUSED("no save owner selected");
+    if(strcmp(path,active_path) || strcmp(id,active_key))return OWNER_REFUSED("selected save owner no longer matches launch");
     gba_bios_prepare_session(id);
     return true;
 }

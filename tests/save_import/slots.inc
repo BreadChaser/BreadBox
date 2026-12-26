@@ -28,11 +28,13 @@ static bool import_ports(const char *dir, unsigned *mask, bool *change)
 	return true;
 }
 
+static bool import_identity_empty;
 static bool import_identity(const char *rom, const char *base, char *name, size_t cap, char serial[10])
 {
 	assert(!strcmp(rom, custom_rom ? custom_rom : ROM) && !base && cap > 4);
 	strcpy(name, "Game");
-	strcpy(serial, "SLUS00594");
+	if (import_identity_empty) serial[0] = 0;
+	else strcpy(serial, "SLUS00594");
 	return true;
 }
 
@@ -80,7 +82,8 @@ static int choose_import(const char *title, const char *message, const char *con
 	assert(strlen(message) >= 2 && !strcmp(message + strlen(message) - 2, "\n\n"));
 	for (int i = 0; i < n; i++) assert(rows[i] && rows[i][0]);
 	if (!strcmp(title, "Memory card 1")) {
-		assert(switch_mode && strstr(message, "Libretro (Default)") && !strcmp(rows[1], "Back"));
+		assert((switch_mode || (target_row == 0 && (import_mask & 1u))) &&
+			strstr(message, "Libretro (Default)") && !strcmp(rows[1], "Back"));
 		return 0;
 	}
 	if (!strcmp(title, "Where did you save?")) {
@@ -585,11 +588,212 @@ static void import_scanner_cases(void)
 	puts("import_scanner: auto-create Import, multi-emulator, tag-strip, PS1 serial, 10k cap, cancel PASS");
 }
 
+static bbg_result import_play_slot(unsigned target)
+{
+	bb_slot_request req = {.owner = &game, .game = &import_game, .action = BB_SLOT_PLAY, .target = target};
+	bb_overlay_imports imp = {BB_SAVE_SLOTS_ABI, sizeof import_io, &import_io};
+	return bb_save_slots_entry(&imp, &req);
+}
+
+static void import_ps1_slot1_shared_card2(void)
+{
+	bb_slot_manifest m;
+	bb_slot_removed removed[BB_SLOT_REMOVED_LIMIT];
+	bb_slot_request rq = {.owner = &game, .game = &import_game, .action = BB_SLOT_REMOVED,
+		.removed_out = removed, .removed_cap = BB_SLOT_REMOVED_LIMIT};
+	unsigned char mode2 = 2, mode3 = 3;
+	int prev_cut = cut_system;
+	cut_system = CUT_PS1;
+
+	/* 1. Never-played PS1 Slot 1 Import on default Shared Memory Card 2. */
+	import_setup();
+	setup_large_import();
+	fk_remove(GAME "/Slot 1/Game.sav");
+	fk_remove(GAME "/Slot 1/Continue.state");
+	fk_remove(GAME "/Slot 1/Game.rtc");
+	fk_remove(GAME "/Slot 1/Postcard 1.state");
+	fk_settle();
+	target_row = 0;
+	assert(import_run(BB_SLOT_IMPORT) == BBG_OK && imported && !notices);
+	assert(bb_slot_load(&game, &m) == BBG_OK && m.slot[0].generation == 2 && bb_slot_active(&m) == 1);
+	import_assert_bytes(GAME "/Slot 1/Memory card 1.mcr", big_save, sizeof big_save);
+	import_assert_bytes(GAME "/Slot 1/Memory card 2.mcr", shared_card, sizeof shared_card);
+	import_assert_bytes(SHARED_2, shared_card, sizeof shared_card);
+	import_assert_bytes(PRIVATE_MODE, &mode2, 1);
+	bb_overlay_imports imp = {BB_SAVE_SLOTS_ABI, sizeof import_io, &import_io};
+	rq.removed_count = 0;
+	assert(bb_save_slots_entry(&imp, &rq) == BBG_OK && rq.removed_count == 0);
+	assert(import_play_slot(0) == BBG_OK && import_play_slot(1) == BBG_OK);
+
+	/* 2. Never-played PS1 with unreadable disc serial fails closed with zero writes. */
+	import_setup();
+	setup_large_import();
+	import_identity_empty = true;
+	target_row = 0;
+	unsigned long writes = fk_writes();
+	assert(import_run(BB_SLOT_IMPORT) == BBG_OK && !imported && notices == 1 && strstr(notice, "disc number"));
+	import_identity_empty = false;
+	assert(fk_writes() == writes && !fk_exists(PRIVATE_MODE));
+	assert(bb_slot_load(&game, &m) == BBG_OK && m.slot[0].generation == 1);
+
+	/* 3. Played PS1 Slot 1 Replace on default Shared Memory Card 2 archives gen 1 and provisions Card 2. */
+	import_setup();
+	setup_large_import();
+	fk_put(GAME "/Slot 1/Memory card 1.mcr", "old-card1", 9);
+	fk_settle();
+	target_row = 0;
+	assert(import_run(BB_SLOT_IMPORT) == BBG_OK && imported && !notices);
+	assert(bb_slot_load(&game, &m) == BBG_OK && m.slot[0].generation == 2 && bb_slot_active(&m) == 1);
+	import_assert_bytes(GAME "/Slot 1/Memory card 1.mcr", big_save, sizeof big_save);
+	import_assert_bytes(GAME "/Slot 1/Memory card 2.mcr", shared_card, sizeof shared_card);
+	import_assert_bytes(SHARED_2, shared_card, sizeof shared_card);
+	import_assert_bytes(PRIVATE_MODE, &mode2, 1);
+	rq.removed_count = 0;
+	assert(bb_save_slots_entry(&imp, &rq) == BBG_OK && rq.removed_count == 1 && removed[0].generation == 1);
+	assert(import_play_slot(0) == BBG_OK && import_play_slot(1) == BBG_OK);
+
+	/* 4. Second Replace on already-private Slot 1 (gen 2 -> gen 3) keeps private mode 2. */
+	questions = notices = allocations = 0;
+	imported = false;
+	assert(import_run(BB_SLOT_IMPORT) == BBG_OK && imported && !notices);
+	assert(bb_slot_load(&game, &m) == BBG_OK && m.slot[0].generation == 3 && bb_slot_active(&m) == 1);
+	import_assert_bytes(PRIVATE_MODE, &mode2, 1);
+	rq.removed_count = 0;
+	assert(bb_save_slots_entry(&imp, &rq) == BBG_OK && rq.removed_count == 2);
+	assert(import_play_slot(0) == BBG_OK && import_play_slot(1) == BBG_OK);
+
+	/* 5. Played PS1 Slot 1 Replace when pcsx-card2.mcd is absent starts with a blank private Card 2. */
+	import_setup();
+	setup_large_import();
+	fk_remove(SHARED_2);
+	fk_put(GAME "/Slot 1/Memory card 1.mcr", "old-card1", 9);
+	fk_settle();
+	target_row = 0;
+	assert(import_run(BB_SLOT_IMPORT) == BBG_OK && imported && !notices);
+	import_assert_bytes(PRIVATE_MODE, &mode2, 1);
+	assert(!fk_exists(GAME "/Slot 1/Memory card 2.mcr"));
+	assert(import_play_slot(0) == BBG_OK && import_play_slot(1) == BBG_OK);
+
+	/* 6. Leftover pcsx-card2.mcd.bak fails closed and restores gen 1. */
+	import_setup();
+	setup_large_import();
+	fk_remove(SHARED_2);
+	fk_put(SHARED_2 ".bak", "stale", 5);
+	fk_put(GAME "/Slot 1/Memory card 1.mcr", "old-card1", 9);
+	fk_settle();
+	target_row = 0;
+	assert(import_run(BB_SLOT_IMPORT) == BBG_HOLD && !imported);
+	assert(bb_slot_load(&game, &m) == BBG_OK && m.slot[0].generation == 1 && !fk_exists(PRIVATE_MODE));
+	import_assert_bytes(GAME "/Slot 1/Memory card 1.mcr", "old-card1", 9);
+
+	/* 7. Wrong-size pcsx-card2.mcd fails closed and restores gen 1. */
+	import_setup();
+	setup_large_import();
+	fk_put(SHARED_2, "short", 5);
+	fk_put(GAME "/Slot 1/Memory card 1.mcr", "old-card1", 9);
+	fk_settle();
+	target_row = 0;
+	assert(import_run(BB_SLOT_IMPORT) == BBG_HOLD && !imported);
+	assert(bb_slot_load(&game, &m) == BBG_OK && m.slot[0].generation == 1 && !fk_exists(PRIVATE_MODE));
+	import_assert_bytes(GAME "/Slot 1/Memory card 1.mcr", "old-card1", 9);
+
+	/* 8. Both ports shared (mask 3): imported .mcr stays on Card 1, pcsx-card2.mcd copied to Card 2. */
+	import_setup();
+	setup_large_import();
+	import_mask = 3;
+	fk_put(BBP_SAVES_DIR "/pcsx-card1.mcd", "other-shared-card1", 18);
+	fk_put(GAME "/Slot 1/Memory card 1.mcr", "old-card1", 9);
+	fk_settle();
+	target_row = 0;
+	assert(import_run(BB_SLOT_IMPORT) == BBG_OK && imported && !notices);
+	import_assert_bytes(GAME "/Slot 1/Memory card 1.mcr", big_save, sizeof big_save);
+	import_assert_bytes(GAME "/Slot 1/Memory card 2.mcr", shared_card, sizeof shared_card);
+	import_assert_bytes(PRIVATE_MODE, &mode3, 1);
+
+	/* 9. Power-cut recovery across played PS1 Slot 1 Replace on Shared Card 2. */
+	import_setup();
+	setup_large_import();
+	fk_put(GAME "/Slot 1/Memory card 1.mcr", "old-card1", 9);
+	fk_settle();
+	target_row = 0;
+	assert(import_run(BB_SLOT_IMPORT) == BBG_OK && imported && !notices);
+	unsigned long calls = fk_calls();
+	for (unsigned long cut = 1; cut <= calls; cut++) {
+		import_setup();
+		setup_large_import();
+		fk_put(GAME "/Slot 1/Memory card 1.mcr", "old-card1", 9);
+		fk_settle();
+		target_row = 0;
+		jmp_buf jump;
+		if (setjmp(jump)) {
+			fk_disarm();
+			for (unsigned i = 0; i < 4; i++) import_free(buffers[i]);
+			fk_crash(0, 0);
+			bbg_test_reboot();
+			take_lease();
+			assert(import_run(BB_SLOT_RECOVER) == BBG_OK);
+			assert(!fk_exists(GAME "/.bb-slot-build") && !fk_exists(GAME "/" BBP_SLOT_JOURNAL));
+			import_assert_bytes(SHARED_2, shared_card, sizeof shared_card);
+			assert(bb_slot_load(&game, &m) == BBG_OK);
+			if (m.slot[0].generation == 2) {
+				import_assert_bytes(GAME "/Slot 1/Memory card 1.mcr", big_save, sizeof big_save);
+				import_assert_bytes(GAME "/Slot 1/Memory card 2.mcr", shared_card, sizeof shared_card);
+				import_assert_bytes(PRIVATE_MODE, &mode2, 1);
+				assert(import_play_slot(0) == BBG_OK && import_play_slot(1) == BBG_OK);
+			} else if (m.slot[0].generation == 1) {
+				import_assert_bytes(GAME "/Slot 1/Memory card 1.mcr", "old-card1", 9);
+				assert(!fk_exists(PRIVATE_MODE));
+			} else {
+				assert(!m.slot[0].generation); /* Between REMOVE and INSTALL: gen 1 is in Removed slots. */
+				rq.removed_count = 0;
+				assert(bb_save_slots_entry(&imp, &rq) == BBG_OK && rq.removed_count == 1 && removed[0].generation == 1);
+			}
+			continue;
+		}
+		fk_arm(cut, &jump);
+		assert(import_run(BB_SLOT_IMPORT) == BBG_OK && imported && !notices);
+		fk_disarm();
+	}
+	cut_system = prev_cut;
+	printf("import_ps1_slot1_shared_card2: never-played, fail-closed, replace, second replace, absent/bak/bad-size, mask 3, %lu cuts PASS\n", calls);
+}
+
+static bbfs_rc picture_listing(const char *path, bbfs_visit visit, void *ctx)
+{
+	assert(!strcmp(path,"sdmc:/"));
+	const char *names[] = {"a.PNG","b.JPG","c.Jpeg","d.bmp","skip.sav","skip.png.zip","../bad.png"};
+	for (unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++) assert(visit(names[i],false,ctx));
+	return BBFS_OK;
+}
+
+static int choose_picture(const char *title,const char *eyebrow,const char *empty,
+                          const bb_slot_pick_item *items,int count,int initial)
+{
+	assert(title && eyebrow && empty && !initial && count==4);
+	assert(!strcmp(items[0].label,"a.PNG") && !strcmp(items[3].label,"d.bmp"));
+	return 2;
+}
+
+static void picture_without_save(void)
+{
+	bb_save_slots_imports io=overlay_io;
+	io.alloc=malloc;io.free=free;io.list=picture_listing;
+	bb_slot_picker picker={.choose=choose_picture,.alert=alert_import};
+	char path[BBG_PATH];
+	bb_slot_request req={.action=BB_SLOT_PICTURE,.picker=&picker,.picture=path};
+	bb_overlay_imports imp={BB_SAVE_SLOTS_ABI,sizeof io,&io};
+	unsigned long before=fk_writes();
+	assert(bb_save_slots_entry(&imp,&req)==BBG_OK && req.confirmed);
+	assert(!strcmp(path,"sdmc:/c.Jpeg") && fk_writes()==before);
+}
+
 static void import_refusals(void)
 {
 	import_slot1_and_replace();
+	import_ps1_slot1_shared_card2();
 	import_scanner_cases();
 	import_setup();
+	picture_without_save();
 	fk_mkdir_p(FOREIGN_DIR);
 	fk_put(FOREIGN_FILE, save_bytes, sizeof save_bytes);
 	fk_mkdir_p("sdmc:/3ds/BreadBox/saves");

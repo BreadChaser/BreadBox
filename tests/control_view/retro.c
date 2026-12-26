@@ -49,8 +49,9 @@ static void physical_rows(const bb_controls *base,bool early)
  bb_controls c=*base;
  uint32_t pad[16],a,b,h;
  memset(c.profile.value,0,sizeof(c.profile.value));
- for(unsigned i=0;i<10;i++) {
-  uint32_t key=keys[i];
+ for(unsigned i=0;i<BB_CONTROL_ROWS;i++) {
+  if(i>=10 && i<BB_CONTROL_TOUCH)continue;
+  uint32_t key=i<10?keys[i]:bb_touch_bit(i-BB_CONTROL_TOUCH);
   for(int v=0;v<=CV_RETRO_REWIND;v++) {
    if(!bb_controls_target_available(&c,v))continue;
    c.profile.value[i]=v;
@@ -122,7 +123,10 @@ static void check_actions(const char *sys,bool shoulders)
  cv_swap_t swap;
  assert(cv_preview(&v,CV_X,3,&swap) && swap.other==CV_START && swap.receives.id==CV_PAUSE);
  assert(!cv_preview(&v,CV_X,CV_DISABLED,&swap) && !cv_count(&v,CV_DPAD));
- assert(!cd_compact(CV_NONE) && cd_compact(84)<0 && cd_expand(27)==CV_NONE);
+ assert(!cd_compact(CV_NONE) && cd_compact(84)<0 && cd_expand(CV_RETRO_TURBO_Y+1)==CV_NONE);
+ for(int t=CV_RETRO_X;t<=CV_RETRO_TURBO_Y;t++){
+  assert(!bb_controls_target_available(&c,t) && cd_compact(cd_expand(t))==t);
+ }
  assert(set_target(&v,CV_Y,12));
  assert(v.ops->assign(&v,CV_L,CV_SAVE) && v.ops->assign(&v,CV_R,CV_LOAD));
  bb_controls_open(&c,sys,"Pilot",BB_NEW,keys,shoulders);
@@ -261,11 +265,36 @@ static void persisted_swap(const char *sys,bool shoulders)
  fixture(c.profile.game_path,"");fixture(c.profile.system_path,"");
 }
 
+static void touch_rows(const char *sys,bool shoulders)
+{
+ for(int newer=0;newer<2;newer++){
+  bb_controls c={0};control_view_t v;
+  bb_controls_open(&c,sys,NULL,newer?BB_NEW:BB_OLD,keys,shoulders);
+  cd_view_retro(&v,&c);
+  assert(!cv_count(&v,CV_TOUCH_STICK));
+  assert(!!cv_count(&v,CV_TOUCH0)==!newer);
+  assert(action_id(&v,CV_TOUCH4)==CV_RETRO_FF && action_id(&v,CV_TOUCH5)==CV_RETRO_REWIND);
+  for(int i=0;i<4;i++)assert(!action_id(&v,CV_TOUCH0+i));
+  assert(bb_profile_set(&c.profile,0,2));
+  char original[1024];strcpy(original,slurp(c.profile.system_path));
+  bb_controls_open(&c,sys,NULL,newer?BB_NEW:BB_OLD,keys,shoulders);
+  assert(action_id(&v,CV_A)==2);
+  assert(cv_apply(&v,CV_TOUCH2,8+CV_TURBO));
+  assert(action_id(&v,CV_TOUCH2)==11);
+  assert(cv_apply(&v,CV_TOUCH4,CV_NONE));
+  assert(cv_apply(&v,CV_TOUCH4,CV_DEFAULT));
+  assert(cv_apply(&v,CV_TOUCH2,CV_DEFAULT));
+  assert(!strcmp(original,slurp(c.profile.system_path)));
+  assert(v.ops->reset_all(&v));
+ }
+}
+
 int main(void)
 {
  char dir[]="control-view-XXXXXX";assert(mkdtemp(dir));assert(!chdir(dir));
  mkdir("sdmc:",0700);mkdir("sdmc:/3ds",0700);mkdir("sdmc:/3ds/BreadBox",0700);
  bb_cd_svc=&svc;
+ touch_rows("gba",true);touch_rows("gb",false);touch_rows("nes",false);
  persisted_commands("gba",true);persisted_commands("gb",false);persisted_commands("nes",false);
  persisted_swap("gba",true);persisted_swap("gb",false);persisted_swap("nes",false);
  check_actions("gb",false);check_actions("nes",false);check_actions("gba",true);
@@ -279,7 +308,7 @@ int main(void)
  m=v.ops->buttons(&v);
  assert(!(m&1u<<CV_ZL) && !(m&1u<<CV_ZR) && !(m&1u<<CV_CSTICK) && m&1u<<CV_L && m&1u<<CV_R);
  assert(!set_target(&v,CV_ZL,1) && !v.ops->assigned(&v,CV_ZL,&a));       /* a hidden row is not editable */
- assert(control_view_family_mask(false)==m-(1u<<CV_UP)-(1u<<CV_DOWN)-(1u<<CV_LEFT)-(1u<<CV_RIGHT));
+ assert(control_view_family_mask(false)==m-(63u<<CV_TOUCH0)-(1u<<CV_UP)-(1u<<CV_DOWN)-(1u<<CV_LEFT)-(1u<<CV_RIGHT));
 
  /* defaults, as the list showed them */
  assert(v.ops->assigned(&v,CV_A,&a) && a.id==8 && !strcmp(a.label,"A") && a.sym==CV_SYM_WORD);

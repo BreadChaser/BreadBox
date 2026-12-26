@@ -43,6 +43,9 @@ cat superfx.cpp | sed -E "s/OPCASE_3(.)_Xn\(0x(.)0\)/OPCASE_3\1\(0x\20): OPCASE_
 
 #include "common.h"
 #include "superfx.h"
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+#include "../cpu65816_arm_bridge.h"
+#endif
 
 namespace MDFN_IEN_SNES_FAUST
 {
@@ -2174,10 +2177,16 @@ void CART_SuperFX_Init(const int32 master_clock, const int32 ocmultiplier, const
   if(bank < 0x40)
   {
    Set_A_Handlers((bank << 16) | 0x8000, (bank << 16) | 0xFFFF, MainCPU_ReadLoROM<MEMCYC_SLOW>, OBWrite_SLOW);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+   SNES_SetFastPages((bank << 16) | 0x8000, (bank << 16) | 0xFFFF, Cart.ROM, 0, SNES_FAST_MAP_LOROM, MEMCYC_SLOW, 0);
+#endif
   }
   else if(bank < 0x60)
   {
    Set_A_Handlers((bank << 16) | 0x0000, (bank << 16) | 0xFFFF, MainCPU_ReadHiROM<MEMCYC_SLOW>, OBWrite_SLOW);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+   SNES_SetFastPages((bank << 16) | 0x0000, (bank << 16) | 0xFFFF, Cart.ROM, 0, SNES_FAST_MAP_HIROM, MEMCYC_SLOW, 0);
+#endif
   }
   else if(bank < 0x70)
   {
@@ -2190,10 +2199,16 @@ void CART_SuperFX_Init(const int32 master_clock, const int32 ocmultiplier, const
   else if(bank >= 0x80 && bank < 0xC0)
   {
    Set_A_Handlers((bank << 16) | 0x8000, (bank << 16) | 0xFFFF, MainCPU_ReadLoROM<-1, 0x200000>, OBWrite_VAR);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+   SNES_SetFastPages((bank << 16) | 0x8000, (bank << 16) | 0xFFFF, Cart.ROM, 0x200000, SNES_FAST_MAP_LOROM, BB_CPU65816_FP_CYC_VAR, 0);
+#endif
   }
   else if(bank >= 0xC0)
   {
    Set_A_Handlers((bank << 16) | 0x0000, (bank << 16) | 0xFFFF, MainCPU_ReadHiROM<-1, 0x200000>, OBWrite_VAR);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+   SNES_SetFastPages((bank << 16) | 0x0000, (bank << 16) | 0xFFFF, Cart.ROM, 0x200000, SNES_FAST_MAP_HIROM, BB_CPU65816_FP_CYC_VAR, 0);
+#endif
   }
  }
  //

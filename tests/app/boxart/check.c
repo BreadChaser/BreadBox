@@ -132,6 +132,9 @@ static void test_keys(void)
 	boxart_title_key("Spyro 2 - Ripto's Rage! (USA)", k, sizeof(k)); STR(k, "spyro2riptosrage");
 	boxart_title_key("An American Tail", k, sizeof(k)); STR(k, "americantail");
 	boxart_title_key("Theme Park (USA)", k, sizeof(k)); STR(k, "themepark");    // "the" only as a whole word
+	boxart_title_key("Wario Land II (USA)", k, sizeof(k)); STR(k, "warioland2");
+	boxart_title_key("Mega Man III (USA)", k, sizeof(k)); STR(k, "megaman3");
+	boxart_title_key("Mega Man IV (USA)", k, sizeof(k)); STR(k, "megaman4");
 	boxart_title_key("", k, sizeof(k)); STR(k, "");
 	boxart_sanitize("Chrono Cross: Disc 1 / ?", k, sizeof(k)); STR(k, "Chrono Cross_ Disc 1 _ _");
 }

@@ -37,6 +37,7 @@ typedef struct {
  bool (*rtc_get)(void *,size_t), (*rtc_set)(const void *,size_t);
  uint32_t (*battery_generation)(void);
  size_t state_size_growth; /* bytes added since the previous compatible state format */
+ size_t (*stream_size)(const char *path); /* zero for ordinary files */
 } bb_retro_ext;
 typedef struct {
  const bb_system_t *system;

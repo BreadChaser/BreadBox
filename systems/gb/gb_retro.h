@@ -4,7 +4,7 @@
 
 #include "retro_host.h"
 
-enum { BB_GB_PALETTES = 3, BB_GB_RTC_BYTES = 24 };   /* black and white, Game Boy green, Pocket gray */
+enum { BB_GB_PALETTES = 12, BB_GB_RTC_BYTES = 24 };   /* Gray, Green, Pocket, Auto, SGB, GB Light, Pastel, Brown, Blue, Red, Yellow, Inverted */
 
 void bb_gb_retro_config(bb_retro_desc *, const bb_retro_core *);
 /* The launch the next session belongs to: before the core starts, the bytes it will run are checked against

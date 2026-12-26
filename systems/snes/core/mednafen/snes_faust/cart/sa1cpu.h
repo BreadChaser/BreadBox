@@ -116,12 +116,15 @@ struct CPU_Misc
 
  writefunc WriteFuncs[512 + 256];
 
- uint8 IRAM[0x800];
+ alignas(256) uint8 IRAM[0x800];
 
  // +1 so we can avoid a masking for 16-bit reads/writes(note that this
  // may result in the address passed to the read/write handlers being
  // 0x1000000 instead of 0x000000 in some cases, so code with that in mind.
  uint16 RWIndex[0x8000 + 1];	// (2**24 / 512)
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+ uint32* FastPage;
+#endif
 
  INLINE uint8 CPU_Read(uint32 A)
  {

@@ -657,7 +657,7 @@ int gba_run(const char *path)
     if(!bb_retro_bind(&retro_host,&descriptor,&services))goto prepare_failed;
     retro_host.audit_audio=gba_remote_prof!=0;
     history_session_begin((gba_remote_cpuopt&4)!=0,save_id);
-    gba_smc_config(gba_remote_cpuopt,header,content_crc);
+    gba_smc_config_for_launch(gba_remote_cpuopt,header,content_crc);
     journal_atlas=gba_remote_journal==2?linearAlloc(6*2048*64*4):NULL;
     indexed_picture=false;indexed_ready=gba_remote_indexed && !gba_settings.core_color_correction && !gba_settings.core_frame_blend && gba_index_gpu_init(gba_remote_indexed);
     gpsp_gba_journal_config(journal_atlas?2:indexed_ready||gba_remote_journal==1?1:0,journal_atlas);

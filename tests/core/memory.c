@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "libpcsxcore/r3000a.h"
+#include "libpcsxcore/psxhw.h"
+#include "libpcsxcore/plugins.h"
 #include "libpcsxcore/new_dynarec/new_dynarec.h"
 
 // Re-execute the production codegen to check deterministic cycles as well as
@@ -393,8 +395,59 @@ static void stress_ld_delay(psxRegisters initial)
            tests, ds_cases, plain_cases);
 }
 
+static unsigned status_reads;
+
+static uint32_t test_status_reader(void)
+{
+    assert(SWAP32(HW_GPU_STATUS) == PSXGPU_FIELD);
+    status_reads++;
+    return 0x12345678;
+}
+
+static void status_polls(void)
+{
+    GPUreadStatus saved = GPU_readStatus;
+    uint32_t original = HW_GPU_STATUS;
+    uint32_t cycle = psxRegs.cycle, idle = psxRegs.gpuIdleAfter, line = hSyncCount;
+    uint32_t mode = saved();
+    for (unsigned m = 0; m < 4; m++) {
+        GPU_writeStatus(0x08000000 | (m & 1 ? 4 : 0) | (m & 2 ? 32 : 0));
+        uint32_t plugin = saved();
+        assert(!!(plugin & PSXGPU_DHEIGHT) == !!(m & 1));
+        assert(!!(plugin & PSXGPU_ILACE) == !!(m & 2));
+        for (unsigned i = 0; i < 32; i++) {
+            uint32_t timing = (i & 1 ? PSXGPU_LCF : 0) | (i & 2 ? PSXGPU_FIELD : 0)
+                            | (i & 4 ? PSXGPU_nBUSY : 0);
+            uint32_t hw = timing | (plugin & ~PSXGPU_TIMING_BITS);
+            HW_GPU_STATUS = SWAP32(timing | 0x1234);
+            hSyncCount = i & 8 ? 240 : 239;
+            psxRegs.gpuIdleAfter = i & 16 ? 0 : 2048;
+            for (uint32_t c = 2046; c <= 2050; c++) {
+                psxRegs.cycle = c;
+                uint32_t expected = hw;
+                if (c > psxRegs.gpuIdleAfter) expected |= PSXGPU_nBUSY;
+                if (m != 3 && hSyncCount == 239 && c >= 2048) expected |= PSXGPU_LCF;
+                assert(psxHwReadGpuSR() == expected);
+                assert(psxRegs.cycle == c && SWAP32(HW_GPU_STATUS) == hw);
+            }
+        }
+    }
+    GPU_writeStatus(0x08000000 | ((mode >> 17) & 63) | ((mode >> 10) & 64));
+    psxRegs.cycle = cycle;
+    psxRegs.gpuIdleAfter = idle;
+    hSyncCount = line;
+    GPU_readStatus = test_status_reader;
+    HW_GPU_STATUS = SWAP32(PSXGPU_FIELD | 1);
+    psxHwReadGpuSR();
+    assert(status_reads == 1);
+    assert(SWAP32(HW_GPU_STATUS) == (PSXGPU_FIELD | (0x12345678 & ~PSXGPU_TIMING_BITS)));
+    GPU_readStatus = saved;
+    HW_GPU_STATUS = original;
+}
+
 void dynarec_microtest(void)
 {
+    status_polls();
     ndrc_g.hacks = ndrc_g.hacks_pergame = 0;
     psxRegisters initial = psxRegs;
     delay_forms(psxRegs);
@@ -443,6 +496,14 @@ void dynarec_microtest(void)
                 code[n++] = ((0x28u+k+(k==2))<<26)|(28u<<21)|(rt<<16)|(random32()&mask); } break;
             }
         }
+        // Exercise the emitted DIV/DIVU loops with dynamic operands.
+        // Include zero, signed overflow and all dividend bit widths.
+        static const uint32_t edges[] = {0,1,2,0x7fffffff,0x80000000,0xffffffff};
+        initial.GPR.r[29] = test < 72 ? edges[test/12] : random32() >> (test % 32);
+        initial.GPR.r[30] = test < 72 ? edges[test/2%6] : random32() >> (test/32%32);
+        code[n++] = (29u<<21)|(30u<<16)|(0x1au+(test&1));
+        code[n++] = (2u<<11)|0x12; // mflo v0
+        code[n++] = (3u<<11)|0x10; // mfhi v1
         code[n++] = (31u<<21)|8; // jr ra
         code[n++] = 0;
         initial.next_interupt = 0x10000000;

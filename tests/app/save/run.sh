@@ -4,13 +4,16 @@
 set -euo pipefail
 repo_root=$(cd "$(dirname "$0")/../../.." && pwd)
 tmp=$(mktemp -d)
+# Exercise the production restore boundary with the card worker held.
+sed -n '/^BB_FRONTEND_COLD PS1_REWIND_CONTROL int rewind_step_direct(void)/,/^}/p' \
+  "$repo_root/systems/ps1/rewind.c" > "$tmp/card_step.inc"
 trap 'rm -rf "$tmp"' EXIT
 cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -DSAFEFILE_TEST \
   -I"$repo_root/app/ui" -I"$repo_root/include/breadbox" -I"$repo_root/platform/3ds" "$repo_root/tests/app/save/check.c" \
   "$repo_root/app/ui/safefile.c" -o "$tmp/check"
 cc -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -fsanitize=address,undefined -g -DSAFEFILE_TEST \
   -include "$repo_root/tests/app/save/host.h" -I"$repo_root/tests/app/host" -I"$repo_root/app/ui" -I"$repo_root/include/breadbox" -I"$repo_root/platform/3ds" \
-  -I"$repo_root/core/deps/libretro-common/include" "$repo_root/tests/app/save/cards.c" -Wl,--wrap=stat,--wrap=fopen \
+  -I"$repo_root/core/deps/libretro-common/include" -I"$tmp" -DBB_CARD_PLAY_TEST "$repo_root/tests/app/save/cards.c" -Wl,--wrap=stat,--wrap=fopen \
   "$repo_root/systems/ps1/cards.c" "$repo_root/app/ui/bb_final.c" "$repo_root/app/ui/safefile.c" "$repo_root/app/ui/history.c" -o "$tmp/cards"
 "$tmp/cards"
 cc -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -fsanitize=address,undefined -g -DSAFEFILE_TEST \
@@ -20,7 +23,7 @@ cc -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -fsanitize=address,un
 "$tmp/card-start"
 cc -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -fsanitize=address,undefined -g -DSAFEFILE_TEST -DBB_NEW_GAME_FOLDERS=1 \
   -include "$repo_root/tests/app/save/host.h" -I"$repo_root/tests/app/host" -I"$repo_root/app/ui" -I"$repo_root/include/breadbox" -I"$repo_root/platform/3ds" \
-  -I"$repo_root/systems/ps1" -I"$repo_root/core/deps/libretro-common/include" "$repo_root/tests/app/save/cards_folders.c" \
+  -I"$repo_root/systems/ps1" -I"$repo_root/core/deps/libretro-common/include" -DBB_CARD_PLAY_TEST "$repo_root/tests/app/save/cards_folders.c" \
   "$repo_root/systems/ps1/cards.c" "$repo_root/app/ui/bb_final.c" "$repo_root/app/ui/safefile.c" "$repo_root/app/ui/history.c" \
   -Wl,--wrap=stat,--wrap=fstat,--wrap=opendir,--wrap=readdir,--wrap=closedir,--wrap=time \
   -Wl,--wrap=fopen,--wrap=fread,--wrap=fwrite,--wrap=fclose,--wrap=fseek,--wrap=rename,--wrap=remove,--wrap=mkdir \

@@ -9,12 +9,13 @@
 #include "shelf.h"
 #include "room.h"
 #include "libui.h"
-#include "whatsnew.h"
 #include "statsview.h"
 #include "doodle.h"
 #include "page_turn.h"
 #include "ui_mark.h"
 #include "ui_fixture.h"
+#include "home_image.h"
+#include "ingame_image.h"
 
 extern void theme_assets_release_top(void) __attribute__((weak));
 
@@ -34,11 +35,11 @@ BB_MENU_CODE bool bb_platform_release_menu(void)
  bb_last_picture_release();
  bb_menu_release_kept_blocks();music_unload();
  icons_release();
- libui_release_menu();bb_whatsnew_exit();doodle_release_menu();
- shelf_release();room_scene_release();room_hands_release();
- if(home_release_cache())room_scene_tv_maps_release();
+ libui_release_menu();
  if(theme_assets_release_top)theme_assets_release_top();
+ bb_home_image_release();   /* invokes home_exports->release_resources() (whatsnew, page_turn, pick_bg, doodle, shelf, list_scene, room_scene, room_hands, home_cache) before unmap/poison */
  covers_kept_shelf_seat();   /* everything of the menu's is free */
  shelf_kept_colors_seat();
+ bb_ingame_image_release();
  return true;
 }

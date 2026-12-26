@@ -9,6 +9,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     sha256='d8d28122647767c99b3d1fcbbc76c20caadec40e56f1cc4ad6eff89305258153',
     url='https://github.com/BreadChaser/BreadBox/releases/download/v1.0.1/BreadBox.cia')
    case=self.server.manifest_requests;self.server.manifest_requests+=1
+   if case==0:m['url']='http://127.0.0.1/BreadBox.cia'
    if case==1:m['title_id']='000400000C3D3D00'
    if case==2:m['url']=m['url'].replace('https:','http:')
    if case==3:m['sha256']='X'*64
@@ -17,6 +18,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
    if case==6:self.send_response(503);self.send_header('Content-Length','0');self.end_headers();return
    if case==7:self.connection.close();return   # no answer at all: a transport failure
    body=json.dumps(m).encode();self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
+  if self.path=='/whatsnew.txt':
+   body=b'- Faster saves\n- Pre-update notes\n'
+   self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
   if 'blip' in self.path:self.connection.close();return
   if 'unavailable' in self.path:self.send_response(503);self.end_headers();self.wfile.write(b'temporary');return
   if 'range416' in self.path:self.send_response(416);self.end_headers();return

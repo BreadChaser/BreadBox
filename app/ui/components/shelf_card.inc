@@ -102,13 +102,19 @@ BB_MENU_CODE bool shelf_r15_draw_bottom(const shelf_view *v)
  if (!v) return false;
  const bool fresh = v->notice && v->notice[UI_LOOK_ZERO] && v->t - v->notice_t < UI_LOOK_NOTICE_TIME;
  char count_buf[UI_ROOM_FACTS_MAX];
+ if (search_draw(v)) return true;
  if (v->level == SHELF_ALL) {
   // The Collection wall: one clean row per shelf, the whole collection's size as the eyebrow.
   shelf_wall_ctx wctx = { .v = v };
+  ui_button_t bar[SHELF_WALL_BUTTONS];
+  memcpy(bar, shelf_wall_bar, sizeof(bar));
+  if (v->total >= SEARCH_MIN_GAMES && !search_wall_index(v))
+   bar[UI_LOOK_ZERO] = (ui_button_t){KEY_A, search_label(), UI_ICON_SEARCH, false};
   ui_format_games(count_buf, sizeof(count_buf), v->total);
   r15_bar_card_draw_cb(NULL, "Collection", count_buf, fresh ? v->notice : NULL,
-                       v->nrows, v->hsel, shelf_wall_row, &wctx,
-                       shelf_wall_bar, SHELF_WALL_BUTTONS);
+                       v->nrows + (v->total >= SEARCH_MIN_GAMES), search_wall_index(v), shelf_wall_row, &wctx,
+                       bar, SHELF_WALL_BUTTONS);
+  if (v->total >= SEARCH_MIN_GAMES) search_mark(true);
   return true;
  }
  const shelf_row *row = &v->rows[v->row];
@@ -170,3 +176,16 @@ BB_MENU_CODE bool shelf_r15_draw_bottom(const shelf_view *v)
  return false;
 #endif
 }
+
+#ifdef __3DS__
+// First rule below the header, relative to the active pack and flipped rail.
+void search_mark(bool wall)
+{
+ const bb_theme_pack *pack = theme_pack_active();
+ r15_frame_geo frame;
+ r15_frame_active(&frame);
+ float x = frame.content.x + (wall ? frame.content.w - UI_SEARCH_RIGHT : UI_SEARCH_LEFT);
+ float y = pack->bottom.rule_offset_y + pack->bottom.row_height * UI_LOOK_HALF - UI_SEARCH_RADIUS + UI_LOOK_TWO;
+ r15_search_icon(x, y, pack->colors.ink);
+}
+#endif

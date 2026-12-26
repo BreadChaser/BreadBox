@@ -19,12 +19,14 @@ for p in sources('.c'):
  s=clean(p.read_text())
  if p.name in exceptions:
   reviewed[p.name]=hashlib.sha256(s.encode()).hexdigest();continue
- # The GBA adapter owns only the game frame, not a frontend surface.
- if p.name in ('gba.c','retro_ctr.c'):
-  match=re.search(r'static void (?:draw_top|draw)\(void \*unused\)\s*\{.*?\n\}',s,flags=re.S)
-  if match:reviewed[p.name+':draw_top']=hashlib.sha256(match[0].encode()).hexdigest()
-  s,n=re.subn(r'static void (?:draw_top|draw)\(void \*unused\)\s*\{.*?\n\}', '',s,flags=re.S)
-  if n!=1:errors.append(p.name+': game-frame exception no longer matches')
+ # The GBA adapter, the shared runner and the Nintendo DS session own only the game frame (the DS has one
+ # function per screen), not a frontend surface.
+ if p.name in ('gba.c','retro_ctr.c','nds_run.c'):
+  frame=r'static void (?:draw_top|draw_bottom|draw)\(void \*unused\)\s*\{.*?\n\}'
+  matches=[m[0] for m in re.finditer(frame,s,flags=re.S)]
+  if matches:reviewed[p.name+':draw_top']=hashlib.sha256(''.join(matches).encode()).hexdigest()
+  s,n=re.subn(frame, '',s,flags=re.S)
+  if n!=(2 if p.name=='nds_run.c' else 1):errors.append(p.name+': game-frame exception no longer matches')
  if primitive.search(s):errors.append(p.name+': screen/controller must use a shared component')
 component_paths=sorted((src/'components').glob('*.inc'))+sorted((root/'systems').glob('*/components/*.inc'))
 for p in [*sorted(shared_surfaces),*component_paths]:
@@ -78,7 +80,7 @@ for sid in ('gb','nes'):
  for token in ('"Cheats"','"Button mappings"','bb_menu_cheats_ui(', 'NULL,true);'):
   if options_contract(code.replace(token,'')):errors.append(sid+': Options guard missed removal of '+token)
 for need in ('s->ops_system->setting_clear','category!=BB_CAT_CHEATS','sys->setting_clear(i)',
-             'ui_confirm_destructive_action(name,text,"A  Reset"','bb_controls_ui(bindings,state.context.running)'):
+             'ui_confirm_destructive_action(name,text,"A  Reset"','const bool running=state_ptr && state_ptr->context.running','bb_controls_ui(bindings,running)'):
  if need not in settings:errors.append('shared Options and Reset missing '+need)
 # GBA's pinned draw_prepare still calls the public adapter. Check the complete
 # path, including the adapter body, independently of the recorded surfaces.

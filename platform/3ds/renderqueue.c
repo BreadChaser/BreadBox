@@ -8,6 +8,7 @@
 #include "video_close.h"
 #include "renderqueue_usage.h"
 #include "ps1_hooks.h"
+#include "video_gpu_copy.h"
 #include <c3d/base.h>
 #include <c3d/renderqueue.h>
 #include <stdlib.h>
@@ -595,6 +596,43 @@ bool video_gpu_poll_idle(void)
  return !inFrame && C3Di_WaitAndClearQueue(0);
 }
 
+BB_FRONTEND_COLD static void snapshot_done(gxCmdQueue_s *queue)
+{
+ video_gpu_copy_status *status = queue->user;
+ gxCmdQueueSetCallback(queue, onQueueFinish, NULL);
+ __atomic_store_n(status, VIDEO_COPY_READY, __ATOMIC_RELEASE);
+ onQueueFinish(queue);
+}
+
+BB_FRONTEND_COLD static void cancel_snapshot(gxCmdQueue_s *queue)
+{
+ if (queue->callback != snapshot_done)
+  return;
+ video_gpu_copy_status *status = queue->user;
+ gxCmdQueueSetCallback(queue, onQueueFinish, NULL);
+ __atomic_store_n(status, VIDEO_COPY_CANCELLED, __ATOMIC_RELEASE);
+}
+
+Result __real_GX_TextureCopy(u32 *src, u32 sdim, u32 *dst, u32 ddim, u32 size, u32 flags);
+
+BB_FRONTEND_COLD bool video_gpu_snapshot_copy(void *dst, const void *src, unsigned size, video_gpu_copy_status *status)
+{
+ if (!video_gpu_accepting()) {
+  __atomic_store_n(status, VIDEO_COPY_CANCELLED, __ATOMIC_RELEASE);
+  return true;
+ }
+ if (!inFrame || buildQueue->user || buildQueue->maxEntries - buildQueue->numEntries < QUEUE_ROOM ||
+     renderqueue_usage(gpuCmdBufSize - gpuCmdBufOffset, extraQueue.entries != NULL) > 0.8f)
+  return false;
+ splitFrame(0);
+ // This copy belongs to rewind. The stereo mirror tracks scanout copies.
+ if (__real_GX_TextureCopy((u32 *)src, 0, dst, 0, size, GX_TRANSFER_RAW_COPY(1)) < 0)
+  return false;
+ __atomic_store_n(status, VIDEO_COPY_PENDING, __ATOMIC_RELAXED);
+ gxCmdQueueSetCallback(buildQueue, snapshot_done, status);
+ return true;
+}
+
 /* APT can close while the CPU is recording the frame. The final dispatch check also covers
  * an early split inside FrameEnd. Never mark a discarded queue as having a live reader. */
 void __real_gxCmdQueueRun(gxCmdQueue_s *queue);
@@ -606,6 +644,7 @@ BB_MENU_CODE void __wrap_gxCmdQueueRun(gxCmdQueue_s *queue)
   __real_gxCmdQueueRun(queue);
   return;
  }
+ cancel_snapshot(queue);
  gxCmdQueueClear(queue);
  pendingQueue = NULL;
  needSwapTop = needSwapBot = measureGpuTime = inSafeTransfer = false;
@@ -616,6 +655,7 @@ BB_MENU_CODE void video_gpu_discard_frame(void)
  if(!inFrame)
   return;
  GPUCMD_SetBuffer(NULL, 0, 0);
+ cancel_snapshot(buildQueue);
  gxCmdQueueClear(buildQueue);
  for(unsigned i = 0; i < 3; ++i)
   if(linkedTarget[i])
@@ -646,3 +686,37 @@ BB_MENU_CODE bool video_gpu_retire(void)
 
 /* Foreground loading must never present inside an existing GPU frame. */
 BB_MENU_CODE bool video_gpu_frame_open(void) { return inFrame; }
+
+/* When the top LCD last refreshed (low word of the system tick, 0: not known). The game loop paces on it. */
+static BB_MENU_DATA u32 refreshTick;
+static BB_MENU_DATA bool refreshClock;
+BB_FRONTEND_COLD static void onRefresh(void *unused)
+{
+ __atomic_store_n(&refreshTick, (u32)svcGetSystemTick() | 1, __ATOMIC_RELAXED);
+ onVBlank0(unused);
+}
+
+BB_FRONTEND_COLD static void watchRefresh(void)
+{
+ __atomic_store_n(&refreshTick, 0, __ATOMIC_RELAXED);
+ gspSetEventCallback(GSPGPU_EVENT_VBlank0, onRefresh, NULL, false);
+}
+
+/* citro3d's HOME hook takes the callbacks out and puts its own back through this function: the clock goes on after it.
+ * It is the only other place that installs one. Called by its link name, the original stays in the image: without a
+ * caller it would be dropped and the frame functions behind it would move. */
+void __real_C3Di_RenderQueueEnableVBlank(void);
+BB_FRONTEND_COLD void __wrap_C3Di_RenderQueueEnableVBlank(void)
+{
+ __real_C3Di_RenderQueueEnableVBlank();
+ if(refreshClock) watchRefresh();
+}
+
+BB_FRONTEND_COLD u32 video_refresh_tick(void)
+{
+ if(!refreshClock){
+  refreshClock = true;
+  watchRefresh();
+ }
+ return __atomic_load_n(&refreshTick, __ATOMIC_RELAXED);
+}

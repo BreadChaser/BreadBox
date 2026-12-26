@@ -34,7 +34,7 @@ states_deleted_t states_deleted;
 static u64 osGetTime(void){return host_script_tick/(SYSCLOCK_ARM11/1000)+60000;}
 int dev_ui_slot;static int state_last_result;
 #define STATE_PARTLY 4
-#define PAUSE_REWIND_STEPS 18
+#define PAUSE_REWIND_STEPS 3
 #define LIST_BACK(k) ((k)&KEY_START?((k)|KEY_B):(k))
 static bool aptShouldClose(void){return false;}
 #include "settings_turn.h"
@@ -49,6 +49,7 @@ void playlog_pause(bool on){}
 static void bottom_backlight(bool on){}
 void audio_pause(bool on){}
 card_write_result cards_save_now(void){return CARD_WRITE_CLEAN;}
+bool cards_play_pending(void){return false;}
 bool cards_pause_save_start(void){return true;}
 bool cards_pause_save_pending(void){return false;}
 bool pause_ready_visible(void){return true;}
@@ -60,7 +61,7 @@ static void autosave_start(const char *why){}
 bool dev_remote_game(void){return false;}
 int dev_ui_take(void){return 0;}
 static bool rewind_active(void){return true;}
-static int rewind_step(void){effects[2]++;return 0;}
+static int rewind_step_direct(void){effects[2]++;return 0;}
 static void rewind_reset(void){effects[3]++;}
 static void undo_run(void){effects[4]++;}
 static void undo_set(int what,int slot,const save_ref_t *r){undo.what=what;}
@@ -162,7 +163,7 @@ int main(int argc,char **argv)
  unsigned resets_before=effects[3];
  char rquick[96]="..";for(int i=0;i+1<reset_row;i++)strcat(rquick,"d.");strcat(rquick,"da....a....");
  assert(run_case("reset-a-quarter-second-after-moving",rquick) && script[frame] && effects[3]==resets_before+2);   /* one reset counts twice */
- {const u64 slow=script_step;script_step=SYSCLOCK_ARM11/60;   /* Reset game asks first: the same press 1, 2 or 20 frames later only asks, B cancels */
+ {const u64 slow=script_step;script_step=SYSCLOCK_ARM11/60;   /* Restart game asks first: the same press 1, 2 or 20 frames later only asks, B cancels */
   static const int gaps[]={1,2,20};
   for(unsigned g=0;g<sizeof(gaps)/sizeof(*gaps);g++){
    char keys[96],name[40];strcpy(keys,"..");for(int i=0;i+1<reset_row;i++)strcat(keys,"d.");
@@ -210,6 +211,9 @@ void (*bb_session_undo)(void);
 static void undo_quick_load(void){bb_session_undo=NULL;}
 #define panel pause_test_panel
 const char *bb_undo_age(void){return "just now";}
+/* r15_screens.h declares it for the console only (the pause card's drawing is home.bbh-side there); defined below. */
+void r15_draw_pause_screen(const char *title,const char *notice,bool load,bool rewind,
+                           bool faster,bool cheats,r15_row_fn read,void *data,int n,int scroll,int sel);
 #include "../../app/ui/pause_panel.c"
 static int tap_slot;
 uint32_t r15_pause_touch_dispatch(bool load,bool rewind,bool faster,bool cheats,

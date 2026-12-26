@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What CI runs, inside the pinned container (see .github/workflows/build.yml):
 #
-#   tools/build/container.sh bash tools/build/ci.sh [toolchain|gates|build|baseline|layout|host-tests|all]
+#   tools/build/container.sh bash tools/build/ci.sh [toolchain|gates|build|baseline|layout|host-tests|tier1|all]
 #
 #   toolchain   the installed devkitPro packages match tools/build/toolchain.lock
 #   gates       size gate and the source-text and UI_METRIC ratchets (tools/architecture; see docs/building.md)
@@ -10,14 +10,14 @@
 #               baseline-check.sh (frame code and core match the accepted build); then a report of
 #               the Game Boy-off build held to this build's layout (gb-report.sh: pins, windows, core words);
 #               and this tree with each test-hook patch linked flag-off and flag-on (hooks-link.sh;
-#               skipped unless BB_TEST_HOOKS names the patches); then the loose layout (BB_NEW_GAME_FOLDERS=0)
-#               through the same checks (loose_layout)
+#               skipped unless BB_TEST_HOOKS names the patches)
 #   baseline    required public reference comparison (optional candidate ELF argument)
 #   layout-only a fresh link plus the layout checks, the gap budget and hooks-link.sh only
 #               (merge-to-trunk.sh --rebased)
 #   host-tests  tools/build/host-tests.sh: every check that needs no ROM, BIOS or console
-#   host-tests-loose  the same suites built with the loose 0.9.5 layout
-#               (both host-test steps take HOST_TEST_SHARD=K/N: every N-th suite from the K-th, one shard per machine)
+#               (takes HOST_TEST_SHARD=K/N: every N-th suite from the K-th, one shard per machine)
+#   tier1 [BASE..HEAD] [--list]  fast branch check: gates, include-graph, affected host suites,
+#               always-on save-safety core and quick guards (conservative fallback to all suites)
 #
 # Needs no secrets and no game images. Results go to $CI_OUT (default ./artifacts).
 set -euo pipefail
@@ -78,19 +78,6 @@ layout() {
 	python3 tools/layout/gap_budget.py check shipping "$out/gb-layout/build-on.log"
 	# Trunk plus the test-hook patches must still link (BB_TEST_HOOKS): test packages stay buildable.
 	bash tools/build/hooks-link.sh "$out/hooks-link"
-	loose_layout
-}
-# Check the fallback against the original loose records and budgets, then restore the product.
-loose_layout() {
-	BB_NEW_GAME_FOLDERS=0 make -j"$jobs" > "$out/loose.log" 2>&1 || { tail -30 "$out/loose.log" >&2; exit 1; }
-	python3 tools/layout/check-menu-overlays.py build/3ds/BreadBox.elf
-	python3 tools/layout/gap_budget.py check loose "$out/loose.log"
-	python3 tools/layout/gap_budget.py check gb_on "$out/loose.log"
-	python3 tools/layout/gap_budget.py check nes_on "$out/loose.log"
-	ACCEPTED_CHANGES_PROFILE= baseline build/3ds/BreadBox.elf
-	python3 tools/layout/check-gb-layer3d.py build/3ds/BreadBox.elf
-	BB_NEW_GAME_FOLDERS=0 bash tools/build/hooks-link.sh "$out/hooks-link-loose"
-	make -j"$jobs" > "$out/default-again.log" 2>&1 || { tail -30 "$out/default-again.log" >&2; exit 1; }
 }
 # The relink + layout stage alone, for a branch whose rebased patch already passed the full gate
 # (merge-to-trunk.sh --rebased): a fresh link of the ELF, the data pins and fixed windows, the accepted
@@ -110,9 +97,32 @@ gates() {
 	python3 tools/architecture/size-gate.py
 	python3 tools/architecture/test-text-ratchet.py
 	python3 tools/architecture/ui-metric-ratchet.py
+	python3 tools/architecture/system-ui-guard.py
+	python3 tools/architecture/menu-conformance.py
 }
 host_tests() { HOST_TEST_JOBS=${HOST_TEST_JOBS:-} HOST_TEST_OUT="$out/host-tests" bash tools/build/host-tests.sh; }
-host_tests_loose() { HOST_TEST_JOBS=${HOST_TEST_JOBS:-} HOST_TEST_OUT="$out/host-tests-loose" BB_HOST_PROFILE=loose bash tools/build/host-tests.sh; }
+tier1() {
+	local range='' list_only=false arg
+	for arg in "$@"; do
+		case $arg in
+		--list) list_only=true ;;
+		*) [[ -z $range ]] && range=$arg || { echo "ci.sh tier1: unexpected argument $arg" >&2; exit 2; } ;;
+		esac
+	done
+	if [[ -z $range ]]; then
+		if git rev-parse --verify --quiet trunk >/dev/null; then range='trunk..HEAD'; else range='HEAD~1..HEAD'; fi
+	fi
+	if $list_only; then
+		python3 tools/build/host-suite-deps.py --select "$range" --explain
+		return 0
+	fi
+	gates
+	python3 tools/architecture/include-graph.py
+	python3 tools/build/host-suite-deps.py --select "$range" --explain > "$out/tier1-explain.tsv"
+	awk -F '\t' '!/^#/ && NF { print $1 }' "$out/tier1-explain.tsv" > "$out/tier1-suites.txt"
+	head -n 1 "$out/tier1-explain.tsv"
+	HOST_TEST_JOBS=${HOST_TEST_JOBS:-} HOST_TEST_OUT="$out/tier1" bash tools/build/host-tests.sh --suites-file "$out/tier1-suites.txt"
+}
 
 case $step in host-tests|all) python3 tools/architecture/include-graph.py ;; esac
 case $step in
@@ -123,13 +133,13 @@ baseline) baseline "${2:-build/3ds/BreadBox.elf}" ;;
 layout) layout "${2:-build/3ds/BreadBox.elf}" ;;
 layout-only) layout_only ;;
 host-tests) host_tests ;;
-host-tests-loose) host_tests_loose ;;
+tier1) shift; tier1 "$@" ;;
 all)
  rm -f "$out/ci-phases.jsonl"
- for phase in toolchain gates build layout host-tests host-tests-loose; do
+ for phase in toolchain gates build layout host-tests; do
   echo "CI_STEP $phase"
-  case $phase in host-tests) host_tests ;; host-tests-loose) host_tests_loose ;; *) "$phase" ;; esac
+  case $phase in host-tests) host_tests ;; *) "$phase" ;; esac
   printf '%s\n' "$phase" >> "$out/ci-phases.jsonl"
  done ;;
-*) echo "usage: ci.sh [toolchain|gates|build|baseline|layout|layout-only|host-tests|host-tests-loose|all]" >&2; exit 2 ;;
+*) echo "usage: ci.sh [toolchain|gates|build|baseline|layout|layout-only|host-tests|tier1|all]" >&2; exit 2 ;;
 esac

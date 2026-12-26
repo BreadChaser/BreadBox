@@ -6,6 +6,7 @@
 #include "shelf_frame.h"
 #include "bb_packages.h"
 #include "cold_code.h"
+#include "ui_format.h"
 // A PlayStation product code in the file name ("Game [SLUS-00594]", "SLPS_012.34",
 // "SCES 01234"): out "SLUS-00594", false when there is none. No file is read.
 static PSX3D_COLD bool serial_of(const char *path, char out[12])
@@ -79,11 +80,23 @@ static PSX3D_COLD float case_depth(const shelf_box *b)
 	return b->region == SHELF_REGION_PAL ? SHELF_CASE_PAL : SHELF_CASE_SINGLE;
 }
 
+// Plain names already match the spine rules. Keep the full title formatter for
+// punctuation, duplicate spaces, file extensions and special spellings.
+static PSX3D_COLD bool plain_title(const char *title)
+{
+ if(*title==' ' || !strncmp(title,"Pokemon",7))return false;
+ for(const char *p=title;*p;p++) {
+  if(*p==' ' && (!p[1] || p[1]==' '))return false;
+  if(*p=='.' || *p==',' || *p=='_' || *p=='\t' || *p==')' || *p==']')return false;
+ }
+ return true;
+}
+
 PSX3D_COLD void shelf_geometry_fill(shelf_box *b, const bb_system_t *s, int row, const bb_catalog_item *item, int number)
 {
 	static const bb_package plain = BB_PACKAGE_PLAIN_CARTON;
 	bb_library_fill(b, s, row, item);
-	shelf_frame_title(b->title, sizeof(b->title), s->extensions);   // no dump tags on a box
+	if(!plain_title(b->title))shelf_frame_title(b->title, sizeof(b->title), s->extensions);   // no dump tags on a box
 	const bb_package *p = s->package ? s->package : &plain;
  b->w=p->width; b->h=p->height; b->t=p->depth;
 	b->region = region_of(item->path);
@@ -92,5 +105,14 @@ PSX3D_COLD void shelf_geometry_fill(shelf_box *b, const bb_system_t *s, int row,
 		if (multi_disc(item) && b->discs < 2) b->discs = 2;
 		b->t = case_depth(b);
 	}
-	snprintf(b->tag, sizeof(b->tag), "%s\xc2\xb7%02d", s->short_name ? s->short_name : s->id, number);
+	// Avoid starting a formatted-output stream for every box.
+	const char *name=s->short_name?s->short_name:s->id;
+	char digits[12];int n=0;
+	do {digits[n++]=(char)('0'+number%10);number/=10;} while(number);
+	if(n==1)digits[n++]='0';
+	ui_copy_text(b->tag,sizeof(b->tag)-2-n,name);
+	char *end=b->tag+strlen(b->tag);
+	*end++='\xc2';*end++='\xb7';
+	while(n)*end++=digits[--n];
+	*end=0;
 }

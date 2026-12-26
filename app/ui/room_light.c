@@ -11,10 +11,10 @@ static const unsigned char idle_texels[8 * 8 * 3] = { 0 };   // black: no draw s
 const room_light_attr room_light_attrs[ROOM_LIGHT_ATTRS] BB_MENU_CONST = { { 2, 4 }, { 2, 2 }, { 1, 4 }, { 2, 2 } };
 const room_light_stream room_light_streams[ROOM_LIGHT_STREAMS] BB_MENU_CONST = { { 16, 3, 0xC10 }, { 4, 1, 0x2 }, { 4, 1, 0x3 } };
 
-bool room_light_load(room_light *l, const room_light_ops *o, const room_file *f, const void *file, int nstyles)
+bool room_light_load(room_light *l, const room_light_ops *o, const room_file *f, const void *file, int style)
 {
 	const int16_t *src = room_luv(f);
-	if (!src || nstyles < 1 || nstyles > ROOM_LIGHT_STYLES) return false;
+	if (!src || style < 0 || style >= ROOM_LIGHT_STYLES || (unsigned)style >= f->nstyle) return false;
 	room_light_release(l, o);   // a second load never drops the first one's memory
 	if (!l->idle) {
 		if (!o->tex_make(ROOM_LIGHT_IDLE, idle_texels, 8, 8, sizeof(idle_texels))) return false;
@@ -23,15 +23,28 @@ bool room_light_load(room_light *l, const room_light_ops *o, const room_file *f,
 	size_t bytes = (size_t)f->head->nvert * 4;
 	if (!(l->uv = o->alloc(bytes))) return false;
 	memcpy(l->uv, src, bytes);
-	for (int i = 0; i < nstyles; i++) {
-		const room_bbr_tex *t = &f->tex[f->style[i].light];
-		if (!o->tex_make(i, (const unsigned char *)file + t->offset, t->w, t->h, t->size)) {
-			room_light_release(l, o);
-			return false;
-		}
-		l->made[i] = true;
+	const room_bbr_tex *t = &f->tex[f->style[style].light];
+	if (!o->tex_make(style, (const unsigned char *)file + t->offset, t->w, t->h, t->size)) {
+		room_light_release(l, o);
+		return false;
 	}
-	o->uv_ready(l->uv, bytes, nstyles);
+	l->made[style] = true;
+	o->uv_ready(l->uv, bytes, style);
+	return true;
+}
+
+bool room_light_switch(room_light *l, const room_light_ops *o, const room_file *f, const void *file, int style)
+{
+	if (!l->uv || !l->idle || style < 0 || style >= ROOM_LIGHT_STYLES || (unsigned)style >= f->nstyle) return false;
+	if (l->made[style]) return true;
+	const room_bbr_tex *t = &f->tex[f->style[style].light];
+	if (!o->tex_make(style, (const unsigned char *)file + t->offset, t->w, t->h, t->size))
+		return false;
+	l->made[style] = true;
+	o->uv_ready(l->uv, (size_t)f->head->nvert * 4, style);
+	o->bind(ROOM_LIGHT_IDLE);
+	for (int i = 0; i < ROOM_LIGHT_STYLES; i++)
+		if (i != style && l->made[i]) { o->tex_delete(i); l->made[i] = false; }
 	return true;
 }
 

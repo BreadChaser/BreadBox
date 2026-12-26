@@ -10,13 +10,20 @@
 BB_MENU_CODE bool ps1_pause_save(void *card, void (*present)(void *, const char *), void (*refresh)(void *))
 {
 	const u64 entered = svcGetSystemTick();
-	bool queued = cards_pause_save_start();
+	/* Keep presenting and pumping APT until the in-play snapshot is safe
+	 * to collect. Only then may the pause job inspect the live cards. */
+	bool waiting = cards_play_pending();
+	bool queued = !waiting && cards_pause_save_start();
 	bool saving = !queued || cards_pause_save_pending();
 	present(card, saving ? saving_postcard : NULL);
 	bool visible = pause_ready_visible();
 	const u64 painted = svcGetSystemTick();
-	while (visible && cards_pause_save_pending()) {
+	while (visible && (waiting || cards_pause_save_pending())) {
 		if (!aptMainLoop() || !gspHasGpuRight()) { visible = false; break; }
+		if (waiting && !cards_play_pending()) {
+			waiting = false;
+			if (!cards_pause_save_start()) break;
+		}
 		input_poll();
 		present(card, saving_postcard);
 	}

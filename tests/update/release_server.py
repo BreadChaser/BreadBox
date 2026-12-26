@@ -40,6 +40,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     sha256='d8d28122647767c99b3d1fcbbc76c20caadec40e56f1cc4ad6eff89305258153',
     url='https://github.com/BreadChaser/BreadBox/releases/download/v1/BreadBox.cia')).encode()
    self.send_response(200)
+  elif self.path=='/BreadChaser/BreadBox/releases/download/v1/whatsnew.txt':
+   body=b'Faster saves\nPre-update notes\n'
+   self.send_response(200)
   else:
    assert self.path=='/asset',self.path
    assert self.headers.get('Range')=='bytes=0-31'

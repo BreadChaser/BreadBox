@@ -30,12 +30,12 @@ static const bb_bios_io *bios_io;
 
 void mod_bb_bios_bind(const bb_bios_io *io) { bios_io = io; }
 
-#define bb_bios_refresh        mod_bb_bios_refresh
+#define bb_bios_refresh()      mod_bb_bios_refresh(NULL)
 #define bb_bios_settings_begin mod_bb_bios_settings_begin
 #define bb_bios_forget         mod_bb_bios_forget
 #define bb_bios_recheck_file   mod_bb_bios_recheck_file
 #define bb_bios_label          mod_bb_bios_label
-#define bb_bios_step           mod_bb_bios_step
+#define bb_bios_next           mod_bb_bios_next
 #define bb_bios_from_text      mod_bb_bios_from_text
 #define bb_bios_to_text        mod_bb_bios_to_text
 #define bb_bios_resolve_other  mod_bb_bios_resolve_other
@@ -153,7 +153,25 @@ static uint64_t scan_time(void)
 static bool wanted_name(const char *name)
 {
 	if (!name[0] || (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2])))) return false;
-	return !bios_strpbrk(name, "/|\r\n") && strlen(name) < sizeof(((bb_bios_entry *)0)->file);
+	return !bios_strpbrk(name, "/\\|\r\n") && strlen(name) < sizeof(((bb_bios_entry *)0)->file);
+}
+
+/* A file is named by its path under the BIOS folder: directly in it, or one level down in the folder of its system. */
+static const char *const sub_dir[] = {BB_BIOS_PS1_DIR, BB_BIOS_GBA_DIR};   /* by bb_bios_system */
+enum { SUB_LEN = 4 };
+static int sub_of(const char *file)   /* the system of a file's folder, or -1 for the BIOS folder itself */
+{
+	for (unsigned s = 0; s < sizeof(sub_dir) / sizeof(*sub_dir); s++)
+		if (!strncmp(file, sub_dir[s], SUB_LEN)) return (int)s;
+	return -1;
+}
+static const char *base_of(const char *file) { return sub_of(file) < 0 ? file : file + SUB_LEN; }
+/* What a system takes from this file by name and size, or 0: a folder holds only its own system's files. */
+static unsigned image_size_for(unsigned system, const char *file, uint32_t size)
+{
+	const int sub = sub_of(file);
+	if (sub >= 0 && (unsigned)sub != system) return 0;
+	return system == BB_BIOS_PS1 ? bios_ps1_image_size(base_of(file), size) : bios_gba_image_size(file, size);
 }
 
 /* The one place a BIOS file is opened to be understood. */
@@ -183,7 +201,7 @@ static bool classify_file(const char *path, const char *name, unsigned system, u
 		                    (uint32_t)crc, &it->e)
 		: bios_gba_classify(head, sizeof(head), (uint32_t)crc, &it->e);
 	it->kind = recognized && it->e.crc > BB_BIOS_BUILTIN ? system + 1 : 0;
-	it->rank = it->kind == BB_BIOS_PS1 + 1 ? bios_ps1_preference(name) : 100;
+	it->rank = it->kind == BB_BIOS_PS1 + 1 ? bios_ps1_preference(base_of(name)) : 100;
 	return true;
 }
 
@@ -201,8 +219,9 @@ static item *append_item(catalog *list)
 	return &list->items[list->count++];
 }
 
-/* Disposable cache, separate from the checksum choices in game settings. Read the array in one I/O call. */
-enum { INDEX_MAGIC = 0x34465742, INDEX_MAX = (64 * 1024 - 12) / sizeof(item) };
+/* Disposable cache, separate from the checksum choices in game settings. Read the array in one I/O call. The magic
+ * changes whenever what a row holds does (labels, paths), so an older cache is read again, never trusted. */
+enum { INDEX_MAGIC = 0x35465742, INDEX_MAX = (64 * 1024 - 12) / sizeof(item) };
 typedef struct { uint32_t magic, count, crc; } index_header;
 _Static_assert(sizeof(item) == 128 && sizeof(index_header) == 12, "BIOS cache record size");
 
@@ -221,8 +240,9 @@ static bool read_index(FILE *f, void *data)
 	for (unsigned i = 0; i < h.count; i++) {
 		item *it = &items[i];
 		it->verified = false;
-		if (!memchr(it->e.file, 0, sizeof(it->e.file)) || !wanted_name(it->e.file) ||
-		    it->kind > BB_BIOS_SYSTEMS || (it->kind && (it->e.crc <= BB_BIOS_BUILTIN ||
+		if (!memchr(it->e.file, 0, sizeof(it->e.file)) || !wanted_name(base_of(it->e.file)) ||
+		    it->kind > BB_BIOS_SYSTEMS || (it->kind && sub_of(it->e.file) >= 0 && sub_of(it->e.file) != it->kind - 1) ||
+		    (it->kind && (it->e.crc <= BB_BIOS_BUILTIN ||
 		    it->e.region > (it->kind == BB_BIOS_PS1 + 1 ? BB_BIOS_REGION_EU : 0) || !memchr(it->e.name, 0, sizeof(it->e.name)))))
 			*it = (item){0};   /* force a reread of this file */
 	}
@@ -291,38 +311,53 @@ static int bios_stat_file(const char *path, uint32_t *size_out, uint32_t *mtime_
 #endif
 }
 
-void bb_bios_refresh(void)
+typedef struct {
+	catalog listing;
+	item *old;
+	unsigned nold, visited;
+	uint64_t deadline;
+	bool changed, complete, stop;
+	const int *cancel;
+} scan_state;
+
+/* One folder of the BIOS folder: sub is -1 for the folder itself, else a system's own folder. A folder that is not
+ * there holds nothing. Anything that ends the walk early leaves complete false and stops the folders after it. */
+static void scan_folder(int sub, scan_state *s)
 {
-	load_index();
-	scanned = settings_fresh = true;
-	refresh_needed = false;
-	const uint64_t deadline = scan_time() + SCAN_MS;
-	catalog listing = {0};
-	item *old = cached.items;
-	const unsigned nold = cached.count;
-	for (unsigned i = 0; i < nold; i++) old[i].verified = false;
-	bool changed = false;
-#ifdef BB_RESIDENT_MODULE_BUILD
-	void *dir = bios_io->dir_open(folder);
-#else
-	DIR *dir = opendir(folder);
-#endif
-	if (!dir && bios_errno() != ENOENT) {refresh_needed = true; return;}
 	char path[320];
 	const size_t prefix = strlen(folder);
-	if (prefix >= sizeof(path) - 1) {
-#ifdef BB_RESIDENT_MODULE_BUILD
-		if (dir) bios_io->dir_close(dir);
-#else
-		if (dir) closedir(dir);
-#endif
-		refresh_needed = true;
-		return;
-	}
+	if (prefix >= sizeof(path) - 1 - SUB_LEN) { s->complete = false; s->stop = true; return; }
 	memcpy(path, folder, prefix);
 	path[prefix] = '/';
-	bool complete = !dir;
-	for (unsigned visited = 0; dir && visited < SCAN_ENTRIES && scan_time() < deadline; visited++) {
+	char *rel = path + prefix + 1, *leaf = rel;
+	if (sub >= 0) {
+		memcpy(rel, sub_dir[sub], SUB_LEN);
+		rel[SUB_LEN - 1] = '\0';   /* the folder's own name, to open it */
+		leaf = rel + SUB_LEN;
+	}
+#ifdef BB_RESIDENT_MODULE_BUILD
+	void *dir = bios_io->dir_open(sub >= 0 ? path : folder);
+#else
+	DIR *dir = opendir(sub >= 0 ? path : folder);
+#endif
+	if (sub >= 0) rel[SUB_LEN - 1] = '/';
+	if (!dir) {
+		const int err = bios_errno();
+		if (err == ENOENT || (sub >= 0 && err == ENOTDIR)) return;
+		s->complete = false;
+		s->stop = sub < 0;
+		return;
+	}
+	bool done = false;
+	/* The background picker can read many images. Give each entry its own
+	 * bounded slice without rewinding the directory. Launch has one slice
+	 * for the entire walk. Both stop at the same directory entry limit. */
+	for (; s->visited < SCAN_ENTRIES; s->visited++) {
+		if (s->cancel) {
+			if (__atomic_load_n(s->cancel, __ATOMIC_ACQUIRE)) break;
+			s->deadline = scan_time() + SCAN_MS;
+		}
+		else if (scan_time() >= s->deadline) break;
 		int derr = 0;
 #ifdef BB_RESIDENT_MODULE_BUILD
 		const char *ename = bios_io->dir_next(dir, &derr);
@@ -332,59 +367,73 @@ void bb_bios_refresh(void)
 		const char *ename = ent ? ent->d_name : NULL;
 		derr = errno;
 #endif
-		if (!ename) {complete = !derr; break;}
-		if (!wanted_name(ename)) continue;
-#if !defined(__3DS__) && !defined(BB_RESIDENT_MODULE_BUILD)
-		if (strlen(ename) >= sizeof(path) - prefix - 1) continue;
-#endif
-		strcpy(path + prefix + 1, ename);
+		if (s->cancel && __atomic_load_n(s->cancel, __ATOMIC_ACQUIRE)) break;
+		if (!ename) {done = !derr; break;}
+		if (!wanted_name(ename) || strlen(ename) >= sizeof(path) - (size_t)(leaf - path) ||
+		    strlen(ename) + (size_t)(leaf - rel) >= sizeof(((bb_bios_entry *)0)->file)) continue;
+		strcpy(leaf, ename);
 		uint32_t size = 0, mtime = 0;
 		int sr = bios_stat_file(path, &size, &mtime);
 		if (sr < 0) break;
 		if (sr == 0) continue;
-		unsigned id = BB_BIOS_PS1;
-		unsigned image_size = bios_ps1_image_size(ename, size);
-		if (!image_size) {
+		unsigned id = sub >= 0 ? (unsigned)sub : BB_BIOS_PS1;
+		unsigned image_size = image_size_for(id, rel, size);
+		if (!image_size && sub < 0) {
 			id = BB_BIOS_GBA;
-			image_size = bios_gba_image_size(ename, size);
+			image_size = image_size_for(id, rel, size);
 		}
 		if (!image_size) continue;
-		item *it = append_item(&listing);
+		item *it = append_item(&s->listing);
 		if (!it) {
 			bios_errno() = ENOMEM;
 			break;
 		}
 		memset(it, 0, sizeof(*it));
 		unsigned k = 0;
-		while (k < nold && !(old[k].size == size && old[k].mtime == mtime && !strcmp(old[k].e.file, ename))) k++;
-		if (k < nold) *it = old[k];
+		while (k < s->nold && !(s->old[k].size == size && s->old[k].mtime == mtime && !strcmp(s->old[k].e.file, rel))) k++;
+		if (k < s->nold) *it = s->old[k];
 		else {
 			it->size = size;
 			it->mtime = mtime;
-			if (!classify_file(path, ename, id, image_size, it, deadline)) {
-				listing.count--;
+			if (!classify_file(path, rel, id, image_size, it, s->deadline)) {
+				s->listing.count--;
 				break;
 			}
 			it->verified = true;
-			changed = true;
+			s->changed = true;
 		}
 	}
-	if (dir) {
 #ifdef BB_RESIDENT_MODULE_BUILD
-		if (bios_io->dir_close(dir)) complete = false;
+	if (bios_io->dir_close(dir)) done = false;
 #else
-		if (closedir(dir)) complete = false;
+	if (closedir(dir)) done = false;
 #endif
-		refresh_needed = !complete;
-		if (!complete && (cache_complete || nold || !listing.count)) {
-			retain_partial_ps1(&listing);
-			bios_free(listing.items);
-			return;
-		}
+	if (!done) { s->complete = false; s->stop = true; }
+}
+
+#ifdef BB_RESIDENT_MODULE_BUILD
+void mod_bb_bios_refresh(const int *cancel)
+#else
+static void refresh_catalog(const int *cancel)
+#endif
+{
+	load_index();
+	scanned = settings_fresh = true;
+	refresh_needed = false;
+	scan_state s = {.cancel = cancel, .old = cached.items, .nold = cached.count, .deadline = scan_time() + SCAN_MS, .complete = true};
+	for (unsigned i = 0; i < s.nold; i++) s.old[i].verified = false;
+	for (int sub = -1; sub < (int)(sizeof(sub_dir) / sizeof(*sub_dir)) && !s.stop; sub++) scan_folder(sub, &s);
+	refresh_needed = !s.complete;
+	/* A cancelled picker shows exactly this walk's prefix, even for GBA.
+	 * Keep the disk index intact and force a fresh search at launch. */
+	if (!cancel && !s.complete && (cache_complete || s.nold || !s.listing.count)) {
+		retain_partial_ps1(&s.listing);
+		bios_free(s.listing.items);
+		return;
 	}
-	item *fresh = listing.items;
-	const unsigned nfresh = listing.count;
-	if (nfresh != nold) changed = true;
+	item *fresh = s.listing.items;
+	const unsigned nfresh = s.listing.count;
+	bool changed = s.changed || nfresh != s.nold;
 	/* a stable sort: the core's name order first, the others as the folder lists them */
 	for (unsigned i = 1; i < nfresh; i++) {
 		item t = fresh[i];
@@ -393,12 +442,16 @@ void bb_bios_refresh(void)
 		fresh[j] = t;
 	}
 	for (unsigned i = 0; i < nfresh && !changed; i++)
-		if (strcmp(fresh[i].e.file, old[i].e.file)) changed = true;
-	bios_free(old);
-	cached = listing;
-	cache_complete = complete;
-	if (changed && complete && scan_time() < deadline) write_index();
+		if (strcmp(fresh[i].e.file, s.old[i].e.file)) changed = true;
+	bios_free(s.old);
+	cached = s.listing;
+	cache_complete = s.complete;
+	if (changed && s.complete && scan_time() < s.deadline) write_index();
 }
+
+#ifndef BB_RESIDENT_MODULE_BUILD
+void bb_bios_refresh(void) { refresh_catalog(NULL); }
+#endif
 
 void bb_bios_forget(void)
 {
@@ -417,6 +470,7 @@ void bb_bios_recheck_file(uint32_t crc)
 		if (cached.items[i].e.crc == crc) { cached.items[i].size = 0; refresh_needed = true; }
 }
 
+#if !defined(__3DS__) && !defined(BB_RESIDENT_MODULE_BUILD)
 /* Two copies of the same BIOS are one choice, in Automatic's preferred order. */
 static bool unique(unsigned i)
 {
@@ -426,7 +480,6 @@ static bool unique(unsigned i)
 	return true;
 }
 
-#if !defined(__3DS__) && !defined(BB_RESIDENT_MODULE_BUILD)
 unsigned bb_bios_count(bb_bios_system system)
 {
 	unsigned n = 0;
@@ -448,24 +501,19 @@ const char *bb_bios_label(bb_bios_system system, int value)
 	if (value == BB_BIOS_BUILTIN) return "Built-in";
 	const bb_bios_entry *e = bb_bios_resolve(system, value, BB_BIOS_REGION_US);
 	if (e && e->crc == (uint32_t)value) return e->name;
-	return system == BB_BIOS_PS1 && refresh_needed ? "Search incomplete" : "Missing file";
+	return refresh_needed ? "Search incomplete" : "Missing file";
 }
 
-int bb_bios_step(bb_bios_system system, int value, int direction)
+/* The menu owns the list and the order of stepping. Borrow entries only until the next refresh. */
+const bb_bios_entry *bb_bios_next(bb_bios_system system, unsigned *cursor, bool *incomplete)
 {
 	if (!settings_fresh) bb_bios_refresh();
-	int previous = BB_BIOS_BUILTIN;
-	if (direction < 0 && value == BB_BIOS_BUILTIN) return BB_BIOS_AUTOMATIC;
-	for (unsigned i = 0; i < cached.count; i++) {
-		const item *it = &cached.items[i];
-		if (!it->size || it->kind != system + 1 || !unique(i)) continue;
-		int current = (int)it->e.crc;
-		if (direction < 0 && current == value) return previous;
-		if (direction >= 0 && previous == value) return current;
-		previous = current;
+	*incomplete = refresh_needed;
+	while (*cursor < cached.count) {
+		const item *it = &cached.items[(*cursor)++];
+		if (it->size && it->kind == system + 1) return &it->e;
 	}
-	if (direction < 0) return previous;
-	return previous == value ? BB_BIOS_AUTOMATIC : BB_BIOS_BUILTIN;
+	return NULL;
 }
 
 bool bb_bios_from_text(const char *text, int *value)
@@ -532,13 +580,14 @@ static bool named_stat(const char *name, unsigned system, char path[320], uint32
 	int n = bios_snprintf(path, 320, "%s/%s", folder, name);
 	if (n < 0 || n >= 320 || bios_stat_file(path, size_out, mtime_out) <= 0)
 		return false;
-	return system == BB_BIOS_PS1 ? bios_ps1_image_size(name, *size_out) : bios_gba_image_size(name, *size_out);
+	return image_size_for(system, name, *size_out);
 }
 
 void bb_bios_validate_gba(const char *name)
 {
 	item *it = cached.items;
 	unsigned i = 0;
+	if (!wanted_name(base_of(name)) || strlen(name) >= sizeof(((bb_bios_entry *)0)->file)) return;
 	for (; i < cached.count && strcasecmp(it[i].e.file, name); i++) {}
 	it = i < cached.count ? &it[i] : NULL;
 	char path[320];

@@ -9,7 +9,7 @@ BB_MENU_CODE void config_open_control_hotkeys(const char *key)
  unsigned singles=in_game?(unsigned)gamecfg_int("map_singles",0):map_singles;
  hidden_singles=0;
  bb_profile *p=&bb_active_controls.profile;
- for(int h=BB_CONTROL_PAUSE;h<BB_CONTROL_ROWS;h++) {
+ for(int h=BB_CONTROL_PAUSE;h<BB_CONTROL_TOUCH;h++) {
   int combo=p->value[h];
   if(combo!=1 && combo!=2)continue;
   unsigned bit=1u<<(combo+1);

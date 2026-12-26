@@ -64,3 +64,6 @@ extern int (*state_disc_map)(const char *name, unsigned index, unsigned count);
 extern size_t state_tail_measured;
 unsigned state_crc32(const void *data, size_t len, unsigned crc);
 #endif
+
+// The CPU VRAM record in an app-written state (no RetroArch header).
+size_t state_vram_offset(void);

@@ -37,11 +37,13 @@ void bb_pause_present_card(const flist_t *list,int n,int sel,void (*row)(int,voi
 #endif
 }
 
+#ifndef BB_HOME_IMAGE_BUILD
 static struct { const char *title; void (*box)(float *); void (*game)(void *); } paused_scene;
 void bb_pause_scene_set(const char *title,void (*box)(float *),void (*game)(void *))
 {
     paused_scene.title=title;paused_scene.box=box;paused_scene.game=game;
 }
+#endif
 bool bb_pause_scene_top(const char *tag)
 {
     if(!paused_scene.game)return false;

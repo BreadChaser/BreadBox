@@ -9,12 +9,14 @@
 #include "plugins.h"
 #include "psxcounters.h"
 #include "ps1_pad.h"
+#include "ps1_disc_serial.h"
 
 PcsxConfig Config;
 static int controller_setting;
 int config_controller(void) { return controller_setting; }
 void core_reset(void);   // reset boundary followed by the BIOS-initialized callback
 void options_mark_updated(void) {}
+int ps1_core_line(const char *message, const char *wanted, size_t n) { return strncmp(message, wanted, n); }   // no disc here
 void log_printf(const char *fmt, ...) { (void)fmt; }
 unsigned int hSyncCount, frame_counter;
 GPUgetScreenInfo GPU_getScreenInfo;
@@ -23,7 +25,7 @@ static int vibrations;
 void plat_trigger_vibrate(int pad, int low, int high) { (void)pad; (void)low; (void)high; vibrations++; }
 void SysPrintf(const char *fmt, ...) { (void)fmt; }
 
-// The DualShock in port 1, idle Standard pad in port 2 (as emu.c plugs them in).
+// The DualShock in port 1 and port 2 empty, as emu.c and retro_load_game leave them.
 void PAD1_readPort(PadDataS *pad, int *is_multitap)
 {
 	pad->controllerType = pad->requestPadIndex == 0 ? PSE_PAD_TYPE_ANALOGPAD : PSE_PAD_TYPE_NONE;

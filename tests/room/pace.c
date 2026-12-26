@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "room.h"
 #include "3ds.h"
@@ -72,5 +73,23 @@ int main(void)
  assert(strstr(logs, "refresh: lost 1 gap 3 in room home"));
  assert(strstr(logs, "refresh: lost 4 gap 6 in room home"));
  assert(lost_refreshes == 3 && freezes == 3);
+
+ /* Stale-label regression: a label owned by an unloaded menu image must be copied, not aliased. */
+ room_pace_restart();
+ logs[0] = '\0';
+ char *img_label = malloc(32);
+ assert(img_label);
+ strcpy(img_label, "settings");
+ room_pace_frame(img_label);
+ tick += 16667;
+ room_pace_presented();
+ room_pace_frame(img_label);
+ tick += 16667;
+ room_pace_presented();
+ memset(img_label, 0xf0, 32);
+ free(img_label);
+ room_pace_restart();
+ assert(strstr(logs, "refresh: settings frames "));
+ assert(strstr(logs, "pace: settings 1 frames"));
  return 0;
 }

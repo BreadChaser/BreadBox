@@ -24,6 +24,8 @@
 #include "cart-private.h"
 #include "cart/dsp1.h"
 #include "cart/dsp2.h"
+#include "cart/obc1.h"
+#include "cart/srtc.h"
 #include "cart/sdd1.h"
 #include "cart/cx4.h"
 #include "cart/sa1.h"
@@ -31,6 +33,17 @@
 
 #include <mednafen/FileStream.h>
 #include <mednafen/hash/sha1.h>
+#include <new>
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+#include <malloc.h>
+#include "cpu65816_arm_bridge.h"
+#endif
+#ifdef __3DS__
+extern "C" {
+void* bb_snes_linear_alloc(size_t bytes);
+void bb_snes_linear_free(void* ptr);
+}
+#endif
 
 namespace MDFN_IEN_SNES_FAUST
 {
@@ -143,7 +156,9 @@ bool CART_Init(Stream* fp, uint8 id[16], const int32 cx4_ocmultiplier, const int
   throw MDFN_Error(0, _("SNES ROM image is too large."));
 
 #ifdef __3DS__
- Cart.ROM = new uint8[CartInfo::ROM_CAPACITY];
+ Cart.ROM = (uint8*)bb_snes_linear_alloc(CartInfo::ROM_CAPACITY);
+ if(!Cart.ROM)
+  throw MDFN_Error(0, _("Not enough memory to load this SNES cartridge."));
 #endif
  fp->seek(copier_header_adjust, SEEK_SET);
  fp->read(Cart.ROM, size);
@@ -172,6 +187,7 @@ bool CART_Init(Stream* fp, uint8 id[16], const int32 cx4_ocmultiplier, const int
   SPECIAL_CHIP_OBC1,
   SPECIAL_CHIP_SA1,
   SPECIAL_CHIP_SDD1,
+  SPECIAL_CHIP_SRTC,
   SPECIAL_CHIP_SPC7110,
   SPECIAL_CHIP_ST018,
   SPECIAL_CHIP_CX4,
@@ -355,9 +371,14 @@ bool CART_Init(Stream* fp, uint8 id[16], const int32 cx4_ocmultiplier, const int
 		  ram_size = 32768;
 		}
 		break;
-      case 0x2: special_chip = SPECIAL_CHIP_OBC1; break; // OBC1
+      case 0x2:
+		special_chip = SPECIAL_CHIP_OBC1;
+		if(ram_size < 8192)
+		 ram_size = 8192;
+		break; // OBC1
       case 0x3: special_chip = SPECIAL_CHIP_SA1; break; // SA1
       case 0x4: special_chip = SPECIAL_CHIP_SDD1; break; // SDD1
+      case 0x5: special_chip = SPECIAL_CHIP_SRTC; break; // S-RTC
       case 0xF:
 		switch(header_subchip)
 		{
@@ -418,7 +439,13 @@ bool CART_Init(Stream* fp, uint8 id[16], const int32 cx4_ocmultiplier, const int
 
  if(ram_size)
  {
-  Cart.RAM = new uint8[ram_size];
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+  Cart.RAM = (uint8*)memalign(256, ram_size);
+#else
+  Cart.RAM = new (std::nothrow) uint8[ram_size];
+#endif
+  if(!Cart.RAM)
+   throw MDFN_Error(0, _("Not enough memory for SNES cartridge RAM."));
   memset(Cart.RAM, 0x00, ram_size);
  }
 
@@ -443,12 +470,22 @@ bool CART_Init(Stream* fp, uint8 id[16], const int32 cx4_ocmultiplier, const int
 
    if(rom_layout == ROM_LAYOUT_LOROM || rom_layout == ROM_LAYOUT_EXLOROM || rom_layout == ROM_LAYOUT_LOROM_SRAM8000MIRROR)
    {
+    uint32 rom_off = 0;
     if(rom_layout == ROM_LAYOUT_EXLOROM && bank < 0xC0)
+    {
+     rom_off = 0x400000;
      cart_r = ((bank >= 0x80) ? CartRead_LoROM<-1, 0x400000> : CartRead_LoROM<MEMCYC_SLOW, 0x400000>);
+    }
     else
      cart_r = ((bank >= 0x80) ? CartRead_LoROM<-1> : CartRead_LoROM<MEMCYC_SLOW>);
 
     Set_A_Handlers((bank << 16) | 0x8000, (bank << 16) | 0xFFFF, cart_r, cart_w);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+    SNES_SetFastPages((bank << 16) | 0x8000, (bank << 16) | 0xFFFF, Cart.ROM, rom_off, SNES_FAST_MAP_LOROM,
+                      (bank >= 0x80) ? BB_CPU65816_FP_CYC_VAR : MEMCYC_SLOW, 0);
+#else
+    (void)rom_off;
+#endif
 
     if(Cart.RAM_Mask != SIZE_MAX)
     {
@@ -518,8 +555,12 @@ bool CART_Init(Stream* fp, uint8 id[16], const int32 cx4_ocmultiplier, const int
    }
    else
    {
+    uint32 rom_off = 0;
     if(rom_layout == ROM_LAYOUT_EXHIROM && bank < 0xC0)
+    {
+     rom_off = 0x400000;
      cart_r = ((bank >= 0x80) ? CartRead_HiROM<-1, 0x400000> : CartRead_HiROM<MEMCYC_SLOW, 0x400000>);
+    }
     else
      cart_r = ((bank >= 0x80) ? CartRead_HiROM<-1> : CartRead_HiROM<MEMCYC_SLOW>);
 
@@ -528,6 +569,12 @@ bool CART_Init(Stream* fp, uint8 id[16], const int32 cx4_ocmultiplier, const int
      romlb = 0x0000;
 
     Set_A_Handlers((bank << 16) | romlb, (bank << 16) | 0xFFFF, cart_r, cart_w);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+    SNES_SetFastPages((bank << 16) | romlb, (bank << 16) | 0xFFFF, Cart.ROM, rom_off, SNES_FAST_MAP_HIROM,
+                      (bank >= 0x80) ? BB_CPU65816_FP_CYC_VAR : MEMCYC_SLOW, 0);
+#else
+    (void)rom_off;
+#endif
 
     if(Cart.RAM_Mask != SIZE_MAX)
     {
@@ -571,6 +618,14 @@ bool CART_Init(Stream* fp, uint8 id[16], const int32 cx4_ocmultiplier, const int
 	CART_DSP2_Init(master_clock);
 	break;
 
+  case SPECIAL_CHIP_OBC1:
+	CART_OBC1_Init(master_clock);
+	break;
+
+  case SPECIAL_CHIP_SRTC:
+	CART_SRTC_Init(master_clock);
+	break;
+
   case SPECIAL_CHIP_SDD1:
 	CART_SDD1_Init(master_clock);
 	break;
@@ -608,12 +663,19 @@ void CART_Kill(void)
 
  if(Cart.RAM)
  {
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+  free(Cart.RAM);
+#else
   delete[] Cart.RAM;
+#endif
   Cart.RAM = nullptr;
  }
 #ifdef __3DS__
- delete[] Cart.ROM;
- Cart.ROM = nullptr;
+ if(Cart.ROM)
+ {
+  bb_snes_linear_free(Cart.ROM);
+  Cart.ROM = nullptr;
+ }
 #endif
 }
 

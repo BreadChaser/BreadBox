@@ -4,6 +4,7 @@
 #include "app_config.h"
 #include "app_log.h"
 #include "bb_index.h"
+#include "shelf_workers.h"
 #include "bb_platform.h"
 #include "bb_registry.h"
 #include "bb_save.h"
@@ -47,6 +48,48 @@ static bool canceled(void)
  if(card_up && (!bb_loading_active() || bb_loading_visible()) && ui_touch_armed(&touch_armed,(hidKeysHeld() & KEY_TOUCH)!=0))keys=r15_progress_touch(keys);
  else keys&=~KEY_TOUCH;
  return (keys & KEY_B)!=0;
+}
+
+#include "cart_identity_wait.h"
+
+typedef struct {
+ bb_cart_compute compute;
+ void *data;
+ bool stop,done,ok;
+} cart_job;
+
+static BB_MENU_CODE bool cart_stopped(void *arg)
+{
+ cart_job *job=arg;
+ return __atomic_load_n(&job->stop,__ATOMIC_ACQUIRE);
+}
+
+static BB_MENU_CODE void cart_work(void *arg)
+{
+ cart_job *job=arg;
+ job->ok=job->compute(job->data,cart_stopped,job);
+ __atomic_store_n(&job->done,true,__ATOMIC_RELEASE);
+}
+
+/* Home and the index already have workers. Menu callers keep input and
+ * rendering on the main thread until the reader releases their request. */
+BB_MENU_CODE bool bb_cart_identity_wait(bb_cart_compute compute,void *data,bb_cart_cancel poll,void *arg)
+{
+ if(threadGetCurrent())return compute(data,poll,arg);
+ cart_job job={.compute=compute,.data=data};
+ if(!bb_later_try(BB_JOB_CART_HINT,cart_work,&job))return compute(data,poll,arg);   /* queue full: read here */
+ u64 start=svcGetSystemTick();
+ card_up=touch_armed=false;
+ while(!__atomic_load_n(&job.done,__ATOMIC_ACQUIRE)){
+  if(!cart_stopped(&job) && ((poll && poll(arg)) || canceled()))
+   __atomic_store_n(&job.stop,true,__ATOMIC_RELEASE);
+  unsigned ms=(unsigned)((svcGetSystemTick()-start)/(SYSCLOCK_ARM11/1000));
+  if(ms>=LAUNCH_WAIT_FRAMES_MS && aptIsActive() && gspHasGpuRight() && !aptShouldClose()){
+   card_up=true;
+   bb_launch_wait_frame(cart_stopped(&job)?NULL:"Preparing save folder",ms);
+  }else svcSleepThread(2000000LL);
+ }
+ return !cart_stopped(&job) && job.ok;
 }
 
 static void restore_background(bool index_stopping)
@@ -223,6 +266,7 @@ bool bb_launch_drain(const char *path)
  card_up=false;touch_armed=false;
  config_save();   /* a settings write that failed or was refused is asked for again: the save writer below waits for it */
  if(path)capture_launch(path);
+ bb_shelf_back_poll(NULL, NULL, NULL, NULL);
  bb_index_stop_request();
  const u64 ticks_per_ms=SYSCLOCK_ARM11/1000;
  u64 start=svcGetSystemTick();

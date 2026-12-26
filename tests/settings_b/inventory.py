@@ -59,7 +59,7 @@ for context, fr in expected.items():
     assert actual[context]['binding'] == fr['binding'], context
 # and Customize holds nothing else but the room's own rows
 for newer, labels in customize.items():
-    extra = [l for l in labels if (newer, l) not in moved_seen and l not in ('Theme', 'Paper', 'Hands', 'Touch buttons', 'Button labels', 'Button style', 'Icons', 'Font', 'Auto-dim bottom', 'Clear all drawings')]
+    extra = [l for l in labels if (newer, l) not in moved_seen and l not in ('Theme', 'Paper', 'Hands', 'Touch buttons', 'Button labels', 'Button style', 'Icons', 'Font', 'Auto-dim bottom', 'Audio boost', 'Clear all drawings')]
     assert not extra, (newer, extra)
 print('Settings inventory PASS: %d PS1 contexts and %d GBA contexts keep every frozen row once; the shared shortcuts '
       '(%s) moved to Customize, nowhere else' % (len(frozen), len(expected), ', '.join(sorted({l for _, l in moved_seen}))))

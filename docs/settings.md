@@ -7,7 +7,7 @@ technical PlayStation options sit on an Advanced page.
 
 ## Pages
 
-One list per page, no tab bar; each system has its own page. `app/settings/settings_ui.c` owns the pages; adapters own the rows.
+One list per page with a scope switch when opened from a game; each system has its own page. `app/settings/settings_ui.c` owns the pages; adapters own the rows.
 
 ```
 Settings          Customize >  Systems >  Collection >  Updates >  About >
@@ -42,16 +42,17 @@ are saved in `Settings/BreadBox.ini`. Some game choices, including PlayStation g
 settings, are saved in the game's `Settings.ini`. Older files can remain in `config.ini`,
 `config/` and `games/`; systems also keep their own files and caches.
 
-- **Taste** (`layer = taste` in the menu rows below): `defaults < preset < user all-games < user per-game`.
-  Presets supply taste values only as starting points (touch bindings).
-- **Technical** (`layer = tech`): `defaults < user all-games < preset < user per-game`.
-  A game's tested value beats an all-games choice. The Advanced page header says so. A per-game change beats the preset and is marked Changed.
+From a game card or Pause, choose **This game** or the system at the top, using Up from the first setting and Left or Right, or tap the side you want.
+A game choice wins over a recommended preset, then the player's system setting, then the built-in default.
+
 - **Forced** values are not layered. Only the developer `o:` switch can override
   them, per load.
 
 An explicit game choice stays **Changed** even when its value equals the system value; later system edits do not replace that game choice. X Inherit removes that field's override. The focused help identifies its source.
 
-Menu and play controls share one side on every model. The theme chooses the side until you change **Touch buttons**. The button side and speed shortcuts are **All systems** preferences. Reset PlayStation defaults and Reset controls preserve them. Shared shortcut edits preserve older per-game shortcut exceptions; the focused card shows **Game exception: …** when that game will still use its own shortcut. Reset this game removes the exception.
+In **Button mappings**, tap a position on the lower screen in the drawing. New 3DS has two pad positions, Old 3DS and 2DS have four. Both have two editable bar cells. Pause stays fixed. Cartridge systems start with an empty pad, Faster and (when enabled) Rewind. Choose Hide to remove a button or Back to default to restore the inherited choice. Hold Quick save or Quick load for half a second. Lift or slide off to release a button.
+
+Menu and play controls share one side on every model. The theme chooses the side until you change **Touch buttons**. The button side and speed shortcuts are **All systems** preferences. Reset PlayStation defaults and Reset controls preserve them. Shared shortcut edits preserve older per-game shortcut exceptions; the focused card shows **Game exception: …** when that game will still use its own shortcut. Reset settings removes the exception.
 
 Theme is an all-systems choice: Room (Day) (the default), Room (Night), PSX3D, or Simple.
 PSX3D and Simple share one list layout with the same places and actions; they differ only in
@@ -89,7 +90,7 @@ unknown saved values fall back to Room (Day), and the default is omitted.
   continue to follow analog mode.
   If the controls don't respond after loading an older save state, switch Controller to Analog and back to Digital once.
 - **Touch buttons** in Customize moves the menu bar and play buttons together. Pads and sticks use the other side.
-- **Auto-dim bottom** is on by default. After 15 seconds without touch the screen fades to black and its backlight switches off. The original 2DS shares one backlight so it only fades. The first touch wakes the screen.
+- **Auto-dim bottom** is Auto by default: off for PlayStation and on for every other system, except in a game with mapped touch buttons. A game choice takes priority over a system choice, which takes priority over the app-wide preference in Customize. When on, after 15 seconds without touch the screen fades to black and its backlight switches off. The original 2DS shares one backlight so it only fades. The first touch wakes the screen.
 - **Memory cards.** Per game, per disc, shared or off. A change takes effect on the next game start.
 - **Rewind** (New only, game only). It needs free memory
   and shows "Unavailable" when that runs out. The preset key `rewind` keeps
@@ -101,14 +102,21 @@ unknown saved values fall back to Room (Day), and the default is omitted.
   values (CTR 75, GT2 Arcade 80, SH 100, NFS 80). Help text: "Higher can raise
   the picture rate on New 3DS; on Old 3DS any change usually slows the game."
 - **BIOS** (first row of Compatibility; a system value and a per-game override). Automatic (the default),
-  Built-in, or one of the BIOS files in the BIOS folder, each by name from its checksum, for example
-  "SCPH-1001 (USA, 2.2)". Automatic is what the core did before this row existed: the file that fits the disc's
+  Built-in, or one of the BIOS files in the BIOS folder or in its `ps1/` and `gba/` folders (one level down, only that
+  system's files; the same file in both places is one choice), each by name from its checksum, for example
+  "SCPH-1001 (USA, 2.2)". A file with no known checksum (a modified or translated BIOS) shows its own file name, for
+  example "SilentHill.bin (Japan, 3.0)", so two of them can be told apart. Automatic is what the core did before this row existed: the file that fits the disc's
   region, else any file, else the built-in BIOS. A choice only decides how a game starts from the beginning: a
   Continue point or postcard holds the BIOS it was made with and keeps it. If the picked file is no longer on the
   card the game starts on Automatic and says so. If a search stops early, BreadBox checks the recorded file
   directly and says the search was incomplete if it still needs to fall back. The BIOS list is cached in
   `config/firmware-index`; with a current list, a launch reads only the file it uses. The setting names are `core.pcsx_rearmed_bios` (all games) and `o.bios` (one game): `auto`, `HLE` (Built-in) or the file's CRC-32 in eight hex digits, never a file name. BreadBox saves them in the locations described above. The
   core's own `bios` option stays forced to auto.
+  On both systems, press A to open the list, A to choose, or B to cancel. Left and Right still step through choices.
+  Files appear in name order (T-2 before T-10). B during the search shows the files found so far.
+  The top screen shows the highlighted name in full. The list shows up to 128 files per system and says when more were found or the search was incomplete.
+  Paths under the BIOS folder must fit in 63 UTF-8 bytes. Identical copies share one saved choice.
+  Start the game from the beginning to use a change.
 - **Compatibility** group. These are PCSX's hacks and accuracy switches, ordered
   from "usually harmless" to "experts only". Each keeps its existing help text
   and impact line (options.c `notes[]`). Their defaults are the general correct
@@ -139,7 +147,7 @@ X Inherit removes a game's explicit choice; Y resets this scope. Existing saved
 - **Button mappings.** The shared controls card; while playing it is in Pause.
 - **Rewind.** On by default on New 3DS, when memory is available.
 - **BIOS** (under Compatibility, last on the list). Automatic (`gba_bios.bin` if it is on the card, else the built-in
-  BIOS), Built-in, or that file by name. Per system and per game, the file is identified by its CRC-32;
+  BIOS), Built-in, or a file from `bios/gba/` or `bios/gba_bios.bin` by name. Per system and per game, the file is identified by its CRC-32;
   older files use `config/gba-bios.ini` and `games/gba/<game>-bios.ini`. A missing, changed, or invalid
   chosen file uses Built-in. Cartridges the core forces onto the
   built-in BIOS ignore it. Postcards and Continue points use the BIOS they were made with when available.
@@ -272,8 +280,8 @@ Saved values for forced or removed options:
   those remain settings.
 - A migrated file is rewritten only when a setting changes.
 
-Developer switches (`switches.txt`, remote `load`/batch): these stay developer-only. They never appear in the menu and are never saved
-(devswitch.c restores them before local play):
+Developer switches (`switches.txt`, remote `load`/batch): these stay developer-only. They never appear in the menu and are never saved.
+A release build ignores the file and the launch arguments altogether. Every other build reads (devswitch.c restores them before local play):
 `remote token=`, `stats`, `noskip`, `frameskip=`, `fs1`, `fs3`, `clock=`, `cdra=`, `state=`,
 `slider=`, `stereo=`, `pmu=`, `gldbg=`, `vramdump=`, `record`/`record_seconds=`,
 `replay=`, `nosputhread`, `nogputhread`, `acap`, `prof`, `aa`, `sbs`, `showright`, `gpu_async`,

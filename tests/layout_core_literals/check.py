@@ -204,6 +204,11 @@ recorded_code = caller(bl(TRUNK_TARGET))
 call_fingerprint = hashlib.sha256(recorded_code).hexdigest()
 call_reference = {'CheckCdrom': dict(real['functions']['CheckCdrom'], fingerprint=call_fingerprint)}
 assert CALL_SLOT == {'kind': 'call', 'offset': CALL_OFFSET, 'symbol': CALL_NAME, 'word': bl(TRUNK_TARGET)}
+# The skipped fill walker binds its one late helper by name, and its reference belongs to the accepted record.
+SKIP = real['functions']['do_cmd_list_skip']
+assert [(s['kind'], s['offset'], s['symbol']) for s in SKIP['slots']] == [('call', 0x3a8, 'frameskip_small_fill')]
+records = json.loads((core_literals.REFERENCE.parent / 'history/accepted-changes.json').read_text())['functions']
+assert all(entry['fingerprint'] == records[name]['new']['fingerprint'] for name, entry in real['functions'].items())
 
 
 def check_call(target=TRUNK_TARGET, section=TEXT, word=None, reloc=(R_ARM_CALL, len(OBJECTS)),
@@ -221,6 +226,27 @@ def check_call(target=TRUNK_TARGET, section=TEXT, word=None, reloc=(R_ARM_CALL, 
 
 
 gap_target = MENU_START + 0x484
+def rewind_hook(wrapped, wrong=False):
+    start = CALL_SITE - 0x13c
+    def image(use_wrapper, bad=False):
+        target = '__wrap_pica_readback_all' if use_wrapper else 'pica_readback_all'
+        symbols = OBJECTS + [('GPUfreeze', start, 0x220, STT_FUNC, TEXT), (target, TRUNK_TARGET, 28, STT_FUNC, TEXT)]
+        elf = SimpleNamespace(sections=SECS, symbols=symbols, executable={TEXT},
+                              relocs={CALL_SITE: (R_ARM_CALL, len(OBJECTS) + 1)})
+        raw = dict(syms={name: [addr] for name, addr, *_ in symbols},
+                   secs=[(CALL_SITE, 0, 4, '.text')], data=code([bl(TRUNK_TARGET + (4 if bad else 0))]))
+        return elf, raw
+    before, base = image(wrapped, wrong)
+    after, new = image(True)
+    with patch.object(core_literals, 'Elf', side_effect=[before, after]):
+        return core_literals.rewind_readback_call('base', 'new', base, new)
+
+
+for wrapped in (False, True):
+    assert rewind_hook(wrapped) == CALL_SITE
+    fails('ARM BL targets', lambda: rewind_hook(wrapped, True))
+
+
 assert check_call() == recorded_code
 assert check_call(TRUNK_TARGET + 0x484) == recorded_code   # menu gap packed inside output .text, as on trunk
 assert check_call(gap_target, MENU_TEXT) == recorded_code  # or in a dedicated executable section

@@ -1,3 +1,56 @@
+#ifdef __3DS__
+#include "ui_font.h"
+/* Drawing and hit testing share the same two rectangles, including a mirrored rail. */
+int r15_scope_tabs(const char *name,const char *abbr,bool system,bool focus,int tx,int ty)
+{
+ const bb_theme_pack *pack=theme_pack_active();
+ r15_frame_geo frame;
+ r15_frame_active(&frame);
+ const bb_theme_colors *col=&pack->colors;
+
+ float x=frame.content.x+R15_SCOPE_GAP;
+ float w=frame.content.w-R15_SCOPE_GAP*R15_TWO_F-(doodle_pencil_shown()?R15_SCR_DOODLE_RESERVE:R15_ZERO);
+ float split=(w-R15_SCOPE_GAP)*R15_SCOPE_LEFT;
+ float top=frame.content.y;
+ for(int i=R15_ZERO;i<=R15_ONE;i++){
+  r15_rect box={i?x+split+R15_SCOPE_GAP:x,top,i?w-split-R15_SCOPE_GAP:split,R15_SCOPE_HEIGHT};
+  if(!name){
+   if(tx>=box.x && tx<box.x+box.w && ty>=top && ty<top+box.h)return i;
+   continue;
+  }
+  bool active=system==(i!=R15_ZERO);
+  if(active && focus)r15_chrome_draw_highlight_at(pack,&box,R15_SCR_Z_PILL);
+  box.y+=R15_SCOPE_GAP;box.h-=R15_SCOPE_GAP*R15_TWO_F;
+  bool filled=active && !focus;
+  u32 text=filled?col->surface:col->ink;
+  if(filled)C2D_DrawRectSolid(box.x,box.y,R15_SCR_Z_PILL,box.w,box.h,col->ink);
+  if(!filled){
+   float g=active?R15_TWO_F:R15_SCR_OUTLINE_W;
+   C2D_DrawRectSolid(box.x,box.y,R15_SCR_Z_BADGE,box.w,g,col->ink);
+   C2D_DrawRectSolid(box.x,box.y+box.h-g,R15_SCR_Z_BADGE,box.w,g,col->ink);
+   C2D_DrawRectSolid(box.x,box.y,R15_SCR_Z_BADGE,g,box.h,col->ink);
+   C2D_DrawRectSolid(box.x+box.w-g,box.y,R15_SCR_Z_BADGE,g,box.h,col->ink);
+  }
+  float size=R15_SCR_SUB_FONT;
+  float room=box.w-R15_SCOPE_GAP*R15_TWO_F-R15_SCOPE_CHECK;
+  const char *label=i?name:"This game";
+  if(i && abbr && *abbr && ui_body_width(size,label)>room)label=abbr;
+  float width=ui_body_width(size,label);
+  if(width>room){size*=room/width;width=room;}
+  float left=box.x+(box.w-width+(active?R15_SCOPE_CHECK:R15_ZERO))*R15_HALF_F;
+  float cy=box.y+box.h*R15_HALF_F;
+  if(active){
+   float a=left-R15_SCOPE_CHECK,g=R15_SCOPE_GAP;
+   C2D_DrawLine(a,cy,text,a+g,cy+g,text,R15_TWO_F,R15_SCR_Z_BADGE);
+   C2D_DrawLine(a+g,cy+g,text,left-R15_TWO_F,cy-g,text,R15_TWO_F,R15_SCR_Z_BADGE);
+  }
+  float sy=UI_TEXT_CENTRED_TOP(cy,size);
+  ui_text_body(left,sy,size,text,C2D_WithColor,label);
+ }
+ return -R15_ONE;
+}
+
+#endif
 /* Shared card/tag composition. Settings adapters never draw frontend surfaces. */
 static void card_row(int index,void *ud,ui_card_row_t *out)
 {
@@ -35,9 +88,11 @@ static BB_MENU_CODE void draw_bottom(void *ud)
  const bb_settings_row *f=count>R15_ZERO?&s->rows[l->selected].row:NULL;
  const char *primary=primary_label(f);
  int scroll=l->selected>=R15_SETTINGS_VISIBLE_ROWS?l->selected-R15_SETTINGS_VISIBLE_ROWS+R15_ONE:R15_ZERO;
- r15_draw_settings_screen(card.title,card.eyebrow,primary,f && !f->read_only && f->can_clear,
+ bool tabs=scope_available(s);
+ r15_draw_settings_screen(tabs?NULL:card.title,tabs?NULL:card.eyebrow,s->scope_focus?NULL:primary,!s->scope_focus && f && !f->read_only && f->can_clear,
                           s->context.game?"Inherit":"Default",reset_scope(s),
-                          r15_rows,count,scroll,l->selected);
+                          r15_rows,count,scroll,s->scope_focus?-R15_ONE:l->selected);
+ if(tabs)bb_scope_draw();
  ui_card_mark_drawn(&s->list,s->count,l->selected);
  doodle_layer(UI_CARD_Z_DOODLE_R15);   /* the page's drawing and the pencil, over the Round 15 screen (doodle.h) */
 #else
@@ -71,7 +126,10 @@ BB_MENU_CODE static void settings_tag_row(settings_state *s)
  ui_card_row_t r,drawn;card_row(level(s)->selected,s,&drawn);r=drawn;r.value=focus->value;   /* the slip says the value alone, not its ">" */
  ui_desc_t desc={.lines=s->desc_lines,.typed=s->desc_typed,.note=s->desc_note};
  char sentence[UI_SETTINGS_DESC_CAP];
- if(focus->describe_long_value){
+ if(s->from_game && !s->context.game && focus->tag_note && !strncmp(focus->tag_note,"Source: ",sizeof("Source: ")-R15_ONE)){
+  desc.type=focus->tag_note;
+  desc.text=row_tag_text(focus,sentence,sizeof(sentence));
+ }else if(focus->describe_long_value){
   /* Keep the BIOS description visible when the name fits on its own line. */
   desc.text=row_tag_text(focus,sentence,sizeof(sentence));
   if(ui_card_row_cut(&drawn)){
@@ -96,10 +154,15 @@ BB_MENU_CODE static void picker_tag(settings_state *s)
  ui_desc_t desc={.text=row_tag_text(&row,sentence,sizeof(sentence)),.lines=s->pick_lines};
  ui_desc_box(&desc);
 }
+static void scope_tag(void *ud)
+{
+ settings_state *s=ud;
+ if(s->from_game && !s->context.running){ui_tag_t tag={.title=s->title};ui_tag(&tag,UI_SETTINGS_TAG_X,UI_SETTINGS_TAG_Y);}
+}
 BB_MENU_CODE static void settings_tag(void *ud)
 {
  settings_state *s=ud;
- bool scope=!((s->context.game && !s->context.running) || (s->scene && s->scene_visibility<=0));
+ bool scope=!((s->from_game && !s->context.running) || (s->scene && s->scene_visibility<=0));
  if(scope && s->scene && theme_is_room()) {
   float gx=UI_SETTINGS_SCOPE_X,gy=UI_SETTINGS_SCOPE_Y,gw=UI_SETTINGS_SCOPE_W,cx,cy,w;
   if(room_scene_anchor_screen("slabel",&cx,&cy,&w)){gx=cx;gy=cy;gw=fminf(w*UI_SETTINGS_SCOPE_SPAN,UI_SETTINGS_SCOPE_MAX_W);}
@@ -113,9 +176,9 @@ BB_MENU_CODE static void settings_tag(void *ud)
  /* The game's tag where a game is in context (a running game's pause scene draws its own); then the focused row's
     description in the box along the foot (START and the old Help row are gone: the description is the one place a
     setting is explained). A row the card cuts ("...": a long folder, a key combo) shows its whole text on the paper slip. */
- if(s->context.game && !s->context.running){ui_tag_t tag={.title=s->title};ui_tag(&tag,UI_SETTINGS_TAG_X,UI_SETTINGS_TAG_Y);}
+ scope_tag(s);
  if(s->picker)picker_tag(s);
- else if(s->count>0)settings_tag_row(s);
+ else if(s->count>0 && !s->scope_focus)settings_tag_row(s);
 }
 static void draw_top(void *ud)
 {

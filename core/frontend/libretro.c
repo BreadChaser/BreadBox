@@ -2144,9 +2144,11 @@ bool retro_load_game(const struct retro_game_info *info)
       }
    }
 
-   /* set ports to use "standard controller" initially */
+   /* port 1 has a "standard controller"; the others are empty until a
+    * frontend plugs something in (games see an empty port, as on a console
+    * with one pad) */
    for (i = 0; i < 8; ++i)
-      in_type[i] = PSE_PAD_TYPE_STANDARD;
+      in_type[i] = i ? PSE_PAD_TYPE_NONE : PSE_PAD_TYPE_STANDARD;
 
    if (!is_exe)
    {

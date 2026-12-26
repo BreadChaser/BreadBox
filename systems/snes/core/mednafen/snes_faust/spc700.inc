@@ -23,6 +23,12 @@
  #warning "Compiling with sketchy SPC700 optimization."
 #endif
 
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM && !defined(BB_SNES_SPC700_CPP_REF)
+#define BB_SPC700_USE_ARM 1
+#else
+#define BB_SPC700_USE_ARM 0
+#endif
+
 class SPC700 final
 {
  public:
@@ -34,6 +40,12 @@ class SPC700 final
 
  // count should be > 0.
  void Run(int32 count);
+#if BB_SPC700_USE_ARM
+ void RunArm(SPC700ArmState* st, int32 count, int32 max_read_pending);
+#ifdef MDFN_SNES_FAUST_SPC700_IPL_HLE
+ void RunIPLHLE(SPC700ArmState* st, int32 (*get_mrp)(void));
+#endif
+#endif
 
  void StateAction(StateMem* sm, const unsigned load, const bool data_only);
 
@@ -1502,6 +1514,7 @@ static const uint8 CycleHackyTable_Init[256] =
 };
 static uint8 CycleHackyTable[256];
 
+#if !BB_SPC700_USE_ARM
 INLINE void SPC700::RunReal(void)
 {
  uint8 opcode;
@@ -1875,6 +1888,63 @@ INLINE void SPC700::Run(int32 cycles)
  l.RunReal();
  *this = l;
 }
+#else
+INLINE void SPC700::RunArm(SPC700ArmState* st, int32 cycles, int32 max_read_pending)
+{
+ int32 cc = cycle_counter + cycles;
+ st->reg_pc = PC;
+ st->reg_psw = PSW;
+ st->reg_a = A;
+ st->reg_x = X;
+ st->reg_y = Y;
+ st->reg_sp = SP;
+ st->reg_halted = Halted;
+ st->opcode_saver = opcode_saver;
+ st->cycle_counter = cc;
+ st->dsp_base_cyc = cc;
+ st->dsp_read_limit = cc - max_read_pending;
+
+ bb_spc700_arm_run(st);
+
+ PC = st->reg_pc;
+ PSW = st->reg_psw;
+ A = st->reg_a;
+ X = st->reg_x;
+ Y = st->reg_y;
+ SP = st->reg_sp;
+ Halted = st->reg_halted;
+ opcode_saver = st->opcode_saver;
+ cycle_counter = st->cycle_counter;
+}
+
+#ifdef MDFN_SNES_FAUST_SPC700_IPL_HLE
+void SPC700::RunIPLHLE(SPC700ArmState* st, int32 (*get_mrp)(void))
+{
+ PC = st->reg_pc;
+ PSW = st->reg_psw;
+ A = st->reg_a;
+ X = st->reg_x;
+ Y = st->reg_y;
+ SP = st->reg_sp;
+ Halted = st->reg_halted;
+ cycle_counter = st->cycle_counter;
+
+ while(cycle_counter > 0 && Halted == 1 && PC >= 0xFFC0)
+  IPL_HLE();
+
+ st->reg_pc = PC;
+ st->reg_psw = PSW;
+ st->reg_a = A;
+ st->reg_x = X;
+ st->reg_y = Y;
+ st->reg_sp = SP;
+ st->reg_halted = Halted;
+ st->cycle_counter = cycle_counter;
+ st->dsp_base_cyc = cycle_counter;
+ st->dsp_read_limit = cycle_counter - get_mrp();
+}
+#endif
+#endif
 
 
 void SPC700::Reset(bool powering_up)

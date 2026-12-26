@@ -144,6 +144,12 @@ static bool prime_ready=true;static int settled_asks;
 static void covers_resume(void){paused=false;}
 #define bb_after_game_reveal() ((void)0)
 static bool shelf_scene_launch,shelf_scene_launch_settled;
+static void bb_shelf_set_launch_settled(bool settled){shelf_scene_launch_settled=settled;}
+static bool shelf_apt_suspended;
+static void shelf_apt_cb(APT_HookType hook,void *param){(void)param;if(hook==APTHOOK_ONSUSPEND || hook==APTHOOK_ONSLEEP)shelf_apt_suspended=true;}
+static aptHookCookie shelf_apt_cookie;
+static void bb_shelf_apt_hook_ensure(void){aptHook(&shelf_apt_cookie,shelf_apt_cb,NULL);}
+static bool bb_shelf_apt_suspended_take(void){bool s=shelf_apt_suspended;shelf_apt_suspended=false;return s;}
 static bool built=true,settled_colors,capture_colors;
 static bool adapters_final=true;
 static bool shelf_adapters_final(void){return adapters_final;}
@@ -161,7 +167,7 @@ static bool room_theme=true;
 #define theme_room(...) false
 #define theme() 0
 #define room_pace_restart() ((void)0)
-static bool bb_index_poll(bool refresh){assert(refresh);return (scenario==37 || scenario==38) && frame==1;}
+static bool bb_index_poll(bool refresh){assert(refresh);return ((scenario==37 || scenario==38) && frame==1) || (scenario==77 && frame<50);}
 #define bb_index_status() (modal_kind==3 && frame>=modal_from?BB_INDEX_ERROR:BB_INDEX_COMPLETE)
 #define bb_index_scans() 1u
 typedef int bb_index_status_t;
@@ -209,6 +215,13 @@ static u32 ui_moved(u32 keys){return keys&~KEY_A;}   /* ui.c: a move with A is t
 #define shelf_scene_card_hit(...) -1
 #define shelf_room_letter_hit(...) -1
 u32 shelf_r15_touch(shelf_view *v, u32 k, void (*draw_top)(void *)) __attribute__((weak));
+static bool search_results(void){return false;}
+static bool search_card(void){return false;}
+static void search_close(void){}
+static void search_restore(shelf_view *v){(void)v;}
+static void search_labels(void){}
+static bool search_keys(shelf_view *v,u32 *k,u32 held){(void)v;(void)k;(void)held;return false;}
+static u32 search_touch(shelf_view *v,u32 k){(void)v;return k;}
 int shelf_r15_card_keys(shelf_view *v, u32 *kp, u32 *heldp, void (*draw_top)(void *)) __attribute__((weak));
 bool shelf_r15_rescan_held(const shelf_view *v) __attribute__((weak));
 #define bb_library_letter_jump(row,selected,direction) (selected)   /* one letter: L / R stay (tests/library_letters) */
@@ -397,7 +410,7 @@ int main(int argc,char **argv){
  reset(72,150);hook_kind=APTHOOK_ONSLEEP;hook_frame=out-5;keys[0]=KEY_A;keys[3]=KEY_A;go();assert(launch_calls==0); // sleep is told by the system hook, the clock is not consulted
  reset(73,150);hook_kind=APTHOOK_ONSUSPEND;hook_frame=out-5;keys[0]=KEY_A;keys[3]=KEY_A;go();assert(launch_calls==0); // HOME suspend
  reset(74,150);hook_kind=APTHOOK_ONWAKEUP;hook_frame=out-5;keys[0]=KEY_A;keys[3]=KEY_A;go();assert(launch_calls==1); // waking is no reason to drop it
- assert(!host_apt_hook); // the hook is gone when the shelf is left
+ assert(host_apt_hook == shelf_apt_cb); // app-owned hook stays registered (sets flag only, never calls into home.bbh)
  /* A, A and then L or R on the same frame as the second A or the next one, for every spacing: nothing may start */
  static const int ready[]={0,3,10,30,50};
  for(int cv=0;cv<5;cv++)for(int gap=1;gap<=8;gap++)for(int after=0;after<=2;after++)for(int sh=0;sh<2;sh++){
@@ -454,6 +467,7 @@ int main(int argc,char **argv){
  reset(HANDS_REPEAT,HANDS_CAP_FRAMES+40);hands_loaded=false;keys[0]=KEY_A;keys[HANDS_CAP_FRAMES/2]=KEY_A;go();assert(view.pto==1 && want_out<0 && !pull_drew_hands);hands_loaded=true;hands_late=false; // the repeat A kept the first time: out at the first press' cap, not later
  reset(HANDS_ALREADY_LATE,6);hands_loaded=false;hands_late=true;keys[0]=KEY_A;go();assert(view.pto==1 && !pull_drew_hands);hands_loaded=true;hands_late=false; // after one slow load the next box goes at once, without the hands
  reset(CASE_WARMUP,140);hands_loaded=true;case_warm=false;keys[0]=KEY_A;go();assert(view.pto==1 && pull_drew_hands);case_warm=true; // loaded, the take-out waits for the case texture's budgeted frames (no 34-84 ms bake in one frame)
+ reset(77,85);go();assert(builds==1 && build_frame>=79); // unchanged count, 50 batches, one rebuild
  reset(36,32);catalog_key=36;go();assert(builds==1); // real 30-frame settling
  // the Room scene failed to be made (no memory): A takes the box out at once, never an endless wait
  reset(67,10);case_warm=false;scene_live=false;shelf_scene_state.ready=false;keys[0]=KEY_A;go();assert(view.pto==1 && case_warms==0);
@@ -489,10 +503,10 @@ int main(int argc,char **argv){
 '''
 with tempfile.TemporaryDirectory() as td:
  p=Path(td)
- settled=s[s.index('static bool library_settled(int still)'):s.index('static void first_view(void)')].replace('library_settled(', 'real_library_settled(')+ '\nstatic bool library_settled(int still){return scenario!=36 || real_library_settled(still); }\n'
+ settled=s[s.index('static bool library_settled(int still)'):s.index('static bool first_view_started;')].replace('library_settled(', 'real_library_settled(')+ '\nstatic bool library_settled(int still){return (scenario!=36 && scenario!=77) || real_library_settled(still); }\n'
  deadline='\n'.join(line for line in s.splitlines() if line.startswith('#define SHELF_RETURN_'))+'\n'
  follow_src=(r/'app/ui/ui_follow.c').read_text().replace('#include "ui_follow.h"','').replace('#include "cold_code.h"','')
- source=prefix+types+actions+fakes+'\n'+hands_file+'\n'+hands_pull+'\n'+case_ready+follow_src+deadline+settled+s[s.index("static bool cover_drain_pending;"):s.index("bool shelf_scene_launch_settled BB_LATE_BSS;",s.index("static bool cover_drain_pending;"))].replace("static bool cover_drain_pending;", "")+helpers+bars+scan_error+run+main
+ source=prefix+types+actions+fakes+'\n'+hands_file+'\n'+hands_pull+'\n'+case_ready+follow_src+deadline+settled+s[s.index("static bool cover_drain_pending;"):s.index("// App-owned shelf_scene_launch_settled",s.index("static bool cover_drain_pending;"))].replace("static bool cover_drain_pending;", "")+helpers+bars+scan_error+run+main
  (p/'test.c').write_text(source)
  subprocess.run(['cc','-std=gnu11','-Werror=implicit-function-declaration','-Wno-unused-variable','-fsanitize=address,undefined','-I'+str(r/'tests/app/host'),'-I'+str(r/'include/breadbox'),'-I'+str(r/'app/ui'),str(p/'test.c'),'-lm','-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test'),*sys.argv[1:]],check=True)
@@ -571,7 +585,7 @@ with tempfile.TemporaryDirectory() as td:
  print('Negative control: A during the return of another box brings that box out again PASS')
 
  # a kept A that Settings or a shoulder key does not call off
- for name,old,new in (('shoulder-hold','(k | held) & (KEY_L | KEY_R)','k & (KEY_L | KEY_R)'),('clock','if (covers_home_frame()) { clock_restart(last); return -2; }','if (covers_home_frame()) { *last = svcGetSystemTick(); return -2; }'),('saves','{ settle_input(); clock_restart(last); }\n\t\t// the library changed','{ settle_input(); *last = svcGetSystemTick(); }\n\t\t// the library changed'),('scan','settle_input(); clock_restart(last);\n\t\t}\n\t\tif (covers_home','settle_input(); *last = svcGetSystemTick();\n\t\t}\n\t\tif (covers_home'),('hook','if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP) follow_off();','(void)hook;'),('settings','follow_off();   // Settings opened: a repeat kept for the box would play it when Settings closes','/**/'),('stall','if (elapsed > .5f) follow_off();   // the console slept or HOME was used: a repeat kept before it is stale','/**/'),
+ for name,old,new in (('shoulder-hold','(k | held) & (KEY_L | KEY_R)','k & (KEY_L | KEY_R)'),('clock','if (covers_home_frame()) { clock_restart(last); return -2; }','if (covers_home_frame()) { *last = svcGetSystemTick(); return -2; }'),('saves','{ settle_input(); clock_restart(last); }\n\t\t// the library changed','{ settle_input(); *last = svcGetSystemTick(); }\n\t\t// the library changed'),('scan','settle_input(); clock_restart(last);\n\t\t}\n\t\tif (covers_home','settle_input(); *last = svcGetSystemTick();\n\t\t}\n\t\tif (covers_home'),('hook','if (bb_shelf_apt_suspended_take()) follow_off();','(void)bb_shelf_apt_suspended_take();'),('settings','follow_off();   // Settings opened: a repeat kept for the box would play it when Settings closes','/**/'),('stall','if (elapsed > .5f) follow_off();   // the console slept or HOME was used: a repeat kept before it is stale','/**/'),
   ('shoulder','ui_follow_filter(&follow, k | shoulder, moved, object,','ui_follow_filter(&follow, k, moved, object,')):
   bad=source.replace(old,new,1)
   assert bad!=source,name

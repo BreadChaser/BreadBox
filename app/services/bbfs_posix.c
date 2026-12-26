@@ -71,8 +71,18 @@ static bbfs_rc wrap(FILE *f, uint64_t left, bool sized, bbfs_file **out)
 	return BBFS_OK;
 }
 
+/* Invalidate before create/rename/unlink/rmdir (not after). This is safe today because:
+ * - rename uses RENAME_NOREPLACE / FSUSER_Rename*, so the destination did not exist before and the source
+ *   does not exist after; the next folder taking a path invalidates it again before its own rename;
+ * - missing/bad reads are never cached, and moves/installs end in bbg_fence() (advances bbg_changes()).
+ * A future change that replaces an existing valid game.id in place without fencing or post-invalidating,
+ * or that caches absent/negative results, would make pre-only invalidation unsafe. */
+extern void bbg_owner_id_invalidate_path(const char *path) __attribute__((weak));
+static void invalidate_owner_id(const char *path) { if (bbg_owner_id_invalidate_path) bbg_owner_id_invalidate_path(path); }
+
 bbfs_rc bbfs_create(const char *path, bbfs_file **out)
 {
+	invalidate_owner_id(path);
 	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
 	if (fd < 0) return step_done(from_errno(errno));
 	FILE *f = fdopen(fd, "wb");
@@ -138,6 +148,8 @@ static bool sd_path(const char *path, uint16_t out[512])
 
 static bbfs_rc rename_once(const char *from, const char *to)
 {
+	invalidate_owner_id(from);
+	invalidate_owner_id(to);
 #ifdef __3DS__
 	bool dir = false;
 	bbfs_rc rc = bbfs_stat(from, &dir, NULL);
@@ -161,8 +173,8 @@ static bbfs_rc rename_once(const char *from, const char *to)
 
 bbfs_rc bbfs_rename(const char *from, const char *to) { return step_done(rename_once(from, to)); }
 
-bbfs_rc bbfs_unlink(const char *path) { return unlink(path) ? from_errno(errno) : BBFS_OK; }
-bbfs_rc bbfs_rmdir(const char *path) { return rmdir(path) ? from_errno(errno) : BBFS_OK; }
+bbfs_rc bbfs_unlink(const char *path) { invalidate_owner_id(path); return unlink(path) ? from_errno(errno) : BBFS_OK; }
+bbfs_rc bbfs_rmdir(const char *path) { invalidate_owner_id(path); return rmdir(path) ? from_errno(errno) : BBFS_OK; }
 
 bbfs_rc bbfs_list(const char *dir, bbfs_visit visit, void *context)
 {

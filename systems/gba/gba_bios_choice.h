@@ -14,5 +14,6 @@ bool gba_bios_choice_changed(void);                /* this game's own choice (ga
 /* Read the launch choice and check a file choice against the image the core loaded. */
 void gba_bios_choice_begin(const char *identity);
 uint32_t gba_bios_choice_at_launch(void);
+const char *gba_bios_choice_file_at_launch(void);   /* its file under the BIOS folder when not gba_bios.bin, else NULL; read before any scan */
 void gba_bios_prepare_session(const char *identity);
 const unsigned char *gba_bios_finish_launch(const unsigned char *owner);

@@ -185,8 +185,12 @@ static bool bbp_route_spec(bbg_game *g,const bbp_folder_owner *owner,const char 
  *g=(bbg_game){0};strcpy(g->owner,"test-owner");return true;
 }
 static uint32_t lease;
+static unsigned owner_id_drops;
 uint32_t bbg_lease_take(const char *o){assert(!lease && !strcmp(o,"test-owner"));return lease=1;}
 void bbg_lease_drop(const char *o,uint32_t l){assert(lease==l && l && !strcmp(o,"test-owner"));lease=0;}
+__attribute__((weak)) void bbg_owner_id_drop(void){owner_id_drops++;}
+bool bbg_owner_id_peek_enter(void){return false;}
+void bbg_owner_id_peek_leave(bool entered){(void)entered;}
 static bool bbg_names_held(void){return false;}
 static bool bb_index_cancelled(void){return false;}
 unsigned bb_later_epoch(void){return 0;}
@@ -215,7 +219,7 @@ static owner_kind owner_state(char *out,size_t cap,const bbp_folder_owner *owner
  return OWNER_SETTLED;
 }
 bool bbp_launch_armed(void) __attribute__((weak));
-void bbp_launch_end(void) __attribute__((weak));
+const char *bbp_launch_end(void) __attribute__((weak));
 bool bbp_launch_skips_look(const bbp_folder_owner *) __attribute__((weak));
 bbp_legacy_result bbp_legacy_saves(const bbp_game *g,size_t cards){(void)g;(void)cards;assert(0);return BBP_LEGACY_CLEAR;}
 bool bbp_slot_game(const bbp_folder_owner *owner,const char *folder,bbp_game *out)
@@ -300,7 +304,10 @@ bool bb_library_item(const bb_system_t *system,int row,bb_catalog_item *item)
  assert(system==&game_system && !row);
  strcpy(item->path,"sdmc:/test.gba");return true;
 }
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Waddress"
 #include "picker-controller.inc"
+#pragma GCC diagnostic pop
 
 static void *read_in_thread(void *arg)
 {
@@ -366,6 +373,15 @@ static void owner_handoffs(const bb_library_game *game)
  assert(!bb_save_slots_active(&game_system,"sdmc:/test.gba","gba:game",NULL) && worker);
  bb_card_postcards_drain("Save slots",draw_top);
  assert(waits==4);
+ finish_read();
+ /* bb_save_slots_forget and game switches in bb_save_slots_active drop the cached game.id. */
+ unsigned drops_before=owner_id_drops;
+ bb_save_slots_forget();
+ assert(owner_id_drops>drops_before);
+ drops_before=owner_id_drops;
+ assert(!bb_save_slots_active(&game_system,"sdmc:/other.gba","gba:other",NULL));
+ assert(owner_id_drops>drops_before);
+ bb_card_postcards_drain("Save slots",draw_top);
  finish_read();
 }
 

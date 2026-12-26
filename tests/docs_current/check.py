@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Documentation must not describe retired targets or an old system ABI."""
 import re
+import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 root = Path(__file__).resolve().parents[2]
@@ -37,4 +38,34 @@ for name in tracked:
         if not dest.exists():
             dead.append(f'{name}: {target}')
 assert not dead, 'broken relative Markdown links:\n' + '\n'.join(dead)
+# The compatibility pages are generated from docs/compatibility/*.json (tools/compat_pages.py): they must match
+# the data, and the file-type rows must match the extension lists in systems/*/sys_*.c.
+done = subprocess.run([sys.executable, '-I', str(root / 'tools/compat_pages.py'), '--check'], text=True, capture_output=True)
+assert done.returncode == 0, done.stderr + done.stdout
+# Negative controls: the check must catch a wrong file-type cell and the rules about evidence.
+import copy
+import importlib.util
+spec = importlib.util.spec_from_file_location('compat_pages', root / 'tools/compat_pages.py')
+cp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cp)
+games, feats = cp.load()
+assert not cp.check_rules(games, feats)
+def broken(edit_games=None, edit_feats=None):
+    g, f = copy.deepcopy(games), copy.deepcopy(feats)
+    if edit_games:
+        edit_games(g)
+    if edit_feats:
+        edit_feats(f)
+    return cp.check_rules(g, f)
+def set_cell(f, row, system, value):
+    for grp in f['groups']:
+        for r in grp['rows']:
+            if r['id'] == row:
+                r['cells'][system] = value
+assert broken(edit_feats=lambda f: set_cell(f, 'ext.zip', 'ps1', 'Yes')), 'a zip claim for PlayStation must fail'
+assert broken(edit_feats=lambda f: set_cell(f, 'ext.nes', 'nes', 'No')), 'a missing .nes must fail'
+gb_game = lambda g: next(x for x in g['games'] if x['system'] == 'gb')
+assert broken(lambda g: gb_game(g)['old'].update(rating='Great', evidence='emulator')), 'an emulator Great must fail'
+assert broken(lambda g: gb_game(g)['old'].update(evidence='emulator')), 'an emulator speed must fail'
+assert broken(lambda g: gb_game(g)['old'].update(version='')), 'a rating without a version must fail'
 print('docs describe the current build and ABI and relative links PASS', abi)

@@ -423,7 +423,13 @@ void r15_chrome_draw_rail(const bb_theme_pack *pack, const r15_frame_geo *frame,
 		C2D_Image icon_img;
 		if (act->theme_icon >= R15_ZERO && theme_assets_icon_image(act->theme_icon, &icon_img) &&
 		    icon_img.subtex && icon_img.subtex->width > R15_ZERO && icon_img.subtex->height > R15_ZERO) {
-			float sz = rail->compact ? (rail->tags ? R15_TAG_ICON_SIZE : R15_ICON_TEX_COMPACT) : R15_ICON_TEX_STD;
+			float sz = rail->tags
+				? (rail->compact
+					? (frame->show_labels ? R15_TAG_ICON_COMPACT : R15_TAG_ICON_COMPACT_NOLBL)
+					: (frame->show_labels ? R15_TAG_ICON_STD : R15_TAG_ICON_STD_NOLBL))
+				: (rail->compact
+					? (frame->show_labels ? R15_ICON_TEX_COMPACT : R15_ICON_TEX_COMPACT_NOLBL)
+					: (frame->show_labels ? R15_ICON_TEX_STD : R15_ICON_TEX_STD_NOLBL));
 			float sx = sz / (float)icon_img.subtex->width;
 			float sy = sz / (float)icon_img.subtex->height;
 			C2D_ImageTint tint;
@@ -431,7 +437,9 @@ void r15_chrome_draw_rail(const bb_theme_pack *pack, const r15_frame_geo *frame,
 			C2D_DrawImageAt(icon_img, sl->icon_cx - sz * R15_HALF_F,
 			                sl->icon_cy - sz * R15_HALF_F, R15_Z_BTN_INK, &tint, sx, sy);
 		} else if (act->icon_id > R15_ZERO) {
-			float sz = rail->compact ? R15_ICON_COMPACT : R15_ICON_STD;
+			float sz = rail->compact
+				? (frame->show_labels ? R15_ICON_COMPACT : R15_ICON_COMPACT_NOLBL)
+				: (frame->show_labels ? R15_ICON_STD : R15_ICON_STD_NOLBL);
 			u32 bg = act->active ? col->btn_fill_active
 			           : (r15_paper_has_lines(pack) ? col->surface : col->btn_fill);
 			ui_icon_draw(act->icon_id, sl->icon_cx, sl->icon_cy, sz, ink, rail->tags ? theme_alpha(bg, R15_ZERO) : bg);
@@ -628,7 +636,7 @@ static void r15_pp_draw_bar(const r15_play_panel *p, const r15_play_panel_geo *g
 		u32 ink = m->lit ? col->play_lit_ink : col->play_ink;
 		u32 bg = m->lit ? col->play_lit_fill : col->play_bg;
 		float cx = c->x + c->w * R15_HALF_F;
-		if (p->labels && m->word) {
+		if (p->labels && m->word && (m->icon || m->glyph)) {   /* a word alone (Turbo A) sits in the middle */
 			r15_pp_draw_mark(&(r15_pp_mark){ m->icon, m->glyph, NULL, m->lit }, cx, c->y + c->h * R15_HALF_F - R15_PP_ICON_UP,
 			                 R15_PP_ICON_WORDS, R15_LABEL_FONT, c->w - R15_PP_WORD_PAD, ink, bg);
 			const void *bf = r15_body_font();
@@ -688,12 +696,13 @@ static void r15_pp_draw_pad(const r15_play_panel *p, const r15_play_panel_geo *g
 		if (m->lit) r15_link_fill(q, R15_Z_SELECT, col->play_lit_fill);
 		r15_link_round(q, r15_link_shared(q, &g->pad), m->lit ? R15_Z_BTN_INK : R15_Z_BTN_FRAME,
 		               m->lit ? col->play_lit_ink : col->play_line);
-		float mx = q->x + q->w * R15_HALF_F, my = q->y + q->h * R15_HALF_F;
+		float mx = q->x + q->w * R15_HALF_F, my = q->y + q->h * R15_HALF_F, room = q->w - R15_PP_MARK_PAD;
 		if (r > R15_ZERO) {   /* the corner's mark sits clear of the circle, toward its own corner */
 			mx = g->cx + ((mx < g->cx) ? -R15_PP_MARK_DX : R15_PP_MARK_DX);
-			my = g->cy + ((my < g->cy) ? -R15_PP_MARK_DY : R15_PP_MARK_DY);
+			if (p->counter && my > g->cy) room = R15_PP_MARK_W_FPS;
+			my = g->cy + ((my < g->cy) ? -R15_PP_MARK_DY : p->counter ? R15_PP_MARK_DY_FPS : R15_PP_MARK_DY);
 		}
-		r15_pp_draw_mark(m, mx, my, R15_PP_ICON_ALONE, R15_PP_MARK_FONT, q->w - R15_PP_MARK_PAD,
+		r15_pp_draw_mark(m, mx, my, R15_PP_ICON_ALONE, R15_PP_MARK_FONT, room,
 		                 m->lit ? col->play_lit_ink : col->play_ink,
 		                 m->lit ? col->play_lit_fill : col->play_bg);
 	}

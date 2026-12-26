@@ -256,7 +256,12 @@ def link(system, app, systems):
     subprocess.run([str(ARM) + 'objcopy', '-O', 'binary', '--only-section=.blob.header', '--only-section=.text',
                     '--only-section=.rodata', '--only-section=.init_array', '--only-section=.fini_array',
                     '--only-section=.data', *unwind_sections, str(elf), str(image)], check=True)
-    blob = seal(bytearray(image.read_bytes()))
+    raw = bytearray(image.read_bytes())
+    # An image with no initialized data ends in alignment padding that objcopy leaves out: the header still counts it.
+    want = struct.unpack_from('<I', raw, 36)[0]
+    if len(raw) < want and want - len(raw) < 64:
+        raw += bytes(want - len(raw))
+    blob = seal(raw)
     file_bytes, mem_bytes = struct.unpack_from('<II', blob, 36)
     if struct.unpack_from('<I', blob, 0)[0] != 0x42434242 or len(blob) != file_bytes or blob[16:32] != value:
         sys.exit(f'core {system}: image header does not describe the image ({len(blob)} bytes, header {file_bytes})')

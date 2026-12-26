@@ -99,6 +99,9 @@ static inline bool bbp_root_slash(const char *path, const char *slash)
 
 /* ---- fixed files -------------------------------------------------------------------------------------------- */
 #define BBP_CONFIG_FILE          BBP_ROOT "/config.ini"
+#define BBP_SCAN_FMT             BBP_COVER_CACHE_DIR "/scan-%016llx-%d.rgba"
+#define BBP_BOX_ART_FMT          BBP_CONFIG_DIR "/%s.art"
+#define BBP_BOX_ONLINE_FMT       BBP_CONFIG_DIR "/match-%016llx.png"
 #define BBP_BIOS_INDEX_FILE      BBP_CONFIG_DIR "/firmware-index"
 #define BBP_SYSTEM_CONFIG(sys)  BBP_CONFIG_DIR "/" sys ".ini"
 #define BBP_GAMES_INI_FILE       BBP_ROOT "/games.ini"
@@ -222,9 +225,21 @@ typedef struct bbp_game {
 /* The save name recorded in a game folder (owner-state module). False: it cannot be read, and no battery or clock
  * path is made. */
 bool bbp_recorded_save_name(const char *progress_dir, char *out, size_t cap) __attribute__((weak));
+/* The first slot is known empty only while its new folder is being made. */
+bool bbp_first_folder_empty(const char *state_base, const char *battery) __attribute__((weak));
 /* The save name a first Play's folder will record while the save worker still makes it (bb_first_folder.c). */
 bool bbp_first_folder_save_name(const char *progress_dir, char *out, size_t cap) __attribute__((weak));
 #endif
+
+static inline bool bbp_empty_first_slot(const char *base, const char *battery)
+{
+#if BB_PROGRESS_PATHS
+	return bbp_first_folder_empty && bbp_first_folder_empty(base, battery);
+#else
+	(void)base; (void)battery;
+	return false;
+#endif
+}
 
 typedef enum bbp_kind {
 	BBP_BATTERY,        /* battery save, or memory card 1 */

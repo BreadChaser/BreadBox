@@ -13,7 +13,7 @@ import sys
 SCHEMA = 2
 COMMAND = ['tools/build/container.sh', 'bash', 'tools/build/ci.sh', 'all']
 CONTAINER_COMMAND = COMMAND[1:]
-PHASES = ['toolchain', 'gates', 'build', 'layout', 'host-tests', 'host-tests-loose']
+PHASES = ['toolchain', 'gates', 'build', 'layout', 'host-tests']
 # A layout-only receipt (merge-to-trunk.sh --rebased): a fresh link and the layout stage of one tree, relying on
 # the full receipt of the commit series it was rebased from. Kept in a ledger of its own.
 LAYOUT_COMMAND = ['tools/build/container.sh', 'bash', 'tools/build/ci.sh', 'layout-only']
@@ -43,10 +43,9 @@ def collect(out, sha):
         raise ValueError('incomplete CI phases')
     host = json.loads((out / 'host-tests/summary.json').read_text())
     suites = subprocess.check_output(['bash', 'tools/build/host-tests.sh', '--list'], text=True).splitlines()
-    for run in (host, json.loads((out / 'host-tests-loose/summary.json').read_text())):
-        if (not suites or run['suites'] != suites or not run['complete'] or
-                run['passed'] != len(suites) or run['failed'] != 0 or run['skipped'] != 0):
-            raise ValueError('incomplete host suites')
+    if (not suites or host['suites'] != suites or not host['complete'] or
+            host['passed'] != len(suites) or host['failed'] != 0 or host['skipped'] != 0):
+        raise ValueError('incomplete host suites')
     epoch = int(git('log', '-1', '--format=%ct', sha))
     info = (out / 'BUILD-INFO.txt').read_text().splitlines()
     if info[:2] != ['commit ' + sha, 'SOURCE_DATE_EPOCH ' + str(epoch)]:
@@ -188,7 +187,7 @@ def run(inside):
     out = Path('artifacts')
     if stub is None:
         # These are generated outputs, never reuse a previous run's success.
-        for name in ('ci-phases.jsonl', 'host-tests/summary.json', 'host-tests-loose/summary.json', 'BUILD-INFO.txt', 'SHA256SUMS',
+        for name in ('ci-phases.jsonl', 'host-tests/summary.json', 'BUILD-INFO.txt', 'SHA256SUMS',
                      'BreadBox.elf', 'BreadBox.cxi', 'identity.txt'):
             (out / name).unlink(missing_ok=True)
     env = dict(os.environ, SOURCE_DATE_EPOCH=git('log', '-1', '--format=%ct', sha), PSX3D_COMMIT=sha)

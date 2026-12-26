@@ -5,16 +5,17 @@
 #ifdef BB_NES_STUDIO
 BB_MENU_OBJECT;
 
-/* Only the counted spine job uses this. Match the same user PNG locations as
- * the ordinary cover loader, then use the ordinary cover source if online. */
+/* Only the counted spine job uses this. Match the same user cover locations and
+ * formats (.png, .jpg, .jpeg, .bmp) as the ordinary cover loader, then use the
+ * ordinary cover source if online. */
 static u32 *recipe_cover(cover_lane *lane, const cover_record *r, bool cache_only, int *w, int *h)
 {
 	char path[PATH_LEN];
 	struct stat st;
-	if (bb_spine_user_path(path, sizeof(path), r->path, false)
-	    && !stat(path, &st) && S_ISREG(st.st_mode)) return decode_png(NULL, 0, path, w, h);
-	if (bb_spine_user_path(path, sizeof(path), r->path, true)
-	    && !stat(path, &st) && S_ISREG(st.st_mode)) return decode_png(NULL, 0, path, w, h);
+	if (own_png_path(r->key, r->path, path, sizeof(path))) {
+		u32 *px = decode_png(NULL, 0, path, w, h);
+		if (px) return px;
+	}
 	covers_cache_path(r->key, ".png", path, sizeof(path));
 	if (!stat(path, &st) && S_ISREG(st.st_mode)) return decode_png(NULL, 0, path, w, h);
 	if (cache_only || covers_paused || covers_quit) return NULL;
@@ -53,7 +54,8 @@ bool covers_studio_spine_load(cover_lane *lane, const cover_record *r, bool cach
 	if (strncmp(r->key, "nes/", 4)) return covers_spine_load(lane, r, cache_only, retry, out);
 	bb_spine_recipe recipe;
 	bool has_recipe = bb_spine_recipe_read(BB_NES_SPINE_RECIPES, r->key, &recipe);
-	if (has_recipe) {
+	char scan[PATH_LEN];
+	if (has_recipe && !box_face_find(r->path, BOX_SPINE, scan, sizeof(scan))) {
 		int w, h;
 		u32 *px = recipe_cover(lane, r, cache_only || sw_nonet, &w, &h);
 		bool ok = px && recipe_texture(&recipe, px, w, h, out);

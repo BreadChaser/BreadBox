@@ -18,9 +18,10 @@ static void test_part_bios_catalog(const bb_resident_exports *exp)
  };
  exp->bios_catalog->bind(&io);
  exp->bios_catalog->settings_begin();
- exp->bios_catalog->refresh();
+ exp->bios_catalog->refresh(NULL);
  assert(!strcmp(exp->bios_catalog->label(BB_BIOS_PS1, BB_BIOS_AUTOMATIC), "Automatic"));
- assert(exp->bios_catalog->step(BB_BIOS_PS1, BB_BIOS_AUTOMATIC, 1) == BB_BIOS_BUILTIN);
+ unsigned cursor = 0; bool incomplete;
+ assert(!exp->bios_catalog->next(BB_BIOS_PS1, &cursor, &incomplete) && !incomplete);
  int v = -1;
  assert(exp->bios_catalog->from_text("auto", &v) && v == BB_BIOS_AUTOMATIC);
  char hex[9];

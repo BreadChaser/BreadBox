@@ -14,7 +14,7 @@
     "../../systems/nes/nes_cart.c",
     "../../systems/nes/nes_cart_io.h",
     "../../systems/nes/nes_header.h",
-    "../../systems/nes/nes_list_key.h"
+    "../../include/breadbox/cart_list_key.h"
   ],
   "feature_sources": {
     "bb_nes_probe": {

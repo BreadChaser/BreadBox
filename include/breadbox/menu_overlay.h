@@ -18,7 +18,7 @@ static inline bb_overlay_status bb_overlay_check_header(const bb_overlay_header 
                                                         uint32_t abi, uint32_t import_bytes,
                                                         const uint8_t *app_id)
 {
- const bb_fixed_image_spec spec = {base, slot_limit, tag, abi, import_bytes, app_id};
+ const bb_fixed_image_spec spec = {base, slot_limit, tag, abi, import_bytes, app_id, 0u};
  return bb_fixed_check_header(header, bytes, &spec);
 }
 

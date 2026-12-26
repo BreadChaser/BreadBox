@@ -10,6 +10,7 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef struct { char value[128]; } C2D_Text;
 typedef void *C2D_TextBuf;
+typedef void *C2D_Font;
 typedef struct { int px, py; } touchPosition;
 #define KEY_TOUCH 1
 #define C2D_WithColor 0
@@ -19,16 +20,11 @@ static bool g_new3ds;
 #define C2D_AlignRight 1
 #define C2D_AlignCenter 2
 static int labels, bars;
-static const char *expected;
-static float label_x, bar_end;
-static u32 label_align;
+static const char *expected[2];
+static float bar_end;
 static void *libui_font(void) { return NULL; }
 static void *theme_assets_body_font(void) { return &labels; }
-static void ui_text_pixels(void *font, float x, float y, float pixels, float spacing, float width, u32 color, u32 align, const char *s) {
- labels++; label_x=x; label_align=align;
- assert(width==-104 && y==225 && pixels==15 && font==theme_assets_body_font());
- assert(expected && !strcmp(s,expected));
-}
+static void ui_text_pixels(void *font, float x, float y, float pixels, float spacing, float width, u32 color, u32 align, const char *s) {}
 static void C2D_DrawRectSolid(float x,float y,float z,float w,float h,u32 c) { bars++; bar_end=x+w; }
 static bool sw_stats, sw_prof, linked;
 static int g_syscore_pct=30, parses, saves, sw_pmu0=-1;
@@ -66,6 +62,13 @@ static void hidTouchRead(touchPosition *t) { *t=touch; }
 game_palette_t g_game_palette;
 #include "../../app/ui/statsview.c"
 #include "../../app/ui/statsview_release.c"
+static bool counter_mirrored;
+void play_panel_counter(const char *fps, const char *speed, bool on_right)
+{
+ size_t f=strlen(expected[0]),v=strlen(expected[1]);
+ labels++; counter_mirrored=on_right;
+ assert(!strncmp(fps,expected[0],f) && fps[f]==' ' && !strncmp(speed,expected[1],v) && speed[v]==' ');
+}
 static void frames(unsigned n) { while(n--) statsview_frame(); }
 static unsigned staged;
 static void stage_mode(void){staged++;}
@@ -109,14 +112,14 @@ int main(void) {
  s.elapsed=1000; front.top=60; front.drawn=30;
  frames(120); adapter_update(&s); assert(!strcmp(speed_label,"200% speed"));
  assert(statsview_redraw(0));
- expected="30  200%";
- assert(statsview_draw_corner()); assert(labels==1 && !bars && label_x==306 && label_align==C2D_AlignRight);
+ expected[0]="30";expected[1]="200%";
+ assert(statsview_draw_corner()); assert(labels==1 && !bars && !counter_mirrored);
  g_new3ds=true; g_cfg.touch_click_left=1;statsview_context(NULL,true,NULL);
- assert(statsview_draw_corner()); assert(labels==2 && !bars && label_x==14 && !label_align);
+ assert(statsview_draw_corner()); assert(labels==2 && !bars && counter_mirrored);
  front.top=front.drawn=120; frames(240); adapter_update(&s);
- expected="120  400%"; assert(statsview_draw_corner() && labels==3);
+ expected[0]="120";expected[1]="400%"; assert(statsview_draw_corner() && labels==3);
  front.top=front.drawn=60; frames(60); adapter_update(&s);
- expected="60  100%"; assert(statsview_draw_corner() && labels==4);
+ expected[0]="60";expected[1]="100%"; assert(statsview_draw_corner() && labels==4);
  front.drawn=30;
  g_new3ds=false; g_cfg.touch_click_left=0;statsview_context(NULL,false,NULL);
  statsview_cycle(); assert(g_cfg.show_fps==2 && !statsview_draw_corner());

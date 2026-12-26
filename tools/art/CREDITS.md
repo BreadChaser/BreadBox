@@ -60,9 +60,12 @@ is included as `assets/romfs/cheats/LICENSE.txt` and the rebuild steps are in
 
 ## Box art names
 
-`assets/romfs/covers/` (`names.txt`, `serials.idx`) lists the pictures of the
+`assets/romfs/covers/` (`names.txt`, `serials.idx`, `gb-names.txt`,
+`gbc-names.txt`, `nes-names.txt`) lists the boxart names of the
 [libretro-thumbnails](https://github.com/libretro-thumbnails/libretro-thumbnails)
-"Sony - PlayStation" boxart set and maps disc serials to them, using the redump
+sets ("Sony - PlayStation", "Nintendo - Game Boy" tree `f033af49`, "Nintendo -
+Game Boy Color" tree `0931985b`, and "Nintendo - Nintendo Entertainment System"
+tree `ba2b08d0`) and maps PlayStation disc serials to them using the redump
 names and serials of the [libretro-database](https://github.com/libretro/libretro-database)
 "Sony - PlayStation" DAT (CC BY-SA 4.0, libretro contributors; licence in
 `assets/romfs/covers/LICENSE.txt`). No pictures are shipped; the app downloads

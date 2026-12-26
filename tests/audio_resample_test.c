@@ -104,6 +104,22 @@ int main(void)
 	for (int i = 0; i < 1200; i++)
 		audio_resample_step(&a, 0, 0 + 1, AUDIO_TSM_MAX, 735, 44100, 1.0f/60);
 	assert(a.slow == 0);
+	// A queue well over its target pauses the stretch while sound is still missing (12 % here), it does not end
+	// it: back at the target the stretch follows the shortfall again, without waiting for a half-empty queue.
+	audio_resampler p = {0};
+	for (int i = 0; i < 1200; i++)
+		audio_resample_step(&p, -0.6f, 0.4f, AUDIO_TSM_MAX, 647, 44100, 1.0f/60);
+	assert(p.slow > 0.1f);
+	for (int i = 0; i < 30; i++)
+		audio_resample_step(&p, 0, 1.4f, AUDIO_TSM_MAX, 647, 44100, 1.0f/60);
+	assert(p.slow < 0);   // paused, not ended (zero)
+	for (int i = 0; i < 30; i++)
+		audio_resample_step(&p, 0, 1, AUDIO_TSM_MAX, 647, 44100, 1.0f/60);
+	assert(fabsf(p.slow - p.deficit) < 0.01f && p.slow > 0.1f);
+	// Full-speed supply still ends it, exactly.
+	for (int i = 0; i < 1200; i++)
+		audio_resample_step(&p, 0, 1.4f, AUDIO_TSM_MAX, 735, 44100, 1.0f/60);
+	assert(p.slow == 0);
 	// An almost empty queue at full supply (a stall) stretches by 30%.
 	audio_resampler c = {0};
 	for (int i = 0; i < 600; i++)

@@ -83,16 +83,30 @@ unsigned gba_touch_dispatch(input_contact_t contact)
  gba_touch_pending=contact.held;return events;
 }
 
+#include "retro_touch.h"
+extern bb_controls bb_active_controls;
 BB_MENU_CODE void gba_touch_begin_from_input(uint32_t keys[16],uint32_t *ta,uint32_t *tb,bool newer,bool rewind)
 {
  gba_touch_begin(keys,ta,tb,newer,rewind);
- /* All styles share the Faster and optional Rewind slots. Neither sends
-  * a game key. Only Detailed keeps the original touch-to-pause panel. */
- if(!GBA_TOUCH_BUTTONS && gba_touch_settings.fps!=2 && play_panel_pen(newer)) {   /* "Detailed" draws the original panel */
-  panel.layout.slots[4]=(ui_play_slot){.label="",.visible=true,.action=PLAY_ACTION_FF_TOGGLE};
-  panel.layout.slots[5]=(ui_play_slot){.label="",.visible=rewind,.action=PLAY_ACTION_REWIND_HOLD};
-  panel.dirty=true;
+ retro_touch_begin(&panel,&bb_active_controls,newer,rewind,gba_touch_settings.fps,input_contact().held);
+ /* Detailed statistics draws the original panel, which shows no bar cells. Without pad buttons it has no
+  * controls at all, and a tap anywhere pauses. */
+ if(gba_touch_settings.fps==2) {
+  ui_play_slot *s=panel.layout.slots;
+  if(!s[0].visible && !s[1].visible && !s[2].visible && !s[3].visible)s[4].visible=s[5].visible=false;
  }
- /* The menu already sampled the release. Accept a new tap on the first game poll. */
- panel.blocked=input_contact().held;
+ /* Dispatch is frozen. Speed actions run through the shared command masks
+  * instead of the adapter's legacy speed events. */
+ for(unsigned i=0;i<UI_PLAY_SLOTS;i++) {
+  ui_play_slot *s=&panel.layout.slots[i];
+  s->symbol=s->action;
+  s->action=PLAY_ACTION_NONE;
+ }
+}
+
+BB_MENU_CODE uint32_t gba_touch_sample(uint32_t *down)
+{
+ uint32_t bit=retro_touch_key(&panel);
+ if(bit && (*down&(1u<<20)))*down|=bit;
+ return bit;
 }

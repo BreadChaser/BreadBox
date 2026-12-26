@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert again == fresh and not shown and writes == 0, (again, shown, writes)
     seen, shown, _ = boot('0.9.4')                       # the release after 0.9.4: its card
     assert seen == version and shown, (seen, shown)
-    for other in ('none', '25697', '25744', '25808'):    # a .3dsx, 0.9.4.N, 0.9.5.N and 0.9.6.N test CIAs
+    for other in ('none', '25697', '25744', '25809'):    # a .3dsx, 0.9.4.N, 0.9.5.N and 0.9.6.N test CIAs
         later, shown, _ = boot(seen, other)
         assert shown and later.startswith(version + '|') and later != seen, (other, later)
         back, shown, writes = boot(later)                # the release again: its notice stays seen

@@ -548,19 +548,19 @@ typedef struct {
 	bbp_folder_owner owner;
 } ps1_route_ctx_t;
 
-/* A folder is this game's when its game.id holds exactly this game's record: another length or other bytes are
- * another game's (two files with one save name are one game, as their 0.9.5 saves were). */
+/* Two files with one recorded save name are one game, as their 0.9.5 saves were. */
 static bbp_owner_result record_check(const char *path, const char *record, int len)
 {
-	char got[BBG_STRONG_MAX + 2];
-	FILE *f = path && !safe_read_cancelled(NULL) ? fopen(path, "rb") : NULL;
-	if (!f)
-		return BBP_OWNER_UNREADABLE;
-	size_t n = safe_read_cancelled(NULL) ? 0 : fread(got, 1, sizeof got, f);
-	bool error = ferror(f) != 0;
-	if (fclose(f) || error)
-		return BBP_OWNER_UNREADABLE;
-	return n == (size_t)len && !memcmp(got, record, n) ? BBP_OWNER_MATCH : BBP_OWNER_OTHER;
+	unsigned char got[BBG_STRONG_MAX + 1];
+	size_t n = 0;
+	int cid = bbg_owner_id_read(path, got, &n);
+	if (cid == BBG_OWNER_ID_ABSENT) return BBP_OWNER_MISSING;
+	if (cid != BBG_OWNER_ID_OK) return BBP_OWNER_UNREADABLE;
+	if (n == (size_t)len && !memcmp(got, record, n)) return BBP_OWNER_MATCH;
+	size_t prefix = sizeof PS1_RECORD_PREFIX - 1;
+	got[n] = 0;
+	return n > prefix && !memcmp(got, PS1_RECORD_PREFIX, prefix) && !memchr(got, 0, n) &&
+		loose_key_valid((const char *)got + prefix) ? BBP_OWNER_OTHER : BBP_OWNER_UNREADABLE;
 }
 
 bbp_owner_result ps1_owner_verify(const char *path, void *context)

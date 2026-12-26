@@ -18,4 +18,4 @@ cc -O1 -g -fno-strict-aliasing -fsanitize=address,undefined -DPSX3D_SIM -DGPU_PI
     "$repo/systems/ps1/atlas_search.c" "$repo/systems/ps1/pica_decode.c" "$repo/systems/ps1/pica_pack.c" \
     -Wl,--wrap=ps1_atlas_search_2x2 -Wl,--wrap=ps1_atlas_search_2x2_u32 \
     "$repo/core/plugins/gpulib/vout_pl.c" "$build/regress-commands.c" -lm -o "$build/regress"
-"$build/regress"
+SIM_CHECK_ATLAS_LIFETIME=1 "$build/regress"

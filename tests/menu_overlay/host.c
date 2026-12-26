@@ -117,6 +117,14 @@ static void test_header_matrix(void)
  assert(bb_overlay_check_header(&good, fsz, base, BB_OVERLAY_SLOT_BYTES,
                                 BB_OVERLAY_TAG_TEST, 1u, imp, APP_ID) == BB_OVERLAY_OK);
 
+ /* The resident caller leaves the trailing home/in-game field unspecified. */
+ bb_fixed_image_spec transient = {base, BB_OVERLAY_SLOT_BYTES, good.tag,
+                                  good.abi, imp, APP_ID, 0xdeadbeefu};
+ assert(bb_fixed_check_header(&good, fsz, &transient) == BB_OVERLAY_OK);
+ bb_overlay_header flagged = good;
+ flagged.flags = transient.defines_hash;
+ assert(bb_fixed_check_header(&flagged, fsz, &transient) == BB_OVERLAY_FORMAT_ERROR);
+
  /* Null / short */
  assert(bb_overlay_check_header(NULL, fsz, base, BB_OVERLAY_SLOT_BYTES,
                                 BB_OVERLAY_TAG_TEST, 1u, imp, APP_ID) == BB_OVERLAY_IO);

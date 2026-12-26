@@ -404,6 +404,20 @@
      "word": 3943292652
     }
    ]
+  },
+  "do_cmd_list_skip": {
+   "trunk": "cb7b85cee51d2158a38bf369b0cf1c3af68319e9",
+   "elf_sha256": "f6be0bf322a6caccf229e74f24f3381ded9c06d5c24a8a5aa05f375a69295b14",
+   "fingerprint": "97b7ce7d18f9a94b9c44b75f1fcfd3792a7f4a39b966069435edf7cc7e236f56",
+   "sections": {},
+   "slots": [
+    {
+     "kind": "call",
+     "offset": 936,
+     "symbol": "frameskip_small_fill",
+     "word": 3943448383
+    }
+   ]
   }
  }
 }

@@ -43,36 +43,12 @@ int main(void) {
  /* No 3D setting: stereo is never written, a legacy stereo=0 is ignored at launch */
  FILE *f=fopen("sdmc:/3ds/BreadBox/config/gba.ini","r");assert(f);char text[512];size_t n=fread(text,1,sizeof(text)-1,f);text[n]=0;fclose(f);
  assert(!strstr(text,"stereo") && strstr(text,"rewind=0"));
- #if GBA_TOUCH_BUTTONS   /* the on-screen buttons built in (run.py builds this test both ways) */
- /* Old files acquire the new defaults without borrowing PlayStation map keys. */
- assert(gba_touch_settings.binding[0]==8 && gba_touch_settings.binding[1]==0 && gba_touch_settings.fps==0);
- gba_settings_load();gba_touch_setting_set(0,10);gba_touch_setting_set(5,2);
- gba_settings_load();assert(gba_touch_settings.binding[0]==10 && gba_touch_settings.fps==2);
- gba_settings_for_game("roms/touch.gba");assert(gba_touch_settings.binding[0]==10);
- gba_touch_setting_set(0,-1);gba_touch_setting_set(1,999);assert(gba_touch_settings.binding[1]==0);
- gba_touch_setting_set(5,1);gba_settings_for_game("roms/touch-other.gba");assert(gba_touch_settings.binding[0]==10 && gba_touch_settings.fps==2);
- gba_settings_for_game("roms/touch.gba");assert(gba_touch_settings.binding[0]==-1 && gba_touch_settings.fps==1);
- gba_touch_setting_clear(0);gba_touch_setting_clear(5);gba_settings_for_game("roms/touch.gba");
- assert(gba_touch_settings.binding[0]==10 && gba_touch_settings.fps==2);
- gba_touch_settings.fps=1;gba_touch_fps_save_global();
- assert(!gba_touch_overridden(5));
- gba_settings_for_game("roms/touch-other.gba");assert(gba_touch_settings.fps==1);
- gba_settings_load();gba_touch_setting_clear(0);gba_touch_setting_clear(5);
- f=fopen("sdmc:/3ds/BreadBox/config/gba.ini","r");assert(f);n=fread(text,1,sizeof(text)-1,f);text[n]=0;fclose(f);
- assert(!strstr(text,"touch_a=") && !strstr(text,"show_fps="));
- assert(gba_touch_intro() && gba_touch_intro()); /* loading does not mark unseen text */
- gba_touch_intro_shown();assert(!gba_touch_intro());
- #else   /* 0.9 release: the buttons are off (gba_touch.h); the FPS counter keeps its storage */
- for(int i=0;i<4;i++)assert(gba_touch_settings.binding[i]==GBA_TOUCH_HIDE);
- gba_settings_load();gba_touch_setting_set(0,10);gba_touch_setting_set(5,2);
- gba_settings_load();assert(gba_touch_settings.binding[0]==GBA_TOUCH_HIDE && gba_touch_settings.fps==2);
- gba_settings_for_game("roms/touch.gba");gba_touch_setting_set(1,0);gba_touch_setting_set(5,1);
- gba_settings_for_game("roms/touch.gba");assert(gba_touch_settings.binding[1]==GBA_TOUCH_HIDE && gba_touch_settings.fps==1);
- gba_touch_setting_clear(5);gba_settings_load();gba_touch_setting_clear(5);
- f=fopen("sdmc:/3ds/BreadBox/config/gba.ini","r");assert(f);n=fread(text,1,sizeof(text)-1,f);text[n]=0;fclose(f);
- assert(!strstr(text,"touch_") && !strstr(text,"show_fps="));
- assert(!gba_touch_intro());
- #endif
+ gba_settings_load();gba_touch_setting_set(5,2);
+ gba_settings_load();assert(gba_touch_settings.fps==2);
+ gba_settings_for_game("roms/touch.gba");gba_touch_setting_set(5,1);
+ gba_settings_for_game("roms/touch.gba");assert(gba_touch_settings.fps==1);
+ gba_touch_setting_clear(5);assert(gba_touch_settings.fps==2);
+ gba_settings_load();gba_touch_setting_clear(5);
  gba_settings_load();gba_settings_clear(GBA_SET_SCREEN);assert(gba_settings.screen_size==GBA_SETTINGS_DEFAULT.screen_size);
  gba_settings_load();assert(gba_settings.screen_size==GBA_SETTINGS_DEFAULT.screen_size);
  gba_settings_clear(GBA_SET_SMOOTH);assert(gba_settings.smoothing==GBA_SETTINGS_DEFAULT.smoothing);

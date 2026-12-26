@@ -11,6 +11,8 @@
 #include "resident_module.h"
 #include "theme_assets.h"
 #include "ui.h"
+#include "ui_style.h"
+#include "theme.h"
 #include "ui_font.h"
 #include <citro2d.h>
 #include <stdint.h>

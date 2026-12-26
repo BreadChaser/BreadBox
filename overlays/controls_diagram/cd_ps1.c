@@ -152,7 +152,7 @@ static bool ps1_hotkey_step(const control_view_t *v,cv_hotkey_id id,int dir)
 {
  if((unsigned)id>=CV_HK_COUNT)return false;
  unsigned saved=SVC->hidden_singles?(SVC->hidden_singles(0)>>(2*id))&3:0;
- return bb_controls_cycle(v->ctx,BB_CONTROL_PAUSE+id,dir,SVC->map_get,saved,
+ return bb_controls_cycle(v->ctx,bb_hotkey_row(id),dir,SVC->map_get,saved,
                           SVC->controls_warning,store_hotkey);
 }
 

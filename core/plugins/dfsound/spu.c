@@ -200,6 +200,8 @@ INLINE int interp_gauss_get(const short * __restrict__ sb, int sbpos, int spos)
  return vr >> 15;
 }
 
+#include "adpcm_nibble.h"
+
 static void decode_block_data(short *dest, const unsigned char *src,
   int predict_nr, int shift_factor)
 {
@@ -211,7 +213,7 @@ static void decode_block_data(short *dest, const unsigned char *src,
     {  122, -60 }
  };
  int nSample;
- int fa, s_1, s_2, d, s;
+ int fa, s_1, s_2, d;
 
  s_1 = dest[27];
  s_2 = dest[26];
@@ -219,17 +221,14 @@ static void decode_block_data(short *dest, const unsigned char *src,
  for (nSample = 0; nSample < 28; src++)
  {
   d = (int)*src;
-  s = (int)(signed short)((d & 0x0f) << 12);
-
-  fa  = s >> shift_factor;
+  fa = adpcm_nibble(d, 0, shift_factor);
   fa += ((s_1 * f[predict_nr][0])>>6) + ((s_2 * f[predict_nr][1])>>6);
   ssat32_to_16(fa);
   s_2 = s_1; s_1 = fa;
 
   dest[nSample++] = fa;
 
-  s = (int)(signed short)((d & 0xf0) << 8);
-  fa  = s >> shift_factor;
+  fa = adpcm_nibble(d, 1, shift_factor);
   fa += ((s_1 * f[predict_nr][0])>>6) + ((s_2 * f[predict_nr][1])>>6);
   ssat32_to_16(fa);
   s_2 = s_1; s_1 = fa;
@@ -391,18 +390,15 @@ static noinline int name(int * __restrict__ dst,              \
  return ret;                                 \
 }
 
-#define interp_none_start \
-  short fa = buf[sbpos]
-#define interp_none_get(...) fa
-#define interp_none_update fa = buf[sbpos]
+#include "voice_phase.h"
+#define phase_sampler(name, linear) \
+static noinline int name(int *dst, int (*decode)(void *, int, sample_buf *), \
+ void *ctx, int ch, int count, sample_buf *sb, int step, int *frac, int *pos) \
+{ return voice_phase(dst, decode, ctx, ch, count, sb, step, frac, pos, linear); }
 
-#define interp_simple_get(buf, sbpos, spos) \
-  (buf[sbpos-2] * (0x10000 - spos) + buf[sbpos-1] * spos) >> 16
-
-make_do_samples(do_samples_nointerp, ,
-  interp_none_start, interp_none_get, interp_none_update)
-make_do_samples(do_samples_simple, ,
-  , interp_simple_get, )
+phase_sampler(do_samples_nointerp, 0)
+phase_sampler(do_samples_simple, 1)
+#undef phase_sampler
 make_do_samples(do_samples_gauss, ,
   , interp_gauss_get, )
 make_do_samples(do_samples_cubic, ,

@@ -62,6 +62,13 @@ static void triangle(int x0,int y0,int x1,int y1,int x2,int y2)
 }
 extern void (*pica_open_frame)(void);
 static void open_frame(void) { pica_frame_started(); }
+static void finish_frame(void)
+{
+    // Match the frontend's submission boundary. Delayed atlas checks must
+    // finish before pica_game_end releases the current game's textures.
+    C3D_FrameEnd(0);
+    pica_frame_ended();
+}
 static void pixel(int x,int y,bool red)
 {
     renderer_flush_queues();
@@ -122,7 +129,7 @@ static void atlas_refill(void)
     atlas_counts(0, 0);
     atlas_sample(VICTIM);
     atlas_counts(4, 1);
-    pica_frame_ended();
+    finish_frame();
     puts("PICA atlas refill: full 2x2 eviction and rendered colors: PASS");
 }
 
@@ -183,6 +190,19 @@ static void atlas_texture_changes(bool rtt_new_mode)
     renderer_update_caches(0, 0, 1024, 512, 1);
     pica_frame_started();
     area(0, 0, 1024, 512, 0, 0);
+
+    // Change a live palette before the frame ends, with free cells
+    // available. Both generations must survive their queued draws.
+    vram[256 * 1024 + 256] = ps1_rgb555(31, 0, 0);
+    renderer_update_caches(256, 256, 16, 1, 0);
+    set_texpage(0, 0, 0);
+    draw_sprite64(600, 0, 16, 256);
+    vram[256 * 1024 + 256] = ps1_rgb555(0, 31, 0);
+    renderer_update_caches(256, 256, 16, 1, 0);
+    draw_sprite64(700, 0, 16, 256);
+    renderer_flush_queues();
+    assert(sim_target_pixel(604, 4) == gpu_rgb5551(31, 0, 0));
+    assert(sim_target_pixel(704, 4) == gpu_rgb5551(0, 31, 0));
 
     /* Fill all 255 2x2 slots of the 32x32 atlas (only plain at (31,31) remains). */
     fill_atlas_255();
@@ -313,7 +333,143 @@ static void atlas_texture_changes(bool rtt_new_mode)
     assert(sim_target_pixel(700 + 4, 160 + 4) == gpu_rgb5551(4, 8, 2));
 
     assert(atlas_searches > searches_before);
-    pica_frame_ended();
+    finish_frame();
+}
+
+// Forced mask writes may share an additive batch. Compare both the
+// overlap and its edges with a draw-by-draw flush, including alpha.
+static void additive_mask_overlap(void)
+{
+    pica_frame_started();
+    area(0, 0, 1024, 512, 0, 0);
+    clear();
+    u32 state[] = {0xe1000020, 0xe6000001};
+    commands(state, 2);
+    for (int i = 0; i < 2; i++) {
+        int x = 100 + i * 80;
+        u32 a[] = {0x62000060, xy(x, 80), xy(32, 24)};
+        u32 b[] = {0x62006000, xy(x + 16, 80), xy(32, 24)};
+        triangle(8, 8, 24, 8, 8, 24); // distinct opaque state before deferring
+        commands(a, 3);
+        if (!i) renderer_flush_queues();
+        commands(b, 3);
+        renderer_flush_queues();
+    }
+    for (int x = 100; x < 148; x++) {
+        unsigned value = sim_target_pixel(x, 90);
+        assert(value && value == sim_target_pixel(x + 80, 90));
+    }
+    u32 reset[] = {0xe6000000, 0xe1000000};
+    commands(reset, 2);
+    finish_frame();
+}
+
+// A Home page or the previous game can occupy the next render target.
+// A title that only paints a logo must start with black everywhere else.
+static void begin_with_reused_vram(void)
+{
+    extern C3D_Tex pica_vram_target;
+    uint16_t *pixels = pica_vram_target.data;
+    memset(pixels, 0xa5, sizeof(vram));
+    assert(pica_game_begin(true));
+    for (size_t i = 0; i < sizeof(vram) / sizeof(*pixels); ++i)
+        assert(pixels[i] == 0);
+}
+
+// GP0(E6h) bit 0 (PSX-SPX "Mask Bit Setting"): every pixel a primitive writes
+// gets mask bit 1, whatever its blending or texel STP; transparent texels
+// (0000) write nothing. A following E6 bit 1 draw must leave all of them.
+static int forced_mask_case(const char *name, u32 *prim, int n, int x0, int y0)
+{
+    clear();
+    area(0, 0, 1024, 512, 0, 0);
+    // 15-bit texture at (640,0): opaque, STP and transparent texels in columns
+    pica_settle_rect(640, 0, 16, 16);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+            vram[y * 1024 + 640 + x] = x % 3 == 0 ? 0x001f : x % 3 == 1 ? 0xfc00 : 0;
+    renderer_update_caches(640, 0, 16, 16, 0);
+    u32 force = 0xe6000001, check = 0xe6000002, none = 0xe6000000;
+    commands(&force, 1);
+    commands(prim, n);
+    renderer_flush_queues();
+    if (getenv("MASK_DEBUG")) fprintf(stderr, "  %s before check: %04x %04x %04x\n", name, sim_target_pixel(x0, y0), sim_target_pixel(x0 + 1, y0), sim_target_pixel(x0 + 2, y0));
+    commands(&check, 1);
+    u32 green[] = {0x6000ff00, xy(0, 0), xy(200, 60)};
+    commands(green, 3);
+    commands(&none, 1);
+    renderer_flush_queues();
+    int fail = 0;
+    for (int y = 0; y < 16 && !fail; y++)
+        for (int x = 0; x < 16; x++) {
+            u16 texel = vram[y * 1024 + 640 + x];
+            int transparent = n == 3 ? 0 : texel == 0;   // untextured: none
+            u16 p = sim_target_pixel(x0 + x, y0 + y);
+            int is_green = (p >> 11) == 0 && ((p >> 6) & 31) == 31 && ((p >> 1) & 31) == 0;
+            if (is_green != transparent) {
+                fprintf(stderr, "FAIL forced mask, %s: pixel (%d,%d) texel %04x -> %04x\n", name, x, y, texel, p);
+                fail = 1;
+                break;
+            }
+        }
+    if (!fail)
+        fprintf(stderr, "PASS forced mask, %s\n", name);
+    return fail;
+}
+
+// A fill (GP0(02h)) past x 1023 continues at x 0: the CPU must find it
+// there before it reads or writes that VRAM (gpulib splits wrapped transfers).
+static int wrapped_fill_settle(void)
+{
+    int fail = 0;
+    area(0, 0, 1024, 512, 0, 0);
+    u32 wrapping[] = {0x020000ff, xy(1008, 40), xy(32, 4)};   // red at x 1008..1023 and 0..15
+    commands(wrapping, 3);
+    pica_settle_rect(0, 40, 4, 1);
+    if (vram[40 * 1024] != 0x001f) { fprintf(stderr, "FAIL wrapping fill: x 0 not written before the CPU uses it (%04x)\n", vram[40 * 1024]); fail = 1; }
+    // and the GPU picture gets it on both sides of the edge (and below y 511)
+    renderer_flush_queues();
+    if ((sim_target_pixel(1010, 41) >> 11) != 31 || (sim_target_pixel(2, 41) >> 11) != 31) {
+        fprintf(stderr, "FAIL wrapping fill on the GPU: x 1010 %04x, x 2 %04x\n", sim_target_pixel(1010, 41), sim_target_pixel(2, 41));
+        fail = 1;
+    }
+    u32 low[] = {0x020000ff, xy(64, 510), xy(16, 4)};   // rows 510, 511, 0, 1
+    commands(low, 3);
+    renderer_flush_queues();
+    if ((sim_target_pixel(70, 511) >> 11) != 31 || (sim_target_pixel(70, 1) >> 11) != 31) {
+        fprintf(stderr, "FAIL fill past y 511 on the GPU: y 511 %04x, y 1 %04x\n", sim_target_pixel(70, 511), sim_target_pixel(70, 1));
+        fail = 1;
+    }
+    if (!fail) fprintf(stderr, "PASS a wrapping fill reaches x 0 and y 0, in software VRAM and on the GPU\n");
+    return fail;
+}
+
+static int forced_mask_draws(void)
+{
+    set_texpage(2, 10, 0);
+    int fail = 0;
+    u32 half_mono[] = {0x620000ff, xy(10, 10), xy(16, 16)};
+    fail |= forced_mask_case("half-blended untextured", half_mono, 3, 10, 10);
+    u32 semi_sprite[] = {0x67000000, xy(40, 10), 0, xy(16, 16)};
+    fail |= forced_mask_case("semi-transparent sprite", semi_sprite, 4, 40, 10);
+    u32 opaque_sprite[] = {0x65000000, xy(70, 10), 0, xy(16, 16)};
+    fail |= forced_mask_case("opaque sprite", opaque_sprite, 4, 70, 10);
+    u32 add_page = 0xe1000000u | 10 | (2 << 7) | (1 << 5);   // B+F
+    commands(&add_page, 1);
+    u32 add_sprite[] = {0x67000000, xy(100, 10), 0, xy(16, 16)};
+    fail |= forced_mask_case("additive sprite", add_sprite, 4, 100, 10);
+    for (unsigned mode = 2; mode <= 3; mode++) {   // B-F, B+F/4
+        u32 page = 0xe1000000u | 10 | (2 << 7) | (mode << 5);
+        commands(&page, 1);
+        u32 sprite[] = {0x67000000, xy(130, 10), 0, xy(16, 16)};
+        fail |= forced_mask_case(mode == 2 ? "subtractive sprite" : "quarter sprite", sprite, 4, 130, 10);
+        u32 mono[] = {0x620000ff, xy(160, 10), xy(16, 16)};
+        fail |= forced_mask_case(mode == 2 ? "subtractive untextured" : "quarter untextured", mono, 3, 160, 10);
+    }
+    set_texpage(2, 10, 0);
+    u32 mixed[] = {0x620000ff, xy(10, 40), xy(8, 8), 0x67000000, xy(40, 10), 0, xy(16, 16)};
+    fail |= forced_mask_case("untextured and sprite in one half batch", mixed, 7, 40, 10);
+    return fail;
 }
 
 int main(void)
@@ -328,7 +484,8 @@ int main(void)
     gpu.vram=vram;
     renderer_init();
     unsigned shader=0;
-    assert(pica_init(&shader,4) && pica_game_begin(true));
+    assert(pica_init(&shader,4));
+    begin_with_reused_vram();
     pica_frame_started();
 
     // CPU movie scanout must see deferred fills AND newer GPU primitives.
@@ -496,7 +653,7 @@ int main(void)
     gpu.status=0; gpu.frameskip.set=0;
     area(0,0,1024,512,0,0);
     clear(); triangle(100,100,160,100,100,160); pixel(110,110,true);
-    pica_frame_ended();
+    finish_frame();
     for(int i=0;i<20;i++) {
         int x=600+(i%10)*16, y=300+(i/10)*100;
         pica_settle_rect(x,y,16,100);
@@ -513,7 +670,7 @@ int main(void)
     // screen back and kept the previous camera's characters).
     pica_open_frame=open_frame;
     clear(); triangle(300,300,360,300,300,360); pixel(310,310,true);
-    pica_frame_ended();
+    finish_frame();
     pica_settle_rect(296,296,64,64);
     for(int r=0;r<64;r++)for(int c=0;c<64;c++) vram[(296+r)*1024+296+c]=0x03e0; // PS1 green
     renderer_update_caches(296,296,64,64,0);
@@ -521,9 +678,9 @@ int main(void)
     assert(vram[310*1024+310]==0x03e0);
     pixel(310,310,false);
     pica_open_frame=NULL;
-    pica_frame_ended();
+    finish_frame();
     pica_game_end();
-    assert(pica_game_begin(true)); // buffer cleanup/reallocation
+    begin_with_reused_vram();
     atlas_refill();
     for (int mode = 0; mode < 2; ++mode) {
         pica_game_end();
@@ -531,6 +688,15 @@ int main(void)
         atlas_texture_changes(mode != 0);
     }
     puts("PICA texture changes under 2x2 eviction, both RTT modes: PASS");
+    pica_game_end();
+    assert(pica_game_begin(true));
+    additive_mask_overlap();
+    pica_game_end();
+    assert(pica_game_begin(true));
+    pica_frame_started();
+    int mask_fail = forced_mask_draws() | wrapped_fill_settle();
+    pica_frame_ended();
+    assert(!mask_fail);
     pica_exit();
     puts("polygon edges, size limits, presentation handoff and held frames: PASS");
     return 0;

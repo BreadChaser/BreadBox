@@ -25,6 +25,9 @@ static __attribute__((__noinline__, BB_MENU_SECTION("text"))) void scanout_clear
 		gfxSet3D(false);
 }
 
+BB_MENU_DATA u32 video_top_swaps;
+BB_MENU_DATA u32 video_top_swap_tick;
+
 bool __real_gspPresentBuffer(unsigned screen, unsigned swap,
 	const void *fb_a, const void *fb_b, u32 stride, u32 mode);
 
@@ -36,5 +39,10 @@ __attribute__((__noinline__, BB_MENU_SECTION("text"))) bool __wrap_gspPresentBuf
 		scanout_clear_screen(screen);
 		scanout_seeded |= mask;
 	}
-	return __real_gspPresentBuffer(screen, swap, fb_a, fb_b, stride, mode);
+	bool replaced = __real_gspPresentBuffer(screen, swap, fb_a, fb_b, stride, mode);
+	if (screen == GSP_SCREEN_TOP) {
+		__atomic_store_n(&video_top_swap_tick, (u32)svcGetSystemTick(), __ATOMIC_RELAXED);
+		__atomic_store_n(&video_top_swaps, video_top_swaps + 1, __ATOMIC_RELEASE);
+	}
+	return replaced;
 }

@@ -23,16 +23,30 @@ static unsigned char wire[200000];
 static size_t available, position;
 static char response[2048];
 static bool devnet_stopping(void) { return false; }
-static u64 osGetTime(void) { return 0; }
-static void svcSleepThread(int x) { (void)x; }
-static int recv(int fd, void *buf, size_t n, int flags) {
+static u64 elapsed_ms;
+static bool blocked, paced, wait_next;
+static unsigned writes, sleeps;
+static u64 osGetTime(void) { return elapsed_ms; }
+static void svcSleepThread(int x) { elapsed_ms += x/1000000; sleeps++; }
+static size_t timed_write(const void *p,size_t z,size_t n,FILE *f) {
+ if (paced) { assert(n<=65536); writes++; elapsed_ms+=20; }
+ return fwrite(p,z,n,f);
+}
+#define fwrite timed_write
+static int fake_recv(int fd, void *buf, size_t n, int flags) {
  (void)fd;(void)flags;
+ if (blocked || (paced && wait_next)) { wait_next=false; errno=EAGAIN; return -1; }
+ wait_next=paced;
  if (n>available-position) n=available-position;
  if (n>137) n=137; /* fragmented transport */
  memcpy(buf,wire+position,n); position+=n; return n;
 }
+#define recv fake_recv
 static void send_json(int fd,const char *json) { (void)fd; snprintf(response,sizeof(response),"%s",json); }
-'''+fn('static bool sd_path(')+'\n'+fn('static size_t json_quote(')+'\n'+src[src.index('static bool strip_force('):src.index('static bool file_command(')]+r'''
+'''+fn('static bool sd_path(')+'\n'+fn('static size_t json_quote(')+'\n'+src[src.index('static bool strip_force('):src.index('/* Older console tools')]+r'''
+#undef fwrite
+#undef recv
+#include "pull.inc"
 static void expect(bool ok) { assert((strstr(response,"\"ok\":true")!=NULL)==ok); }
 static void contents(const char *path,const char *text) {
  char buf[32]={0}; FILE *f=fopen(path,"rb"); assert(f); fread(buf,1,sizeof(buf)-1,f);fclose(f);assert(!strcmp(buf,text));
@@ -61,8 +75,15 @@ int main(void) {
  contents("sdmc:/roms/GBA/nested/test.gba","xy");
  put_file(1,"sdmc:/roms/GBA/nested/test.gba 2",(u8*)"zz",2,true);expect(false);
  for(unsigned i=0;i<sizeof(wire);i++)wire[i]=(i*7)&255;
+ blocked=true;
+ put_file(1,"sdmc:/roms/stall 10",wire,0,false);expect(false);
+ assert(elapsed_ms>15000 && elapsed_ms<=15002 && access("sdmc:/roms/stall.part",F_OK));
+ blocked=false;elapsed_ms=sleeps=0;paced=true;
  available=sizeof(wire);position=7;
  put_file(1,"sdmc:/anything/a.zip 200000",wire,7,false);expect(true);
+ assert(writes==4 && sleeps>1400 && elapsed_ms==sleeps+20*writes);
+ printf("fragmented put, synthetic clock: %u waits of 1 ms + %u serial writes of 20 ms for 200000 bytes\n",sleeps,writes);
+ paced=false;
  FILE *f=fopen("sdmc:/anything/a.zip","rb");assert(f);
  for(unsigned i=0;i<sizeof(wire);i++)assert(fgetc(f)==wire[i]);assert(fgetc(f)==EOF);fclose(f);
  put_file(1,"sdmc:/anything/zero 0",wire,0,false);expect(true);
@@ -74,6 +95,7 @@ int main(void) {
  sd_mutate(1,"rm","sdmc:/roms/GBA");expect(false);
  sd_mutate(1,"mv","sdmc:/anything/renamed\tsdmc:/anything/zero");expect(false);
  sd_mutate(1,"rm","sdmc:/anything/renamed");expect(true);
+ pull_tests();
  files_busy=true;
  put_file(1,"sdmc:/anything/blocked 3",(u8*)"abc",3,false);expect(false);
  assert(access("sdmc:/anything/blocked",F_OK));
@@ -83,5 +105,5 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory() as tmp:
  p=Path(tmp)/'test.c';p.write_text(program)
- subprocess.run(['cc','-Wall','-Werror','-Wno-misleading-indentation','-fsanitize=address,undefined','-g',str(p),'-o',tmp+'/test'],check=True)
+ subprocess.run(['cc','-Itests/app/dev','-Iplatform/3ds','-Wall','-Werror','-Wno-misleading-indentation','-fsanitize=address,undefined','-g',str(p),'-lcrypto','-o',tmp+'/test'],check=True)
  subprocess.run([tmp+'/test'],cwd=tmp,check=True)

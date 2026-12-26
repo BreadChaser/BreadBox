@@ -79,12 +79,15 @@ if (not shared_route(pause) or 'draw_settings(' in (r/'app/ui/components/bb_paus
 for need in ('bb_pause_present_top(', 'bb_pause_present_card('):
     if need not in emu_inc:
         bad.append('PS1 pause does not draw through ' + need)
-names = re.findall(r'"([^"]*)"', re.search(r'static const char \*const menu_names\[\] = \{(.*?)\};', emu, re.S)[1])
-shared = re.findall(r'"([^"]*)"', re.search(r'static const char \*const kind_name\[\]=\{(.*?)\};', pause, re.S)[1])
+words = dict(re.findall(r'^#define (UI_\w+) ("[^"]*")\s*$', (r/'include/breadbox/ui_words.h').read_text(), re.M))
+def spelled(table):   # a row's words may come from the shared words header
+    return re.sub(r'\bUI_\w+\b', lambda m: words[m[0]], table)
+names = re.findall(r'"([^"]*)"', spelled(re.search(r'static const char \*const menu_names\[\] = \{(.*?)\};', emu, re.S)[1]))
+shared = re.findall(r'"([^"]*)"', spelled(re.search(r'static const char \*const kind_name\[\]=\{(.*?)\};', pause, re.S)[1]))
 order = re.search(r'enum \{ (M_RESUME.*?) \};', emu, re.S)[1].replace(' ', '').split(',')
 # the PS1 finds its shared rows by name: every row both have must be spelled as the shared card spells it
 common = [n for n in names if n in shared]
-for want in ('Resume', 'Undo', 'Save postcard', 'Load postcard', 'Settings', 'Cheats', 'Reset game', 'Quit game'):
+for want in ('Resume', 'Undo', 'Save postcard', 'Load postcard', 'Settings', 'Cheats', 'Restart game', 'Quit game'):
     if want not in common:
         bad.append(f'PS1 row "{want}" is not spelled as the shared card spells it')
 if 'bb_pause_row_name(kind)' not in emu or 'strcmp(bb_pause_row_name(k), menu_names[item])' not in emu:

@@ -4,6 +4,10 @@
   python3 -I tools/cheats/pack.py <libretro-database checkout> <output directory>
   python3 -I tools/cheats/pack.py --nes-only <libretro-database checkout> <output directory> --nes-headers <catalogue.json>
 
+With --lint (before the other arguments) the packer also reports quality problems found in the source:
+control bytes in a final name, the same name and code listed twice, a name that documents a typed
+value with '?', and one-character placeholder names.
+
 Systems: ps1 (key = file name), gba and gb (Game Boy and Color): key = CRC-32 of the whole ROM (big endian), taken from the
 no-intro list of retail dumps, so a ROM hack or a modified file never gets a list made for the original.
 NES keys combine the No-Intro headerless (.unh) CRC of PRG and CHR with the verified cartridge layout.
@@ -305,21 +309,69 @@ def merge(lists):
     return [by_code[k] for k in order]
 
 
+# Windows-1252 C1 code points (0x80..0x9f) and the characters they name. The five undefined
+# positions (0x81, 0x8d, 0x8f, 0x90, 0x9d) are left out: a byte there is a stray byte that is kept
+# as its own value so a double-encoded UTF-8 sequence split on it still round-trips (see clean_name).
+CP1252_C1 = {
+    0x80: '\u20ac', 0x82: '\u201a', 0x83: '\u0192', 0x84: '\u201e', 0x85: '\u2026', 0x86: '\u2020',
+    0x87: '\u2021', 0x88: '\u02c6', 0x89: '\u2030', 0x8a: '\u0160', 0x8b: '\u2039', 0x8c: '\u0152',
+    0x8e: '\u017d', 0x91: '\u2018', 0x92: '\u2019', 0x93: '\u201c', 0x94: '\u201d', 0x95: '\u2022',
+    0x96: '\u2013', 0x97: '\u2014', 0x98: '\u02dc', 0x99: '\u2122', 0x9a: '\u0161', 0x9b: '\u203a',
+    0x9c: '\u0153', 0x9e: '\u017e', 0x9f: '\u0178',
+}
+CP1252_REV = {v: b for b, v in CP1252_C1.items()}
+
+
+def _repair_double_utf8(desc):
+    """One round of the double-encoded UTF-8 repair: re-encode the text as Windows-1252 (a stray C1
+    byte keeps its own value, so a split quote like "â€\x9d" reassembles) and re-decode as UTF-8.
+    Returns desc unchanged when it is not a clean single-byte text."""
+    raw = bytearray()
+    for ch in desc:
+        o = ord(ch)
+        if o < 0x80 or 0xa0 <= o <= 0xff:
+            raw.append(o)               # ASCII and Latin-1
+        elif 0x80 <= o <= 0x9f:
+            raw.append(o)               # a stray C1 byte, kept as itself
+        elif ch in CP1252_REV:
+            raw.append(CP1252_REV[ch])  # a Windows-1252 character (€, œ, …)
+        else:
+            return desc                 # not a single-byte text: leave it alone
+    try:
+        return bytes(raw).decode('utf-8')
+    except UnicodeDecodeError:
+        return desc
+
+
+def _normalize_c1(desc):
+    """A stray Windows-1252 byte read as a single-byte codec arrives as a C1 control character
+    (U+0080..U+009f): map the defined ones to their real characters, and drop the undefined ones and
+    every other C0/C1 control so no control byte reaches a packed title."""
+    out = []
+    for ch in desc:
+        o = ord(ch)
+        if 0x80 <= o <= 0x9f:
+            rep = CP1252_C1.get(o)
+            if rep:
+                out.append(rep)
+            # else: an undefined byte, dropped
+        elif o >= 0x20 and o != 0x7f:
+            out.append(ch)
+    return ''.join(out)
+
+
 def clean_name(desc):
-    """Upstream descriptions carry HTML entities ("&amp;") and double-encoded UTF-8 ("PokÃ\x83Â©mon"): both are repaired."""
+    """Upstream descriptions carry HTML entities ("&amp;") and double-encoded UTF-8 ("PokÃ\x83Â©mon",
+    "â€œ" for a smart quote): both are repaired. A stray Windows-1252 byte (the 0x9d that splits a
+    quote in half) is reassembled as part of a double-encoded sequence, or normalized/dropped when it
+    is not, so no control byte ever reaches a packed title."""
     desc = html.unescape(desc)
     for _ in range(4):
-        for codec in ('latin-1', 'cp1252'):
-            try:
-                fixed = desc.encode(codec).decode('utf-8')
-            except (UnicodeEncodeError, UnicodeDecodeError):
-                continue
-            if fixed != desc and '\ufffd' not in fixed:
-                desc = fixed
-                break
-        else:
+        fixed = _repair_double_utf8(desc)
+        if fixed == desc:
             break
-    return desc
+        desc = fixed
+    return _normalize_c1(desc)
 
 
 def load_name_fixes():
@@ -353,15 +405,59 @@ def build_blocks(entries):
 
 STATS = {'blocks': 0, 'max_block_text': 0, 'max_blocks': 0}
 
+# Quality problems found while packing, when --lint is on: (system, key label, issue, description).
+# Issue kinds: 'control' (a control byte in the final name), 'duplicate' (the same name and code
+# listed more than once), 'placeholder' (a name that documents a typed value with '?'), and
+# 'single-letter' (a one-character placeholder name).
+LINT = []
+LINT_ON = False
+
+
+def note_lint(system, key_label, issue, desc):
+    if LINT_ON:
+        LINT.append((system, key_label, issue, desc))
+
+
+def lint_report():
+    """-> a text summary of the quality problems found while packing, grouped by issue kind."""
+    counts = {}
+    for system, key_label, issue, desc in LINT:
+        counts[issue] = counts.get(issue, 0) + 1
+    if not LINT:
+        return 'lint: no problems'
+    lines = ['lint: %d problems' % len(LINT)]
+    for issue in sorted(counts):
+        lines.append('  %s: %d' % (issue, counts[issue]))
+    for system, key_label, issue, desc in LINT:
+        lines.append('  %s %s %s %s' % (system, key_label, issue, desc))
+    return '\n'.join(lines)
+
 
 def write_db(path, keylen, records, system=''):
     """records: list of (key bytes of keylen, entries). Equal entry lists share their blocks and table."""
     records.sort(key=lambda r: r[0])
     fixes = load_name_fixes()
-    def fixed(key, d):
-        return fixes.get((system, key.decode('utf-8') if system == 'ps1' else key.hex(), clean_name(d)), clean_name(d))
-    records = [(key, [(k, fixed(key, d), c) for k, d, c in entries if fixed(key, d) != '-']) for key, entries in records]   # "-" = left out
-    records = [r for r in records if r[1]]   # a game whose every entry was left out has no list
+    def key_label(key):
+        return key.decode('utf-8') if system == 'ps1' else key.hex()
+    clean = []
+    for key, entries in records:
+        label = key_label(key)
+        out = []
+        for k, d, c in entries:
+            if any(o < 0x20 or 0x7f <= o <= 0x9f for o in map(ord, d)):
+                note_lint(system, label, 'control', d)   # a stray byte the cleaner repairs
+            name = clean_name(d)
+            name = fixes.get((system, label, name), name)   # "-" = left out
+            if name == '-':
+                continue
+            if '?' in name:
+                note_lint(system, label, 'placeholder', name)
+            elif len(name) == 1:
+                note_lint(system, label, 'single-letter', name)
+            out.append((k, name, c))
+        if out:
+            clean.append((key, out))
+    records = clean
     count = len(records)
     index_off = 32
     data_off = index_off + count * (keylen + 8)
@@ -397,7 +493,10 @@ def pack_ps1(root, out):
             continue
         entries, seen = [], set()
         for desc, code in cht_entries(read_text(os.path.join(folder, f))):
-            if not code or '?' in code or not desc or (desc, code) in seen:
+            if not code or '?' in code or not desc:
+                continue
+            if (desc, code) in seen:
+                note_lint('ps1', f, 'duplicate', desc)
                 continue
             seen.add((desc, code))
             entries.append(('p', desc, code))
@@ -462,6 +561,11 @@ def pack_nintendo(root, out, systems, outname, classify, nes_keys=None):
     for key, lists in per_key.items():
         runnable = [e for e in lists if e[0] in 'cgnr']
         left_out += len(lists) - len(runnable)
+        seen_pairs = set()
+        for kind, desc, code in runnable:
+            if (desc, code) in seen_pairs:
+                note_lint(outname[:-4], key.hex(), 'duplicate', desc)
+            seen_pairs.add((desc, code))
         merged = merge(runnable)
         if merged:
             records.append((key, merged))
@@ -475,7 +579,10 @@ def pack_nintendo(root, out, systems, outname, classify, nes_keys=None):
 
 
 def main():
+    global LINT_ON
     args = sys.argv[1:]
+    LINT_ON = '--lint' in args
+    args = [a for a in args if a != '--lint']
     nes_only = '--nes-only' in args[:1]
     if nes_only:
         args = args[1:]
@@ -501,6 +608,8 @@ def main():
         print(pack_nintendo(root, out, ['Game Boy Advance'], 'gba.bbc', classify_gba))
         print(pack_nintendo(root, out, ['Game Boy', 'Game Boy Color'], 'gb.bbc', classify_gb))
     print('blocks: %(blocks)d, the largest block text %(max_block_text)d bytes, the most blocks in one game %(max_blocks)d' % STATS)
+    if LINT_ON:
+        print(lint_report())
 
 
 if __name__ == '__main__':

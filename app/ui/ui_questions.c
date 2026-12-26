@@ -12,6 +12,9 @@
 #ifdef __3DS__
 #include "r15_screens.h"
 #include "bottom_dim.h"
+#ifdef BB_HOME_IMAGE_BUILD
+#include "bb_pause_host_state.h"
+#endif
 #endif
 #include "settings_ui.h"
 #include "ui.h"
@@ -80,7 +83,7 @@ bool ui_confirm_action(const char *title, const char *message, const char *actio
 	return ui_confirm_choice(title, message, action, NULL, show_game);
 }
 
-// A tab's caption from a prompt like "A  Reset game": the words after the key.
+// A tab's caption from a prompt like "A  Restart game": the words after the key.
 static const char *confirm_label(const char *s, char key)
 {
 	if (s[0] == key && s[1] == ' ')
@@ -92,9 +95,14 @@ static const char *confirm_label(const char *s, char key)
 // A question with two tabs (or compact themed popup on 3DS), the safe answer chosen first:
 // left / right (or a tap) moves the choice, A answers the chosen one, B always says no.
 #ifdef __3DS__
+#ifdef BB_HOME_IMAGE_BUILD
+#define g_pick_bg (bb_pause_host_state_get()->pick_bg)
+#define g_pick_bg_ud (bb_pause_host_state_get()->pick_bg_ud)
+#else
 static void (*g_pick_bg)(void *);
 static void *g_pick_bg_ud;
 void ui_confirm_set_bg(void (*draw)(void *), void *ud) { g_pick_bg = draw; g_pick_bg_ud = ud; }
+#endif
 #endif
 typedef struct { const char *title, *message; ui_button_t tab[2]; int lit; } pick_t;
 static void pick_draw(void *ud)

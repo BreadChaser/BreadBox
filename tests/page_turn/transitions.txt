@@ -29,7 +29,7 @@ share       share-qr                 1  1
 share       share-help-credits       3  3
 share       share-touch              1  0
 dialogs     Quit_BreadBox?           1  0
-dialogs     Reset_game?              1  0
+dialogs     Restart_game?              1  0
 dialogs     Update_available         1  0
 dialogs     Could_not_start_game     1  0
 dialogs     Quit_left_confirm        1  0

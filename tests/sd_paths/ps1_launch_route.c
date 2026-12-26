@@ -20,6 +20,7 @@
 #include "history.h"
 #include "postcard_files.h"
 #include "ps1_real_saveid.h"
+#include "question_text.h"
 #include "safefile.h"
 #include <assert.h>
 #include <dirent.h>
@@ -74,10 +75,12 @@ void config_game_begin(const char *game)
 }
 bool cards_question(void) { card_questions++; return true; }
 static char shown_title[80];
+static char shown_body[384];
 void ui_confirm_ok(const char *title, const char *message, bool show_game)
 {
-	(void)message; (void)show_game;
+	(void)show_game;
 	snprintf(shown_title, sizeof shown_title, "%s", title);
+	snprintf(shown_body, sizeof shown_body, "%s", message);
 	refusals_shown++;
 }
 void dev_game_ended(bool ok) { (void)ok; ended++; }
@@ -463,6 +466,61 @@ static void test_ps1_toss_start(void)
 	puts("ps1-launch-route: PlayStation settled launch and Home Continue background recovery recover real Toss cuts PASS");
 }
 
+static void test_ownerless_launch(void)
+{
+	const char *save = "New Start", *disc = "sdmc:/roms/New Start.bin";
+	ps1_identity_t identity;
+	assert(ps1_identity_for_name(save, &identity));
+	char folder[512], id[600], file[600], name[PATH_LEN];
+	assert(bbp_game_folder_path(folder, sizeof folder, "PlayStation", "Renamed case", identity.tag));
+	snprintf(file, sizeof file, "%s/Slot 1/Postcard 1.state", folder);
+	snprintf(id, sizeof id, "%s/game.id", folder);
+	write_bytes(disc, "disc", 4);
+	write_bytes(file, "preserve this postcard", 22);
+
+	bool asked;
+	reset_counts();
+	bbp_launch_begin(0);
+	assert(!launch(disc, save, name, sizeof name, &asked));
+	assert(!asked && !confirms && refusals_shown == 1 && !strcmp(shown_title, "Could not start the game"));
+	assert(!strcmp(shown_body, Q_SAVE_OWNER_UNKNOWN) && file_is(file, "preserve this postcard", 22));
+	assert(access(id, F_OK) != 0);
+	ps1_launch_ended(false);
+	bbp_launch_end();
+
+	assert(!unlink(file));
+	write_bytes(id, "", 0);
+	reset_counts();
+	bbp_launch_begin(0);
+	assert(!launch(disc, save, name, sizeof name, &asked));
+	assert(!asked && refusals_shown == 1 && !strcmp(shown_body, Q_SAVE_OWNER_UNKNOWN));
+	assert(file_is(id, "", 0));
+	ps1_launch_ended(false);
+	bbp_launch_end();
+	assert(!unlink(id));
+
+	reset_counts();
+	bbp_launch_begin(0);
+	assert(launch(disc, save, name, sizeof name, &asked));
+	assert(asked && confirms == 1 && !refusals_shown && ps1_progress_active_dir() &&
+		!strcmp(ps1_progress_active_dir(), folder));
+	assert(file_is(id, "ps1:New Start", 13));
+	ps1_launch_ended(true);
+	bbp_session_end();
+	bbp_launch_end();
+
+	write_bytes(id, "ps1:Somebody Else", 17);
+	reset_counts();
+	bbp_launch_begin(0);
+	assert(launch(disc, save, name, sizeof name, &asked));
+	assert(asked && confirms == 1 && !refusals_shown && ps1_progress_active_dir() &&
+		strcmp(ps1_progress_active_dir(), folder));
+	assert(file_is(id, "ps1:Somebody Else", 17));
+	ps1_launch_ended(true);
+	bbp_session_end();
+	bbp_launch_end();
+}
+
 int main(void)
 {
 	const char *disc = "sdmc:/roms/Launch audit.bin";
@@ -566,6 +624,7 @@ int main(void)
 	test_older_copy_settings();
 	test_back_at_question();
 	test_ps1_toss_start();
+	test_ownerless_launch();
 	puts("ps1-launch-route: move at confirm, folder settings before load, a renamed start plays its confirmed name's folder, an unreadable folder refuses the start, end drops the route, damaged 0.9.5 card moves as it is");
 	return 0;
 }

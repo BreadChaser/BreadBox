@@ -42,6 +42,7 @@
 #define Q_OLD_SAVE_TAKEN_TITLE "Starting with a new save"
 #define Q_OLD_SAVE_TAKEN_BODY "Another copy of this game already uses the save in the old folder. This one starts fresh; that save is left as it is."
 #define Q_UNREADABLE_BODY "An older copy of this game's saves couldn't be read. Nothing was changed."
+#define Q_SAVE_OWNER_UNKNOWN "BreadBox could not verify who owns these saves. Keep the files and restore the save folder from a backup of this game."
 #define Q_PLAY "A  Play"
 #define Q_HOLD_TITLE "This game's saves need a look"
 #define Q_HOLD_BODY "A save change couldn't be checked. Nothing was lost. Put back an earlier copy to play."

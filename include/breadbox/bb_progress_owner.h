@@ -15,9 +15,10 @@ typedef enum {
 	BBP_FOLDER_FOUND
 } bbp_folder_result;
 typedef enum {
-	BBP_OWNER_UNREADABLE, /* a damaged or missing owner record leaves the folder unclaimed */
+	BBP_OWNER_UNREADABLE, /* a damaged owner record or read failure */
 	BBP_OWNER_OTHER,
-	BBP_OWNER_MATCH
+	BBP_OWNER_MATCH,
+	BBP_OWNER_MISSING
 } bbp_owner_result;
 
 
@@ -78,7 +79,8 @@ typedef struct bbp_folder_owner {
 	bool settled_plays;
 	/* Optional: the live folder this launch's preview found and settled moments ago. Looked at first (its owner record
 	 * read, its generation and pending work found finished) so the confirm does not search the system folder again;
-	 * anything else there falls back to the search. */
+	 * anything else there falls back to the search. In a first-publication request this points to the tagged name
+	 * the route found empty, and the publisher must verify it again before using it. */
 	const char *known_live;
 	/* Optional first-launch publisher for a verified empty owner. Returns 1 on success, 0 on I/O failure,
 	 * -1 when the player left the wait. It must finish using this request before returning. */
@@ -170,7 +172,10 @@ void bbp_launch_candidates(bool on);
 /* While on, an owner route's job (bbp_visit_owner) runs for every bbp_earlier_saves call, not only the first: the
  * adapter visits each owner a file can be. True: a job is pending (a launch's look), so there is something to visit. */
 bool bbp_owner_job_each(bool on);
-void bbp_launch_end(void);
+/* Clear the request and return the ownership warning if this launch found one. */
+const char *bbp_launch_end(void);
+/* Read the warning before clearing the request (PlayStation's in-launch card). */
+const char *bbp_launch_owner_warning(void);
 /* The Save Slots screen uses each adapter's own owner route: shell_op is the system's earlier_saves operation, which
  * builds the same owner spec its launch uses. For this one call bbp_earlier_saves runs job on the settled folder,
  * under the game's reservation (held for the whole job), instead of the Earlier saves list. -1: busy or not found. */

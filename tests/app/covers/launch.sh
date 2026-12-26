@@ -29,7 +29,7 @@ bool bb_launch_take_prepared(void);
 void bb_last_picture_release(void),shelf_kept_colors_seat(void);
 void video_gpu_idle(void),covers_release_gpu(void),music_unload(void),icons_release(void),shelf_release(void);
 void covers_release_logos(void),covers_kept_shelf_seat(void),shelf_scene_grain_release(void),statsview_release(void),ui_mark_release(void);
-void room_scene_release(void),room_hands_release(void),room_scene_tv_maps_release(void);
+void room_scene_release(void),room_hands_release(void),room_scene_tv_maps_release(void),bb_home_image_release(void),bb_ingame_image_release(void);
 bool home_release_cache(void);
 void bb_mem_probe(const char *,const bb_system_t *);
 void libui_release_menu(void),bb_whatsnew_exit(void);

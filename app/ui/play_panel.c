@@ -11,6 +11,7 @@
 #include "ui_play_controls.h"
 #include "ui_style.h"
 #include <stdlib.h>
+#include <string.h>
 
 BB_MENU_OBJECT;
 
@@ -40,6 +41,8 @@ int play_panel_cell(r15_play_panel *m, const char *icon, int glyph, const char *
 	return m->ncells++;
 }
 
+#include "components/play_counter.inc"
+
 /* ---- PlayStation / GBA: the frozen panel's slots as a play panel ---- */
 
 enum { OWNER_MENU = 6, OWNER_STICK = 7 };   /* ui_play_controls.c's private owners */
@@ -54,7 +57,7 @@ typedef struct {
 } play_model;
 
 /* A system whose slots carry a binding id (label NULL) says whether one is offered in play now: PlayStation's
- * Rewind only while its history is open, its New 3DS "Touch top" only when the player mapped it. Weak: all are. */
+ * Rewind only while its history is open. Weak: all are. */
 extern bool ui_play_slot_offered(int slot, int symbol, bool new_model) __attribute__((weak));
 
 static bool slot_shown(const ui_play_controls *p, int i)
@@ -64,10 +67,17 @@ static bool slot_shown(const ui_play_controls *p, int i)
 	return s->label || !ui_play_slot_offered || ui_play_slot_offered(i, s->symbol, p->layout.new_model);
 }
 
+/* The frozen GBA dispatcher consumes action. Its shared mappings carry
+ * the icon in symbol so the speed engine sees only one press. */
+static play_action_t slot_action(const ui_play_slot *s)
+{
+ return s->label && s->symbol ? (play_action_t)s->symbol : s->action;
+}
+
 static r15_pp_mark slot_mark(const ui_play_controls *p, int i, bool lit)
 {
 	const ui_play_slot *s = &p->layout.slots[i];
-	switch (s->action) {
+	switch (slot_action(s)) {
 	case PLAY_ACTION_FF_TOGGLE:
 	case PLAY_ACTION_FF_HOLD: return (r15_pp_mark){ "ff", R15_ACT_ICON_FF, "Faster", lit };
 	case PLAY_ACTION_REWIND_HOLD: return (r15_pp_mark){ "rewind", R15_ACT_ICON_REWIND, "Rewind", lit };
@@ -83,6 +93,7 @@ static void play_model_build(ui_play_controls *p, play_model *pm)
 	r15_play_panel *m = &pm->m;
 	play_panel_start(m);
 	pm->pen = p->layout.fps_mode != 2;
+	m->counter = p->layout.fps_mode == 1;
 	if (!pm->pen && p->layout.new_model && p->layout.left != m->mirrored) {
 		p->layout.left = m->mirrored;   /* legacy flag names the pad, opposite the bar */
 		ui_play_geometry(&p->layout);
@@ -120,7 +131,7 @@ static void play_model_light(const ui_play_controls *p, play_model *pm)
 	m->cells[PLAY_CELL_PAUSE].lit = p->owner == OWNER_MENU;
 	for (int c = 1; c < m->ncells; c++) {
 		int i = pm->cell_slot[c];
-		m->cells[c].lit = p->active == i || (p->layout.slots[i].action == PLAY_ACTION_FF_TOGGLE && p->ff_lit);
+		m->cells[c].lit = p->active == i || (slot_action(&p->layout.slots[i]) == PLAY_ACTION_FF_TOGGLE && p->ff_lit);
 	}
 	for (int k = 0; k < R15_PP_PARTS; k++)
 		if (pm->part_slot[k] >= 0) m->parts[k].lit = p->active == pm->part_slot[k];
@@ -149,7 +160,7 @@ void __wrap_ui_play_draw(ui_play_controls *p)
 	}
 	p->draws++;
 	play_model_light(p, pm);
-	r15_play_panel_draw(&pm->m);
+	play_panel_draw(&pm->m);
 }
 
 /* ui_play_poll's contract (owner, active, stick, menu, stats, pressed, dirty) on the pen panel's

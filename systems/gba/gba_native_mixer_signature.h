@@ -1,0 +1,98 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Every word, including each relative branch. The offsets are internal to
+ * the kernel or are taken only by the original dynarec. No ROM IDs. */
+#ifndef BB_GBA_MIXER_SIGNATURE_H
+#define BB_GBA_MIXER_SIGNATURE_H
+
+#define GBA_MIXER_CODE_reverb_four(X) \
+    X(0xe890001e) X(0xe0216081) X(0xe016600e) X(0x00226082) \
+    X(0x0016600e) X(0x00236083) X(0x0016600e) X(0x00246084) \
+    X(0x0016600e) X(0x1affffde) X(0xe00867e1) X(0xe00877e2) \
+    X(0xe1876426) X(0xe008b7e3) X(0xe00877e4) X(0xe187742b) \
+    X(0xe1c6b7ca) X(0xe18bb807) X(0xe00777ca) X(0xe1877826) \
+    X(0xe595c630) X(0xe585b630) X(0xe595b000) X(0xe4857004) \
+    X(0xe1b06944) X(0xe09669cb) X(0x42866028) X(0xe1a04864) \
+    X(0xe1b07944) X(0xe09779cc) X(0x42877028) X(0xe0974806) \
+    X(0xe1a0b86b) X(0xe1a0c86c) X(0xe1b06942) X(0xe09669cb) \
+    X(0x42866028) X(0xe1a02862) X(0xe1b07942) X(0xe09779cc) \
+    X(0x42877028) X(0xe0972806) X(0xe1a0b46b) X(0xe1a0c46c) \
+    X(0xe1b06943) X(0xe09669cb) X(0x42866028) X(0xe1a03863) \
+    X(0xe1b07943) X(0xe09779cc) X(0x42877028) X(0xe0973806) \
+    X(0xe1a0b86b) X(0xe1a0c86c) X(0xe1b06941) X(0xe09669cb) \
+    X(0x42866028) X(0xe1a01861) X(0xe1b07941) X(0xe09779cc) \
+    X(0x42877028) X(0xe0971806) X(0xe8a0001e) X(0xe2599004) \
+    X(0xcaffffbe)
+
+/* Closed clipping side path, 140 bytes before the four-sample loop.
+ * Its final store targets the data word immediately after these opcodes. */
+#define GBA_MIXER_CODE_reverb_clip(X) \
+    X(0xe1a07866) X(0xe0977007) X(0x7a000002) X(0xe3866901) \
+    X(0xe3c66dff) X(0x42466040) X(0xe0967006) X(0x712fff1e) \
+    X(0xe3866101) X(0xe3c665ff) X(0x42466501) X(0xe12fff1e) \
+    X(0xe1a06001) X(0xebfffff1) X(0xe1a01006) X(0xe1a06002) \
+    X(0xebffffee) X(0xe1a02006) X(0xe1a06003) X(0xebffffeb) \
+    X(0xe1a03006) X(0xe1a06004) X(0xebffffe8) X(0xe1a04006) \
+    X(0xe3a0e102) X(0xe18ee82e) X(0xe58fe000) X(0xea000010)
+
+#define GBA_MIXER_CODE_reverb_mono(X) \
+    X(0xe1d500d0) X(0xe0d710d1) X(0xe0800001) X(0xe0010390) \
+    X(0xe1a00441) X(0xe3100080) X(0x12800001) X(0xe4c50001) \
+    X(0xe2544001) X(0xcafffff5)
+
+#define GBA_MIXER_CODE_reverb_stereo(X) \
+    X(0xe19500d6) X(0xe1d510d0) X(0xe0800001) X(0xe19710d6) \
+    X(0xe0800001) X(0xe0d710d1) X(0xe0800001) X(0xe0010390) \
+    X(0xe1a004c1) X(0xe3100080) X(0x12800001) X(0xe7c50006) \
+    X(0xe4c50001) X(0xe2544001) X(0xcafffff0)
+
+#define GBA_MIXER_CODE_mix_four_samples(X) \
+    X(0xe8950283) X(0xe1b06c0a) X(0xe1b06c46) X(0x1020069b) \
+    X(0xe1b0680a) X(0xe1b06c46) X(0x1021169b) X(0xe1b0640a) \
+    X(0xe1b06c46) X(0x1027769b) X(0xe1b06c4a) X(0xe8b30400) \
+    X(0x1029969b) X(0xe8a50283) X(0xe25ee001) X(0x1affffef)
+
+#define GBA_MIXER_CODE_mix_halfwords(X) \
+    X(0xe1a065c2) X(0xe19060d6) X(0xe0060697) X(0xe1a06446) \
+    X(0xe19190f5) X(0xe0866009) X(0xe18160b5) X(0xe2855002) \
+    X(0xe0822008) X(0xe1550004) X(0xaa000004) X(0xe1520003) \
+    X(0xbafffff2)
+
+#define GBA_MIXER_CODE_mix_halfwords_reverse(X) \
+    X(0xe1a065c2) X(0xe19060d6) X(0xe0060697) X(0xe1a06446) \
+    X(0xe19190f5) X(0xe0866009) X(0xe18160b5) X(0xe2855002) \
+    X(0xe0422008) X(0xe1550004) X(0xaa000004) X(0xe1520003) \
+    X(0xcafffff2)
+
+#define GBA_MIXER_CODE_mix_halfwords_plain(X) \
+    X(0xe1a07422) X(0xe19170d7) X(0xe0080597) X(0xe1d070f0) \
+    X(0xe0877008) X(0xe0c070b2) X(0xe0822003) X(0xe2544001) \
+    X(0xcafffff6)
+
+#define GBA_MIXER_CODE_clip_halfwords(X) \
+    X(0xe0d030f2) X(0xe1a03343) X(0xe353007f) X(0xc3a0307f) \
+    X(0xe1530004) X(0xb1a03004) X(0xe4c13001) X(0xe2522001) \
+    X(0xcafffff6)
+
+#define GBA_MIXER_CODE_mix_halfwords_first(X) \
+    X(0xe1a065c2) X(0xe19060d6) X(0xe0060697) X(0xe1a06446) \
+    X(0xe18160b5) X(0xe2855002) X(0xe0822008) X(0xe1550004) \
+    X(0xaa000015) X(0xe1520003) X(0xbafffff4)
+
+#define GBA_MIXER_CODE_mix_packed_words(X) \
+    X(0xe1a065c2) X(0xe19060d6) X(0xe0060697) X(0xe1a06446) \
+    X(0xe1a06806) X(0xe1866826) X(0xe7919005) X(0xe0869009) \
+    X(0xe7819005) X(0xe2855004) X(0xe0822088) X(0xe1520003) \
+    X(0xb1550004) X(0xbafffff1)
+
+#define GBA_MIXER_CODE_mix_bytes_mono(X) \
+    X(0xe5956000) X(0xe0d300d1) X(0xe001009a) X(0xe3c118ff) \
+    X(0xe0816466) X(0xe2955101) X(0x3afffff9) X(0xe4856004) \
+    X(0xe2588004) X(0xcafffff5)
+
+#define GBA_MIXER_CODE_mix_bytes_stereo(X) \
+    X(0xe5956000) X(0xe5957630) X(0xe0d300d1) X(0xe001009a) \
+    X(0xe3c118ff) X(0xe0816466) X(0xe001009b) X(0xe3c118ff) \
+    X(0xe0817467) X(0xe2955101) X(0x3afffff6) X(0xe5857630) \
+    X(0xe4856004) X(0xe2588004) X(0xcafffff0)
+
+#endif

@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <zlib.h>
 #include "bb_save.h"
 #include "bb_bios.h"
 #include "gba_state_bios.h"
@@ -368,6 +369,96 @@ static void check_unavailable_memory(void)
 	puts("PASS: GBA defers a redundant BIOS copy and reports allocation failure at boot or preflight");
 }
 
+/* The gba/ folder of the BIOS folder: Automatic falls back to gba_bios.bin there, and a choice made in Settings
+ * (Settings tells the file's path) reads its own file, whatever it is called. */
+static void put_image(const char *path, const unsigned char *image)
+{
+	FILE *f = fopen(path, "wb");
+	assert(f && fwrite(image, 1, GBA_BIOS_SIZE, f) == GBA_BIOS_SIZE && !fclose(f));
+}
+static void check_gba_folder(void)
+{
+	assert(!mkdir("gba", 0777));
+	const uint32_t crc_b = (uint32_t)crc32(0, image_b, GBA_BIOS_SIZE);
+	assert(!unlink(bios_path));
+	put_image("gba/gba_bios.bin", image_a);
+	put_image("gba/custom.bin", image_b);
+	gba_state_bios_session();
+	assert(__wrap_load_bios((char *)bios_path) == 0 && !memcmp(bios_rom, image_a, GBA_BIOS_SIZE) && !gba_state_bios_launch_failed());
+	gba_state_bios_session();
+	gba_state_bios_request(crc_b);
+	gba_state_bios_request_file("gba/custom.bin");
+	assert(__wrap_load_bios((char *)bios_path) == 0 && !memcmp(bios_rom, image_b, GBA_BIOS_SIZE) && !gba_state_bios_launch_failed());
+	/* a file that is not the chosen contents is never loaded, and the flat file is not a stand-in for a choice */
+	put_image("gba/custom.bin", image_a);
+	gba_state_bios_session();
+	gba_state_bios_request(crc_b);
+	gba_state_bios_request_file("gba/custom.bin");
+	assert(__wrap_load_bios((char *)bios_path) == -1 && gba_state_bios_launch_failed());
+	gba_state_bios_session();
+	gba_state_bios_request(crc_b);
+	gba_state_bios_request_file("gba/missing.bin");
+	assert(__wrap_load_bios((char *)bios_path) == -1 && gba_state_bios_launch_failed());
+	assert(!unlink("gba/gba_bios.bin") && !unlink("gba/custom.bin") && !rmdir("gba"));
+	write_image(image_a);
+	gba_state_bios_session();
+}
+
+/* A state made with a file of the gba/ folder is restored from it while the session runs another BIOS: Automatic with a
+ * different gba_bios.bin, the built-in one, or a state made with gba/gba_bios.bin beside a different flat one. */
+static void restore_with(uint32_t choice, const char *file, const unsigned char *state, uint32_t saved_crc)
+{
+	gba_state_bios_session();
+	gba_state_bios_request(choice);
+	gba_state_bios_request_file(file);
+	if (__wrap_load_bios((char *)bios_path)) memcpy(bios_rom, open_gba_bios_rom, sizeof(bios_rom));
+	const char *why = NULL;
+	assert(gba_state_bios_prepare(state, core_size, &why) == GBA_STATE_BIOS_USE_FILE && !why);
+	gba_state_bios_clear();
+	(void)saved_crc;
+}
+static void check_gba_folder_states(void)
+{
+	assert(!mkdir("gba", 0777));
+	const uint32_t crc_b = (uint32_t)crc32(0, image_b, GBA_BIOS_SIZE);
+	unsigned char state[36000];
+	core_size = make_state(state);
+	write_image(image_a);
+	put_image("gba/custom.bin", image_b);
+	gba_state_bios_session();
+	gba_state_bios_request(crc_b);
+	gba_state_bios_request_file("gba/custom.bin");
+	assert(__wrap_load_bios((char *)bios_path) == 0 && !memcmp(bios_rom, image_b, GBA_BIOS_SIZE));
+	gba_state_bios_stamp(state, core_size);
+	restore_with(BB_BIOS_AUTOMATIC, NULL, state, crc_b);   /* the flat file is another BIOS */
+	restore_with(BB_BIOS_BUILTIN, NULL, state, crc_b);
+	assert(!unlink(bios_path));
+	restore_with(BB_BIOS_AUTOMATIC, NULL, state, crc_b);   /* no flat file at all */
+	/* gone from the folder: refused, not loaded under the wrong BIOS */
+	assert(!unlink("gba/custom.bin"));
+	gba_state_bios_session();
+	if (__wrap_load_bios((char *)bios_path)) memcpy(bios_rom, open_gba_bios_rom, sizeof(bios_rom));
+	const char *why = NULL;
+	assert(gba_state_bios_prepare(state, core_size, &why) == GBA_STATE_BIOS_REFUSE && why);
+	/* the same name in both folders with other contents: the state needs the one in gba/ */
+	write_image(image_a);
+	put_image("gba/gba_bios.bin", image_b);
+	gba_state_bios_session();
+	gba_state_bios_request(crc_b);
+	gba_state_bios_request_file("gba/gba_bios.bin");
+	assert(__wrap_load_bios((char *)bios_path) == 0 && !memcmp(bios_rom, image_b, GBA_BIOS_SIZE));
+	gba_state_bios_stamp(state, core_size);
+	restore_with(BB_BIOS_AUTOMATIC, NULL, state, crc_b);
+	/* a regular file where gba/ should be is no folder: Automatic starts built-in without a refusal */
+	assert(!unlink("gba/gba_bios.bin") && !rmdir("gba") && !unlink(bios_path));
+	put_image("gba", image_a);
+	gba_state_bios_session();
+	assert(__wrap_load_bios((char *)bios_path) == -1 && !gba_state_bios_launch_failed());
+	assert(!unlink("gba"));
+	write_image(image_a);
+	gba_state_bios_session();
+}
+
 int main(int argc, char **argv)
 {
 	assert(argc == 2 && !chdir(argv[1]));
@@ -402,6 +493,8 @@ int main(int argc, char **argv)
 	assert(bios_opens == before_rewind);
 	assert(bb_save_end(false));
 
+	check_gba_folder();
+	check_gba_folder_states();
 	check_release_parity();
 	check_changed_file(REPLACE);
 	check_changed_file(REMOVE);

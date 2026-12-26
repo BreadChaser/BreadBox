@@ -174,7 +174,7 @@ When `top_mode = room`, BreadBox checks the active theme folder for:
 
 ## In-Game Bottom Screen Auto-Dim
 
-`Settings → Customize → Auto-dim bottom` (enabled by default) dims the bottom touch screen in every game (PlayStation, Game Boy Advance, Game Boy, Game Boy Color, NES and SNES) after 15 seconds without a touch. A touch on an awake screen does what it does awake; the touch that lands on a dimmed screen only wakes it (no button, no Menu) and stays hidden from the game until the finger lifts. Every touch restarts the timer; a notice, a new game and a return from HOME, the lid or the pause card restart it too. While dimmed the bottom screen is redrawn only when something on it changes.
+`Settings → Customize → Auto-dim bottom` dims the bottom touch screen after 15 seconds without a touch. Auto (the default) leaves it off for PlayStation and on for every other system. A touch on an awake screen does what it does awake; the touch that lands on a dimmed screen only wakes it (no button, no Menu) and stays hidden from the game until the finger lifts. Every touch restarts the timer; a notice, a new game and a return from HOME, the lid or the pause card restart it too. While dimmed the bottom screen is redrawn only when something on it changes.
 
 ## Validating a Theme on Your Computer
 

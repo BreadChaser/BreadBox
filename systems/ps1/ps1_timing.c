@@ -9,7 +9,7 @@ void __real_Apply_Hacks_Cdrom(void);
 // frame: games ran 0.3% off the console and DuckStation (566,121 cycles), and
 // on the 59.83 Hz 3DS screen the pacer dropped a frame about every 6 seconds.
 // The core's own frame code is unchanged; only its setting is chosen here.
-BB_MENU_CODE void __wrap_Apply_Hacks_Cdrom(void)
+BB_FRAME_CODE(ps1) __attribute__((noinline)) void __wrap_Apply_Hacks_Cdrom(void)
 {
 	__real_Apply_Hacks_Cdrom();
 	Config.hacks.fractional_Framerate = 1;

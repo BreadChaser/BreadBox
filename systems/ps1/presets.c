@@ -14,6 +14,7 @@
 #include "presets.h"
 #include "cold_code.h"
 #include "ps1_pad.h"
+#include "ps1_disc_serial.h"
 #include "app_main.h"
 #include <ctype.h>
 #include <dirent.h>
@@ -534,7 +535,7 @@ void game_presets_core_log(const char *message)
 		ps1_pad_settle();
 	}
 
-	if (strncmp(message, "using cycle_multiplier_override", 31))
+	if (ps1_core_line(message, "using cycle_multiplier_override", 31))
 		return;
 	core_clock = true;
 	cached_model = -1;

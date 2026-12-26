@@ -13,6 +13,7 @@ static atomic_bool blocked;
 static unsigned drops;
 void log_printf(const char *fmt, ...) { (void)fmt; }
 bool bbg_folder_save_name(const char *dir, char out[BBG_SAVE_NAME]) { (void)dir; (void)out; return false; }
+void bbg_owner_id_drop(void) {}
 void bbg_lease_drop(const char *owner, uint32_t token)
 {
 	assert(!strcmp(owner, "0123456789abcdef") && token == drops + 1);

@@ -19,7 +19,7 @@ static double frame_start;
 extern void retro_set_run_guard(bool (*guard)(void));
 static double now(void) {struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return ts.tv_sec+ts.tv_nsec*1e-9;}
 static bool guard(void) {return now()-frame_start>2.0;}
-static uint32_t video_hash=2166136261u,audio_hash=2166136261u;
+static uint32_t right_hash=2166136261u,video_hash=2166136261u,audio_hash=2166136261u;
 static uint64_t samples,nonzero;
 
 #ifdef BASELINE
@@ -64,10 +64,15 @@ static void video(const void*p,unsigned w,unsigned h,size_t pitch) {
  callbacks++;
  if(getenv("AUDIT")) {
   unsigned differences=0;
+  bool stereo=strength && gba_stereo_valid();
   for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++) {
    uint16_t c=((const uint16_t*)((const char*)p+y*pitch))[x];
    video_hash=(video_hash^c)*16777619u;
-   if(strength && gba_stereo_valid()) differences+=c!=right[y*240+x];
+   if(stereo) {
+    uint16_t r=right[y*240+x];
+    right_hash=(right_hash^r)*16777619u;
+    differences+=c!=r;
+   }
   }
   distinct+=differences>0;valid+=gba_stereo_valid();changed+=differences;
  }
@@ -121,12 +126,22 @@ jit=atoi(argv[1]);unsigned frames=atoi(argv[3]);
  retro_set_audio_sample(sample);retro_set_input_poll(poll);retro_set_input_state(input);retro_init();
 #endif
  if(!retro_load_game(&game))return 7;
- video_hash=audio_hash=2166136261u;samples=nonzero=callbacks=0;
+ distinct=valid=changed=0;
+ right_hash=video_hash=audio_hash=2166136261u;samples=nonzero=callbacks=0;
  if(out)out=freopen(prefix,"wb",out);
  if(pcm)pcm=freopen(getenv("AUDIO_OUT"),"wb",pcm);
 #endif
  if(argc>7 && strcmp(argv[7],"-")) {FILE*f=fopen(argv[7],"rb");if(f){fread(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM),1,retro_get_memory_size(RETRO_MEMORY_SAVE_RAM),f);fclose(f);}}
- if(argc>8 && strcmp(argv[8],"-")) {FILE*f=fopen(argv[8],"rb");if(f){size_t n=retro_serialize_size();void*p=malloc(n);if(fread(p,1,n,f)!=n || !retro_unserialize(p,n))return 5;free(p);fclose(f);}}
+ if(argc>8 && strcmp(argv[8],"-")) {
+  FILE *f=fopen(argv[8],"rb");
+  if(!f)return 4;
+  size_t n=retro_serialize_size();
+  void *p=malloc(n);
+  bool ok=p && fread(p,1,n,f)==n && retro_unserialize(p,n);
+  free(p);
+  fclose(f);
+  if(!ok)return 5;
+ }
  if (!!dynarec_enable != !!jit) {fprintf(stderr,"Wrong cold-load engine\n");return 6;}
  printf("cold_load_engine=%s\n",jit?"ARM dynarec":"interpreter");
  gba_stereo_config(right,strength);
@@ -138,12 +153,20 @@ jit=atoi(argv[1]);unsigned frames=atoi(argv[3]);
 #else
  retro_run();
 #endif
-if(now()-frame_start>2.0) {fprintf(stderr,"GUARD frame=%u callbacks=%u\n",frame,callbacks);break;}}
+if(now()-frame_start>2.0) {fprintf(stderr,"GUARD frame=%u callbacks=%u\n",frame,callbacks);return 9;}}
  clock_gettime(CLOCK_MONOTONIC,&ts);printf("wall_ms_per_frame=%.6f\n",(ts.tv_sec+ts.tv_nsec*1e-9-start)*1000/frames);if(out)fclose(out);
  printf("distinct=%u valid=%u changed_pixels=%u callbacks=%u\n",distinct,valid,changed,callbacks);
+ if(strength && getenv("AUDIT"))printf("right=%08x\n",right_hash);
  printf("frames=%u video=%08x audio=%08x samples=%llu nonzero=%llu\n",frames,video_hash,audio_hash,(unsigned long long)samples,(unsigned long long)nonzero);
  if(getenv("SAVE_OUT")){FILE*f=fopen(getenv("SAVE_OUT"),"wb");if(f){fwrite(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM),1,retro_get_memory_size(RETRO_MEMORY_SAVE_RAM),f);fclose(f);}}
- if(argc>9 && strcmp(argv[9],"-")){size_t n=retro_serialize_size();void*p=malloc(n);if(retro_serialize(p,n)){FILE*f=fopen(argv[9],"wb");fwrite(p,1,n,f);fclose(f);}free(p);}
+ if(argc>9 && strcmp(argv[9],"-")) {
+  size_t n=retro_serialize_size();
+  void *p=malloc(n);
+  FILE *f=p && retro_serialize(p,n) ? fopen(argv[9],"wb") : NULL;
+  bool ok=f && fwrite(p,1,n,f)==n;
+  free(p);
+  if(!f || fclose(f) || !ok)return 8;
+ }
  unsigned long long profile[20];retro_profile_read(profile);printf("PROFILE");for(unsigned i=0;i<20;i++)printf(" %llu",profile[i]);puts("");
 if(getenv("REQUIRE_JIT")) {
  extern unsigned char *rom_translation_cache,*ram_translation_cache,*rom_translation_ptr,*ram_translation_ptr;

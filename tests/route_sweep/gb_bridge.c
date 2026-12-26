@@ -42,6 +42,7 @@ void bb_profile_open_game(bb_profile *p, const bbp_game *g, const char *sec,
 }
 bool bb_profile_change(bb_profile *p, unsigned i, int dir) { (void)p; (void)i; (void)dir; return false; }
 bool bb_profile_clear(bb_profile *p, unsigned i) { (void)p; (void)i; return false; }
+bool bb_profile_set(bb_profile *p, unsigned i, int v) { (void)p; (void)i; (void)v; return false; }
 const char *bb_profile_source(const bb_profile *p, unsigned i) { (void)p; (void)i; return ""; }
 const char *bb_gb_source_label(const char *src) { (void)src; return ""; }
 void bb_controls_device_open(bb_controls *c, const char *s, const char *k, bool r) { (void)c; (void)s; (void)k; (void)r; }
@@ -52,7 +53,46 @@ void bb_gb_retro_config(bb_retro_desc *d, const bb_retro_core *c) { (void)d; (vo
 bool bb_gb_retro_gray_file(const char *d) { (void)d; return false; }
 void bb_gb_retro_palette(bb_retro_desc *d, unsigned p) { (void)d; (void)p; }
 void bb_gb_retro_session(bb_launch *l) { (void)l; }
-bool bb_gb_loaded_caption(bb_gb_caption *c) { if (c) memset(c, 0, sizeof *c); return false; }
+static bb_gb_caption loaded_caption;
+bool bb_gb_loaded_caption(bb_gb_caption *c) { *c = loaded_caption; return true; }
+
+#ifdef BB_LAUNCH_PUBLISH_TEST
+int gb_boxart_candidates(const char *path, const char *code, char out[][BOXART_NAME], int max)
+{
+	(void)path; (void)code; (void)out; (void)max; abort();
+}
+static int visit_slot(const bbg_game *owner, const bbp_game *game, void *ctx)
+{
+	(void)owner; (void)game; (void)ctx;
+	return 0;
+}
+static int check_slot(const bb_system_t *sys, const char *path, unsigned request)
+{
+	if (!loaded_keys || !sys->shell->slot_after_open) abort();
+	bbp_visit_owner(sys->shell->earlier_saves, path, visit_slot, NULL, false);
+	return request ? BBG_CHANGED : 0;
+}
+
+bool gb_bridge_loaded_start(const char *path, unsigned request)
+{
+	unsigned char bytes[32768];
+	FILE *file = fopen(path, "rb");
+	if (!file || fread(bytes, 1, sizeof bytes, file) != sizeof bytes || fclose(file)) abort();
+	bb_gb_caption_read(bytes, &loaded_caption);
+	bb_entry entry = {0};
+	bb_gb_title_from_path(path, entry.title, sizeof entry.title);
+	bb_loaded_slot slot = {check_slot, request, 0};
+	bb_launch launch = {.path=path, .entry=&entry, .loaded_slot=&slot};
+	char sampled[BB_KEY_LEN], folder[512];
+	if (!bb_gb_key_from_bytes(bytes, sizeof bytes, sampled) ||
+	    !bb_gb_storage_key(bytes, sizeof bytes, launch.id.key, &launch.id.crc)) abort();
+	bbp_launch_begin(request);
+	bool ok = resolve_progress(&launch, sampled, folder, sizeof folder);
+	bbp_launch_end();
+	if (loaded_keys || (request && slot.refusal != BBG_CHANGED)) abort();
+	return ok;
+}
+#endif
 bool bb_gb_blob_load(char *e, size_t c) { (void)e; (void)c; return false; }
 void bb_gb_blob_unload(void) {}
 void bb_gb_mem_open(void *b, size_t n) { (void)b; (void)n; }
@@ -125,6 +165,7 @@ bool gb_bridge_make_rom(const char *path, const char *title, unsigned char seed,
 	return true;
 }
 
+bool gb_bridge_slot_header(const char *path, unsigned char *out) { return bb_system_gb.shell->slot_cart_header(path,out); }
 void gb_bridge_plan_scope(bool open) { bb_system_gb.shell->plan_scope(open); }
 bool gb_bridge_plan_path(const char *path, bb_move_plan *out) { return bb_system_gb.shell->plan_path(path, out); }
 int gb_bridge_move_path(const char *path) { return bb_system_gb.shell->move_path(path); }
@@ -132,12 +173,18 @@ bool gb_bridge_settings_route(const char *path) { return bb_system_gb.shell->set
 /* The player's own start of the game (a launch route, not Setup's batch): where a question is asked. 0/2/3 as move_path. */
 int gb_bridge_launch_route(const char *path)
 {
+ char folder[512];
+ return gb_bridge_launch_folder(path,folder);
+}
+
+int gb_bridge_launch_folder(const char *path,char folder[512])
+{
 	bb_content_id sampled = {0}, full = {0};
 	bb_gb_caption caption;
-	char folder[512], title[128];
+	char title[128];
 	if (!path || !gb_resolve_batch(path, &sampled, &full, &caption)) return 3;
-	path_stem(path, title, sizeof title);
-	switch (progress_route(folder, sizeof folder, full.key, sampled.key, NULL, title, &caption, true, false)) {
+	bb_gb_title_from_path(path, title, sizeof title);
+	switch (progress_route(folder, 512, full.key, sampled.key, NULL, title, &caption, true, false)) {
 	case BBP_ROUTE_NEW: return 0;
 	case BBP_ROUTE_LEGACY: return 2;
 	default: return 3;

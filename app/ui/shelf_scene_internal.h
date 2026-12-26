@@ -80,7 +80,14 @@ typedef struct shelf_scene_res {
 } shelf_scene_res;
 extern shelf_scene_res shelf_scene_state;
 extern C3D_Mtx shelf_scene_view_saved;   // around rotated text and artwork
-typedef struct { C3D_Tex tex; C3D_RenderTarget *rt; int size; unsigned who, tier; } shelf_scene_back;
+typedef struct {
+	C3D_Tex tex, scan;
+	C3D_RenderTarget *rt;
+	int size, width, height;
+	unsigned who, tier, checked, generation;
+	bool looked;
+} shelf_scene_back;
+extern int shelf_auto_face;
 extern shelf_scene_back shelf_scene_case_back;   // the held case's back (back_bake)
 extern const theme_room_t *shelf_scene_room;
 extern const shelf_view *shelf_scene_view;
@@ -91,6 +98,7 @@ extern const shelf_view *shelf_scene_view;
 static inline bool in_room(void) { const room_file *f = room_scene_file(); return f && room_case_sections(f) > 0; }
 bool shelf_scene_live(void);     // the Room's shelf scene can be read: Room look, view, made, camera seeded, room file (shelf_scene.c)
 void shelf_scene_forget(void);   // shelf_scene_release: no view, launch, cells or seeded camera left
+void shelf_scene_clear_pre_draw(void);   // restore video_pre_draw if chained to shelf_scene.c pre_draw
 // shelf_pulled_box and shelf_scene_hands for the scene's own per-frame callers (inlined, as before the split)
 static inline const shelf_box *shelf_scene_pulled(const shelf_view *v)
 {
@@ -152,15 +160,15 @@ int shelf_scene_cells_needed(const shelf_row *row);
 // The boxes of one shelf flowed through its cubbies (room_case_plan): in order, a cubby
 // takes boxes until it is full; with more boxes than the cubbies hold they share them
 // evenly and each cubby's boxes slide behind its uprights (the UI mock's window).
-#define FLOW_MAX 1024
 typedef struct shelf_scene_flow {
 	int row, n, k, first;
 	unsigned layout;
 	const shelf_box *base;
 	float cam_lo, cam_hi;               // cached viewport limits, mm (one cubby per system)
 	float cw[ROOM_CUBBIES];              // mm of boxes in each cubby
-	unsigned char cub[FLOW_MAX];         // a box's cubby (of the shelf's)
-	float lx[FLOW_MAX];                  // its centre from the cubby's inside left
+	int capacity;
+	unsigned char *cub;         // a box's cubby (of the shelf's)
+	float *lx;                  // its centre from the cubby's inside left
 } shelf_scene_flow;
 extern shelf_scene_flow shelf_scene_flowed;
 
@@ -182,6 +190,7 @@ static inline u32 hashc(const char *s)
 	for (; *s; s++) h = (h ^ (u8)*s) * 16777619u;
 	return h;
 }
+static inline unsigned back_who(const shelf_box *b) { return (hashc(b->key) * 31u + (unsigned)b->cover) * 31u + (unsigned)b->row; }
 // text in the scene, at the scene's depth (shared text sits at 0.7)
 static inline float text_px(float px) { return px / 30.0f; }
 static inline float text_w(float px, const char *s)

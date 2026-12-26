@@ -109,14 +109,19 @@ def load_regions(app_elf, modules_json=None):
                 'end': end,
                 'elf': resolve_path(tree, img['elf']),
                 'map': resolve_path(tree, img['map']),
+                'rev': img.get('rev'),
                 'syms': None,
             })
+        app_rev = data.get('app_rev')
+    else:
+        app_rev = None
     regions.insert(0, {
         'label': 'app',
         'base': app_range[0],
         'end': app_range[1],
         'elf': app_elf,
         'map': app_elf.with_suffix('.map'),
+        'rev': app_rev,
         'syms': None,
     })
     return regions

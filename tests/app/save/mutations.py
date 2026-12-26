@@ -55,7 +55,7 @@ card_muts={
  'card 2 in place': ('	str[0] = 0;               // the core', '	(void)0;               // the core'),
  'directory unchecked': ('	for (int f = 0; f < 16; f++) {\n		u8 x = 0;', '	for (int f = 0; f < 1; f++) {\n		u8 x = 0;'),
  'damaged plays on': ('	srm_locked = srm_trouble != CARD_TROUBLE_NONE;\n	srm_dirty = r == CARD_UNSAVED;   // never', '	srm_locked = srm_trouble == CARD_TROUBLE_MEMORY;\n	srm_dirty = r == CARD_UNSAVED;   // never'),
- 'no pin before format': ('	if (history_add(h->group, HIST_CARD_PIN, h->ext, old, size))', '	if (0)'),
+ 'no pin before format': ('	return history_add(h->group, HIST_CARD_PIN, h->ext, old, size);', '	return false;'),
  'no session copy': ('	history_card_start(h->group, h->ext, data, size);', '	(void)0;'),
  'later day copy kept': ('		twin_day |= e->kind == HIST_CARD_DAY && j > i && day_of(all[j].when) == day_of(e->when);', '		twin_day |= e->kind == HIST_CARD_DAY && j < i && day_of(all[j].when) == day_of(e->when);'),
  'ring unbounded': ('hist_entry_t *victim = state_ring_victim(&states, added);', 'hist_entry_t *victim = NULL;'),

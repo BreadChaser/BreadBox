@@ -1,9 +1,9 @@
 /* Atlas victim search helpers; 2x2 searches use ARMv6 assembly on 3DS. */
 #define PICA_ATLAS_VICTIM_INTERFACE_ONLY
 #include "../../core/plugins/gpu_pica/atlas_victim.h"
+#include "../../include/breadbox/cold_code.h"
 
 #ifdef __3DS__
-#include "../../include/breadbox/cold_code.h"
 #define ATLAS_COLD_SEC BB_MENU_CODE
 #define ATLAS_HOT_SEC __attribute__((section(".bb_hot.text.ps1_atlas_scan_u32")))
 #else
@@ -46,7 +46,7 @@ ATLAS_HOT_SEC void ps1_atlas_fill_u32_rect(uint32_t m[PICA_ATLAS_CELLS][PICA_ATL
 	}
 }
 
-ATLAS_COLD_SEC void ps1_atlas_fill_u64_rect(uint64_t m[PICA_ATLAS_CELLS][PICA_ATLAS_CELLS],
+BB_FRAME_CODE(ps1) __attribute__((noinline)) void ps1_atlas_fill_u64_rect(uint64_t m[PICA_ATLAS_CELLS][PICA_ATLAS_CELLS],
 	int ox, int oy, int ocw, int och, uint64_t v)
 {
 	for (int y = oy; y < oy + och; y++)

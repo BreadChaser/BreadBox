@@ -2,6 +2,9 @@
 #define SETTINGS_NAV_TEST
 #define main bottom_screen_checks
 #include "../app/host/check.c"
+#ifdef PSX3D_PS1_OVERCLOCK_PRESETS
+int ps1_core_line(const char *message, const char *wanted, size_t n) { return strncmp(message, wanted, n); }   /* no disc here */
+#endif
 #undef main
 bool rewind_active(void) { return false; }
 bool rewind_start(void) { return false; }

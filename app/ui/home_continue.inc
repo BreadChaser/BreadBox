@@ -88,7 +88,7 @@ bool cont_poll(void)
    else shell->continue_capture(j->title,cached?j->save:NULL,&j->moved);
   }
   j->pixels=malloc(BB_PICTURE_W*BB_PICTURE_H*2);
-  if(!bb_index_defer_low(cont_probe,j)){
+  if(!bb_home_continue_defer(j)){
    if(j->moved.release)j->moved.release(j->moved.data);
    free(j->pixels);free(j);return changed;
   }
@@ -96,9 +96,7 @@ bool cont_poll(void)
  }
  return changed;
 }
-// Boot: the one kept Continue picture sits low in the heap, not in a fresh block per game (split the Old's heap).
-BB_MENU_CODE void home_continue_init(void)
-{if(!continue_pixels)continue_pixels_fixed=(continue_pixels=malloc(BB_PICTURE_W*BB_PICTURE_H*2))!=NULL;}
+// home_continue_init() lives in room_home_stub.c so the boot buffer stays pinned across home.bbh unloads.
 // Called after index shutdown, never on a Library/Settings visit. A timed-out
 // shutdown may still own a callback: cancel it but leave its buffers/map alive.
 static __attribute__((noinline, section(".bb_menu.text.cont_request_stop")))

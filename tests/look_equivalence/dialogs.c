@@ -81,17 +81,17 @@ int main(int argc,char **argv)
  assert(!FT_New_Face(ft,getenv("PSX3D_BODY_FONT"),0,&body_face));
  config_reset_defaults();g_cfg.theme=theme_from_saved_id(argv[1]);
  test_session_active=true;
- host_text_begin();ui_dialog_draw("Reset game?",NULL,"Restart?",NULL,0);host_text_on=false;
+ host_text_begin();ui_dialog_draw("Restart game?",NULL,"Restart?",NULL,0);host_text_on=false;
  int body=host_text_find("Restart?");
  assert(body>=0 && host_texts[body].x==(theme_is_room()?UI_CARD_TEXT_X:UI_DIALOG_TEXT_X));
  test_session_active=false;
- static const char *const titles[]={"Quit BreadBox?","Reset game?","Delete postcard?","Replace postcard?","Update available","Could not start game","Collection updated","Install BreadBox","Button mappings"};
+ static const char *const titles[]={"Quit BreadBox?","Restart game?","Delete postcard?","Replace postcard?","Update available","Could not start game","Collection updated","Install BreadBox","Button mappings"};
  for(unsigned i=0;i<sizeof(titles)/sizeof(*titles);i++)for(int answer=0;answer<2;answer++){
   setup(titles[i],answer?"..a":"..b");result(ui_confirm_choice(titles[i],"Your saved games will be kept.","A  Continue","B  Back",false));
  }
  /* a question over a Settings page or a paused game is a page of the notebook: it turns in and back */
  host_settings_active=true;setup("page-question-in-settings","..b...");result(ui_confirm_choice("Reset to recommended?","Saved games stay.","A  Reset","B  Back",false));caller_frames();host_settings_active=false;
- setup("page-question-over-game","..b...");result(ui_confirm_choice("Reset game?","Saved games stay.","A  Reset","B  Back",true));caller_frames();
+ setup("page-question-over-game","..b...");result(ui_confirm_choice("Restart game?","Saved games stay.","A  Reset","B  Back",true));caller_frames();
  setup("Notice A","..a");ui_confirm_notice("Notice","Collection updated","A  OK",NULL,false);result(1);
  setup("Notice B","..b");ui_confirm_ok("Notice","Collection updated",false);result(0);
  setup("Quit safe default","..a");result(ui_confirm_pick("Quit?","Leave BreadBox?","Quit","Stay"));

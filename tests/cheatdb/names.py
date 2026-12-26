@@ -11,6 +11,20 @@ assert pack.clean_name('Kirby &amp; Co') == 'Kirby & Co'
 assert pack.clean_name('PokÃ\u0083Â©mon') == 'Pokémon'
 assert pack.clean_name('Café') == 'Café'          # real accents stay
 assert pack.clean_name('plain') == 'plain'
+
+# A stray Windows-1252 byte (the 0x9d that splits a smart quote in half) must not defeat the repair:
+# the double-encoded quotes reassemble into real curly quotes instead of leaking a control byte.
+kirby = 'Choose Which Item The â€œStuffed Kirbyâ€\x9d Is Thinking (You Choose The Item You Want)'
+assert pack.clean_name(kirby) == 'Choose Which Item The \u201cStuffed Kirby\u201d Is Thinking (You Choose The Item You Want)'
+
+# A lone smart quote read as a cp1252 byte arrives as a C1 control and becomes the real quote.
+assert pack.clean_name('He said \u0093hi\u0094') == 'He said \u201chi\u201d'
+assert pack.clean_name('It\u0092s \u2018great\u2019') == 'It\u2019s \u2018great\u2019'
+# An undefined C1 byte that is not part of a repairable sequence is dropped, never kept.
+assert pack.clean_name('A\x9dB') == 'AB'
+assert pack.clean_name('Left\x81\x8d\x8f\x90Right') == 'LeftRight'
+# Names that are already clean (real accents, punctuation, curly quotes) stay exactly as they are.
+assert pack.clean_name('\u201cAlready curly\u201d \u2014 em dash \u2013 en dash') == '\u201cAlready curly\u201d \u2014 em dash \u2013 en dash'
 shipped = os.path.join(root, 'assets/romfs/cheats')
 for name in ('ps1', 'gba', 'gb'):
     _, records = rename.read_db(os.path.join(shipped, name + '.bbc'))

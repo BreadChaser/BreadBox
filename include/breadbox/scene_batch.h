@@ -48,12 +48,16 @@ static inline scene_glyph scene_cache_glyph(const C2D_Text *text, float scale) {
         g->texcoord.left, g->texcoord.top, g->texcoord.right, g->texcoord.bottom};
 }
 
+extern void ui_c2d_drop_log(unsigned vp, unsigned vc, unsigned ip, unsigned ic, unsigned gp, unsigned gc) __attribute__((weak));
 static inline C2Di_Context *scene_reserve(unsigned vertices, unsigned indices, u32 mode, C3D_Tex *texture) {
     C2Di_Context *ctx = C2Di_GetContext();
     if (!(ctx->flags & C2DiF_Active) || ctx->vtxBufPos > ctx->vtxBufSize ||
         ctx->idxBufPos > ctx->idxBufSize || vertices > ctx->vtxBufSize - ctx->vtxBufPos ||
-        indices > ctx->idxBufSize - ctx->idxBufPos)
+        indices > ctx->idxBufSize - ctx->idxBufPos) {
+        if ((ctx->flags & C2DiF_Active) && ui_c2d_drop_log)
+            ui_c2d_drop_log(ctx->vtxBufPos + vertices, ctx->vtxBufSize, ctx->idxBufPos + indices, ctx->idxBufSize, 0, 0);
         return NULL;
+    }
     C2Di_SetMode(mode);
     if (texture)
         C2Di_SetTex(texture);

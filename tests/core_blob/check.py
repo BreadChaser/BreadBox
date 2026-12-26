@@ -144,6 +144,18 @@ why, examples = report.explain(off, on, 0x1000, 0x102c, gaps)
 assert why == {'call to moved f': 1, 'pointer to moved g': 1, 'pointer to moved end': 2, 'gap contents': 2,
                'unexplained': 5}, why
 assert [e.split()[0] for e in examples] == ['0x1010', '0x1018', '0x101c', '0x1024', '0x1028'], examples
+# Assembly without a size (a system call's stub): a relocated call counts as moved only to the start of the same name.
+# Not: another name, a place behind the start, a linker symbol, or a branch the link did not relocate.
+def stub(to, names, linker=None, calls=(0x1000,)):
+    img = image([bl(0x1000, to)], [(0x1000, 0x10, 'code')], linker, (), calls)
+    img['exact'].update({at: {name} for at, name in names.items()})
+    return img
+for new, expected in ((stub(0x2100, {0x2100: 'svcA'}), 'call to moved svcA'), (stub(0x2100, {0x2100: 'svcB'}), 'unexplained'),
+                      (stub(0x2104, {0x2100: 'svcA'}), 'unexplained'), (stub(0x2100, {}, {0x2100: 'svcA'}), 'unexplained'),
+                      (stub(0x2100, {0x2100: 'svcA'}, calls=()), 'unexplained')):
+    assert report.explain(stub(0x2000, {0x2000: 'svcA'}), new, 0x1000, 0x1004, ([], []))[0] == {expected: 1}, expected
+# A code range between two linker symbols is compared like one between two functions.
+assert report.address(dict(syms={}, linker={'__bb_gba_frame_end': 0x3000}), '__bb_gba_frame_end') == 0x3000
 # Pointers into a merged string pool: the same text at a new place counts only inside the string input sections of both
 # maps and only from a listed function; other text, a non-string table, or an unlisted (core) function never does.
 def strings(pool, user='ui_func'):

@@ -3,9 +3,11 @@
  * exports. The route (bb_progress_owner.c) calls bbp_bind_launch_slot for a launch that keeps the game's reservation,
  * and bbp_slot_recover for a slot-managed folder. */
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS && !defined(BB_USE_FOLDERS_MODULE)   /* app: the module's copy */
-#include "bb_progress_owner.h"
+#include "bb_folders_shared.h"
+#include "bb_move.h"
 #include "bbfs.h"
 #include "cold_code.h"
+#include "question_text.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -29,7 +31,7 @@ void bbp_set_slot_ops(const bbp_slot_ops *ops) { slot_ops = ops && ops->recover 
 /* One owner's look in an ambiguous launch: on the heap, only for such a launch (any number of owners). */
 typedef struct { char *folder; int result; unsigned number; uint32_t generation; } launch_owner;
 typedef struct {
-	bool armed, card, work, verified;
+	bool armed, card, work, verified, owner_issue;
 	uint32_t managed;   /* lease that encountered a slot folder, including outside an armed launch */
 	unsigned slot, shown, number;
 	uint32_t generation;
@@ -61,6 +63,23 @@ void bbp_launch_begin(unsigned slot)
 }
 
 bool bbp_launch_armed(void) { return launch_now.armed; }
+
+void bbp_launch_note_owner_issue(void)
+{
+#if defined(__3DS__) || (defined(BB_RESIDENT_MODULE_BUILD) && defined(__arm__))
+	if (bbm_thread_id() != 1) return;   /* only the thread that owns the launch request */
+#endif
+	if (launch_now.armed) launch_now.owner_issue = true;
+}
+
+const char *bbp_launch_owner_warning(void)
+{
+#ifdef BB_RESIDENT_MODULE_BUILD
+	return launch_now.owner_issue ? mod_folder_io->bbp_unknown_owner_message() : NULL;
+#else
+	return launch_now.owner_issue ? Q_SAVE_OWNER_UNKNOWN : NULL;
+#endif
+}
 
 /* A launch looks at the slots of a slot folder only. Two listings (the system folder for this game's "[tag]", then
  * that folder for the slot engine's files) skip the owner visit and its look for every other game; a miss is safe
@@ -101,10 +120,12 @@ bool bbp_launch_skips_look(const bbp_folder_owner *owner)
 	return (rc == BBFS_OK || rc == BBFS_ABSENT) && !p.slots;
 }
 
-void bbp_launch_end(void)
+const char *bbp_launch_end(void)
 {
+	const char *warning = bbp_launch_owner_warning();
 	owners_free(&launch_now);
 	launch_now = (launch_request){0};
+	return warning;
 }
 
 /* The pre-launch's one look (BB_SLOT_PLAY's answer, menu thread): 0 when the launch goes on with that slot, kept in

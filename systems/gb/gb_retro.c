@@ -26,7 +26,16 @@ static const bb_retro_core *gambatte;
 static const struct retro_variable options[BB_GB_PALETTES][4] = {
  {BOOT, {"gambatte_gb_colorization", "custom"}, {NULL, NULL}},   /* gray from our own palette file (bb_gb_retro_gray_file): the core's built-in table cannot make a full white */
  {BOOT, LOOK("GB - DMG"), {NULL, NULL}},
- {BOOT, LOOK("GB - Pocket"), {NULL, NULL}}
+ {BOOT, LOOK("GB - Pocket"), {NULL, NULL}},
+ {BOOT, {"gambatte_gb_colorization", "auto"}, {"gambatte_gb_internal_palette", "GBC - Dark Green"}, {NULL, NULL}},
+ {BOOT, {"gambatte_gb_colorization", "SGB"}, {NULL, NULL}},
+ {BOOT, LOOK("GB - Light"), {NULL, NULL}},
+ {BOOT, LOOK("GBC - Pastel Mix"), {NULL, NULL}},
+ {BOOT, LOOK("GBC - Brown"), {NULL, NULL}},
+ {BOOT, LOOK("GBC - Blue"), {NULL, NULL}},
+ {BOOT, LOOK("GBC - Red"), {NULL, NULL}},
+ {BOOT, LOOK("GBC - Yellow"), {NULL, NULL}},
+ {BOOT, LOOK("GBC - Inverted"), {NULL, NULL}}
 };
 
 static size_t rtc_size(void)
@@ -73,6 +82,7 @@ void bb_gb_retro_session(bb_launch *launch)
  * the save family. */
 enum { HEAD_BYTES = 0x200 };
 static struct {
+ const char *archive;
  int fd;
  bool opened;   /* fd is ours (a zeroed struct holds descriptor 0) */
  bb_gb_digest digest;
@@ -94,6 +104,7 @@ static void stream_close(void)
 {
  if(stream.opened)
   close(stream.fd);
+ stream.archive=NULL;
  stream.opened = false;
  stream.fd = -1;
 }
@@ -143,7 +154,14 @@ static bool body_read(void *dst, unsigned bytes)
 {
  long long size_before, mtime_before, size_after, mtime_after;
  unsigned char extra;
- bool ok = stream.opened && stream.have_head && !stream.body && bytes == stream.size &&
+ bool archive=stream.archive!=NULL;
+ bool ok;
+ if(archive){
+  bb_gb_member m;
+  ok=stream.have_head && !stream.body && bytes==stream.size &&
+     bb_gb_zip_read(stream.archive,&m,dst,bytes,&stream.digest,NULL,NULL) &&
+     !memcmp(dst,stream.head,HEAD_BYTES);
+ }else ok = stream.opened && stream.have_head && !stream.body && bytes == stream.size &&
            stat_of(stream.fd, &size_before, &mtime_before) && (size_t)size_before == stream.size && mtime_before == stream.mtime &&
            read_at(stream.fd, dst, bytes, 0) &&
            (lseek(stream.fd, (off_t)bytes, SEEK_SET) == (off_t)bytes && read(stream.fd, &extra, 1) == 0) &&   /* ends exactly at the fixed size */
@@ -153,14 +171,15 @@ static bool body_read(void *dst, unsigned bytes)
  if(!ok)
   return false;
  stream.body = true;
- bb_gb_digest_add(&stream.digest, dst, bytes);
+ if(!archive)bb_gb_digest_add(&stream.digest, dst, bytes);
  char storage[BB_KEY_LEN], listed[BB_KEY_LEN];
  uint32_t crc;
  if(!bb_gb_digest_key(&stream.digest, storage, &crc))
   return false;
  if(session) {
   /* The same identity the buffered path checks: the listing key of the bytes that run is the one the launch recorded. */
-  if(!bb_gb_key_from_bytes(dst, bytes, listed) || strcmp(listed, session->id.key))
+  if(!bb_gb_key_from_bytes(dst,bytes,listed))return false;
+  if(strcmp(listed, session->id.key))
    return false;
   memcpy(session->id.key, storage, sizeof(session->id.key));
   session->id.crc = crc;
@@ -184,6 +203,12 @@ BB_MENU_CODE bool bb_gb_core_body(void *dst, unsigned bytes)
  return ok;
 }
 
+static size_t stream_size(const char *path)
+{
+ bb_gb_member m;
+ return bb_gb_zip_path(path) && bb_gb_zip_read(path,&m,NULL,0,NULL,NULL,NULL)?m.size:0;
+}
+
 static bool prepare(const struct retro_game_info *game)
 {
  stream_close();
@@ -194,6 +219,16 @@ static bool prepare(const struct retro_game_info *game)
   /* The listing key must still be the file's (a file swapped since identification fails); then open it for the core. */
   bb_content_id id = {0};
   char error[96];
+  if(bb_gb_zip_path(game->path)){
+   bb_gb_member m;
+   if(!bb_gb_zip_read(game->path,&m,NULL,0,NULL,NULL,NULL) || m.size!=game->size ||
+      !bb_gb_accepts(m.head,m.size))return false;
+   memcpy(stream.head,m.head,HEAD_BYTES);
+   stream.have_head=true;
+   stream.archive=game->path;
+   stream.size=m.size;
+   return true;
+  }
   if(!game->path || (session && (!bb_gb_identify(game->path, NULL, &id, error, sizeof(error)) || strcmp(id.key, session->id.key))) ||
      (stream.fd = open(game->path, O_RDONLY)) < 0)
    return false;
@@ -246,7 +281,7 @@ static void before_frame(bool *skip)
 
 static const bb_retro_ext extension = {
  .environment = frontend_environment, .before_frame = before_frame,
- .prepare = prepare, .release = release_cartridge_stream, .rtc_size = rtc_size, .rtc_get = rtc_get, .rtc_set = rtc_set,
+ .stream_size = stream_size, .prepare = prepare, .release = release_cartridge_stream, .rtc_size = rtc_size, .rtc_get = rtc_get, .rtc_set = rtc_set,
  .state_size_growth = BB_GB_STATE_GROWTH
 };
 

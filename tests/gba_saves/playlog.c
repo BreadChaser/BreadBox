@@ -20,8 +20,11 @@ static void run_queue(void){for(int i=0;i<nq;i++)q[i].fn(q[i].arg);nq=0;}
 void bb_save_settle(void){run_queue();}
 static bool file_has(const char *path,const char *text)
 {
- FILE *f=fopen(path,"r");if(!f)return false;char buf[8192];size_t n=fread(buf,1,sizeof(buf)-1,f);fclose(f);buf[n]=0;
- return strstr(buf,text)!=NULL;
+ FILE *f=fopen(path,"r");if(!f)return false;assert(!fseek(f,0,SEEK_END));
+ long n=ftell(f);assert(n>=0);rewind(f);
+ char *buf=malloc((size_t)n+1);assert(buf);
+ assert(fread(buf,1,(size_t)n,f)==(size_t)n);fclose(f);buf[n]=0;
+ bool found=strstr(buf,text)!=NULL;free(buf);return found;
 }
 static bool refuse_defer;
 bool bb_index_defer(void (*fn)(void *),void *arg) {if(refuse_defer)return false;bb_later(BB_JOB_PLAYLOG,fn,arg);return true;}
@@ -37,6 +40,17 @@ extern bool playlog_import_psx3d(const char *);
 int main(void) {
  char dir[4096];assert(test_mkdtemp(dir, sizeof(dir), "bb-log"));assert(!chdir(dir));
  mkdir("sdmc:",0700);mkdir("sdmc:/3ds",0700);mkdir("sdmc:/3ds/BreadBox",0700);mkdir("sdmc:/3ds/BreadBox/saves",0700);
+ FILE *stars=fopen("sdmc:/3ds/BreadBox/saves/favourites.ini","w");
+ FILE *history=fopen("sdmc:/3ds/BreadBox/saves/playlog.ini","w");
+ assert(stars && history);
+ for(int i=0;i<5000;i++){
+  fprintf(stars,"gba:Large%d\n",i);
+  fprintf(history,"[gba:Large%d]\nseconds=%d\n",i,i);
+ }
+ fclose(stars);fclose(history);
+ assert(playlog_favourite("gba:Large4999") && playlog_seconds("gba:Large4999")==4999);
+ assert(!playlog_toggle_favourite("gba:Large1024"));
+ assert(!playlog_favourite("gba:Large1024") && playlog_favourite("gba:Large4999"));
  assert(playlog_toggle_favourite("TEST"));
  playlog_adopt_key("TEST","gba-TEST-12345678");assert(playlog_favourite("gba-TEST-12345678"));
  assert(!playlog_toggle_favourite("gba-TEST-12345678"));

@@ -19,6 +19,7 @@ extern const bb_resident_imports *mod_imports(void);
 #define BIOS_FORMAT snprintf
 #define BIOS_FN(name) name
 #endif
+#include "bb_bios_name.h"
 
 /* Public checksums of retail PlayStation BIOS images (the libretro database lists the same), with the SCPH model
  * number of each. */
@@ -52,14 +53,27 @@ bool BIOS_FN(bb_bios_classify_ps1)(const uint8_t *head, size_t head_len, const u
 	const uint8_t *region = tail + tail_len - (PSX_BIOS_BYTES - PSX_BIOS_REGION_OFFSET);
 	out->region = PSX_BIOS_IS_EU(region) ? BB_BIOS_REGION_EU
 	            : PSX_BIOS_IS_JP(region, crc) ? BB_BIOS_REGION_JP : BB_BIOS_REGION_US;
-	char model[20] = "PlayStation BIOS";
+	char model[BB_BIOS_NAME_LEN] = "PlayStation BIOS";
+	bool retail = false;
 	for (unsigned i = 0; i < sizeof(known_crc) / sizeof(known_crc[0]); i++)
-		if (known_crc[i] == crc) BIOS_FORMAT(model, sizeof(model), "SCPH-%u", known_model[i]);
+		if (known_crc[i] == crc) {
+			BIOS_FORMAT(model, sizeof(model), "SCPH-%u", known_model[i]);
+			retail = true;
+		}
 	char version[8] = "";
 	if (!read_version(tail, tail_len, version)) read_version(head, head_len, version);
-	BIOS_FORMAT(out->name, sizeof(out->name), "%s (%s%s%s)", model,
+	char detail[24];
+	BIOS_FORMAT(detail, sizeof(detail), "(%s%s%s)",
 	         out->region == BB_BIOS_REGION_EU ? "Europe" : out->region == BB_BIOS_REGION_JP ? "Japan" : "USA",
 	         version[0] ? ", " : "", version);
+	/* A modified or fan-translated BIOS has no retail checksum: name it by its file, so two of them can be told apart. */
+	const char *slash = strrchr(out->file, '/'), *file = slash ? slash + 1 : out->file;
+	if (!retail && file[0]) bb_bios_fit_name(file, strlen(detail) + 1, model);
+	/* the model or fitted file name and the details always fit the name (retail: 9 + 1 + 18; a file leaves room) */
+	const size_t m = strlen(model), d = strlen(detail);
+	memcpy(out->name, model, m);
+	out->name[m] = ' ';
+	memcpy(out->name + m + 1, detail, d + 1);
 	return true;
 }
 

@@ -16,6 +16,10 @@ bool bb_snes_emulator_test(void)
 #endif
 }
 
+/* 256-byte alignment lets the ARMv6K 65816 FastPage table encode ROM pointers directly. */
+void *bb_snes_linear_alloc(size_t bytes) { return linearMemAlign(bytes, 256); }
+void bb_snes_linear_free(void *ptr) { linearFree(ptr); }
+
 /* A live worker can still reference the frame stack and the executable arena.
  * A timed-out join must end the guest instead of reusing either region. */
 __attribute__((noreturn)) void bb_snes_worker_timeout(void)

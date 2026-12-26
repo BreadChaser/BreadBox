@@ -22,10 +22,12 @@
 #include "ui_words.h"
 #include "cold_code.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include "bb_text.h"
 #if BB_PROGRESS_PATHS
 #include "bb_paths.h"
 #endif
+#ifndef BB_HOME_IMAGE_BUILD
 bb_controls bb_active_controls;
 #if BB_PROGRESS_PATHS
 BB_MENU_CODE void bb_controls_device_open_game(bb_controls *c,const bbp_game *game,bool shoulders) {
@@ -50,7 +52,9 @@ void bb_controls_device_open(bb_controls *c,const char *sys,const char *key,bool
  bb_controls_device_open_game(c,&game,shoulders);
 }
 #endif
-static flist_t feature_list;
+#endif
+static flist_t *feature_list_ptr;
+#define feature_list (*feature_list_ptr)
 static int feature_row;
 static const bb_cheat_ops *cheat_ops;
 static const char *feature_notice;
@@ -85,7 +89,7 @@ void feature_begin(bool game)
  feature_row=0;feature_list.init=false;feature_notice=NULL;feature_game=game;ui_swap_enter();
  /* the bar says what A and X do here: a cheat is switched on or off; X adds one */
  feature_bar[1].label="On / Off";feature_bar[1].icon=UI_ICON_TOGGLE;
- feature_bar[2].label="Add code";feature_bar[2].icon=UI_ICON_PLUS;
+ feature_bar[2].label="Add cheat";feature_bar[2].icon=UI_ICON_PLUS;
 }
 __attribute__((optimize("Os"))) static bool run_pages(bool game) {
  feature_begin(game);
@@ -156,10 +160,12 @@ bool bb_controls_ui(bb_controls *c,bool game)
 bool bb_cheats_ui(const bb_cheat_ops *ops,bool game)
 {
  if(!ops)return false;
- if(!cheats_open_guarded(ops))return true;
+ if(!feature_list_ptr){feature_list_ptr=calloc(1,sizeof(*feature_list_ptr));if(!feature_list_ptr)return false;}
+ if(!cheats_open_guarded(ops)){free(feature_list_ptr);feature_list_ptr=NULL;return true;}
  bool r=run(game);
  if(ops->leave)ops->leave();
  feature_leave();
+ free(feature_list_ptr);feature_list_ptr=NULL;
  return r;
 }
 
@@ -181,6 +187,7 @@ const char *bb_cheats_keyboard(bb_cheats *c)
 }
 #include "components/features.inc"
 
+#ifndef BB_HOME_IMAGE_BUILD
 /* The running cartridge owns its file. Before launch the Options page
  * lends this same view a file only for the duration of the modal editor. */
 bb_cheats *bb_active_cheats;
@@ -201,3 +208,4 @@ BB_MENU_CODE void bb_menu_cheats_ui(bb_cheats *file)
  bb_cheats_ui(&bb_file_cheats,false);
  bb_active_cheats=previous;
 }
+#endif

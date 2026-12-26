@@ -98,132 +98,42 @@ int bbm_join_path(char *out, size_t cap, const char *dir, const char *name)
 	return snprintf(out, cap, "%s/%s", dir, name);
 }
 
-static bool has_tag(const char *name, const char *tag)
-{
-	size_t n = strlen(name), length = strlen(tag);
-	if (n < length + 2 || name[n - 1] != ']') return false;
-	size_t at = n - length - 2;
-	return name[at] == '[' && (!at || name[at - 1] == ' ') &&
-		!strncasecmp(name + at + 1, tag, length);
-}
-
-typedef struct {
-	char *out;
-	size_t cap;
-	const char *parent, *tag;
-	bbp_owner_result (*verify)(const char *, void *);
-	void *context;
-	bool found;
-} owner_lookup;
-
-static bbp_scan_result find_owner(const char *name, bbp_scan_type type, uint64_t size, void *data)
-{
-	(void)size;
-	owner_lookup *lookup = data;
-	if (type == BBP_SCAN_FILE || !has_tag(name, lookup->tag)) return BBP_SCAN_COMPLETE;
-	char path[512], owner[512];
-	if (bbm_join_path(path, sizeof path, lookup->parent, name) >= (int)sizeof path) return BBP_SCAN_UNREADABLE;
-	if (type == BBP_SCAN_UNKNOWN) {
-		struct stat info;
-		if (stat(path, &info)) return BBP_SCAN_UNREADABLE;
-		if (!S_ISDIR(info.st_mode)) return BBP_SCAN_COMPLETE;
-	}
-	int n = bbp_progress_owner_path(owner, sizeof owner, path, "");
-	if (n < 0 || n >= (int)sizeof owner) return BBP_SCAN_UNREADABLE;
-	bbp_owner_result match = lookup->verify(owner, lookup->context);
-	if (match == BBP_OWNER_OTHER) return BBP_SCAN_COMPLETE;
-	if (match != BBP_OWNER_MATCH || lookup->found || strlen(path) >= lookup->cap) return BBP_SCAN_UNREADABLE;
-	/* A matching owner is this game's folder even when its shape is wrong (no Slot 1): the route recovers it
-	 * first and holds it if the shape is still wrong, rather than losing the folder to a scan refusal. */
-	memcpy(lookup->out, path, strlen(path) + 1);
-	lookup->found = true;
-	return BBP_SCAN_COMPLETE;
-}
-
-typedef struct {
-	owner_lookup *lookup;
-	bool unreadable;
-} cached_owner_ctx;
-
-static bool find_owner_cached(const char *name, bool is_dir, uint64_t size, void *ctx)
-{
-	cached_owner_ctx *c = ctx;
-	bbp_scan_type t = is_dir ? BBP_SCAN_DIRECTORY : BBP_SCAN_UNKNOWN;
-	if (find_owner(name, t, size, c->lookup) == BBP_SCAN_UNREADABLE) {
-		c->unreadable = true;
-		return false;
-	}
-	return true;
-}
+#ifdef BB_RESIDENT_MODULE_BUILD
+#define EMPTY_GAME_TREE mod_folder_io->bbp_empty_game_tree
+#define SCAN_GAME_FOLDER mod_folder_io->bbp_scan_game_folder
+#define TAGGED_FOLDER mod_folder_io->bbp_tagged_folder_name
+#else
+#define EMPTY_GAME_TREE bbp_empty_game_tree
+#define SCAN_GAME_FOLDER bbp_scan_game_folder
+#define TAGGED_FOLDER bbp_tagged_folder_name
+#endif
 
 static bbp_folder_result find_game_folder(char *out, size_t cap, const char *system_folder,
-	const char *tag, bbp_owner_result (*verify)(const char *, void *), void *context, bool cached);
-
-/* For counting and lookups: a batch's cached listing when one is open. Decisions to change the card use the card
- * itself (owner_state). */
-bbp_folder_result bbp_find_game_folder(char *out, size_t cap, const char *system_folder,
-	const char *tag, bbp_owner_result (*verify)(const char *, void *), void *context)
-{
-	return find_game_folder(out, cap, system_folder, tag, verify, context, true);
-}
-
-static bbp_folder_result find_game_folder(char *out, size_t cap, const char *system_folder,
-	const char *tag, bbp_owner_result (*verify)(const char *, void *), void *context, bool cached)
+	const char *tag, bbp_owner_result (*verify)(const char *, void *), void *context, bool cached, bool *empty)
 {
 	if (cap) out[0] = 0;
+	if (empty) *empty = false;
 	if (!tag_valid(tag) || !system_folder_valid(system_folder) || !verify) return BBP_FOLDER_UNREADABLE;
 	char parent[512];
 	int n = bbm_join_path(parent, sizeof parent, BB_PROGRESS_ROOT, system_folder);
 	if (n < 0 || n >= (int)sizeof parent) return BBP_FOLDER_UNREADABLE;
-	owner_lookup lookup = {out, cap, parent, tag, verify, context, false};
-	if (cached && bbm_batch_cache_active()) {
-		cached_owner_ctx c = {.lookup = &lookup};
-		if (bbm_cache_visit(parent, find_owner_cached, &c) && !c.unreadable)
-			return lookup.found ? BBP_FOLDER_FOUND : BBP_FOLDER_ABSENT;
-		if (cap) out[0] = 0;
-		return BBP_FOLDER_UNREADABLE;
-	}
-	if (bbp_scan_directory(parent, find_owner, &lookup, 16, NULL) != BBP_SCAN_UNREADABLE)
-		return lookup.found ? BBP_FOLDER_FOUND : BBP_FOLDER_ABSENT;
-	if (cap) out[0] = 0;
-	return BBP_FOLDER_UNREADABLE;
+	bbp_cache_walk cache_walk = cached && bbm_batch_cache_active() ? bbm_cache_visit : NULL;
+	return SCAN_GAME_FOLDER(out, cap, parent, tag, verify, context, cache_walk, empty);
 }
 
-static bool family_entry(const char *name, const char *key, bool profile)
+/* Read the batch's cached system listing when there is one. */
+bbp_folder_result bbp_find_game_folder(char *out, size_t cap, const char *system_folder,
+	const char *tag, bbp_owner_result (*verify)(const char *, void *), void *context)
 {
-	size_t length = strlen(key);
-	return !strncasecmp(name, key, length) &&
-		(!name[length] || name[length] == '.' || (profile && name[length] == '-'));
+	return find_game_folder(out, cap, system_folder, tag, verify, context, true, NULL);
 }
 
-static bool history_entry(const char *name, const bbp_game *game)
-{
-	if (game->history_key) return family_entry(name, game->history_key, false);
-	if (game->system) {
-		size_t length = strlen(game->system);
-		if (strncasecmp(name, game->system, length) || name[length] != '-') return false;
-		name += length + 1;
-	}
-	return family_entry(name, game->key, false);
-}
-
+#ifdef BB_RESIDENT_MODULE_BUILD
 bool bbp_legacy_name_matches(const char *name, const bbp_legacy_names *names)
 {
-	if (names->unresolved_prefixes) {
-		for (const char *const *p = names->unresolved_prefixes; *p; ++p)
-			if (!strncasecmp(name, *p, strlen(*p))) return true;
-	}
-	if (names->record_names) {
-		for (const char *const *p = names->record_names; *p; ++p)
-			if (family_entry(name, *p, false)) return true;
-	}
-	for (size_t i = 0; i < names->count; ++i) {
-		const bbp_game *game = &names->games[i];
-		if (names->history ? history_entry(name, game) : family_entry(name, game->key, names->profile))
-			return true;
-	}
-	return false;
+	return mod_folder_io->bbp_legacy_name_matches_impl(name, names);
 }
+#endif
 
 static bbp_scan_result find_legacy(const char *name, bbp_scan_type type, uint64_t size, void *data)
 {
@@ -374,10 +284,26 @@ static bool name_occupied_by_other(const bbp_folder_owner *owner, const char *wh
 	return owner->verify(record, owner->context) != BBP_OWNER_MATCH;
 }
 
+/* The owner scan ignored an empty tree. Recheck under the lease before making
+ * its name available to the normal no-clobber installation. */
+static bool remove_empty_directory(const char *path)
+{
+	return !safe_read_cancelled(NULL) && bbfs_rmdir(path) == BBFS_OK;
+}
+
+static bool make_room_for_owner(const bbp_folder_owner *spec, const char *path)
+{
+	char record[512];
+	int n = bbp_progress_owner_path(record, sizeof record, path, "");
+	return n >= 0 && n < (int)sizeof record && spec->verify(record, spec->context) == BBP_OWNER_MISSING &&
+		EMPTY_GAME_TREE(path, remove_empty_directory);
+}
+
 /* A first generation: the free name (title, then "(n) title") is chosen, built beside it and installed whole
  * (bb_gen.h: a cut finishes it or leaves nothing; the route finds a committed one by its owner). */
 bool bbp_publish_game_folder(char *out, size_t cap, const bbp_folder_owner *spec)
 {
+	bbg_owner_id_drop();
 	char path[512], parent[512];
 	if (!spec->owner_record || !spec->owner_bytes ||
 	    !bbp_game_folder_path(path, sizeof path, spec->system_folder, spec->title, spec->tag) ||
@@ -396,13 +322,13 @@ bool bbp_publish_game_folder(char *out, size_t cap, const bbp_folder_owner *spec
 	}
 	bbg_game g;
 	if (!bbp_route_spec(&g, spec, path)) return false;
-	uint32_t own = spec->lease && bbg_lease_valid(g.owner, spec->lease) ? 0 : bbg_lease_take(g.owner);
-	uint32_t lease = own ? own : spec->lease;
-	if (!own && !spec->lease) return false;                       /* busy: another owner of this game */
+	uint32_t own = 0, lease = spec->lease;
+	if (!lease || !bbg_lease_valid(g.owner, lease)) own = lease = bbg_lease_take(g.owner);
+	if (!lease) return false;                                    /* busy: another owner of this game */
 	if (own) {              /* not from the route (which found it absent under its lease): confirm on the card */
 		char existing[512];
 		if (find_game_folder(existing, sizeof existing, spec->system_folder, spec->tag, spec->verify, spec->context,
-		    false) != BBP_FOLDER_ABSENT) {
+		    false, NULL) != BBP_FOLDER_ABSENT) {
 			bbg_lease_drop(g.owner, own);
 			return false;
 		}
@@ -412,15 +338,25 @@ bool bbp_publish_game_folder(char *out, size_t cap, const bbp_folder_owner *spec
 	bbg_result r = BBG_TAKEN;
 	for (unsigned i = 1; r == BBG_TAKEN && i <= 32; ++i) {
 		if (i > 1 && !candidate_name(spec, i, path, sizeof path)) break;
+		bool reuse = i == 1 && spec->known_live;
+		if (reuse) {
+			size_t len = strlen(parent);
+			const char *leaf = strrchr(spec->known_live, '/');
+			if (!leaf || leaf - spec->known_live != (ptrdiff_t)len ||
+			    strncmp(spec->known_live, parent, len) || !TAGGED_FOLDER(leaf + 1, spec->tag) ||
+			    strlen(spec->known_live) >= sizeof path) break;
+			strcpy(path, spec->known_live);
+		}
 		const char *cand_leaf = strrchr(path, '/');
 		int cached_hit = cand_leaf ? bbm_cache_lookup(parent, cand_leaf + 1, NULL, NULL) : -1;
-		if (cached_hit == 1) continue;
-		if (cached_hit < 0) {
+		if (!reuse && cached_hit == 1) continue;
+		if (!reuse && cached_hit < 0) {
 			struct stat info;
 			if (!stat(path, &info)) continue;
 			if (errno != ENOENT) break;
 		}
-		if (strlen(path) >= cap || (i > 1 && !bbp_route_spec(&g, spec, path))) break;
+		if (strlen(path) >= cap || ((i > 1 || reuse) && !bbp_route_spec(&g, spec, path))) break;
+		if (reuse && !make_room_for_owner(spec, path)) break;
 		g.lease = lease;
 		bbg_source src = {.kind = BBG_KIND_MOVE, .fill = publish_fill, .context = (void *)spec,
 			.reports_files = !spec->fill || spec->fill_reports_files};   /* game.id and the receipt: verified writers */
@@ -563,8 +499,6 @@ static void tell_unreadable(const route_lease *rl)
 	if (c && c->notice && first_unreadable(rl->key)) c->notice(BBM_NOTICE_UNREADABLE, c->ctx);
 }
 
-
-
 static bbp_route_result route_found(char *out, const bbp_folder_owner *owner, const bbg_game *g, bbp_legacy_result legacy,
 	void *legacy_context, bool create, route_lease *rl, bbm_folder_probe *fp)
 {
@@ -655,7 +589,7 @@ bool bbp_owner_job_each(bool on)
 	return owner_job != NULL;
 }
 bool bbp_launch_armed(void) __attribute__((weak));
-void bbp_launch_end(void) __attribute__((weak));
+const char *bbp_launch_end(void) __attribute__((weak));
 int bbp_visit_owner_ex(int (*shell_op)(const char *path), const char *path, bbp_owner_job job, void *context,
 	bool read_only, unsigned mode)
 {
@@ -729,6 +663,10 @@ static bbg_result slot_peek(const bbg_game *g, const char *folder)
 /* HOLD_NAME_USED: held because another game's folder uses its live name; the way out installs under a fresh one. */
 typedef enum { OWNER_SETTLED, OWNER_ABSENT, OWNER_HOLD, OWNER_BLOCKED, OWNER_HOLD_NAME_USED } owner_kind;
 
+#ifndef BB_RESIDENT_MODULE_BUILD
+void bbp_launch_note_owner_issue(void) __attribute__((weak));
+#endif
+
 /* A known live name (found on the card, installed by recovery, or put back by the hold card): its owner record is
  * confirmed there, then (settle) its generation, its interrupted receipt work and Toss are finished, or (read-only)
  * found finished. HOLD leaves g->game_dir on it. */
@@ -766,9 +704,16 @@ static owner_kind owner_state(char *out, size_t cap, const bbp_folder_owner *own
 		if (owner_state_at(out, cap, owner, g, lease, live, false, fp) == OWNER_SETTLED) return OWNER_SETTLED;
 	}
 	/* in a batch, its listing of the system folder: kept current through the journal's names (cache_name_hook) */
+	bool empty;
 	bbp_folder_result found = find_game_folder(out, cap, owner->system_folder, owner->tag, owner->verify,
-		owner->context, true);
-	if (found == BBP_FOLDER_UNREADABLE) return OWNER_BLOCKED;
+		owner->context, true, &empty);
+	if (found == BBP_FOLDER_UNREADABLE) {
+#ifndef BB_RESIDENT_MODULE_BUILD
+		if (bbp_launch_note_owner_issue)
+#endif
+			if (!owner->batch) bbp_launch_note_owner_issue();
+		return OWNER_BLOCKED;
+	}
 	if (found == BBP_FOLDER_FOUND) return owner_state_at(out, cap, owner, g, lease, out, settle, fp);
 	char probe[600], where[BBG_PATH];
 	if (snprintf(probe, sizeof probe, "%s/%s/x", BB_PROGRESS_ROOT, owner->system_folder) >= (int)sizeof probe ||
@@ -777,12 +722,15 @@ static owner_kind owner_state(char *out, size_t cap, const bbp_folder_owner *own
 	g->game_dir[0] = 0;
 	if (settle && visiting) {   /* A first visit needs no fence file. Recover only an interrupted operation. */
 		bbg_result peek = bbg_peek(g);
-		if (peek == BBG_ABSENT) return OWNER_ABSENT;
+		if (peek == BBG_ABSENT) goto absent;
 		if (peek == BBG_UNKNOWN) return OWNER_BLOCKED;
 	}
-	if (settle && !bbg_ensure_boot()) return bbg_peek(g) == BBG_ABSENT ? OWNER_ABSENT : OWNER_BLOCKED;
+	if (settle && !bbg_ensure_boot()) {
+		if (bbg_peek(g) == BBG_ABSENT) goto absent;
+		return OWNER_BLOCKED;
+	}
 	bbg_result r = settle ? bbg_recover_find(g, where) : bbg_peek(g);
-	if (r == BBG_ABSENT) return OWNER_ABSENT;
+	if (r == BBG_ABSENT) goto absent;
 	if ((r == BBG_HOLD || r == BBG_FOREIGN) && settle && where[0]) {
 		bool used = r == BBG_FOREIGN || name_occupied_by_other(owner, where);
 		if (used) {
@@ -795,6 +743,10 @@ static owner_kind owner_state(char *out, size_t cap, const bbp_folder_owner *own
 	}
 	if (r != BBG_OK || !settle || !where[0]) return OWNER_BLOCKED;
 	return owner_state_at(out, cap, owner, g, lease, where, settle, fp);   /* a committed first move, now installed */
+absent:
+	if (empty && strlen(out) < sizeof g->game_dir) strcpy(g->game_dir, out);
+	if (cap) out[0] = 0;
+	return OWNER_ABSENT;
 }
 
 /* ---- counting (the batch planner): the same classification, read from the batch's cached listings ------------ */
@@ -835,7 +787,7 @@ int bbp_count_owner(const bbp_folder_owner *owner, char receipts[BBG_PATH], bool
 	receipts[0] = 0;
 	if (!owner) return -1;
 	bbp_folder_result found = find_game_folder(out, sizeof out, owner->system_folder, owner->tag, owner->verify,
-		owner->context, true);
+		owner->context, true, NULL);
 	if (found == BBP_FOLDER_UNREADABLE) return -1;
 	if (found == BBP_FOLDER_FOUND) {
 		if (!bbp_route_spec(&g, owner, out)) return -1;
@@ -916,9 +868,12 @@ bbp_route_result bbp_route_locked(char *out, size_t cap, const bbp_folder_owner 
 		/* Absent on the card, under the lease: the only place a live name is made for this owner. */
 		bbp_folder_owner staged = *owner;
 		staged.lease = rl->lease;
+		staged.known_live = NULL;
 		if (legacy == BBP_LEGACY_CLEAR) {
 			bool taken = owner->old_save_taken && *owner->old_save_taken;   /* another game's files: never played */
-			if (create && !owner->batch && !taken && !LAUNCH_MOVES && !setup_moved()) return BBP_ROUTE_LEGACY;
+			staged.known_live = g.game_dir[0] ? g.game_dir : NULL;
+			if (create && !owner->batch && !taken && !staged.known_live && !LAUNCH_MOVES && !setup_moved())
+				return BBP_ROUTE_LEGACY;
 			int published = !owner->batch && !staged.fill && staged.launch_publish ?
 				staged.launch_publish(out, cap, &staged) : bbp_publish_game_folder(out, cap, &staged);
 			if (published <= 0) {
@@ -981,20 +936,21 @@ static bool moved_visit(const char *name, bool is_dir, uint64_t size, void *ctx)
 		if (dr == BBFS_ABSENT || dr == BBFS_BAD) return true;   /* no destination yet (an early build): claims nothing */
 		if (dr != BBFS_OK) { m->found = -1; return false; }      /* not readable: unknown, never skipped */
 		const char *leaf = strrchr(live, '/');
-		if (!has_tag(leaf ? leaf + 1 : live, m->tag)) return true;
+		if (!TAGGED_FOLDER(leaf ? leaf + 1 : live, m->tag)) return true;
 		if (bbp_progress_owner_path(gid, sizeof gid, tx, "") >= (int)sizeof gid) { m->found = -1; return false; }
 		bbp_owner_result ov = m->verify(gid, m->context);
-		if (ov == BBP_OWNER_UNREADABLE) { m->found = -1; return false; }   /* unknown, never "taken" */
+		if (ov != BBP_OWNER_MATCH && ov != BBP_OWNER_OTHER) { m->found = -1; return false; }
 		if (ov != BBP_OWNER_MATCH) { m->found = 1; return false; }
 		return true;
 	}
-	if (name[0] == '.' || !has_tag(name, m->tag)) return true;
+	if (name[0] == '.' || !TAGGED_FOLDER(name, m->tag)) return true;
 	char sub[768], gid[800];
 	unsigned moved_files = 0;
 	if (bbm_join_path(sub, sizeof sub, m->sys_dir, name) >= (int)sizeof sub ||
 	    bbp_progress_owner_path(gid, sizeof gid, sub, "") >= (int)sizeof gid) { m->found = -1; return false; }
 	bbp_owner_result ov = m->verify(gid, m->context);
-	if (ov == BBP_OWNER_UNREADABLE) { m->found = -1; return false; }
+	if (ov == BBP_OWNER_MISSING && EMPTY_GAME_TREE(sub, NULL)) return true;
+	if (ov != BBP_OWNER_MATCH && ov != BBP_OWNER_OTHER) { m->found = -1; return false; }
 	if (ov != BBP_OWNER_OTHER) return true;
 	if (!bbm_count_receipt(sub, false, &moved_files)) { m->found = -1; return false; }
 	if (moved_files > 0) { m->found = 1; return false; }
@@ -1068,7 +1024,10 @@ int bbp_earlier_saves(const bbp_folder_owner *owner)
 		return BBP_EARLIER_BUSY;
 	}
 	unsigned mode = visiting && !read_only ? owner_job_mode : BBP_VISIT_OPEN;
-	owner_kind k = owner_state(out, sizeof out, owner, &g, lease, !read_only && (!owner->peek_only || mode != BBP_VISIT_OPEN), visiting, NULL);
+	bool settle = !read_only && (!owner->peek_only || mode != BBP_VISIT_OPEN);
+	bool peek = !settle ? bbg_owner_id_peek_enter() : (bbg_owner_id_drop(), false);
+	owner_kind k = owner_state(out, sizeof out, owner, &g, lease, settle, visiting, NULL);
+	bbg_owner_id_peek_leave(peek);
 	bbp_legacy_result legacy = !read_only && k == OWNER_ABSENT ?
 		(owner->legacy_check ? owner->legacy_check(owner->legacy_context) :
 		 owner->move && owner->move->old ? bbp_legacy_saves(owner->move->old, 1) : BBP_LEGACY_UNREADABLE) :
@@ -1076,12 +1035,14 @@ int bbp_earlier_saves(const bbp_folder_owner *owner)
 	if (k == OWNER_ABSENT && legacy == BBP_LEGACY_CLEAR && (mode & BBP_VISIT_CREATE)) {
 		bbp_folder_owner staged = *owner;
 		staged.lease = lease;
+		staged.known_live = g.game_dir[0] ? g.game_dir : NULL;
 		int pub = !staged.fill && staged.launch_publish ? staged.launch_publish(out, sizeof out, &staged) : bbp_publish_game_folder(out, sizeof out, &staged);
 		if (pub > 0) k = owner_state(out, sizeof out, owner, &g, lease, true, visiting, NULL);
 	} else if (k == OWNER_ABSENT && legacy == BBP_LEGACY_PRESENT) {
 		if ((mode & BBP_VISIT_MOVE_FLAT) && owner->move && (!owner->move_ok || owner->move_ok(owner->legacy_context))) {
 			bbp_folder_owner staged = *owner;
 			staged.lease = lease;
+			staged.known_live = NULL;
 			bbm_result moved = bbm_move_cartridge(out, sizeof out, &staged, owner->move, owner->legacy_context);
 			if (moved == BBM_MOVED) k = owner_state(out, sizeof out, owner, &g, lease, true, visiting, NULL);
 			else { bbg_lease_drop(g.owner, lease); return moved == BBM_NO_SPACE ? BBP_EARLIER_NO_SPACE : -1; }
@@ -1114,9 +1075,11 @@ bbp_owner_result bbp_verify_cartridge_owner(const char *path, void *context)
 	const bbp_cartridge_owner *owner = context;
 	unsigned marker = owner->marker_bytes;
 	if (marker != 0 && marker != BBP_OWNER_MARKER_BYTES) return BBP_OWNER_UNREADABLE;
-	unsigned char record[BBP_OWNER_MARKER_BYTES + BBP_OWNER_ID_BYTES + sizeof(uint32_t)];
-	size_t bytes = marker + BBP_OWNER_ID_BYTES + sizeof(uint32_t);
-	if (safe_read_exact(path, record, bytes) != SAFE_NAME_PRESENT ||
+	unsigned char record[BBG_STRONG_MAX];
+	size_t bytes = marker + BBP_OWNER_ID_BYTES + sizeof(uint32_t), got = 0;
+	int read = bbg_owner_id_read(path, record, &got);
+	if (read == BBG_OWNER_ID_ABSENT) return BBP_OWNER_MISSING;
+	if (read != BBG_OWNER_ID_OK || got != bytes ||
 	    memcmp(record, owner->record, marker)) return BBP_OWNER_UNREADABLE;
 	uint32_t crc;
 	memcpy(&crc, record + bytes - sizeof crc, sizeof crc);
@@ -1153,7 +1116,7 @@ static void session_release(uint32_t lease)
 
 /* The session's saves are written (bb_save's end job, on its own thread): its reservation ends now, so Earlier saves
  * and a batch work again without waiting for the next launch. A save that failed to write keeps it (its retry). */
-void bbp_session_saves_done(void) { session_release(session_token()); }
+void bbp_session_saves_done(void) { bbg_owner_id_drop(); session_release(session_token()); }
 
 /* A core with its own auto-save has no battery end job. Only a quit arms this
  * notification. A pause-time drain cannot release a playing game's lease. */
@@ -1165,6 +1128,7 @@ void bbp_session_drained(void)
 
 void bbp_session_end(void)
 {
+	bbg_owner_id_drop();
 	uint32_t lease = session_token();
 	if (!lease) return;
 	/* Arm before checking the queue under its lock. Either it is idle already
@@ -1205,7 +1169,9 @@ bbp_route_result bbp_route_game_folder(char *out, size_t cap, const bbp_folder_o
 		return BBP_ROUTE_BLOCKED;
 	}
 	if (!rl.lease) return BBP_ROUTE_BLOCKED;
+	bool peek = create ? (bbg_owner_id_drop(), false) : bbg_owner_id_peek_enter();
 	bbp_route_result r = bbp_route_locked(out, cap, owner, check_legacy, legacy_context, create, &rl);
+	bbg_owner_id_peek_leave(peek);
 	if (launch && r == BBP_ROUTE_NEW) {
 		if (rl.handed || !bind_launch_slot(owner, out, rl.lease) || !bbg_lease_valid(rl.key, rl.lease)) {
 			bbp_bind_playthrough(NULL, 0, 0);

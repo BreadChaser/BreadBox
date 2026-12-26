@@ -5,7 +5,7 @@
 /* Citro2D / Citro3D: no GPU, nothing drawn */
 NOTHING(C2D_DrawCircleSolid) NOTHING(C2D_DrawText) NOTHING(C2D_DrawTriangle) NOTHING(C2D_SceneBegin) NOTHING(C2D_TextBufClear)
 NOTHING(C2D_TextBufDelete) NOTHING(C2D_TextFontParse) NOTHING(C2D_TextGetDimensions) NOTHING(C2D_TextOptimize) NOTHING(C3D_DepthTest)
-NOTHING(C3D_AlphaTest) NOTHING(C3D_AlphaBlend)
+NOTHING(C3D_AlphaTest) NOTHING(C3D_AlphaBlend) NOTHING(C2D_Init) NOTHING(C2D_Fini) NOTHING(C2D_Prepare)
 NOTHING(C3D_RenderTargetDelete) NOTHING(C3D_TexSetFilter) NOTHING(C3D_TexSetWrap)
 /* covers: nothing arrived, nothing on the card */
 NOTHING(covers_arriving) NOTHING(covers_cached_art_ready) NOTHING(covers_full) NOTHING(covers_get) NOTHING(covers_logo)
@@ -13,6 +13,7 @@ NOTHING(covers_logo_due) NOTHING(covers_preload) NOTHING(covers_shelf_preload_re
 NOTHING(covers_return_waits) NOTHING(covers_small) NOTHING(covers_small_known) NOTHING(covers_small_settled) NOTHING(covers_spine_due)
 NOTHING(covers_spine_get) NOTHING(covers_spine_offer) NOTHING(covers_spine_on_card) NOTHING(covers_folder_for) NOTHING(covers_spine_clear)
 NOTHING(covers_spine_held)
+NOTHING(bb_index_generation) NOTHING(video_gpu_idle) NOTHING(bb_shelf_back_poll) NOTHING(C3D_TexFlush)
 NOTHING(cover_game) NOTHING(spine_logo_bytes) NOTHING(spine_logo_identity) NOTHING(spine_logo_known_absent)
 /* the room's GPU side and the hands: nothing drawn, no clip */
 NOTHING(room_hands_camera) NOTHING(room_hands_draw) NOTHING(room_hands_light) NOTHING(room_hands_open) NOTHING(room_hands_use_track)
@@ -27,3 +28,4 @@ NOTHING(ui_fit_lines) NOTHING(ui_icon_draw) NOTHING(ui_mark_row) NOTHING(ui_room
 NOTHING(video_gpu_frame_begin) NOTHING(video_gpu_wait_previous) NOTHING(video_hold) NOTHING(svcStoreProcessDataCache) NOTHING(svcSleepThread)
 NOTHING(LightEvent_Signal) NOTHING(LightLock_Lock) NOTHING(LightLock_Unlock) NOTHING(osGetTime) NOTHING(safe_begin) NOTHING(safe_finish)
 NOTHING(safe_text_open) NOTHING(log_printf)
+NOTHING(bb_settings_game)

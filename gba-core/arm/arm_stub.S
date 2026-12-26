@@ -184,6 +184,16 @@ _##symbol:
 #define cycles_straight()  mvn r0, reg_cycles
 #define cycles_add()       mov r0, #0
 
+#if BB_GBA_TRIAL_MIXER
+#define mixer_resume(name, label)                                           ;\
+  .ifc name,arm                                                            ;\
+    .global label                                                          ;\
+    label:                                                                 ;\
+  .endif
+#else
+#define mixer_resume(name, label)
+#endif
+
 #define arm_update_gba_builder(name, mode, return_op)                        ;\
                                                                              ;\
 defsymbl(arm_update_gba_##name)                                              ;\
@@ -191,11 +201,13 @@ defsymbl(arm_update_gba_##name)                                              ;\
   str r0, [reg_base, #REG_PC]             /* write out the PC              */;\
                                                                              ;\
   save_flags()                                                               ;\
+  mixer_resume(name, arm_update_gba_flags_saved)                              ;\
   collapse_flags(r0)                      /* update the flags              */;\
                                                                              ;\
   store_registers_##mode()                /* save out registers            */;\
   cycles_##return_op()                    /* remaining cycles in arg0      */;\
   call_c_function(update_gba)             /* update GBA state              */;\
+  mixer_resume(name, arm_update_gba_result_ready)                             ;\
                                                                              ;\
   cmp r0, #0                              /* check MSB for frame completion*/;\
   blt return_to_main                                                         ;\

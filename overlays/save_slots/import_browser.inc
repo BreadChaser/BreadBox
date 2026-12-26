@@ -72,6 +72,9 @@ static bool import_ext_ok(const char *system, const char *name)
 {
 	const char *ext = strrchr(name, '.');
 	if (!ext || !ext[1]) return false;
+	if (!strcmp(system, "picture"))
+		return !strcasecmp(ext, ".png") || !strcasecmp(ext, ".jpg") ||
+		       !strcasecmp(ext, ".jpeg") || !strcasecmp(ext, ".bmp");
 	if (!strcmp(system, "ps1"))
 		return !strcasecmp(ext, ".mcr") || !strcasecmp(ext, ".mcd") || !strcasecmp(ext, ".srm") ||
 		       !strcasecmp(ext, ".gme") || !strcasecmp(ext, ".vgs") || !strcasecmp(ext, ".vmp") ||
@@ -389,7 +392,8 @@ static bool import_browse(const transaction *tx, import_list *list, const char *
 		list->count = list->folders = 0;
 		list->pool_used = 0;
 		list->browse_dir = folder;
-		list->browse_all = !strcasecmp(folder, BBP_SAVE_IMPORT_DIR);
+		bool picture = tx->req->action == BB_SLOT_PICTURE;
+		list->browse_all = !picture && !strcasecmp(folder, BBP_SAVE_IMPORT_DIR);
 		bbfs_rc rc = io->list(folder, browse_member, list);
 		if (rc != BBFS_OK) {
 			list->count = list->folders = 0;
@@ -416,7 +420,7 @@ static bool import_browse(const transaction *tx, import_list *list, const char *
 		else if (plen <= 22) io->format(title, sizeof title, "SD card/%s", plain);
 		else io->format(title, sizeof title, ".../%s", import_tail(plain + plen - 18));
 		int pick = ui->choose(title, list->browse_all ? "IMPORT" : "BROWSE",
-			"No saves or folders here.", list->items, (int)list->count, 0);
+			picture ? "No pictures or folders here." : "No saves or folders here.", list->items, (int)list->count, 0);
 		if (pick < 0 || (unsigned)pick >= list->count) {
 			if (import_up(folder)) continue;
 			return false;   /* from SD root -> return to Found saves */
@@ -434,13 +438,28 @@ static bool import_browse(const transaction *tx, import_list *list, const char *
 			strcpy(folder, path);
 			continue;
 		}
-		if (io->last_folder) {
+		if (!picture && io->last_folder) {
 			if (!*io->last_folder) *io->last_folder = io->alloc(BBG_PATH);
 			if (*io->last_folder) strcpy(*io->last_folder, folder);
 		}
 		io->format(display, BBG_PATH, "%s", leaf);
 		return true;
 	}
+}
+
+/* Pure selection. It needs no lease, manifest or save recovery. */
+static bbg_result picture_browse(const bb_save_slots_imports *io, bb_slot_request *req)
+{
+	if (!req->picture || !req->picker || !req->picker->choose || !req->picker->alert ||
+	    !io->list || !io->alloc || !io->free || !io->format) return BBG_FAILED;
+	import_list *list = io->alloc(sizeof *list);
+	if (!list) return BBG_FAILED;
+	list->system = "picture";
+	char leaf[BBG_PATH];
+	transaction tx = {.io = io, .req = req};
+	req->confirmed = import_browse(&tx, list, IMPORT_ROOT, req->picture, leaf);
+	io->free(list);
+	return BBG_OK;
 }
 
 static bool import_find(const transaction *tx, import_list *list, char path[BBG_PATH], char display[BBG_PATH])

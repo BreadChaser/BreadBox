@@ -34,7 +34,8 @@ static const char *const extensions[] = {".sfc", ".smc", ".swc", ".fig", NULL};
 static const char *const hints[] = {"snes", "sfc", "super nintendo", "super famicom", NULL};
 static const bb_setting_desc settings[] = {
     {.key = "rewind", .label = "Rewind", .kind = BB_SET_TOGGLE, .category = BB_CAT_SAVES,
-     .models = BB_MODEL_NEW, .def = {0, 1}},
+     .models = BB_MODEL_ALL, .def = {1, 1}},
+    BB_PROFILE_DIM_ROW,
 };
 /* Keep the settings cache for the app's lifetime outside the fixed data gaps. */
 static bb_profile *profile;
@@ -48,7 +49,7 @@ static void settings_open(const char *key)
         return;
     if (key && !strncmp(key, "snes:", 5))
         key += 5;
-    bb_profile_open(profile, "snes", "settings", key, settings, 1, BB_NEW);
+    bb_profile_open(profile, "snes", "settings", key, settings, sizeof(settings)/sizeof(settings[0]), bb_platform_model());
 }
 
 static int setting_value(unsigned index)
@@ -173,7 +174,8 @@ static bb_run_result run(const bb_launch *launch, char *error, size_t cap)
         },
     };
     const bool rewind = profile && profile->value[0];
-    const bb_retro_speed speed = {.fast_forward = true, .rewind_bytes = rewind ? 2 * 1024 * 1024 : 0};
+    const size_t rewind_bytes = rewind ? (bb_platform_model() == BB_NEW ? 2 * 1024 * 1024 : 1 * 1024 * 1024) : 0;
+    const bb_retro_speed speed = {.fast_forward = true, .rewind_bytes = rewind_bytes};
     bb_retro_ctr_speed(&speed);
     bb_run_result result = bb_retro_ctr_run(launch, &desc, error, cap);
     bb_retro_ctr_speed(NULL);
@@ -223,18 +225,26 @@ static const bb_pause_row pause_rows[] = {
 
 static const bb_dev_ops dev = {.state = bb_retro_ctr_state, .key = bb_retro_ctr_key};
 
+static BB_MENU_CODE bool settings_profile(bb_profile *held,bool system)
+{
+ return bb_profile_select(profile,held,system);
+}
+static BB_MENU_CODE int dim_preference(int command){return bb_profile_dim(profile,command);}
 const bb_system_t bb_system_snes = {
     .abi = BB_SYSTEM_ABI, .id = "snes", .name = "Super Nintendo", .short_name = "SNES",
-    .release_year = 1991, .release_month = 8, .models = BB_MODEL_NEW,
+    .release_year = 1991, .release_month = 8, .models = BB_MODEL_ALL,
     .link = BB_LINK_STATIC, .stereo = BB_STEREO_NONE,
     .extensions = extensions, .folder_hints = hints,
     .probe_bytes = 1, .probe = probe, .identify = identify, .run = run,
     .controls = true, .fast_forward = true, .rewind = true, .cheats = &bb_snes_cheat_pause,
-    .settings = settings, .nsettings = sizeof(settings) / sizeof(settings[0]),
+    .settings_profile=settings_profile,.dim_preference=dim_preference,.settings = settings, .nsettings = sizeof(settings) / sizeof(settings[0])-1,
     .settings_open = settings_open, .setting_value = setting_value, .setting_change = setting_change,
     .setting_clear = setting_clear, .setting_source = setting_source,
     .pause_rows = pause_rows, .npause_rows = sizeof(pause_rows) / sizeof(pause_rows[0]),
     .dev = &dev, .save = &bb_retro_ctr_save_ops, .cover_db = "Nintendo - Super Nintendo Entertainment System",
     .arena_start = ndrc_bss, .arena_end = ndrc_bss + BB_SNES_LOADABLE_CLAIM_KIB * 1024u,
-    .budget = {[BB_NEW] = {.heap_kib = 30 * 1024, .linear_kib = 1536, .exec_kib = BB_SNES_LOADABLE_CLAIM_KIB}},
+    .budget = {
+        [BB_OLD] = {.heap_kib = 4 * 1024, .linear_kib = 9 * 1024, .exec_kib = BB_SNES_LOADABLE_CLAIM_KIB},
+        [BB_NEW] = {.heap_kib = 6 * 1024, .linear_kib = 9 * 1024, .exec_kib = BB_SNES_LOADABLE_CLAIM_KIB},
+    },
 };

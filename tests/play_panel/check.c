@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "bottom_dim.h"
+#include "bb_system.h"
 #include "play_panel.h"
 #include "theme_assets.h"
 #include "r15_screens.h"
@@ -37,14 +38,31 @@ bool ui_play_slot_offered(int slot, int symbol, bool new_model)
 }
 /* the dim wraps around the real poll wrapper: the setting is off here */
 static int dim_on;
+const bb_system_t *bb_session_system(void) { return NULL; }
 int config_auto_dim(void) { return dim_on; }
+bool config_auto_dim_for(const bb_system_t *sys) { (void)sys; return dim_on != 0; }
 void __real_statsview_begin(const char *t) { (void)t; }
 bool __real_statsview_redraw(int f) { (void)f; return false; }
 bool statsview_draw_corner(void) { return false; }
+/* the counter's four texts: number, tag, number, tag */
+static int texts, names;
+static struct { float x, y, room; char s[16]; } text_at[4];
+void counter_text(float x, float y, float pixels, float room, bool align_right, const char *s);
+void counter_text(float x, float y, float pixels, float room, bool align_right, const char *s)
+{
+	if (!strcmp(s, "BreadBox")) {   /* the name: outer corner, inside the pad, clear of the counter's half */
+		names++;
+		assert(room > 0 && (align_right ? x == 308 : x == 12) && y == 228);
+		return;
+	}
+	assert(texts < 4 && pixels > 0 && room > 0 && !align_right);
+	text_at[texts].x = x; text_at[texts].y = y; text_at[texts].room = room;
+	snprintf(text_at[texts++].s, sizeof(text_at[0].s), "%s", s);
+}
 void __real_statsview_draw(void) {}
 void __real_ui_game_notice(const char *t, bool a) { (void)t; (void)a; }
 void bottom_dim_veil(void) {}
-static bb_theme_pack room = { .bottom = { .button_style = BB_THEME_BTN_SKETCH, .rail_labels_default = true, .row_height = 23,
+static bb_theme_pack room = { .bottom = { .button_style = BB_THEME_BTN_SKETCH, .rail_labels_default = true, .row_height = 26,
                                           .rule_offset_y = 34 } };
 const bb_theme_pack *theme_pack_builtin(bb_theme_base base) { (void)base; return &room; }
 static int layouts;   /* geometry built: once per model build, never per held poll */
@@ -299,7 +317,9 @@ static void test_fps_corner(void)
 		p.layout.fps_mode = 1;
 		for (int i = 0; i < 4; i++)
 			p.layout.slots[i].visible = i == 2 ? pads >= 1 : i == 3 ? pads >= 2 : pads >= 3 + i;
+		names = 0;
 		__wrap_ui_play_draw(&p);
+		assert(names == 1);
 		assert(counter_right == side);
 		tap_down(&p, side ? 16 : 302, 220);
 		assert(!ui_play_take_stats(&p) && !ui_play_take_menu(&p));
@@ -522,8 +542,58 @@ static void test_fill(void)
 	}
 }
 
+/* The counter stays inside its half of the pad and below the lower corners' raised marks, on both sides. */
+static void test_counter_fits(void)
+{
+	static const char *const want[] = { "120", "FPS", "400%", "Speed" };
+	for (int side = 0; side <= 1; side++) {
+		texts = 0;
+		play_panel_counter("120 FPS", "400% speed", side);
+		assert(texts == 4);
+		r15_play_panel m = { .mirrored = side, .ncells = 2, .pad = R15_PP_PAD_STICK, .shown = 15, .stick = true, .counter = true };
+		r15_play_panel_geo g;
+		r15_play_panel_geometry(&m, &g);
+		const r15_rect *corner = &g.parts[side ? 3 : 2];   /* the lower corner beside the bar */
+		for (int i = 0; i < 4; i++) {
+			assert(!strcmp(text_at[i].s, want[i]));
+			assert(text_at[i].x > corner->x && text_at[i].x + text_at[i].room < corner->x + corner->w);
+			assert(text_at[i].y < corner->y + corner->h);
+			assert(text_at[i].y - R15_PP_FPS_PIXELS * 0.6f > g.cy + R15_PP_MARK_DY_FPS + 8);
+		}
+	}
+}
+#include "retro_touch.h"
+static void test_cartridge(void)
+{
+ for(int newer=0;newer<2;newer++)for(int rw=0;rw<2;rw++){
+  ui_play_controls p={0};
+  bb_controls c={0};
+  c.profile.value[BB_CONTROL_TOUCH+4]=CV_RETRO_FF;
+  c.profile.value[BB_CONTROL_TOUCH+5]=CV_RETRO_REWIND;
+  retro_touch_begin(&p,&c,newer,rw,0,false);
+  __wrap_ui_play_draw(&p);
+  assert(drawn.ncells==2+rw && !drawn.shown && !drawn.stick);
+  assert(!strcmp(drawn.cells[1].word,"Faster"));
+  if(rw)assert(!strcmp(drawn.cells[2].word,"Rewind"));
+  unsigned slot=newer?2:0;
+  c.profile.value[BB_CONTROL_TOUCH+slot]=1;
+  retro_touch_begin(&p,&c,newer,rw,1,false);
+  __wrap_ui_play_draw(&p);
+  assert(drawn.counter && drawn.shown==1 && !strcmp(drawn.parts[0].word,"A"));
+  tap_down(&p,125,45);
+  assert(retro_touch_key(&p)==bb_touch_bit(slot) && p.pressed);
+  touch(&p,125,50,true,false);
+  assert(retro_touch_key(&p)==bb_touch_bit(slot) && !p.pressed);
+  touch(&p,20,20,true,false);
+  assert(!retro_touch_key(&p) && !p.menu);
+  lift(&p);
+  assert(!retro_touch_key(&p));
+ }
+}
+
 int main(void)
 {
+	test_cartridge();
 	test_fill();
 	test_bar_side();
 	test_clean_side();
@@ -531,6 +601,7 @@ int main(void)
 	test_wake_touch();
 	test_visibility();
 	test_fps_corner();
+	test_counter_fits();
 	test_stick_redraw();
 	test_idle_cost();
 	test_ps1_old();

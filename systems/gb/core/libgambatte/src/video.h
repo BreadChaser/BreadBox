@@ -232,8 +232,21 @@ class LCD
       unsigned colorCorrectionMode;
       float colorCorrectionBrightness;
       unsigned darkFilterLevel;
-      void doCgbColorChange(unsigned char *const pdata,
-            video_pixel_t *const palette, unsigned index, const unsigned data);
+      void doCgbColorChange(unsigned char *pdata, video_pixel_t *palette, unsigned index, unsigned data)
+      {
+         pdata[index] = data;
+         index >>= 1;
+         unsigned const bgr = pdata[index * 2] | (pdata[index * 2 + 1] << 8);
+#if defined(VIDEO_RGB565) && !defined(BB_GB_PALETTE_FULL_REBUILD)
+         // Keep the unfiltered conversion in the register-write path. Gambatte's
+         // RGB565 leaves the bottom green bit clear and ignores bit 15.
+         if (!colorCorrection && !darkFilterLevel) {
+            palette[index] = ((bgr & 31) << 11) | ((bgr & 0x3E0) << 1) | ((bgr >> 10) & 31);
+            return;
+         }
+#endif
+         palette[index] = gbcToRgb32(bgr);
+      }
 
       void darkenRgb(float &r, float &g, float &b);
 

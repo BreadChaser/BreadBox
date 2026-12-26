@@ -149,6 +149,8 @@ const char *bb_save_last_base(void){return "";}
 #include "../../../app/ui/ui_font.c"
 #include "../../../app/ui/ui_mark.c"
 #include "../../../app/ui/statsview.c"
+/* statsview.c draws its counter through the play panel (tests/play_panel); nothing is drawn here. */
+void play_panel_counter(const char *fps, const char *speed, bool mirrored) {(void)fps;(void)speed;(void)mirrored;}
 static const ui_button_t error_bar[1] = {{KEY_A,"OK",UI_ICON_CHECK,false}};
 #include "../../../app/ui/components/main.inc"
 bool sw_stats, sw_prof;
@@ -595,22 +597,23 @@ static void cache_idle_checks(void)
  assert(panel.draws==paints);
  puts("PASS: PS1 cache model/side/stick invalidation without reset, 600 idle frames zero paints");
 }
-/* The pen play panel's PlayStation policy (systems/ps1/ps1_play_marks.c): on a New 3DS the recommended "Touch top" (L3)
- * shows only when the curated preset needs the stick clicks (Ape Escape) or the player mapped it; Rewind only with its
+/* The pen play panel's PlayStation policy (systems/ps1/ps1_play_marks.c): on a New 3DS both L3 ("Touch top") and
+ * R3 ("Touch bottom") are offered side-by-side by default (uncurated, curated, and mapped); Rewind only with its
  * history open. */
 static void pen_offer_checks(void)
 {
  clean_input(true);
- assert(!ui_play_slot_offered(2,14,true));                     /* uncurated: R3 alone, as 0.9.5 */
- input_touch_disc_log("CD-ROM ID: SCUS94423\n");              /* Ape Escape: crouch / dive need L3 */
+ assert(ui_play_slot_offered(2,14,true) && ui_play_slot_offered(3,15,true));   /* default New 3DS: both L3 and R3 */
+ assert(ui_play_slot_offered(2,14,false) && ui_play_slot_offered(3,15,false)); /* Old 3DS: both L3 and R3 */
+ input_touch_disc_log("CD-ROM ID: SCUS94423\n");                                /* Ape Escape: curated L3/R3 */
  assert(current_preset && game_capabilities().needs_l3r3==1 && ui_play_slot_offered(2,14,true));
  assert(ui_play_slot_offered(3,15,true) && ui_play_slot_offered(2,14,false));
- clean_input(true); input_map_set(12,RETRO_DEVICE_ID_JOYPAD_L3);   /* mapped by the player: shown */
+ clean_input(true); input_map_set(12,RETRO_DEVICE_ID_JOYPAD_L3);
  assert(ui_play_slot_offered(2,14,true));
  host_rewind_open=false; assert(!ui_play_slot_offered(5,INPUT_REWIND_HOLD,true));
  host_rewind_open=true; assert(ui_play_slot_offered(5,INPUT_REWIND_HOLD,true)); host_rewind_open=false;
  clean_input(false);
- puts("PASS: pen panel offers: curated L3 on New (Ape Escape), mapped L3, Rewind only with history");
+ puts("PASS: pen panel offers: L3 and R3 side-by-side on New 3DS, Rewind only with history");
 }
 static void side_and_new_checks(void)
 {
@@ -947,7 +950,7 @@ static void dialog_icon_checks(void)
   assert(bar[1].icon==callers[i].ai && bar[0].icon==callers[i].bi);
  }
  assert(ui_action_icon("Quit",-1)==UI_ICON_EXIT && ui_action_icon("Cancel",-1)==UI_ICON_CROSS);   /* the room's Quit pick */
- assert(ui_action_icon("Reset game",-1)==UI_ICON_RESET && ui_action_icon("Reset this game",-1)==UI_ICON_RESET);   /* pause */
+ assert(ui_action_icon("Restart game",-1)==UI_ICON_RESET && ui_action_icon("Reset settings",-1)==UI_ICON_RESET);   /* pause */
  assert(ui_action_icon("Erase",-1)==UI_ICON_TRASH);
  assert(ui_action_icon("Erase all",-1)==UI_ICON_TRASH);
  assert(ui_action_icon("Keep",-1)==UI_ICON_CROSS);

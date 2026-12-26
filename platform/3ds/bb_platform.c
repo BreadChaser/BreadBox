@@ -27,6 +27,8 @@
 #include "bb_save.h"
 #include "libui.h"
 #include "whatsnew.h"
+#include "home_image.h"
+#include "ingame_image.h"
 extern void theme_assets_restore_top(void) __attribute__((weak));
 extern char *fake_heap_end;
 uint32_t bb_heap_available(void)
@@ -56,6 +58,8 @@ BB_COLD_SIZE BB_MENU_CODE void bb_platform_restore_menu(void)
   if(gspHasGpuRight())icons_preload();
   /* the room's 400x240 target before the bookshelf's spine atlases take the
    * VRAM (after a game the library opens first): the order of a fresh start */
+  bb_home_image_restore();
+  bb_ingame_image_restore();
   if(gspHasGpuRight()) {
    bool look_ready=menu_look_apply(g_cfg.theme,MENU_LOOK_RESUME);
    if(theme_assets_restore_top)theme_assets_restore_top();

@@ -1,4 +1,4 @@
-// Menu icons (ICONS-DESIGN.md of the UI mock): Dreamstale line icons as 8-bit
+// Menu icons: Dreamstale line icons as 8-bit
 // alpha masks, coloured by the theme through Citro2D's image tint (blend 1:
 // colour from the tint, alpha from the mask), so a theme recolours them for free.
 //

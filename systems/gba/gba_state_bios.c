@@ -25,6 +25,7 @@
  * file on the SD card keeps its BIOS tag until the game saves a new state. */
 #include <stdbool.h>
 #include <errno.h>
+#include <dirent.h>
 #include "gba_paths.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -89,10 +90,15 @@ static unsigned id_kind;
 static uint32_t id_crc;
 static bool id_known;
 static uint32_t requested;
+static char requested_file[64];   /* the choice's file when it is not gba_bios.bin in the BIOS folder: "gba/custom.bin" */
 static bool launch_failed;
 static unsigned char *automatic_copy BB_LATE_BSS;
 static bool automatic_resident BB_LATE_BSS, automatic_unavailable BB_LATE_BSS;
 BB_MENU_CODE void gba_state_bios_request(uint32_t choice) {requested = choice;}
+BB_MENU_CODE void gba_state_bios_request_file(const char *file)
+{
+	snprintf(requested_file, sizeof(requested_file), "%s", file ? file : "");
+}
 BB_MENU_CODE bool gba_state_bios_launch_failed(void) {return launch_failed;}
 static unsigned current(uint32_t *crc)
 {
@@ -202,10 +208,28 @@ BB_MENU_CODE bool gba_state_bios_memory_refusal(const char *reason)
 static const char *folder = BBP_BIOS_DIR;
 void gba_state_bios_folder(const char *dir) {folder = dir;}
 
-/* Read and validate the same open file. A prefix of a longer file is never usable. */
-static BB_MENU_CODE bool read_bios(const char *path, unsigned char *buf, uint32_t want)
+/* The file a start reads: the choice's own, else gba_bios.bin in the BIOS folder (the core's path), else the same name
+ * in its gba/ folder. */
+static BB_MENU_CODE FILE *open_bios(const char *path, uint32_t want)
 {
+	char own[256];
+	int n;
+	if (requested_file[0] && want == requested) {
+		n = snprintf(own, sizeof(own), "%s/%s", folder, requested_file);
+		return n >= 0 && n < (int)sizeof(own) ? fopen(own, "rb") : NULL;
+	}
 	FILE *f = fopen(path, "rb");
+	if (!f && errno == ENOENT) {
+		n = snprintf(own, sizeof(own), "%s/" BB_BIOS_GBA_DIR BBP_GBA_BIOS_NAME, folder);
+		if (n >= 0 && n < (int)sizeof(own)) f = fopen(own, "rb");
+		if (!f && errno == ENOTDIR) errno = ENOENT;   /* a file where gba/ would be is no folder, so no BIOS */
+	}
+	return f;
+}
+
+/* Read and validate the same open file. A prefix of a longer file is never usable. */
+static BB_MENU_CODE bool read_open(FILE *f, unsigned char *buf, uint32_t want)
+{
 	if (!f) return false;
 	bool ok = fread(buf, 1, GBA_BIOS_SIZE, f) == GBA_BIOS_SIZE &&
 	          fgetc(f) == EOF && !ferror(f) && gba_bios_header(buf);
@@ -217,7 +241,8 @@ static BB_MENU_CODE int launch_bios(char *path)
 {
 	uint32_t want = requested;
 	unsigned char *resident = GBA_CORE(bios_rom);
-	FILE *f = fopen(path, "rb");
+	const bool custom = requested_file[0] && want == requested;   /* not Automatic's file */
+	FILE *f = open_bios(path, want);
 	if (!f) {
 		launch_failed = want > BB_BIOS_BUILTIN || (want == BB_BIOS_AUTOMATIC && errno != ENOENT);
 		return -1;
@@ -229,12 +254,12 @@ static BB_MENU_CODE int launch_bios(char *path)
 	if (fclose(f)) exact = false;
 	bool accepted = gba_bios_header(resident);
 	bool install = accepted && (!want || (exact && crc32_of(resident, GBA_BIOS_SIZE) == want));
-	if (accepted && !install) {
+	if (accepted && !install && !custom) {
 		automatic_copy = malloc(GBA_BIOS_SIZE);
 		if (automatic_copy) memcpy(automatic_copy, resident, GBA_BIOS_SIZE);
 		else automatic_unavailable = true;
 	}
-	automatic_resident = install;
+	automatic_resident = install && !custom;
 	launch_failed = !install && want != BB_BIOS_BUILTIN;
 	return install ? 0 : -1;
 }
@@ -257,6 +282,26 @@ static bool bios_path(char path[256])
 	return n >= 0 && n < 256;
 }
 
+/* A state made with a file of the gba/ folder (any name) is restored from it, whatever this session started with. */
+static BB_MENU_CODE bool read_gba_folder(unsigned char *buf, uint32_t want)
+{
+	char path[256];
+	int n = snprintf(path, sizeof(path), "%s/gba", folder);
+	DIR *dir = n >= 0 && n < (int)sizeof(path) - 2 ? opendir(path) : NULL;
+	if (!dir) return false;
+	path[n++] = '/';
+	bool found = false;
+	for (unsigned seen = 0; !found && seen < 512; seen++) {
+		const struct dirent *entry = readdir(dir);
+		if (!entry) break;
+		if (strlen(entry->d_name) >= sizeof(path) - (size_t)n) continue;
+		strcpy(path + n, entry->d_name);
+		found = read_open(fopen(path, "rb"), buf, want);
+	}
+	closedir(dir);
+	return found;
+}
+
 static __attribute__((noinline)) unsigned char *file_bios(uint32_t want)
 {
 	if (forces_builtin())
@@ -266,7 +311,7 @@ static __attribute__((noinline)) unsigned char *file_bios(uint32_t want)
 		return NULL;
 	unsigned char *buf = malloc(GBA_BIOS_SIZE);
 	if (!buf) return NULL;
-	if (read_bios(path, buf, want))
+	if (read_open(open_bios(path, want), buf, want) || read_gba_folder(buf, want))
 		return buf;
 	free(buf);
 	return NULL;
@@ -598,7 +643,7 @@ static BB_MENU_CODE void clear_automatic(void)
 	free(automatic_copy);
 	automatic_copy = NULL;
 	automatic_resident = automatic_unavailable = false;
-	requested = 0;launch_failed = watermark_known = id_known = false;gba_state_bios_clear();
+	requested = 0;requested_file[0] = 0;launch_failed = watermark_known = id_known = false;gba_state_bios_clear();
 }
 
 void gba_state_bios_session(void) {clear_automatic();}

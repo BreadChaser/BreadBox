@@ -59,11 +59,14 @@ OPTED_IN = {
                      'same Old A/B/A on the first feature that moves them.',
     'CheckCdrom': 'The accepted disc cadence change (1d979f564) changes only the BL at +0x440. It calls '
                   '__wrap_Apply_Hacks_Cdrom, whose BB_MENU_CODE input section is packed into gaps in .text.',
+    'do_cmd_list_skip': 'The small off-screen fill on skipped frames calls frameskip_small_fill in late code, which '
+                        'moves whenever cold code before it changes size; every other word stays exact.',
 }
 # Only these calls may be restored. The recorder also uses this list to keep other relocations out of call entries.
 REVIEWED_CALLS = {
     'psxReset': {0xc: '__wrap_psxMemReset'},
     'CheckCdrom': {0x440: '__wrap_Apply_Hacks_Cdrom'},
+    'do_cmd_list_skip': {0x3a8: 'frameskip_small_fill'},
     'take_rect': {0x2a4: 'ps1_atlas_window_u32', 0x35c: 'ps1_atlas_fill_u64_rect',
                   0x3b4: 'ps1_atlas_window_u64'},
 }
@@ -265,6 +268,27 @@ def check_call(name, slot, word, address, reloc, view):
         raise ValueError(f'{where}: ARM BL targets {branch:#x}, expected {symbol} at {start:#x} (zero addend)')
 
 
+def rewind_readback_call(base_path, new_path, base, new):
+    """Recognize only GPUfreeze's save-time BL to the rewind readback wrapper."""
+    if not new['syms'].get('__wrap_pica_readback_all'):
+        return None
+    name, offset = 'GPUfreeze', 0x13c
+    entries = base['syms'].get(name, [])
+    if len(entries) != 1 or entries != new['syms'].get(name):
+        raise ValueError(f'{name}: the rewind hook must keep the original entry address')
+    at = entries[0] + offset
+    base_target = '__wrap_pica_readback_all' if base['syms'].get('__wrap_pica_readback_all') else 'pica_readback_all'
+    for path, raw, target in ((base_path, base, base_target),
+                              (new_path, new, '__wrap_pica_readback_all')):
+        elf = Elf(path)
+        view = View(elf.sections, elf.symbols, reader(raw), executable=elf.executable)
+        functions = view.definitions(name)
+        if len(functions) != 1 or functions[0][1:4] != (entries[0], 0x220, STT_FUNC):
+            raise ValueError(f'{name}: the rewind hook requires the original function extent')
+        check_call(name, dict(offset=offset, symbol=target), compare.word(raw, at), at, elf.relocs.get(at), view)
+    return at
+
+
 def restore(name, code, address, entry, shifts, relocs, view):
     """code: the function's bytes in NEW at address. Returns them with each listed slot set to its recorded word,
     after checking its relocation and target. Raises ValueError naming the slot."""
@@ -326,7 +350,7 @@ def record(name, elf_path, fingerprint, constant_bytes=16):
     for slot in slots:
         at = address + slot['offset']
         check_call(name, slot, slot['word'], at, image.relocs.get(at), view)
-    if name in ('CheckCdrom', 'psxReset'):
+    if name in ('CheckCdrom', 'psxReset', 'do_cmd_list_skip'):
         if compare.code_fingerprint(elf, address, size) != fingerprint:
             raise ValueError(f'{name}: recording a call requires the exact accepted fingerprint')
         return dict(fingerprint=fingerprint, sections={}, slots=slots)

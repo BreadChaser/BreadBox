@@ -1939,7 +1939,7 @@ int main(void)
 			 * verified and settled by the next start). */
 			char found[512];
 			bbp_owner_result owner = bbp_verify_cartridge_owner(BB_PROGRESS_ROOT "/Game Boy Advance/" TITLE " [" TAG "]/game.id", &owner_check);
-			assert(owner == BBP_OWNER_UNREADABLE || owner == BBP_OWNER_MATCH);
+			assert(owner == BBP_OWNER_MISSING || owner == BBP_OWNER_UNREADABLE || owner == BBP_OWNER_MATCH);
 			(void)found;
 			/* The restart finishes the move, once, and the next start finds it done. */
 			assert(run_move(folder, NULL) == BBP_ROUTE_NEW);

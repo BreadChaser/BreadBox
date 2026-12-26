@@ -12,7 +12,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 apt-get -o APT::Sandbox::User=root update -qq
 apt-get -o APT::Sandbox::User=root install -y --no-install-recommends \
-	gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user rsync ca-certificates fontconfig fonts-dejavu-core imagemagick libcurl4-openssl-dev \
+	ccache gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user rsync ca-certificates fontconfig fonts-dejavu-core imagemagick libcurl4-openssl-dev \
 	libminizip-dev libfreetype-dev libpng-dev librsvg2-bin libssl-dev pkg-config zlib1g-dev
 rm -rf /var/lib/apt/lists/*
 
@@ -37,6 +37,27 @@ tool bannertool
 git -C "$src/bannertool" submodule update --init -q   # buildtools, pinned by the gitlink
 make -C "$src/bannertool" -j"${BB_BUILD_JOBS:-3}" >/dev/null
 install -m 755 "$src/bannertool/output/linux-x86_64/bannertool" "$prefix/bin/bannertool"
+
+# Single-token ccache compiler wrappers: active only when CCACHE_DIR is set and BB_CCACHE != 0.
+mkdir -p "$prefix/ccache-bin"
+for pair in \
+	"arm-none-eabi-gcc:/opt/devkitpro/devkitARM/bin/arm-none-eabi-gcc" \
+	"arm-none-eabi-g++:/opt/devkitpro/devkitARM/bin/arm-none-eabi-g++" \
+	"gcc:/usr/bin/gcc" \
+	"g++:/usr/bin/g++" \
+	"cc:/usr/bin/cc" \
+	"c++:/usr/bin/c++"; do
+	name=${pair%%:*}
+	real=${pair#*:}
+	cat > "$prefix/ccache-bin/$name" <<EOF
+#!/bin/sh
+if [ "\${BB_CCACHE:-1}" != "0" ] && [ -n "\${CCACHE_DIR:-}" ] && [ -x /usr/bin/ccache ]; then
+	exec /usr/bin/ccache "$real" "\$@"
+fi
+exec "$real" "\$@"
+EOF
+	chmod 755 "$prefix/ccache-bin/$name"
+done
 
 # Both exit non-zero when run without arguments; this only shows that they start.
 "$prefix/bin/makerom" -help 2>&1 | head -n 1 || true

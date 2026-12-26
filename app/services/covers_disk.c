@@ -1,5 +1,7 @@
 #include "covers_internal.h"
+#include "box_picker.h"
 #include "cold_code.h"
+#include "box_rows.h"
 #ifdef __3DS__
 BB_MENU_OBJECT_TEXT_CONST;
 #endif
@@ -50,6 +52,26 @@ static u64 own_png_hash_ci(const char *s)
 	return h;
 }
 
+/* Supported player cover extensions in priority order (index 0 wins). */
+static const char *const own_cover_exts[4] = { ".png", ".jpg", ".jpeg", ".bmp" };
+
+static int own_cover_ext_id(const char *name, size_t len, size_t *stem_len)
+{
+	for (int i = 0; i < 4; i++) {
+		size_t el = strlen(own_cover_exts[i]);
+		if (len > el && !strcasecmp(name + len - el, own_cover_exts[i])) {
+			if (stem_len) *stem_len = len - el;
+			return i;
+		}
+	}
+	return -1;
+}
+
+static u64 own_cover_key(const char *s, int fmt)
+{
+	return (own_png_hash_ci(s) & ~3ull) | (u64)(fmt & 3);
+}
+
 static bool own_png_list_push(u64 **list, int *n, int *cap, u64 h)
 {
 	if (*n == *cap) {
@@ -73,9 +95,9 @@ void own_png_dirs_clear_locked(void)
 	covers_core->own_png_dir_gen++;
 }
 
-// Which games have a PNG of the player's own: one look at Covers/ and each
-// system's Covers/<sys>/ folder instead of a failed lookup for every cover
-// (a SELECT rescan looks again).
+// Which games have a custom cover of the player's own (.png/.jpg/.jpeg/.bmp):
+// one look at Covers/ and each system's Covers/<sys>/ folder instead of a failed
+// lookup for every cover (a SELECT rescan looks again).
 void own_pngs_scan(void)
 {
 	u64 *list = NULL;
@@ -91,11 +113,12 @@ void own_pngs_scan(void)
 			free(list);
 			return;
 		}
-		size_t len = strlen(e->d_name);
-		if (len >= 5 && !strcasecmp(e->d_name + len - 4, ".png")) {
+		size_t len = strlen(e->d_name), stem_len = 0;
+		int fmt = own_cover_ext_id(e->d_name, len, &stem_len);
+		if (fmt >= 0) {
 			char name[256];
-			snprintf(name, sizeof(name), "%.*s", (int)(len - 4), e->d_name);
-			if (!own_png_list_push(&list, &n, &cap, own_png_hash_ci(name)))
+			snprintf(name, sizeof(name), "%.*s", (int)stem_len, e->d_name);
+			if (!own_png_list_push(&list, &n, &cap, own_cover_key(name, fmt)))
 				alloc_ok = false;
 			continue;
 		}
@@ -120,12 +143,13 @@ void own_pngs_scan(void)
 				free(list);
 				return;
 			}
-			size_t slen = strlen(se->d_name);
-			if (slen < 5 || strcasecmp(se->d_name + slen - 4, ".png"))
+			size_t slen = strlen(se->d_name), sstem = 0;
+			int sfmt = own_cover_ext_id(se->d_name, slen, &sstem);
+			if (sfmt < 0)
 				continue;
 			char name[280];
-			snprintf(name, sizeof(name), "%s/%.*s", lower, (int)(slen - 4), se->d_name);
-			if (!own_png_list_push(&list, &n, &cap, own_png_hash_ci(name)))
+			snprintf(name, sizeof(name), "%s/%.*s", lower, (int)sstem, se->d_name);
+			if (!own_png_list_push(&list, &n, &cap, own_cover_key(name, sfmt)))
 				alloc_ok = false;
 		}
 		if (sd) closedir(sd);
@@ -142,12 +166,10 @@ void own_pngs_scan(void)
 	LightLock_Unlock(&covers_list_lock);
 }
 
-// false: the player has no PNG for this game in Covers/ or Covers/<sys>/ (true: there may be one)
-bool own_png_maybe(const char *key)
+static u64 own_png_base_hash(const char *key)
 {
 	char name[256], full[280];
 	const char *slash = strchr(key, '/');
-	u64 h;
 	if (slash && (size_t)(slash - key) < 16) {
 		char id[16];
 		snprintf(id, sizeof(id), "%.*s", (int)(slash - key), key);
@@ -157,38 +179,61 @@ bool own_png_maybe(const char *key)
 				stem += 2;
 			covers_thumb_name(stem, name, sizeof(name));
 			snprintf(full, sizeof(full), "%s/%s", id, name);
-			h = own_png_hash_ci(full);
-		} else {
-			covers_thumb_name(key, name, sizeof(name));
-			h = own_png_hash_ci(name);
+			return own_png_hash_ci(full) & ~3ull;
 		}
-	} else {
-		covers_thumb_name(key, name, sizeof(name));
-		h = own_png_hash_ci(name);
 	}
-	covers_lock();
-	bool maybe = !covers_own_pngs_ok || covers_slow ||
-	             (covers_own_pngs && bsearch(&h, covers_own_pngs, (size_t)covers_nown_pngs, sizeof(*covers_own_pngs), cmp_u64));
-	LightLock_Unlock(&covers_list_lock);
-	return maybe;
+	covers_thumb_name(key, name, sizeof(name));
+	return own_png_hash_ci(name) & ~3ull;
 }
 
-// Bounded per-directory PNG cache for ROM-adjacent folders (<rom_dir>/ and <rom_dir>/covers/).
+static unsigned own_png_mask(const char *key)
+{
+	u64 base = own_png_base_hash(key);
+	covers_lock();
+	unsigned mask = 0;
+	if (!covers_own_pngs_ok || covers_slow) {
+		mask = 0x0fu;
+	} else if (covers_own_pngs) {
+		for (int i = 0; i < 4; i++) {
+			u64 h = base | (u64)i;
+			if (bsearch(&h, covers_own_pngs, (size_t)covers_nown_pngs, sizeof(*covers_own_pngs), cmp_u64))
+				mask |= 1u << i;
+		}
+	}
+	LightLock_Unlock(&covers_list_lock);
+	return mask;
+}
+
+// false: the player has no custom cover for this game in Covers/ or Covers/<sys>/ (true: there may be one)
+bool own_png_maybe(const char *key)
+{
+	return own_png_mask(key) != 0;
+}
+
+// Bounded per-directory cover cache for ROM-adjacent folders (<rom_dir>/ and <rom_dir>/covers/).
 // Scans each unique folder at most once until own_pngs_scan() / rescan / library change.
-static bool own_png_dir_maybe(const char *dir, const char *stem)
+// Returns a bitmask of matching formats (bit i = own_cover_exts[i]).
+static unsigned own_png_dir_mask(const char *dir, const char *stem)
 {
 	if (!dir || !dir[0] || !stem || !stem[0] || !covers_core || covers_slow)
-		return true;
+		return 0x0fu;
+	u64 base = own_png_hash_ci(stem) & ~3ull;
 	u64 dh = covers_name_hash(dir);
-	u64 sh = own_png_hash_ci(stem);
 	covers_lock();
 	for (int i = 0; i < OWN_PNG_DIR_CACHE; i++) {
 		own_png_dir_t *e = &covers_core->own_png_dirs[i];
 		if (e->valid && e->dir_hash == dh) {
 			e->used = ++covers_core->own_png_dir_clock;
-			bool hit = e->n > 0 && e->stems && bsearch(&sh, e->stems, (size_t)e->n, sizeof(u64), cmp_u64) != NULL;
+			unsigned mask = 0;
+			if (e->n > 0 && e->stems) {
+				for (int f = 0; f < 4; f++) {
+					u64 h = base | (u64)f;
+					if (bsearch(&h, e->stems, (size_t)e->n, sizeof(u64), cmp_u64))
+						mask |= 1u << f;
+				}
+			}
 			LightLock_Unlock(&covers_list_lock);
-			return hit;
+			return mask;
 		}
 	}
 	u32 gen = covers_core->own_png_dir_gen;
@@ -203,40 +248,59 @@ static bool own_png_dir_maybe(const char *dir, const char *stem)
 		if (covers_paused || covers_quit) {
 			closedir(d);
 			free(list);
-			return true;
+			return 0x0fu;
 		}
-		size_t len = strlen(de->d_name);
-		if (len < 5 || strcasecmp(de->d_name + len - 4, ".png"))
+		size_t len = strlen(de->d_name), stem_len = 0;
+		int fmt = own_cover_ext_id(de->d_name, len, &stem_len);
+		if (fmt < 0 && !strcmp(dir, BBP_CONFIG_DIR) && len > 4 && !strcmp(de->d_name + len - 4, ".art")) {
+			fmt = 0;
+			stem_len = len - 4;
+		}
+		if (fmt < 0)
 			continue;
-		char base[256];
-		snprintf(base, sizeof(base), "%.*s", (int)(len - 4), de->d_name);
-		if (!own_png_list_push(&list, &n, &cap, own_png_hash_ci(base)))
+		char name[256];
+		snprintf(name, sizeof(name), "%.*s", (int)stem_len, de->d_name);
+		if (!own_png_list_push(&list, &n, &cap, own_cover_key(name, fmt)))
 			alloc_ok = false;
 	}
 	if (d) closedir(d);
 	if (!alloc_ok) {
 		free(list);
-		return true;
+		return 0x0fu;
 	}
 	if (n > 1)
 		qsort(list, (size_t)n, sizeof(*list), cmp_u64);
-	bool hit = n > 0 && bsearch(&sh, list, (size_t)n, sizeof(u64), cmp_u64) != NULL;
+	unsigned mask = 0;
+	if (n > 0) {
+		for (int f = 0; f < 4; f++) {
+			u64 h = base | (u64)f;
+			if (bsearch(&h, list, (size_t)n, sizeof(u64), cmp_u64))
+				mask |= 1u << f;
+		}
+	}
 
 	covers_lock();
 	if (covers_paused || covers_quit || !covers_core || covers_core->own_png_dir_gen != gen) {
 		LightLock_Unlock(&covers_list_lock);
 		free(list);
-		return hit;
+		return mask;
 	}
 	own_png_dir_t *slot = NULL;
 	for (int i = 0; i < OWN_PNG_DIR_CACHE; i++) {
 		own_png_dir_t *e = &covers_core->own_png_dirs[i];
 		if (e->valid && e->dir_hash == dh) {
 			e->used = ++covers_core->own_png_dir_clock;
-			hit = e->n > 0 && e->stems && bsearch(&sh, e->stems, (size_t)e->n, sizeof(u64), cmp_u64) != NULL;
+			mask = 0;
+			if (e->n > 0 && e->stems) {
+				for (int f = 0; f < 4; f++) {
+					u64 h = base | (u64)f;
+					if (bsearch(&h, e->stems, (size_t)e->n, sizeof(u64), cmp_u64))
+						mask |= 1u << f;
+				}
+			}
 			LightLock_Unlock(&covers_list_lock);
 			free(list);
-			return hit;
+			return mask;
 		}
 		if (!slot || (!e->valid && slot->valid) || (e->valid && slot->valid && e->used < slot->used))
 			slot = e;
@@ -250,67 +314,315 @@ static bool own_png_dir_maybe(const char *dir, const char *stem)
 		.valid = true,
 	};
 	LightLock_Unlock(&covers_list_lock);
-	return hit;
+	return mask;
 }
 
-// Resolve a candidate player-supplied PNG path without stat() probes when folder scans show none exist.
-bool own_png_find(const char *key, const char *rom_path, char *own, size_t cap)
+static bool own_dir_join(const char *dir, const char *file, char *out, size_t cap)
 {
-	if (!own || !cap) return false;
-	own[0] = 0;
-	if (strchr(key, '/') && rom_path && rom_path[0]) {
-		char dir[PATH_LEN], covers_dir[PATH_LEN], stem[256], file[264], cand[PATH_LEN];
-		const char *slash = strrchr(rom_path, '/');
-		const char *base = slash ? slash + 1 : rom_path;
-		snprintf(stem, sizeof(stem), "%.255s", base);
-		char *dot = strrchr(stem, '.');
-		if (dot) *dot = 0;
-		if (stem[0] && snprintf(file, sizeof(file), "%s.png", stem) < (int)sizeof(file)) {
-			bool have_covers_dir = false;
-			if (!slash) {
-				snprintf(dir, sizeof(dir), ".");
-				snprintf(covers_dir, sizeof(covers_dir), "covers");
-				have_covers_dir = true;
-			} else if (bbp_root_slash(rom_path, slash)) {
-				size_t dlen = (size_t)(slash - rom_path) + 1;
-				if (dlen < sizeof(dir)) {
-					memcpy(dir, rom_path, dlen);
-					dir[dlen] = 0;
-					have_covers_dir = fs_path_join(covers_dir, sizeof(covers_dir), dir, "covers");
-				} else {
-					dir[0] = 0;
-				}
-			} else {
-				size_t dlen = (size_t)(slash - rom_path);
-				if (dlen < sizeof(dir)) {
-					memcpy(dir, rom_path, dlen);
-					dir[dlen] = 0;
-					have_covers_dir = fs_path_join(covers_dir, sizeof(covers_dir), dir, "covers");
-				} else {
-					dir[0] = 0;
-				}
-			}
-			struct stat st;
-			if (dir[0] && own_png_dir_maybe(dir, stem)) {
-				bool ok = !slash ? (snprintf(cand, sizeof(cand), "%s", file) < (int)sizeof(cand))
-				                 : fs_path_join(cand, sizeof(cand), dir, file);
-				if (ok && !stat(cand, &st) && S_ISREG(st.st_mode)) {
-					snprintf(own, cap, "%s", cand);
-					return true;
-				}
-			}
-			if (have_covers_dir && own_png_dir_maybe(covers_dir, stem) &&
-			    fs_path_join(cand, sizeof(cand), covers_dir, file) &&
+	if (!strcmp(dir, "."))
+		return snprintf(out, cap, "%s", file) < (int)cap;
+	return fs_path_join(out, cap, dir, file);
+}
+
+static bool own_dir_probe_stem(const char *dir, const char *stem, unsigned mask, char *own, size_t cap)
+{
+	if (!dir[0] || !stem[0] || !mask)
+		return false;
+	struct stat st;
+	char file[268], cand[PATH_LEN];
+#ifndef __3DS__
+	size_t target_len = strlen(stem);
+#endif
+	for (int f = 0; f < 4; f++) {
+		if (!(mask & (1u << f)))
+			continue;
+		if (snprintf(file, sizeof(file), "%s%s", stem, own_cover_exts[f]) < (int)sizeof(file) &&
+		    own_dir_join(dir, file, cand, sizeof(cand)) &&
+		    !stat(cand, &st) && S_ISREG(st.st_mode)) {
+			snprintf(own, cap, "%s", cand);
+			return true;
+		}
+#ifdef __3DS__
+		continue; // FAT lookup already ignores case.
+#else
+		/* Case-insensitive fallback for hosts with case-sensitive filesystems (e.g. .JPG / .BMP). */
+		DIR *d = opendir(dir);
+		if (!d)
+			continue;
+		struct dirent *de;
+		bool found = false;
+		while ((de = readdir(d))) {
+			size_t len = strlen(de->d_name), slen = 0;
+			if (own_cover_ext_id(de->d_name, len, &slen) != f || slen != target_len)
+				continue;
+			if (strncasecmp(de->d_name, stem, slen) != 0)
+				continue;
+			if (own_dir_join(dir, de->d_name, cand, sizeof(cand)) &&
 			    !stat(cand, &st) && S_ISREG(st.st_mode)) {
 				snprintf(own, cap, "%s", cand);
+				found = true;
+				break;
+			}
+		}
+		closedir(d);
+		if (found)
+			return true;
+#endif
+	}
+	return false;
+}
+
+static bool own_key_stem(const char *key, char *sys_out, size_t sys_cap, char *stem_out, size_t stem_cap)
+{
+	sys_out[0] = 0;
+	stem_out[0] = 0;
+	const char *slash = strchr(key, '/');
+	const char *stem = key;
+	if (slash && (size_t)(slash - key) < sys_cap) {
+		char id[16];
+		snprintf(id, sizeof(id), "%.*s", (int)(slash - key), key);
+		if (bb_system_by_id(id)) {
+			snprintf(sys_out, sys_cap, "%s", id);
+			stem = slash + 1;
+			if (stem[0] >= '0' && stem[0] <= '9' && stem[1] == '/')
+				stem += 2;
+		}
+	}
+	snprintf(stem_out, stem_cap, "%s", stem);
+	return stem_out[0] != 0;
+}
+
+static bool own_global_probe(const char *key, char *own, size_t cap)
+{
+	unsigned mask = own_png_mask(key);
+	if (!mask)
+		return false;
+	char base_png[PATH_LEN];
+	base_png[0] = 0;
+	covers_legacy_path(key, ".png", base_png, sizeof(base_png));
+	if (!base_png[0])
+		return false;
+	size_t blen = strlen(base_png);
+	if (blen < 5 || strcmp(base_png + blen - 4, ".png"))
+		return false;
+	base_png[blen - 4] = 0;
+	char *slash = strrchr(base_png, '/');
+	if (!slash)
+		return false;
+	*slash = 0;
+	return own_dir_probe_stem(base_png, slash + 1, mask, own, cap);
+}
+
+// Enumerate in the same order as automatic discovery, with original casing.
+void box_local_files(const char *game, enum box_face face, box_files *files)
+{
+	const char *slash = strrchr(game, '/'), *base = slash ? slash + 1 : game;
+	const char *dot = strrchr(base, '.');
+	int len = dot ? (int)(dot - base) : (int)strlen(base);
+	char dir[PATH_LEN], sub[PATH_LEN], name[PATH_LEN];
+	if (!*base || (unsigned)face > BOX_BACK || len <= 0) return;
+	if (snprintf(name, sizeof(name), "%.*s%s", len, base,
+	    face == BOX_FRONT ? "" : face == BOX_SPINE ? ".spine" : ".back") >= (int)sizeof(name)) return;
+	if (!slash) strcpy(dir, ".");
+	else {
+		size_t n = slash - game + bbp_root_slash(game, slash);
+		if (n >= sizeof(dir)) return;
+		memcpy(dir, game, n);
+		dir[n] = 0;
+	}
+	for (int i = 0; i < 2; i++) {
+		if (i && !fs_path_join(sub, sizeof(sub), dir, "covers")) break;
+		const char *folder = i ? sub : dir;
+		unsigned mask = own_png_dir_mask(folder, name);
+		for (int f = 0; f < 4 && files->count < BOX_FILES; f++)
+			if (own_dir_probe_stem(folder, name, mask & (1u << f), files->files[files->count], PATH_LEN))
+				files->count++;
+	}
+}
+
+// Index preferences with the directory cache. A missing preference costs no
+// per-game SD probes. The full path in the record guards against hash collisions.
+static void face_key(const char *game, enum box_face face, char stem[32], char path[PATH_LEN])
+{
+	snprintf(stem, 32, "box-%016llx-%u", (unsigned long long)own_png_hash_ci(game), (unsigned)face);
+	snprintf(path, PATH_LEN, BBP_BOX_ART_FMT, stem);
+}
+
+bool box_face_save(const char *game, enum box_face face, const char *picture)
+{
+	if (!game || !*game || !picture || (unsigned)face > BOX_BACK ||
+	    strlen(game) >= PATH_LEN || strlen(picture) >= PATH_LEN ||
+	    strpbrk(game, "\r\n") || strpbrk(picture, "\r\n")) return false;
+	char path[PATH_LEN], stem[32];
+	face_key(game, face, stem, path);
+	FILE *f = safe_begin(path);
+	if (!f || !safe_finish(f, path, fprintf(f, "%s\n%s\n", game, picture) > 0)) return false;
+	covers_lock();
+	own_png_dirs_clear_locked();
+	LightLock_Unlock(&covers_list_lock);
+	return true;
+}
+
+static bool face_read_line(FILE *file, char *out, size_t cap)
+{
+	if (!fgets(out, cap, file)) return false;
+	char *end = strchr(out, '\n');
+	if (!end) return false;
+	*end = 0;
+	return true;
+}
+
+bool box_face_choice(const char *game, enum box_face face, char *picture, size_t cap)
+{
+	if (!game || !*game || (unsigned)face > BOX_BACK || !picture || !cap) return false;
+	char path[PATH_LEN], stem[32], name[PATH_LEN + 1];
+	face_key(game, face, stem, path);
+	// The back runs on the index worker, independent of the cover pool's lifetime.
+	bool independent = face == BOX_BACK;
+	if (independent || (own_png_dir_mask(BBP_CONFIG_DIR, stem) & 1)) {
+		FILE *f = safe_text_open(path, 2 * PATH_LEN);
+		if (f) {
+			bool valid = face_read_line(f, name, sizeof(name)) && !strcasecmp(name, game) &&
+			             face_read_line(f, name, sizeof(name));
+			fclose(f);
+			if (valid) {
+				struct stat st;
+				if (!*name || strlen(name) >= cap || stat(name, &st) || !S_ISREG(st.st_mode)) return false;
+				memcpy(picture, name, strlen(name) + 1);
 				return true;
 			}
 		}
 	}
-	if (!own_png_maybe(key))
-		return false;
-	covers_legacy_path(key, ".png", own, cap);
-	return own[0] != 0;
+	return false;
+}
+
+bool box_face_find(const char *game, enum box_face face, char *picture, size_t cap)
+{
+	if (!game || !*game || (unsigned)face > BOX_BACK || !picture || !cap) return false;
+	if (box_face_choice(game, face, picture, cap)) return true;
+	char path[PATH_LEN], name[PATH_LEN + 1];
+	bool independent = face == BOX_BACK;
+	if (face == BOX_FRONT) return false; // keep the complete legacy lookup below
+	const char *slash = strrchr(game, '/'), *base = slash ? slash + 1 : game;
+	const char *dot = strrchr(base, '.');
+	int len = dot ? (int)(dot - base) : (int)strlen(base);
+	if (len <= 0 || snprintf(name, sizeof(name), "%.*s.%s", len, base,
+	    face == BOX_SPINE ? "spine" : "back") >= (int)sizeof(name)) return false;
+	if (!slash) strcpy(path, ".");
+	else {
+		size_t n = slash - game + bbp_root_slash(game, slash);
+		if (n >= sizeof(path)) return false;
+		memcpy(path, game, n);
+		path[n] = 0;
+	}
+	if (own_dir_probe_stem(path, name, independent ? 15 : own_png_dir_mask(path, name), picture, cap)) return true;
+	char sub[PATH_LEN];
+	return fs_path_join(sub, sizeof(sub), path, "covers") &&
+	       own_dir_probe_stem(sub, name, independent ? 15 : own_png_dir_mask(sub, name), picture, cap);
+}
+
+// Resolve a candidate player-supplied cover path (.png > .jpg > .jpeg > .bmp) across
+// all systems without stat() probes when folder scans show none exist.
+bool own_png_find(const char *key, const char *rom_path, own_picture *own, size_t cap)
+{
+	if (!own || cap < sizeof(*own)) return false;
+	own->selected = box_face_find(rom_path, BOX_FRONT, own->path, sizeof(own->path));
+	return own->selected || box_auto_front(key, rom_path, own->path, sizeof(own->path));
+}
+
+bool own_png_path(const char *key, const char *rom_path, char *own, size_t cap)
+{
+	if (!own || !cap) return false;
+	own[0] = 0;
+	own_picture source;
+	if (!own_png_find(key, rom_path, &source, sizeof(source)) || strlen(source.path) >= cap) return false;
+	strcpy(own, source.path);
+	return true;
+}
+
+bool box_auto_front(const char *key, const char *rom_path, char *own, size_t cap)
+{
+	char sys_id[16], key_stem[256], rom_stem[256];
+	own_key_stem(key, sys_id, sizeof(sys_id), key_stem, sizeof(key_stem));
+	rom_stem[0] = 0;
+	if (rom_path && rom_path[0]) {
+		char dir[PATH_LEN], covers_dir[PATH_LEN];
+		const char *slash = strrchr(rom_path, '/');
+		const char *base = slash ? slash + 1 : rom_path;
+		snprintf(rom_stem, sizeof(rom_stem), "%.255s", base);
+		char *dot = strrchr(rom_stem, '.');
+		if (dot) *dot = 0;
+		bool have_covers_dir = false;
+		if (!slash) {
+			snprintf(dir, sizeof(dir), ".");
+			snprintf(covers_dir, sizeof(covers_dir), "covers");
+			have_covers_dir = true;
+		} else if (bbp_root_slash(rom_path, slash)) {
+			size_t dlen = (size_t)(slash - rom_path) + 1;
+			if (dlen < sizeof(dir)) {
+				memcpy(dir, rom_path, dlen);
+				dir[dlen] = 0;
+				have_covers_dir = fs_path_join(covers_dir, sizeof(covers_dir), dir, "covers");
+			} else {
+				dir[0] = 0;
+			}
+		} else {
+			size_t dlen = (size_t)(slash - rom_path);
+			if (dlen < sizeof(dir)) {
+				memcpy(dir, rom_path, dlen);
+				dir[dlen] = 0;
+				have_covers_dir = fs_path_join(covers_dir, sizeof(covers_dir), dir, "covers");
+			} else {
+				dir[0] = 0;
+			}
+		}
+		bool diff_key = key_stem[0] && strcasecmp(key_stem, rom_stem) != 0 &&
+		                !strchr(key_stem, '/') && !strchr(key_stem, '\\') && !strstr(key_stem, "..");
+		if (dir[0] && rom_stem[0] &&
+		    own_dir_probe_stem(dir, rom_stem, own_png_dir_mask(dir, rom_stem), own, cap))
+			return true;
+		if (dir[0] && diff_key &&
+		    own_dir_probe_stem(dir, key_stem, own_png_dir_mask(dir, key_stem), own, cap))
+			return true;
+		if (have_covers_dir && rom_stem[0] &&
+		    own_dir_probe_stem(covers_dir, rom_stem, own_png_dir_mask(covers_dir, rom_stem), own, cap))
+			return true;
+		if (have_covers_dir && diff_key &&
+		    own_dir_probe_stem(covers_dir, key_stem, own_png_dir_mask(covers_dir, key_stem), own, cap))
+			return true;
+	}
+	if (own_global_probe(key, own, cap))
+		return true;
+	char alt_key[280];
+	if (rom_stem[0] && key_stem[0] && strcasecmp(rom_stem, key_stem) != 0) {
+		if (sys_id[0]) snprintf(alt_key, sizeof(alt_key), "%s/%s", sys_id, rom_stem);
+		else snprintf(alt_key, sizeof(alt_key), "%s", rom_stem);
+		if (own_global_probe(alt_key, own, cap))
+			return true;
+	}
+	/* Allow the legacy library-row system to also place covers in Covers/<id>/<stem>.<ext>. */
+	if (!sys_id[0]) {
+		const bb_system_t *legacy_sys = NULL;
+		for (unsigned i = 0; i < bb_system_count; i++) {
+			if (bb_systems[i]->spine_art && bb_systems[i]->spine_art->library_rows) {
+				legacy_sys = bb_systems[i];
+				break;
+			}
+		}
+		if (legacy_sys) {
+			if (key_stem[0]) {
+				snprintf(alt_key, sizeof(alt_key), "%s/%s", legacy_sys->id, key_stem);
+				if (own_global_probe(alt_key, own, cap))
+					return true;
+			}
+			if (rom_stem[0] && strcasecmp(rom_stem, key_stem) != 0) {
+				snprintf(alt_key, sizeof(alt_key), "%s/%s", legacy_sys->id, rom_stem);
+				if (own_global_probe(alt_key, own, cap))
+					return true;
+			}
+		}
+	}
+	return false;
 }
 
 // Read covers/thumbs.pk (worker). false: stopped by a pause, try again later.
@@ -464,6 +776,68 @@ bool pack_cover(const u32 *px, int w, int h, cover_t *c)
 	return true;
 }
 
+static bool scan_abort(const int *stop)
+{
+	return stop ? __atomic_load_n(stop, __ATOMIC_ACQUIRE) : covers_lane_read_stopped();
+}
+
+static bool scan_transfer(FILE *f, void *buf, size_t bytes, bool write, const int *stop)
+{
+	for (size_t off = 0; off < bytes; ) {
+		if (scan_abort(stop)) return false;
+		size_t n = bytes - off;
+		if (n > 16384) n = 16384;
+		void *p = (char *)buf + off;
+		if ((write ? fwrite(p, 1, n, f) : fread(p, 1, n, f)) != n) return false;
+		off += n;
+	}
+	return true;
+}
+
+/* One replaceable, reduced RGBA image per source and size. The path, size
+ * and timestamp are checked before trusting even the dimensions. A writer
+ * never holds a list lock while reading a scan or touching the SD card. */
+u32 *box_scan(const char *file, int max, int *w, int *h, const int *stop)
+{
+	struct stat st;
+	if (scan_abort(stop) || stat(file, &st) || !S_ISREG(st.st_mode)) return NULL;
+	if (max < 1 || max > COVER_TEX) return NULL;
+	char path[PATH_LEN];
+	snprintf(path, sizeof(path), BBP_SCAN_FMT, (unsigned long long)own_png_hash_ci(file), max);
+	struct scan_header { int64_t size, time; int width, height; char source[PATH_LEN]; } head;
+	FILE *f = fopen(path, "rb");
+	if (f) {
+		bool valid = fread(&head, sizeof(head), 1, f) == 1 && head.size == st.st_size &&
+		             head.time == st.st_mtime && !strncmp(head.source, file, PATH_LEN) &&
+		             head.width > 0 && head.width <= max && head.height > 0 && head.height <= max;
+		size_t bytes = valid ? head.width * head.height * sizeof(u32) : 0;
+		u32 *px = valid ? malloc(bytes) : NULL;
+		bool hit = px && scan_transfer(f, px, bytes, false, stop);
+		fclose(f);
+		if (hit && !scan_abort(stop)) { *w = head.width; *h = head.height; return px; }
+		free(px);
+	}
+	if (scan_abort(stop)) return NULL;
+	u32 *px = covers_scan_decode(file, max, w, h, stop);
+	static atomic_flag writing = ATOMIC_FLAG_INIT;
+	if (px && !scan_abort(stop)) {
+		// Concurrent faces often finish together. Never skip a finished
+		// thumbnail, but let launch or a new selection cut the wait short.
+		while (atomic_flag_test_and_set(&writing)) {
+			if (scan_abort(stop)) { free(px); return NULL; }
+			svcSleepThread(1000000LL);
+		}
+		head = (struct scan_header){st.st_size, st.st_mtime, *w, *h, ""};
+		snprintf(head.source, sizeof(head.source), "%s", file);
+		f = safe_begin(path);
+		if (f) safe_finish(f, path, fwrite(&head, sizeof(head), 1, f) == 1 &&
+		                   scan_transfer(f, px, *w * *h * sizeof(u32), true, stop));
+		atomic_flag_clear(&writing);
+	}
+	if (scan_abort(stop)) { free(px); return NULL; }
+	return px;
+}
+
 bool read_cv2(const char *path, cover_t *c)
 {
 	FILE *f = fopen(path, "rb");
@@ -539,3 +913,83 @@ void write_cv2(const char *path, const cover_t *c)
 	if (rename(tmp, path))
 		remove(tmp);
 }
+
+// A chosen picture is cached at the package aspect, so cropping in older
+// carton consumers leaves the whole image visible. Legacy covers keep their UVs.
+static bool box_pack_front(const char *key, const u32 *px, int w, int h, cover_t *c)
+{
+	const bb_package *package = NULL;
+	const char *slash = strchr(key, '/');
+	for (unsigned i = 0; i < bb_system_count; i++) {
+		const bb_system_t *system = bb_systems[i];
+		if (slash ? strlen(system->id) == (size_t)(slash-key) && !strncmp(key, system->id, slash-key)
+		          : box_library_rows(system)) {
+			package = system->package;
+			break;
+		}
+	}
+	if (!package || package->width <= 0 || package->height <= 0) return pack_cover(px, w, h, c);
+	int tw, th;
+	covers_fit((int)(package->width * 100), (int)(package->height * 100), COVER_TEX, &tw, &th);
+	int dw = tw, dh = th;
+	if (w * th > h * tw) dh = (tw * h + w / 2) / w;
+	else dw = (th * w + h / 2) / h;
+	if (!dw) dw = 1;
+	if (!dh) dh = 1;
+	u32 *canvas = malloc(tw * th * sizeof(*canvas));
+	if (!canvas) return false;
+	for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++) {
+		int u = x - (tw - dw) / 2, v = y - (th - dh) / 2;
+		canvas[y*tw+x] = u >= 0 && u < dw && v >= 0 && v < dh ? px[(v*h/dh)*w + u*w/dw] : 0x16171bff;
+	}
+	bool ok = pack_cover(canvas, tw, th, c);
+	free(canvas);
+	return ok;
+}
+
+// The cover cache holds the picture for this game's file name; a PNG of the
+// player's own beats it. Marks the cache with the PNG's size and time, so a
+// changed PNG is picked up and a removed one gives the game back to the download.
+bool covers_user_load(const char *key, const own_picture *source, const char *path, cover_t *c, bool *fresh, void (*state_later)(void))
+{
+	const char *own = source ? source->path : NULL;
+	struct stat ps, cs;
+	long size = 0, mtime = 0;
+	bool png = own && !stat(own, &ps) && S_ISREG(ps.st_mode);
+	LightLock_Lock(&covers_state_lock);   // the table is changed by every lane that finishes a cover
+	bool marked = boxart_user_get(key, &size, &mtime);
+	LightLock_Unlock(&covers_state_lock);
+	if (!png) {
+		if (marked) {   // the PNG is gone: the cover made from it goes too
+			remove(path);
+			LightLock_Lock(&covers_state_lock);
+			boxart_user_clear(key);
+			LightLock_Unlock(&covers_state_lock);
+			state_later();
+		}
+		return false;
+	}
+	if (marked && size == (long)ps.st_size && mtime == (long)ps.st_mtime && !stat(path, &cs) && read_cv2(path, c)) {
+		__atomic_add_fetch(&covers_cache_hits, 1, __ATOMIC_RELAXED);
+		return true;
+	}
+	int w, h;
+	u32 *px = box_scan(own, COVER_TEX, &w, &h, NULL);
+	if (!px) {
+		log_printf("covers: %s: own picture unreadable\n", own);
+		return false;
+	}
+	bool ok = source->selected ? box_pack_front(key, px, w, h, c) : pack_cover(px, w, h, c);
+	free(px);
+	if (ok) {
+		*fresh = true;
+		write_cv2(path, c);
+		LightLock_Lock(&covers_state_lock);
+		boxart_user_set(key, (long)ps.st_size, (long)ps.st_mtime);
+		LightLock_Unlock(&covers_state_lock);
+		state_later();
+	}
+	return ok;
+}
+
+// *fresh: the cover is new (not the cached one): its small copy is made again

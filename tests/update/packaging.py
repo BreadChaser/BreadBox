@@ -14,6 +14,13 @@ with tempfile.TemporaryDirectory() as d:
  p.write_bytes(b'production ELF fixture')
  assert run('--private').returncode==0
  assert run().returncode==0
+ # A release image carries none of the test switches' words (tests/app/dev/switch_file.py runs the parser itself).
+ number=subprocess.check_output(['python3','tools/build/title-version.py','release-number','1.0.1'],text=True).strip()
+ shipped=b'BreadBox/1.0.1\0romfs:/cores/gb.bin\0romfs:/cores/nes.bin\0'
+ p.write_bytes(shipped+b'app_version=1.0.1\ngldbg=%d\ngpu_async=%d\n\0');result=run('--title-version',number);assert result.returncode==0,result.stderr   # a clip's information is no switch
+ for word in (b'gldbg=\0',b'rttcache=old\0',b'texmemo=old\0'):
+  p.write_bytes(shipped+word);result=run('--title-version',number)
+  assert result.returncode and 'test switches' in result.stderr,(word,result.stderr)
  print('PASS: release rejects dev URL and needs no signing keys')
  cia=root/'BreadBox.cia';out=root/'out'
  data=bytearray(9000);tmd=0x2040;sig=0x140

@@ -478,7 +478,7 @@ BB_MENU_CODE static float frame_clock(u64 now)
 BB_MENU_CODE void ui_page_present(bool show_game, void (*draw_top)(void *), void (*draw_bottom)(void *), void *ud)
 {
  /* No GPU work without the GPU right. Every menu frame, question and pause card comes through here: a question that
-  * HOME > Close ended returns false and its caller presents once more (the PlayStation pause card's "Reset game?"). */
+  * HOME > Close ended returns false and its caller presents once more (the PlayStation pause card's "Restart game?"). */
  if (!gspHasGpuRight()) return;
  if ((!tp && style_now() == PAGE_TURN_OFF) || !state()) { video_present_vsync(show_game, draw_top, draw_bottom, ud); return; }
  u64 now = svcGetSystemTick();

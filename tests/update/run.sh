@@ -4,9 +4,13 @@ cd "$(dirname "$0")/../.."
 python3 tests/update/packaging.py
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+python3 tools/build/changelog.py CHANGELOG.md apps/breadbox/version.h "$tmp/whatsnew_text.h" --asset "$tmp/whatsnew.txt"
 cc -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -DBB_UPDATE_HOST -fsanitize=address,undefined -g \
  -Iinclude/breadbox tests/update/check.c app/services/update_model.c -lcrypto -o "$tmp/check"
-"$tmp/check" "$tmp/payload" "$tmp/missing"
+"$tmp/check" "$tmp/payload" "$tmp/missing" "$tmp/whatsnew.txt"
+cc -std=c11 -Wall -Wextra -Werror -Wno-misleading-indentation -DBB_UPDATE_HOST -DBB_UPDATE_DEV_URL='"http://127.0.0.1/"' -fsanitize=address,undefined -g \
+ -Iinclude/breadbox tests/update/check.c app/services/update_model.c -lcrypto -o "$tmp/check-dev"
+"$tmp/check-dev" "$tmp/payload" "$tmp/missing" "$tmp/whatsnew.txt"
 
 # The shared name lookup (bb_dns: non-blocking UDP, never the system resolver) against fake DNS servers and hostile answers.
 cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fsanitize-address-use-after-scope -g -Iinclude/breadbox -Iplatform/3ds \

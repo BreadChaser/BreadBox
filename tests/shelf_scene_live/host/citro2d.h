@@ -15,6 +15,9 @@ typedef struct { TGLP_s *tglp; int ascent, lineFeed; } FINF_s;
 typedef struct { float left, glyphWidth, charWidth; } charWidthInfo_s;
 enum { C2D_WithColor=1, C2D_AlignCenter=2, C2D_AlignRight=4, C2D_WordWrap=8, C2D_AtBaseline=16 };
 static inline u32 C2D_Color32(u8 r, u8 g, u8 b, u8 a) { return r | g<<8 | b<<16 | (u32)a<<24; }
+bool C2D_Init(size_t max_objects);   /* ui.h's ui_c2d_shrink (inline, never called here) */
+void C2D_Fini(void);
+void C2D_Prepare(void);
 C2D_TextBuf C2D_TextBufNew(unsigned n);
 void C2D_TextBufDelete(C2D_TextBuf b);
 void C2D_TextBufClear(C2D_TextBuf b);

@@ -42,7 +42,7 @@ static int all_box_oracle(int r, int *indices, int cap)
  if (!row_place(r,row_cur(r),&cubby,&g,&off)) return 0;
  const shelf_row *row=&shelf_scene_view->rows[r];
  room_pose p=room_cam();
- int n=0, cnt=row->n<FLOW_MAX?row->n:FLOW_MAX;
+ int n=0, cnt=row->n;
  float distances[64];
  if(cap>64)cap=64;
  for(int i=0;i<cnt;i++) {
@@ -78,8 +78,8 @@ static float project(const room_pose *p,float eye,float x,float y,float z){
 int main(int argc,char **argv){
  assert(argc==2);FILE *f=fopen(argv[1],"rb");assert(f);fseek(f,0,SEEK_END);long size=ftell(f);rewind(f);
  void *data=malloc(size);assert(data && fread(data,1,size,f)==(size_t)size);fclose(f);char err[80];assert(room_parse(&file,data,size,err,sizeof(err)));
- shelf_box boxes[1024];shelf_row rows[3]={{0}};shelf_scene_view->rows=rows;shelf_scene_view->nrows=3;shelf_scene_view->level=SHELF_ONE;
- const int counts[]={0,1,2,3,8,15,30,31,100,1024};
+ shelf_box boxes[5000];shelf_row rows[3]={{0}};shelf_scene_view->rows=rows;shelf_scene_view->nrows=3;shelf_scene_view->level=SHELF_ONE;
+ const int counts[]={0,1,2,3,8,15,30,31,100,1023,1024,1025,5000};
  for(int style=0;style<2;style++)for(int mix=0;mix<4;mix++)for(unsigned n=0;n<sizeof(counts)/sizeof(*counts);n++){
   int count=counts[n];float x=0,t=style?23:10.5f;
   for(int i=0;i<count;i++){float thick=mix && i%3==0?(mix==1?25:mix==2?80:300):t;boxes[i]=(shelf_box){x+2+thick/2,thick,125,style?125:142};x+=2+thick;}

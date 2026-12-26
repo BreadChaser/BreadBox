@@ -12,6 +12,7 @@ enum { GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA 
 bool C3D_TexInit(C3D_Tex *t, u16 w, u16 h, int fmt);
 bool C3D_TexInitVRAM(C3D_Tex *t, u16 w, u16 h, int fmt);
 void C3D_TexDelete(C3D_Tex *t);
+void C3D_TexFlush(C3D_Tex *t);
 void C3D_TexSetFilter(C3D_Tex *t, int a, int b);
 void C3D_TexSetWrap(C3D_Tex *t, int a, int b);
 C3D_RenderTarget *C3D_RenderTargetCreateFromTex(C3D_Tex *t, int face, int level, int depth);

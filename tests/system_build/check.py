@@ -37,8 +37,17 @@ assert reset.count('__bb_gb_data_start = .;') == 1 and '__bb_gba_data_start' not
 assert reset.index('*(.sys.*.data .sys.*.data.*)') < reset.index('*(.sysdata.gb .sysdata.gb.*)') < reset.index('__bb_gb_data_end')
 print('opted-in cores get a bracketed, reset data section; others keep their layout: PASS')
 
-assert 'gba.o(.text .text.*)' in out
-assert 'gba.o(.text .text.*)' not in lone
+gba_hot = out[out.index('.bb_hot_gba.text'):out.index('.bb_gba_cold.text')]
+gba_frame_rule, = [line.strip() for line in out.splitlines()
+                   if line.strip().startswith('INCLUDE ') and line.strip().endswith('/gba/frame-text.ld')]
+assert gba_hot.count(gba_frame_rule) == 1
+assert 'sys_gba.o(.sys.gba.text .sys.gba.text.*)' in gba_hot
+assert not any(rule in lone for rule in (gba_frame_rule, '.bb_hot_gba.text', '.bb_gba_cold.text'))
+ps1_hot = out[out.index('.bb_hot_ps1.text'):out.index('.bb_hot_gba.text')]
+atlas = ('*(.pica_atlas_victim.text)', '__bb_hot_ps1_atlas_scan_start = ABSOLUTE(.);',
+         '*(.bb_hot.text.ps1_atlas_scan)', '__bb_hot_ps1_atlas_scan_end = ABSOLUTE(.);')
+assert all(out.count(rule) == 1 and ps1_hot.count(rule) == 1 for rule in atlas)
+assert [ps1_hot.index(rule) for rule in atlas] == sorted(ps1_hot.index(rule) for rule in atlas)
 print('system-owned frame pins follow selected systems: PASS')
 
 cold_order = (
@@ -48,8 +57,6 @@ cold_order = (
     '*(EXCLUDE_FILE (*gamecfg.o *app_version.o *whatsnew_seen.o *pcsx_rearmed_libretro_ctr.a:* *gba_core_blob.o) .psx3d_cold.text EXCLUDE_FILE (*pcsx_rearmed_libretro_ctr.a:* *gba_core_blob.o) .psx3d_cold.text.*)',
     '*pcsx_rearmed_libretro_ctr.a:(.psx3d_cold.text .psx3d_cold.text.*)',
     '*gba_core_blob.o(.psx3d_cold.text .psx3d_cold.text.*)',
-    '. = . + ((0x6d8 - .) & 0xfff);',
-    '*(.pica_atlas_victim.text)',
     '*app_version.o(.psx3d_cold.text .psx3d_cold.text.*)',
     '*whatsnew_seen.o(.psx3d_cold.text .psx3d_cold.text.*)',
     'gamecfg.o(.psx3d_cold.text .psx3d_cold.text.*)',
@@ -58,7 +65,7 @@ positions = [out.index(part) for part in cold_order]
 assert positions == sorted(positions)
 assert all(out.count(part) == 1 for part in cold_order)
 assert cold_order[0] not in lone
-print('GBA save dialogs, PlayStation atlas pin and settings keep their cold section order: PASS')
+print('GBA save dialogs and settings keep their cold section order: PASS')
 
 # Fixed layout windows: each growing block of the shipping profile ends at its recorded address.
 pins = json.loads((root/'tools/layout/data-pins.json').read_text())
@@ -120,8 +127,9 @@ probe = menu['open_windows'](menu['probe_script'](fixed, after))
 # The probe keeps marked code allocated (outside every segment), so what it calls stays in the probe link as in the
 # final one; an INFO section let --gc-sections drop it and the final link outgrew the measured windows.
 assert '.bb_menu_probe ALIGN(0x1000) (NOLOAD) : { *(.bb_menu.*) } :NONE' in probe and '(INFO) : { *(.bb_menu' not in probe
-assert 'fixed layout window' not in probe and '. = ABSOLUTE(0x446ea8);' not in probe
-assert '. = MAX(ABSOLUTE(.), ABSOLUTE(0x446ea8));\n\t\t__bb_menu_limit_' in probe
+assert f'. = ABSOLUTE({windows["frontend"]});' in fixed
+assert 'fixed layout window' not in probe and f'. = ABSOLUTE({windows["frontend"]});' not in probe
+assert f'. = MAX(ABSOLUTE(.), ABSOLUTE({windows["frontend"]}));\n\t\t__bb_menu_limit_' in probe
 assert menu['open_windows'](fixed).count('. = MAX(ABSOLUTE(.), ABSOLUTE(') == len(windows) + 1
 print('fixed windows keep the packer slots; the probe links past a full window PASS')
 
@@ -194,3 +202,34 @@ with _tf.TemporaryDirectory() as _d:
                      capture_output=True, text=True)
         assert _r.returncode == 2 and 'hooks-link:' in _r.stderr, _r
 print('test-hook link: skipped with one line without patches, refused for an empty or missing directory: PASS')
+
+# Neither private fixture flags nor RELEASE may change the measured GBA selection.
+features = 'SMC GOLF SPARSE IRQ SERIAL ROM_SYNC MIXER MODE4 IMMEDIATES RAM_GROW STABLE_JIT RETAIN'
+expected = ['-DBB_GBA_TRIAL_' + key + '=1' for key in features.split()]
+for profile in ('RELEASE=1', 'EXTRA_DEFS=-DBB_UI_FIXTURES', 'RELEASE=0'):
+    flags = _sp.check_output(
+        ['make', '--no-print-directory', '-s', '-f', '-', profile], cwd=root, text=True,
+        input='include systems/gba/speed.mk\nall:\n\t@echo $(gba_speed_flags)\n')
+    assert flags.split() == expected
+
+assert ps1_hot.index('cards.o(.text.card_saves .text.card_pin_if_emptied)') < ps1_hot.index(atlas[0])
+# Link both fixture sizes through the actual generated frame include. In either
+# case the cache publisher must start at the measured offset after the SMC code.
+frame = os.path.abspath(root/'build/3ds/build-breadbox'/gba_frame_rule.split(maxsplit=1)[1])
+with tempfile.TemporaryDirectory() as work:
+    here = Path(work)
+    script = here/'frame.ld'
+    script.write_text(f'SECTIONS {{ .frame 0x100000 : {{\n INCLUDE {frame}\n }} }}')
+    def assemble(name, body=''):
+        _sp.run(['as', '-o', name + '.o'], input=body + '\n', cwd=here, text=True, check=True)
+    for name in ('gba', 'sys_gba', 'gba_phase', 'index_gpu', 'retro_host', 'retro_bindings_gba',
+                 'gba_picture', 'gba_color', 'gba_touch', 'gba_frame_upload'):
+        assemble(name)
+    assemble('gba_core_blob', '.section .gba_sync_trial.text,"ax"\npublish: .byte 0')
+    for size in (4, 24):
+        assemble('gba_smc', f'.section .gba_smc_trial.text,"ax"\nsmc: .space {size}')
+        _sp.run(['ld', '-T', script, 'gba_core_blob.o', '-o', 'test'], cwd=here, check=True)
+        symbols = _sp.check_output(['nm', 'test'], cwd=here, text=True)
+        addresses = {name: int(addr, 16) for addr, _, name in map(str.split, symbols.splitlines())}
+        assert addresses['smc'] + size <= addresses['publish']
+        assert addresses['publish'] % 4096 == 0xbf0

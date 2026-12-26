@@ -24,8 +24,7 @@ out.append('#include "restore_selection.h"\n'+"static bool before_load(const cha
            loader[hook:loader.index("#endif",hook)]+" return true;\n}")
 Path(sys.argv[1],"point_ps1.inc").write_text("\n".join(out))
 PY
-profile=()
-[[ ${BB_HOST_PROFILE:-folders_on} == loose ]] || profile=(-DBB_NEW_GAME_FOLDERS=1)
+profile=(-DBB_NEW_GAME_FOLDERS=1)
 cc "${profile[@]}" -std=gnu11 -g -fsanitize=address,undefined -Itests/app/host -Iinclude/breadbox -Iapp/ui -Iplatform/3ds \
  -Icore/deps/libretro-common/include -include tests/app/save/host.h -c systems/ps1/cards.c -o "$out/cards.o"
 cc "${profile[@]}" '-DBBP_ROOT="."' -DBB_BACKUP_RESTORE_TEST -Itests/app/host -std=gnu11 -g -Wall -Wextra -Werror -Wno-misleading-indentation -Wno-format-truncation \

@@ -37,7 +37,7 @@ def generate(changelog, version_header):
     version = re.search(r'^#define BB_VERSION "([^"\n]+)"', version_header, re.M).group(1)
     for heading in re.findall(r'^## (.+)$', changelog, re.M):
         release = heading.split()[0].removeprefix('v')
-        if release == 'Unreleased' or re.fullmatch(r'\d+\.\d+\.\d+', release):
+        if release == 'Unreleased' or re.fullmatch(r'\d+\.\d+\.\d+(?:\.\d+)?', release):
             release_text(changelog, release)
     text = release_text(changelog, version)
     header = ('/* Release notes from CHANGELOG.md; rebuilt by make. */\n#pragma once\n'

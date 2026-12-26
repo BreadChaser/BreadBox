@@ -90,6 +90,7 @@ static char continue_save[PATH_LEN], continue_title[PATH_LEN];
 static char cont_path[PATH_LEN];
 
 static int sel_id = -1;              // selected entry; the first one at start
+static bool home_cold = true;        // the app's first main menu: the room fades up after its first frame
 static int home_slot BB_MENU_DATA = 1; static __attribute__((unused)) bool home_slot_chosen BB_MENU_DATA = false; HOME_CONT_SLOT_VAR;   // a pill picked (folders builds; off: HOME_SLOT_SWITCH); the slot Home's Continue shows
 static float clock_s, fade = 1, pop = 1, pop_v, title_t = 1;
 static int title_for = -1;
@@ -365,7 +366,7 @@ static PSX3D_COLD bb_home_picture home_list_picture(void)
 #endif
   char full[64];ui_format_when(full,sizeof(full),cont_saved);snprintf(left_off,sizeof(left_off),"Left off %s",full);
  }
- ui_format_games(games,sizeof(games),bb_system_total());
+ ui_format_games(games,sizeof(games),bb_system_total_shown());
  const bb_home_place *focused=bb_home_find(action);
  bb_home_picture picture={.action=action,.have_continue=cont_ok,
   .at_place=room.mode==ROOM_AT || room.mode==ROOM_GO,
@@ -447,11 +448,11 @@ static int room_input(u32 k)
  if(!theme_is_room() && room.mode==ROOM_HOME){int action=home_list_input(&k);if(action>=0)return action;}
 #endif
 
-	static const u32 pads[4] = { KEY_DUP | KEY_CPAD_UP, KEY_DDOWN | KEY_CPAD_DOWN, KEY_DLEFT | KEY_CPAD_LEFT, KEY_DRIGHT | KEY_CPAD_RIGHT };
 	if (room.mode == ROOM_HOME) {
 #ifdef __3DS__
 		return home_r15_room_input(k);
 #else
+		static const u32 pads[4] = { KEY_DUP | KEY_CPAD_UP, KEY_DDOWN | KEY_CPAD_DOWN, KEY_DLEFT | KEY_CPAD_LEFT, KEY_DRIGHT | KEY_CPAD_RIGHT };
 		int focus = room.focus;
 		const int was = room_pos(room.focus, room_quit_on); const bool was_quit = room_quit_on;
 		// left / right: the bar's order, every place a stop (Share too), Quit the last; the ends stop there.
@@ -933,9 +934,8 @@ int home_run(bool games, char *path, size_t len, home_launch_t *out)
     breadbox_import_start(true);
 
 	bool first_frame = true, setup_seen = false;
-	static bool cold = true;     // the app's first main menu: the room fades up after its first frame
-	if (cold) room_intro = 0;
-	cold = false;
+	if (home_cold) room_intro = 0;
+	home_cold = false;
 	covers_resume();
  int swap_act=-1;
  quit_tick=0;
@@ -1055,4 +1055,7 @@ static PSX3D_COLD void home_r15_draw_bottom(int place)
 }
 #endif
 
+#include "home_image.h"
+void home_ui_state_save(bb_home_persist *o) { o->home_sel_id = sel_id; o->home_slot = home_slot; o->home_slot_chosen = home_slot_chosen; o->home_cold = home_cold; o->home_room_intro = room_intro; o->home_continue_pixels = continue_pixels; o->home_continue_pixels_fixed = continue_pixels_fixed; o->cont_ok = cont_ok; o->cont_saved = cont_saved; o->cont_band = cont_band; o->cont_picture = continue_picture; o->cont_answered = continue_answered; o->cont_same = continue_same; o->cont_asked = continue_asked; o->cont_key = continue_key; o->cont_snap = home_cont_snap; o->cont_shown = home_cont_shown; o->cont_press_snap = home_press_snap; o->cont_system = continue_system; snprintf(o->cont_path, sizeof(o->cont_path), "%s", cont_path); snprintf(o->cont_save, sizeof(o->cont_save), "%s", continue_save); snprintf(o->cont_title, sizeof(o->cont_title), "%s", continue_title); HOME_SLOTS_SAVE(o); }
+void home_ui_state_restore(const bb_home_persist *i) { sel_id = i->home_sel_id; home_slot = i->home_slot; home_slot_chosen = i->home_slot_chosen; home_cold = i->home_cold; room_intro = i->home_room_intro; continue_pixels = i->home_continue_pixels; continue_pixels_fixed = i->home_continue_pixels_fixed; cont_ok = i->cont_ok; cont_saved = i->cont_saved; cont_band = i->cont_band; continue_picture = i->cont_picture; continue_answered = i->cont_answered; continue_same = i->cont_same; continue_asked = i->cont_asked; continue_key = i->cont_key; home_cont_snap = i->cont_snap; home_cont_shown = i->cont_shown; home_press_snap = i->cont_press_snap; continue_system = i->cont_system; cont_stamp = (cont_ok && continue_system) ? continue_system->short_name : NULL; snprintf(cont_path, sizeof(cont_path), "%s", i->cont_path); snprintf(continue_save, sizeof(continue_save), "%s", i->cont_save); snprintf(continue_title, sizeof(continue_title), "%s", i->cont_title); HOME_SLOTS_RESTORE(i); }
 #include "components/home.inc"

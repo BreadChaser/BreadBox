@@ -5,7 +5,7 @@ contact_links:
     about: Problems we already know about.
   - name: Compatibility list
     url: https://github.com/BreadChaser/BreadBox/blob/main/docs/compatibility.md
-    about: Which PlayStation and Game Boy Advance games have been tested, on which console.
+    about: What works where, and which games have been tested on which console.
   - name: Moving from PSX3D
     url: https://github.com/BreadChaser/BreadBox/blob/main/docs/moving-from-psx3d.md
     about: How BreadBox copies your PSX3D saves and settings.

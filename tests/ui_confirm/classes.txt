@@ -3,7 +3,7 @@ D app/settings/settings_ui.c ui_confirm_destructive_action "Restore shared value
 D app/settings/settings_ui.c ui_confirm_destructive_action "Restore shared value?"
 D app/settings/settings_ui.c ui_confirm_destructive_action name
 D app/ui/backup_restore.c ui_confirm_pick_n title
-D app/ui/bb_pause.c bb_pause_confirm "Reset game?"
+D app/ui/bb_pause.c bb_pause_confirm UI_RESTART_GAME_ASK
 D app/ui/bb_pause.c ui_confirm_destructive_action "Start over?"
 D app/ui/config_recovery.c ui_confirm_destructive "Use default settings?"
 D app/ui/controls_diagram_port.c ui_confirm_destructive title
@@ -12,6 +12,7 @@ D app/ui/doodle.c ui_confirm_pick_n_page Q_ERASE_PAGE_TITLE
 D app/ui/progress_cards.c ui_confirm_destructive t_put_title
 D app/ui/progress_cards.c ui_confirm_pick_n t_copies_title
 D app/ui/progress_cards.c ui_confirm_pick_n t_earlier_title
+D app/ui/room_home_stub.c ui_confirm_pick_n Q_ERASE_ALL_TITLE
 D app/ui/ui_fixture_question.c ui_confirm_pick_n Q_PROGRESS_TITLE
 D app/ui/ui_questions.c ui_confirm_destructive title
 D app/ui/ui_questions.c ui_confirm_destructive_action title
@@ -30,13 +31,15 @@ D systems/gba/gba.c ui_confirm_pick_n FOREIGN_TITLE
 D systems/gba/sys_gba.c ui_confirm_pick_n Q_PROGRESS_TITLE
 D systems/gba/sys_gba.c ui_confirm_pick_n Q_WHOSE_TITLE
 D systems/gba/sys_gba.c ui_confirm_pick_n Q_WITHOUT_TITLE
+D systems/nds/nds_run.c bb_pause_confirm title
 D systems/ps1/card_question.c ui_confirm_destructive "Memory card problem"
 D systems/ps1/card_question.c ui_confirm_destructive "Memory card problem"
 D systems/ps1/card_question.c ui_confirm_destructive "Memory card problem"
-D systems/ps1/emu.c ui_confirm_destructive_action "Reset game?"
+D systems/ps1/emu.c ui_confirm_destructive_action UI_RESTART_GAME_ASK
 D systems/ps1/ps1_settings_ui.c ui_confirm_destructive_action "Reset to recommended?"
 N app/services/update.c ui_confirm_notice "Update available"
 N app/services/update.c ui_confirm_notice "Update available"
+N app/settings/settings_home_stub.c ui_confirm_action "Settings unavailable"
 N app/settings/settings_ui.c ui_confirm_action "Settings unavailable"
 N app/settings/settings_ui.c ui_confirm_action "Settings unavailable"
 N app/settings/settings_ui.c ui_confirm_action "Settings unavailable"
@@ -60,6 +63,7 @@ N app/ui/progress_cards.c ui_confirm_notice t_full_title
 N app/ui/progress_cards.c ui_confirm_notice t_other_title
 N app/ui/progress_cards.c ui_confirm_notice t_taken_title
 N app/ui/progress_cards.c ui_confirm_notice t_unread_title
+N app/ui/room_home_stub.c ui_confirm_ok "No drawings"
 N app/ui/shelf.c ui_confirm_action SHELF_LAUNCH_TITLE
 N app/ui/shelf_presentation.c ui_confirm_notice "Some games may be missing"
 N app/ui/ui_fixture.c ui_confirm_choice "Update available"

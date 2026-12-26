@@ -10,6 +10,6 @@ enum { UI_ICON_NONE, UI_ICON_STAR, UI_ICON_SORT, UI_ICON_RESCAN, UI_ICON_LEFT, U
 	UI_ICON_SLIDERS, UI_ICON_FF, UI_ICON_REWIND, UI_ICON_SUN,   // the pause card's rows (drawn)
 	UI_ICON_PAUSE,   // the in-game menu button (drawn)
 	UI_ICON_MOON,    // the Night room style (drawn; Day is the sun)
-	UI_ICON_START }; // start over: back to the start (a bar and PLAY's triangle turned back); the last bar glyph (icons.c)
+	UI_ICON_START, UI_ICON_SEARCH }; // start over: back to the start (a bar and PLAY's triangle turned back); the last bar glyph (icons.c)
 typedef struct ui_button { uint32_t key; const char *label; uint8_t icon; uint8_t on; } ui_button_t;
 #define UI_BAR_MAX 6

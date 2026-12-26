@@ -7,6 +7,10 @@ bool gspHasGpuRight(void) { return true; }
 u64 svcGetSystemTick(void);
 #define SYSCLOCK_ARM11 268111856ULL
 
+#include "room.h"
+/* The Theme picker asks whether a room is open: the host harness has none. */
+const room_file *room_scene_file(void) { return NULL; }
+
 /* Keep each uncalled renderer in a discardable host section. */
 #undef BB_MENU_CODE
 #define BB_MENU_CODE
@@ -44,7 +48,7 @@ void nes_shelf_settings(const bb_system_t *system, const bb_settings_context *co
  settings_state s = {.rows=rows,.context=*context};
  assert(system_open(&s,system));
  descriptor_rows(&s,system);
- state.context=*context;
+ state_ptr=&s;
  mappings=cheats=0;
  for(int i=0;i<s.count;i++){
   const bb_settings_row *row=&rows[i].row;
@@ -62,7 +66,9 @@ void nes_shelf_settings(const bb_system_t *system, const bb_settings_context *co
    descriptor_rows(&s,system);
    assert(!strcmp(rows[i].row.value,after));
   }
+  state_ptr=NULL;
   return;
  }
+ state_ptr=NULL;
  assert(!before && !after);
 }

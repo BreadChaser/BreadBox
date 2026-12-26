@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as td:
             'cheats.o', 'config.o', 'covers.o', 'covers_disk.o', 'covers_worker_bridge.o', 'covers_jobs.o', 'covers_fill.o', 'covers_match.o', 'covers_png.o',
             'covers_spine.o', 'devupdate.o', 'gba_cheat_code.o', 'gba_cheats.o', 'gba_library.o', 'gba_saveid.o',
             'gba_settings.o', 'gba_state_bios.o', 'history.o', 'playlog.o', 'postcard_files.o', 'ps1_library_import.o',
-            'ps1_settings_ui.o', 'safefile.o', 'savestates.o', 'settings_ui.o', 'shelf_frame.o', 'shelf_scene.o', 'shelf_scene_spines.o', 'shelf_scene_title.o',
+            'ps1_settings_ui.o', 'safefile.o', 'savestates.o', 'settings_home_stub.o', 'bb_home_image.o', 'shelf_frame.o', 'shelf_scene.o', 'shelf_scene_spines.o', 'shelf_scene_title.o',
             'spine_caps.o', 'spine_finish.o', 'spine_kept.o', 'spine_logo.o', 'spine_paper.o', 'statefile.o',
             'update_model.o', 'bb_index.o', 'bb_platform_saves.o', 'breadbox_credits.o', 'gba_legacy.o', 'library.o',
             'share.o', 'bb_save.o', 'bb_storage.o', 'home_continue_worker.o', 'bb_continue_read.o', 'gba_folder_proof.o',
@@ -166,9 +166,9 @@ for file, names in fast.items():
     for name in names.split():
         assert re.search(r'^(?:static )?BB_FRAME_SPEED [^;{]*?\b' + name + r'\(', source, re.M), name
 
-# Only the three Room asset constructors can opt out of the frame object's -O2.
+# Only the Room asset constructors (the one-time load and the style switch's loader) can opt out of the frame object's -O2.
 room = (ROOT / 'app/ui/room_scene.c').read_text()
-assert re.findall(r'optimize\("Oz"\)\)\) bool (\w+)\(', room) == ['styles_make', 'sprites_make', 'load']
+assert re.findall(r'optimize\("Oz"\)\)\) bool (\w+)\(', room) == ['style_load', 'styles_make', 'sprites_make', 'load', 'style_switch']
 
 # Tightest-fit placement respects both the segment kind and input alignment.
 menu_layout = runpy.run_path(str(ROOT / 'tools/build/menu-layout.py'))
@@ -493,3 +493,4 @@ for flags in (' -Oline', ' -Otarget', ' -Onone', ' -Oline -j3', ' -j3 -Otarget')
 assert epoch.dry_run('n -Oline -j3')
 assert 'core: source-epoch-check' in (ROOT / 'Makefile').read_text()
 print('timestamp source inventory, targeted epoch invalidation and unchanged/dry-run preservation PASS')
+subprocess.run([sys.executable, str(ROOT / 'tests/layout_baseline/source_id.py')], check=True)

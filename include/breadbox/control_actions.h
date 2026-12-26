@@ -9,7 +9,8 @@
  * Retro profiles retain 0..22, then append Pause and speed. Neither
  * CV_DEFAULT nor CV_DISABLED is ever persisted. No file version change. */
 enum { CV_DEFAULT=-3, CV_NONE=-1, CV_FF=16, CV_FF_HOLD=17, CV_REWIND=18, CV_PAUSE=83 };
-enum { CV_RETRO_PAUSE=23, CV_RETRO_FF=24, CV_RETRO_FF_HOLD=25, CV_RETRO_REWIND=26 };
+enum { CV_RETRO_PAUSE=23, CV_RETRO_FF=24, CV_RETRO_FF_HOLD=25, CV_RETRO_REWIND=26,
+       CV_RETRO_X=27, CV_RETRO_Y=28, CV_RETRO_TURBO_X=29, CV_RETRO_TURBO_Y=30 };
 enum { CV_TURBO=64, CV_SAVE=80, CV_LOAD=81, CV_DISABLED=82 };
 static inline bool cv_turbo(int id) {return id>=CV_TURBO && id<CV_SAVE;}
 static inline bool cv_state(int id) {return id==CV_SAVE || id==CV_LOAD;}

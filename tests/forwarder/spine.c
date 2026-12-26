@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "bb_packages.h"
+#include "box_faces.h"
 #include "forwarder_spine.h"
 #include "forwarder_banner.h"
 #include "forwarder_context.h"
@@ -160,6 +161,11 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	check_retail_boxes();
+	for (unsigned i=0;i<sizeof logo/sizeof logo[0];i++) logo[i]=0xf00f;
+	spine_logo_pixels scan={.data=(uint8_t *)logo,.w=96,.h=8,.publisher=BOX_SCAN_ART};
+	assert(bb_forwarder_logo(label,"ps1",&scan));
+	assert(label[64*BB_BANNER_SPINE_WIDTH+16]==0xf800 && label[0]==0x1083);
+	memset(logo,0,sizeof logo);
 	bb_forwarder_banner art = {0};
 	assert(bb_forwarder_add(&game, 0, "Test", "Test", "Studio", fallback, &art) == BB_FW_OK);
 	unsigned ink = 0;

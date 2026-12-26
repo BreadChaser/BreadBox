@@ -2,6 +2,7 @@
 // pace: pre-present diagnostic work intervals. refresh: post-vblank display gaps.
 // Only refresh counts establish lost refreshes; pace parts help attribute them.
 #include "app_policy.h"
+#include <stdio.h>
 #include <string.h>
 #include "app_log.h"
 #include "platform_video.h"
@@ -12,8 +13,9 @@
 #include <citro3d.h>
 
 static const char *const part_name[ROOM_PACE_PARTS] = { "before", "top", "bottom", "spines", "hands", "library", "tv", "preload", "labels", "logic", "cover" };
+enum { ROOM_PACE_LABEL_CAP = 32 };
 static struct {
-	const char *label;
+	char label[ROOM_PACE_LABEL_CAP];
 	u64 last, part[ROOM_PACE_PARTS];
 	u64 sum, min, max, before_max, tv_max;
 	unsigned frames, slow;
@@ -23,7 +25,7 @@ static struct {
 static struct {
  u64 last, window, returned;
  unsigned hist[16], frames, lost, worst;
- const char *label;
+ char label[ROOM_PACE_LABEL_CAP];
  bool armed, diagnostic, previous_diagnostic;
 } R;
 void room_pace_diagnostic(void) { R.diagnostic = true; }
@@ -39,7 +41,7 @@ static void refresh_report(void)
  for(unsigned i=3;i<16;i++)three_plus+=R.hist[i];
  for(unsigned i=0;i<16;i++){n+=R.hist[i];if(n*100>=R.frames*99){p99=i;break;}}
  log_printf("refresh: %s frames %u lost %u three_plus %u max %u p99 %u refreshes (post-vblank, diagnostics excluded)\n",
-  R.label?R.label:"room",R.frames,R.lost,three_plus,R.worst,p99);
+  R.label[0]?R.label:"room",R.frames,R.lost,three_plus,R.worst,p99);
  memset(R.hist,0,sizeof(R.hist));R.frames=R.lost=R.worst=0;
 }
 static BB_MENU_CODE void untracked_present(void)
@@ -67,10 +69,10 @@ void room_pace_presented(void)
  }
  if(R.last) {
   unsigned gap=room_refresh_gap(now-R.last,SYSCLOCK_ARM11), lost=room_refresh_lost(gap,video_ui_steps());
-  if(R.diagnostic || R.previous_diagnostic)log_printf("refresh: diagnostic gap %u lost %u in %s\n",gap,lost,R.label);
+  if(R.diagnostic || R.previous_diagnostic)log_printf("refresh: diagnostic gap %u lost %u in %s\n",gap,lost,R.label[0]?R.label:"room");
   else {
    R.frames++;R.hist[gap<16?gap:15]++;R.lost+=lost;if(gap>R.worst)R.worst=gap;
-   if(lost){ht_freeze();log_printf("refresh: lost %u gap %u in %s\n",lost,gap,R.label);}
+   if(lost){ht_freeze();log_printf("refresh: lost %u gap %u in %s\n",lost,gap,R.label[0]?R.label:"room");}
   }
  }
  R.previous_diagnostic=R.diagnostic;R.diagnostic=false;R.last=now;
@@ -82,10 +84,10 @@ static double ms(u64 ticks) { return (double)ticks * 1000 / SYSCLOCK_ARM11; }
 
 static void report(void)
 {
-	if (P.frames && P.label)
+	if (P.frames && P.label[0])
 		log_printf("pace: %s%s %u frames avg %.2f min %.2f max %.2f ms, %u over %d ms\n", P.diagnostic?"diagnostic ":"", P.label, P.frames,
 			ms(P.sum) / P.frames, ms(P.min), ms(P.max), P.slow, 20 * video_ui_steps());   // 40 in the Old's 30 fps room
-	if(P.frames && P.label)log_printf("pace: %s%s work max before %.2f tv %.2f ms (diagnostic attribution)\n", P.diagnostic?"diagnostic ":"",P.label,ms(P.before_max),ms(P.tv_max));
+	if(P.frames && P.label[0])log_printf("pace: %s%s work max before %.2f tv %.2f ms (diagnostic attribution)\n", P.diagnostic?"diagnostic ":"",P.label,ms(P.before_max),ms(P.tv_max));
 	P.before_max=P.tv_max=0;
 	P.frames = P.slow = 0; P.diagnostic=false;
 	P.sum = P.max = 0;
@@ -96,8 +98,8 @@ static void report(void)
 void room_pace_restart(void)
 {
 	report();
-	refresh_report(); R.label=NULL;
-	P.label = NULL;
+	refresh_report(); R.label[0]='\0';
+	P.label[0] = '\0';
 	P.last = 0;
 }
 
@@ -115,11 +117,12 @@ void room_pace_add(int part, u64 ticks)
 void room_pace_frame(const char *label)
 {
 	u64 now = svcGetSystemTick();
+ const char *name = label ? label : "";
  R.armed=true;
- if(R.label!=label){refresh_report();R.label=label;R.window=now;}
-	if (label != P.label) {   // another moment: its own numbers (labels are string constants)
+ if(strcmp(R.label,name)!=0){refresh_report();snprintf(R.label,sizeof(R.label),"%s",name);R.window=now;}
+	if (strcmp(P.label, name) != 0) {   // copy owned label so unloaded menu images never leave a dangling pointer
 		report();
-		P.label = label;
+		snprintf(P.label, sizeof(P.label), "%s", name);
 		P.window = now;
 		P.last = 0;
 	}

@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include "gpsp_config.h"
 
 extern void gba_smc_config(unsigned, const unsigned char *, uint32_t);
 extern unsigned dynarec_enable;
@@ -28,6 +29,15 @@ extern uint32_t iwram_code_min, iwram_code_max, ewram_code_min, ewram_code_max;
 enum { GUARD = 2048, TAG = 8, PAIRS = 65 };
 
 #define check(cond, ...) do { if (!(cond)) { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); exit(1); } } while (0)
+
+#if BB_GBA_TRIAL_RAM_GROW
+static bool permit_growth;
+
+bool bb_gba_jit_can_grow(void)
+{
+    return permit_growth;
+}
+#endif
 
 /* Before any RAM translation the code ranges are empty, or every STM and
  * PUSH takes the scan (arm_stub.S stm_span_store). */
@@ -49,6 +59,10 @@ static void overrun(int sig, siginfo_t *info, void *context)
 
 bool bb_gba_jit(void **rom, void **ram, size_t rom_bytes, size_t ram_bytes)
 {
+#if BB_GBA_TRIAL_RAM_GROW
+    if (permit_growth)
+        ram_bytes = RAM_TRANSLATION_CACHE_LARGE_SIZE;
+#endif
     size_t page = (size_t)sysconf(_SC_PAGESIZE);
     char *base = mmap(NULL, rom_bytes + ram_bytes + page, PROT_READ | PROT_WRITE | PROT_EXEC,
                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -83,9 +97,40 @@ static int16_t input(unsigned a, unsigned b, unsigned c, unsigned d) { (void)a; 
 
 static uint32_t used(void) { return (uint32_t)(ram_translation_ptr - ram_translation_cache); }
 
+#if BB_GBA_TRIAL_RAM_GROW
+static void check_capacity_retry(void)
+{
+    uint32_t *code = (uint32_t *)(ewram + 0x20000);
+    const unsigned words = 384;
+    bool retried = false;
+    for (unsigned block = 0; block < 32 && !retried; block++) {
+        unsigned offset = block * (words + 1);
+        for (unsigned i = 0; i < words; i++)
+            code[offset + i] = 0xe8a1fffd; /* STMIA r1!, fifteen registers */
+        code[offset + words] = 0xe12fff1e; /* BX lr */
+        uint32_t before = used();
+        check(block_lookup_address_arm(0x02020000 + offset * 4), "capacity retry lost block %u", block);
+        retried = used() < before;
+    }
+    check(retried, "translator did not reach capacity");
+    unsigned expected = permit_growth ? RAM_TRANSLATION_CACHE_LARGE_SIZE : RAM_TRANSLATION_CACHE_SMALL_SIZE;
+    check(gba_ram_cache_capacity == expected, "cache capacity %u, expected %u", gba_ram_cache_capacity, expected);
+    retro_reset();
+    check_empty_ranges("reset after capacity retry");
+    check(used() == 0, "reset left old translated code active");
+    printf("Translation capacity retry with %s growth selects %u bytes\n",
+           permit_growth ? "permitted" : "denied", expected);
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#if BB_GBA_TRIAL_RAM_GROW
+    check(argc == 3, "usage: range-capacity cart.gba allow|deny");
+    permit_growth = !strcmp(argv[2], "allow");
+#else
     check(argc == 2, "usage: range-capacity cart.gba");
+#endif
     struct sigaction sa = { .sa_sigaction = overrun, .sa_flags = SA_SIGINFO };
     sigaction(SIGSEGV, &sa, NULL);
     FILE *f = fopen(argv[1], "rb");
@@ -158,5 +203,10 @@ int main(int argc, char **argv)
     check(reset, "the retirements never reached the guard room (%u used)", used());
     check(block_lookup_address_arm(0x02030000), "the large block did not translate");
     printf("Range thunks near capacity reset the cache; filled %u of %u bytes\n", filled, gba_ram_cache_capacity);
+#if BB_GBA_TRIAL_RAM_GROW
+    check(gba_ram_cache_capacity == RAM_TRANSLATION_CACHE_SMALL_SIZE,
+          "growth happened on invalidation rather than translation overflow");
+    check_capacity_retry();
+#endif
     return 0;
 }

@@ -1,11 +1,11 @@
 typedef struct {
  void (*bind)(const bb_bios_io *);
- void (*refresh)(void);
+ void (*refresh)(const int *stop);
  void (*settings_begin)(void);
  void (*forget)(void);
  void (*recheck_file)(uint32_t crc);
  const char *(*label)(bb_bios_system system, int value);
- int (*step)(bb_bios_system system, int value, int direction);
+ const bb_bios_entry *(*next)(bb_bios_system system, unsigned *cursor, bool *incomplete);
  bool (*from_text)(const char *text, int *value);
  const char *(*to_text)(int value, char out[9]);
  const bb_bios_entry *(*resolve_other)(bb_bios_system system, int value, unsigned region,

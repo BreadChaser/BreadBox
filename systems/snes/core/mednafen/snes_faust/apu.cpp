@@ -23,6 +23,9 @@
 
 #include "snes.h"
 #include "apu.h"
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+#include "apu_spc700_arm_bridge.h"
+#endif
 
 #include <mednafen/sound/OwlResampler.h>
 
@@ -200,6 +203,87 @@ static uint32 apu_last_master_timestamp;
 static unsigned run_count_mod;
 static unsigned clock_multiplier;
 
+#if BB_SPC700_USE_ARM
+static SPC700ArmState SPC_ArmState;
+
+static int32_t bb_spc700_cb_dsp_flush(void*, uint32_t cycles)
+{
+ bb_dsp_step(cycles);
+ return bb_dsp_max_read_pending();
+}
+
+static uint8_t bb_spc700_cb_mmio_read(void*, uint16_t A)
+{
+ switch(A)
+ {
+  case 0xF2: return DSPAddr;
+  case 0xF3: return DSP_Read(DSPAddr);
+  case 0xF4:
+  case 0xF5:
+  case 0xF6:
+  case 0xF7: return IOToSPC700[A & 0x3];
+  case 0xF8:
+  case 0xF9: return WizardRAM[A & 0x1];
+  case 0xFD:
+  case 0xFE:
+  case 0xFF:
+  {
+   uint8 ret = TOUT[A - 0xFD];
+   TOUT[A - 0xFD] = 0;
+   return ret;
+  }
+  default: return 0;
+ }
+}
+
+static int32_t bb_spc700_cb_mmio_write(void*, uint16_t A, uint8_t V)
+{
+ switch(A)
+ {
+  case 0xF1:
+   for(unsigned t = 0; t < 3; t++)
+   {
+    if((Control ^ V) & V & (1U << t))
+    {
+     TCOUNT[t] = 0;
+     TOUT[t] = 0;
+    }
+   }
+   if(V & 0x10)
+    IOToSPC700[0] = IOToSPC700[1] = 0x00;
+   if(V & 0x20)
+    IOToSPC700[2] = IOToSPC700[3] = 0x00;
+   Control = V & 0x87;
+   break;
+
+  case 0xF2: DSPAddr = V; break;
+  case 0xF3: DSP_Write(DSPAddr, V); break;
+
+  case 0xF4:
+  case 0xF5:
+  case 0xF6:
+  case 0xF7: IOFromSPC700[A & 0x3] = V; break;
+
+  case 0xF8:
+  case 0xF9: WizardRAM[A & 0x1] = V; break;
+
+  case 0xFA:
+  case 0xFB:
+  case 0xFC: TTARGET[A - 0xFA] = V; break;
+
+  default: break;
+ }
+ return bb_dsp_max_read_pending();
+}
+
+#ifdef MDFN_SNES_FAUST_SPC700_IPL_HLE
+static void bb_spc700_cb_ipl_hle(void*, SPC700ArmState* st)
+{
+ SPC_CPU.RunIPLHLE(st, &bb_dsp_max_read_pending);
+}
+#endif
+#endif
+
 static void MDFN_HOT MDFN_FASTCALL NO_INLINE APU_Update(uint32 master_timestamp)
 {
  // (21477272.727 * 3129) / 65536 / 32 = 32044.594937
@@ -217,7 +301,13 @@ static void MDFN_HOT MDFN_FASTCALL NO_INLINE APU_Update(uint32 master_timestamp)
  //
  //
  if(MDFN_LIKELY(run_count > 0))
+ {
+#if BB_SPC700_USE_ARM
+  SPC_CPU.RunArm(&SPC_ArmState, run_count, bb_dsp_max_read_pending());
+#else
   SPC_CPU.Run(run_count);
+#endif
+ }
 }
 
 static DEFREAD(MainCPU_APUIORead)
@@ -275,7 +365,7 @@ enum : int { HLEPhaseBias = __COUNTER__ + 1 };
 #define HLE_DUMMY_READ(a) { ReadMem((a)); HLE_YIELD(); }
 #define HLE_READ(a,v)	{ v = ReadMem((a)); HLE_YIELD(); }
 
-#define HLE_SUCK(n)	{ for(HLESuckCounter = (n); HLESuckCounter; HLESuckCounter--) { IO(); HLE_YIELD(); } }
+#define HLE_SUCK(n)	{ for(HLESuckCounter = (n); HLESuckCounter; HLESuckCounter--) { if(HLESuckCounter > 1 && cycle_counter > 1) { uint32 skip = (uint32)cycle_counter - 1; if(skip > HLESuckCounter - 1) skip = HLESuckCounter - 1; cycle_counter -= skip; HLESuckCounter -= skip; bb_dsp_step(skip); } IO(); HLE_YIELD(); } }
 
 //
 // TODO: Fix timing, and any inaccuracies(had to guess at some protocol stuff).
@@ -317,6 +407,14 @@ INLINE void SPC700::IPL_HLE(void)
 
    do
    {
+    if(IOToSPC700[0] != 0xCC && cycle_counter > 9)
+    {
+     uint32 iters = ((uint32)cycle_counter - 1) / 9;
+     uint32 skip = iters * 9;
+     A = IOToSPC700[0];
+     cycle_counter -= skip;
+     bb_dsp_step(skip);
+    }
     HLE_SUCK(2);
     HLE_READ(0xF4, A);
     HLE_SUCK(6);
@@ -501,6 +599,22 @@ double APU_Init(const bool IsPAL, double master_clock)
  SPC700_ReadMap[0] = SPC_Page00_ReadTable;
  SPC700_WriteMap[0] = SPC_Page00_WriteTable;
  SPC700_ReadMap[0xFF] = SPC_PageFF_ReadTable;
+
+#if BB_SPC700_USE_ARM
+ memset(&SPC_ArmState, 0, sizeof(SPC_ArmState));
+ SPC_ArmState.dispatch_tbl = bb_spc700_arm_dispatch_tbl;
+ SPC_ArmState.cycle_hacky_tbl = CycleHackyTable;
+ SPC_ArmState.apuram = APURAM;
+ SPC_ArmState.ipl = IPL;
+ SPC_ArmState.control_ptr = &Control;
+ SPC_ArmState.ctx = nullptr;
+ SPC_ArmState.dsp_flush = &bb_spc700_cb_dsp_flush;
+ SPC_ArmState.mmio_read = &bb_spc700_cb_mmio_read;
+ SPC_ArmState.mmio_write = &bb_spc700_cb_mmio_write;
+#ifdef MDFN_SNES_FAUST_SPC700_IPL_HLE
+ SPC_ArmState.ipl_hle_step = &bb_spc700_cb_ipl_hle;
+#endif
+#endif
 
  return (master_clock * clock_multiplier) / (65536.0 * 32.0);
 }

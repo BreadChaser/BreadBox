@@ -1,4 +1,4 @@
-# Loadable cores (Game Boy and NES)
+# Loadable cores (Game Boy, NES and, behind a flag, Nintendo DS)
 
 A core with `<id>_CORE_LOADABLE_KIB` in its `core.mk` is not linked into the app. It is linked on its own at a fixed
 address inside the executable arena, stored in RomFS as `cores/<id>.bin`, copied into the arena when one of its games
@@ -86,3 +86,15 @@ with a notice.
 covering every loaded byte, the import rules, and the generated wrappers. The layout gate builds Game Boy on and fails
 unless every pin and fixed window holds and the PlayStation and GBA code words are unchanged
 (`tools/layout/gb-report.sh`).
+
+## The Nintendo DS image (`BB_EXPERIMENTAL_NDS=1`)
+
+The DS engine is not a libretro core: its session draws through the PICA200 itself. It is an image all the same
+(`systems/nds/core.mk`, `nds_CORE_LOADABLE_RUNTIME := cxx`: direct entries, and the image allocates from the app's heap).
+Its 21 entries are stubs except `get_memory_data` / `get_memory_size`, which hand out a table of the 62 engine functions the
+app calls (`systems/nds/nds_api.def`, one line each). The app has a jump of the same name for each (`nds_api.c`, written once
+from the list), so its calls keep their names and C types; `bb_nds_api_attach` refuses a table with a pointer outside the
+image's code. The PICA200 drawing (citro3d) stays in the app (`systems/nds/pica/`). The image is about 214 KiB in RomFS and
+520 KiB in memory of a 768 KiB slot; the recompiler's cache is the 4 MiB of the arena behind it. A flag-off build has none
+of this: `cores/nds.bin` does not exist. `BB_NDS_EMULATOR_TEST=1` (test packages only) loads the image where the headless
+emulator has no system access.

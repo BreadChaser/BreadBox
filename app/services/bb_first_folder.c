@@ -23,6 +23,7 @@
 #include "bb_move.h"
 #include "bb_gen.h"
 #include "bb_paths.h"
+#include "bb_progress_files.h"
 #include "cold_code.h"
 
 #ifdef __3DS__
@@ -166,6 +167,18 @@ bool bbp_first_folder_save_name(const char *progress_dir, char *out, size_t cap)
 		return false;
 	memcpy(out, r->save_name, strlen(r->save_name) + 1);
 	return true;
+}
+
+/* Only the exact implicit slot of a newly reserved, still unpublished
+ * folder. Once the worker finishes, normal recovery reads always win. */
+bool bbp_first_folder_empty(const char *base, const char *battery)
+{
+	const told_record *r = __atomic_load_n(&told, __ATOMIC_ACQUIRE);
+	if (!base || !battery || !r || __atomic_load_n(&r->made, __ATOMIC_ACQUIRE)) return false;
+	char dir[PATH_BYTES];
+	int n = bbp_progress_slot_dir(dir, sizeof dir, r->path, BBP_FIRST_PLAYTHROUGH);
+	return n > 0 && n < (int)sizeof dir && !strcmp(dir, base) &&
+	       !strncmp(dir, battery, n) && strrchr(battery, '/') == battery + n;
 }
 
 void bbp_first_folder_gate(const char *path)

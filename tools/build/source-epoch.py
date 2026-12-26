@@ -21,6 +21,8 @@ def prepare(root, epoch):
     # Unrelated PS1, GBA, NES and frontend objects remain reusable.
     for obj in TIMESTAMP_OBJECTS.values():
         (root / obj).unlink(missing_ok=True)
+    for obj in (root / 'build/3ds').glob('build-breadbox-*/clip.o'):
+        obj.unlink(missing_ok=True)
     stamp.parent.mkdir(parents=True, exist_ok=True)
     stamp.write_text(epoch + '\n')
 

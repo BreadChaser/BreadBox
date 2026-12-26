@@ -14,6 +14,9 @@ body:
       options:
         - PlayStation
         - Game Boy Advance
+        - Game Boy
+        - Game Boy Color
+        - NES
     validations:
       required: true
   - type: input
@@ -36,7 +39,7 @@ body:
     id: version
     attributes:
       label: BreadBox version
-      placeholder: 0.9.5
+      placeholder: 0.9.6
     validations:
       required: true
   - type: dropdown

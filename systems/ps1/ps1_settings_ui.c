@@ -239,7 +239,8 @@ __attribute__((optimize("Os"))) static void change(settings_ui_t *s,int item,int
  switch(item) {
  case F_CONTROLLER:
   if(s->game)gamecfg_set_int("controller",!config_controller());else g_cfg.controller^=1;
-  if(!prelaunch_settings)input_controller_apply(true);break;
+  if(!prelaunch_settings)input_controller_apply(true);
+  break;
  case F_RECOMMENDED:reset_recommended(s->game && !prelaunch_settings);break;
  case F_SCREEN:
   if(s->game){int n=config_ws_fix()?3:2;config_game_set_screen((config_screen_mode()+dir+n)%n);sync_picture();}
@@ -248,7 +249,8 @@ __attribute__((optimize("Os"))) static void change(settings_ui_t *s,int item,int
  case F_FPS:
   if(s->game && !prelaunch_settings){statsview_cycle();if(dir<0)statsview_cycle();}
   else g_cfg.show_fps=(g_cfg.show_fps+dir+3)%3;
-  if(s->game)gamecfg_set_int("show_fps",g_cfg.show_fps);break;
+  if(s->game)gamecfg_set_int("show_fps",g_cfg.show_fps);
+  break;
  case F_STEREO:g_cfg.stereo_screen^=1;if(s->game)gamecfg_set_int("stereo_style",g_cfg.stereo_screen);config_sync_stereo();break;
  case F_REWIND:
   gamecfg_set_int("rewind",!config_rewind_on());options_mark_updated();rewind_follow();break;
@@ -256,6 +258,7 @@ __attribute__((optimize("Os"))) static void change(settings_ui_t *s,int item,int
  case F_TONE:if(!prelaunch_settings){audio_test_tone_toggle();resume_requested=true;}break;
  }
 }
+static bb_settings_context model_context;
 /* Button mappings: the shared Controls screen, with the PlayStation's own input and config functions. */
 __attribute__((noinline,used)) static void run_bindings(bool game)
 {
@@ -273,7 +276,7 @@ __attribute__((noinline,used)) static void run_bindings(bool game)
  request.game_key=config_game_key();
  request.controls=&bb_active_controls;
 #endif
- bb_controls_screen_open(&request,game && !prelaunch_settings);
+ bb_controls_screen_open(&request,model_context.running || (game && !prelaunch_settings));
 }
 #ifdef __3DS__
 /* Export the existing child without changing how GCC lays out Settings. */
@@ -297,22 +300,29 @@ static void ps1_setting_default(const char *key)
  else if(!strcmp(key,"stereo_style")){g_cfg.stereo_screen=config_factory_value(key);config_sync_stereo();}
  config_user_forget(key);config_save();
 }
-static settings_ui_t model;
-static bb_settings_context model_context;
+typedef struct {
+ settings_ui_t model;
+ int model_items[MAX_ROWS];
+ int model_pages[MAX_ROWS];
+} ps1_model_buf;
+static ps1_model_buf *model_buf;
+#define model (model_buf->model)
+#define model_items (model_buf->model_items)
+#define model_pages (model_buf->model_pages)
 /* A running game's rewind follows its setting, as at launch (after a change, Inherit or Reset). Reset used to
    stop it until the next launch: the game ran without rewind's captures, so it looked faster (issue 13). */
 static void rewind_follow(void)
 {
- if(!model.game || !model_context.running)return;
+ if(!model_buf || !model.game || !model_context.running)return;
  if(!config_rewind_on())rewind_stop();
  else if(!rewind_active())rewind_start();
 }
-static int model_items[MAX_ROWS],model_pages[MAX_ROWS];
 static unsigned model_count;
 static const char *model_sections[]={"","Picture","Controls","Saves","Speed","", "Cheats","Controls","Troubleshooting"};
 static __attribute__((optimize("Os"))) void model_build(void)
 {
  model_count=0;
+ if(!model_buf)return;
  static const int pages[]={CAT_DISPLAY,CAT_CONTROLS,CAT_SAVES,CAT_ADVANCED,CAT_DEBUG};
  for(unsigned p=0;p<sizeof(pages)/sizeof(*pages);p++) {
   if(pages[p]==CAT_DEBUG && !(g_cfg.debug || settings_ui_debug_capture()))continue;
@@ -326,19 +336,36 @@ static __attribute__((optimize("Os"))) void model_build(void)
  if(model.game && !model_context.running && model_count<MAX_ROWS){model_items[model_count]=CATEGORY_ROW+CAT_CHEATS;model_pages[model_count++]=CAT_CHEATS;}
 }
 static bool model_touched;   /* the player changed, cleared or reset something since this page opened */
+static BB_MENU_CODE bool ps1_switch_scope(bool system)
+{
+ extern bool config_edit_system(bool);
+ if(!config_edit_system(system))return false;
+ model.game=!system;
+#if defined(__3DS__) || defined(TEST_BUTTON_WRAPPERS)
+ config_open_control_hotkeys(config_game_key());
+#endif
+ prelaunch_settings=model.game && !model_context.running;
+ model_build();
+ options_mark_updated();
+ sync_picture();
+ return true;
+}
 static __attribute__((noinline)) bool model_open(const bb_settings_context *context)
 {
+ if(context->scope_switch)*context->scope_switch=ps1_switch_scope;
+ if(!model_buf){model_buf=calloc(1,sizeof(*model_buf));if(!model_buf)return false;}
+ else memset(model_buf,0,sizeof(*model_buf));
  model_touched=false;resume_requested=false;model_context=*context;model=(settings_ui_t){.game=context->game};prelaunch_settings=context->game && !context->running;
  if(context->game && !context->running) {
   char name[PATH_LEN];
   char serial[10];extern bool ps1_settings_identity(const char *,const char *,char *,size_t,char [10]);
-  if(!ps1_settings_identity(context->path,context->key,name,sizeof(name),serial))return false;
+  if(!ps1_settings_identity(context->path,context->key,name,sizeof(name),serial)){free(model_buf);model_buf=NULL;return false;}
   extern void ps1_settings_cheats_begin(const char *);
 #if BB_PS1_FOLDERS
   char folder[PATH_LEN];
   bbp_route_result route=ps1_route_for_save(context->path,name,folder,sizeof folder);
-  if(route==BBP_ROUTE_BLOCKED)return false;
-  if(!ps1_settings_bind(name,route==BBP_ROUTE_NEW?folder:NULL))return false;   /* settings and cheats of a moved game */
+  if(route==BBP_ROUTE_BLOCKED){free(model_buf);model_buf=NULL;return false;}
+  if(!ps1_settings_bind(name,route==BBP_ROUTE_NEW?folder:NULL)){free(model_buf);model_buf=NULL;return false;}   /* settings and cheats of a moved game */
 #endif
   config_game_edit_begin(name);ps1_settings_cheats_begin(name);
   if(serial[0]) {char line[64];snprintf(line,sizeof(line),"CD-ROM ID: %s\n",serial);game_presets_disc_log(line);}
@@ -399,6 +426,21 @@ static __attribute__((noinline)) bool model_read(unsigned index,bb_settings_row 
 }
 static const char bios_system_key[] BB_MENU_CONST="core.pcsx_rearmed_bios";
 static const char bios_game_key[] BB_MENU_CONST="o.bios";
+static BB_MENU_CODE void apply_bios(int value)
+{
+ if(model.game && gamecfg_read_failed())return;
+ model_touched=true;
+ gamecfg_batch_begin();
+ ps1_bios_store(model.game,value);options_mark_updated();
+ config_game_store();
+ gamecfg_batch_end();
+ model_build();
+}
+static BB_MENU_CODE void bios_choices(bb_setting_list *list)
+{
+ bb_bios_choices(BB_BIOS_PS1,ps1_bios_choice(model.game),list);
+ list->apply=apply_bios;
+}
 static BB_MENU_CODE bool model_read_with_bios(unsigned index,bb_settings_row *out)
 {
  if(index>=model_count || model_items[index]!=F_BIOS)return model_read(index,out);
@@ -408,7 +450,7 @@ static BB_MENU_CODE bool model_read_with_bios(unsigned index,bb_settings_row *ou
  const char *value=ps1_bios_row_value(model.game);
  bool writable=!gamecfg_read_failed();
  model.page=model_pages[index];
- *out=(bb_settings_row){.id=F_BIOS,.section=section,.label=label,.value=value,.tag_note=value,.desc_key=desc,
+ *out=(bb_settings_row){.id=F_BIOS,.choices=bios_choices,.section=section,.label=label,.value=value,.tag_note=value,.desc_key=desc,
   .kind=BB_ROW_VALUE,.source=model.game && ps1_bios_overridden()?BB_SOURCE_CHANGED:BB_SOURCE_SYSTEM,
   .system_changed=config_setting_changed(bios_system_key),.can_clear=writable,.advanced=true,.describe_long_value=true,
   .notice=model.game && !writable?UI_SETTINGS_UNAVAILABLE:NULL};
@@ -477,13 +519,7 @@ static __attribute__((noinline)) void model_clear(int id)
 static BB_MENU_CODE void model_change_with_bios(int id,int dir)
 {
  if(id!=F_BIOS){model_change(id,dir);return;}
- model_touched=true;
- if(model.game && gamecfg_read_failed())return;
- gamecfg_batch_begin();
- ps1_bios_change(model.game,dir);options_mark_updated();
- config_game_store();
- gamecfg_batch_end();
- model_build();
+ apply_bios(bb_bios_step(BB_BIOS_PS1,ps1_bios_choice(model.game),dir));
 }
 static BB_MENU_CODE void model_clear_with_bios(int id)
 {
@@ -521,6 +557,7 @@ void ps1_settings_controls_reset(void)
 }
 static void model_reset(bb_settings_reset scope)
 {
+ if(!model_buf)return;
  model_touched=true;
  if(model.game && gamecfg_read_failed() && scope!=BB_RESET_SCOPE)return;
  if(scope==BB_RESET_CONTROLS)ps1_settings_controls_reset();
@@ -530,7 +567,7 @@ static void model_reset(bb_settings_reset scope)
 }
 static bb_settings_reset_mode model_reset_mode(void)
 {
- if(!model.game || !gamecfg_read_failed())return BB_RESET_NORMAL;
+ if(!model_buf || !model.game || !gamecfg_read_failed())return BB_RESET_NORMAL;
  return gamecfg_can_start_over()?BB_RESET_RECOVER:BB_RESET_BLOCKED;
 }
 static bool model_resume_requested(void){return resume_requested;}
@@ -539,6 +576,21 @@ static void model_close(void)
  if(model_touched)config_game_store();   /* opening a page and leaving it writes nothing */
  if(model_context.game && !model_context.running){extern void ps1_settings_cheats_end(void);ps1_settings_cheats_end();config_game_end();game_presets_reset();}
  config_save();prelaunch_settings=false;
+ free(model_buf);model_buf=NULL;model_count=0;
 }
 static BB_MENU_CODE const char *model_option_name(int id,unsigned index){return id>=CORE_ROW && id<CONTROL_ROW?options_choice(id-CORE_ROW,(int)index):NULL;}
+#ifdef BB_HOME_IMAGE_BUILD
+bool ps1_settings_ui_open(const bb_settings_context *context){return model_open_with_bios(context);}
+unsigned ps1_settings_ui_rows(void){return model_rows();}
+bool ps1_settings_ui_read(unsigned index,bb_settings_row *out){return model_buf && model_read_with_bios(index,out);}
+void ps1_settings_ui_change(int id,int dir){if(model_buf)model_change_with_bios(id,dir);}
+void ps1_settings_ui_clear(int id){if(model_buf)model_clear_with_bios(id);}
+void ps1_settings_ui_reset(bb_settings_reset scope){model_reset(scope);}
+void ps1_settings_ui_close(void){model_close();}
+bool ps1_settings_ui_resume_requested(void){return model_resume_requested();}
+bb_settings_reset_mode ps1_settings_ui_reset_mode(void){return model_reset_mode();}
+bool ps1_settings_ui_refresh_row(int id,bb_settings_row *out){return model_buf && model_refresh_row(id,out);}
+const char *ps1_settings_ui_option_name(int id,unsigned index){return model_option_name(id,index);}
+#else
 const bb_settings_ops bb_ps1_settings={model_open_with_bios,model_rows,model_read_with_bios,model_change_with_bios,model_clear_with_bios,model_reset,model_close,model_resume_requested,model_reset_mode,model_refresh_row,.option_name=model_option_name};
+#endif

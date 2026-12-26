@@ -80,10 +80,12 @@ static void bottom(void *p)
 {
  frame_ctx *f=p;
  ui_begin();
- r15_bar_card_draw_cb(NULL,f->title,f->scope,f->notice,CDP_ZERO,CDP_ZERO,NULL,NULL,f->bar,f->nbar);
+ bool tabs=bb_scope_diagram_active();
+ r15_bar_card_draw_cb(NULL,tabs?NULL:f->title,tabs?NULL:f->scope,f->notice,CDP_ZERO,CDP_ZERO,NULL,NULL,f->bar,f->nbar);
  f->draw(f->ud);
+ if(tabs)bb_scope_draw();
 }
-static uint32_t frame(const char *title,const char *scope,const char *notice,const ui_button_t *bar,int nbar,bool modal,
+static uint32_t frame(const char *title,const char *scope,const char *notice,const ui_button_t *bar,int nbar,cd_navigation nav,
  void (*draw)(void *),void *ud,int *tx,int *ty)
 {
  frame_ctx f={.title=title,.scope=scope,.notice=notice,.bar=bar,.nbar=nbar,.draw=draw,.ud=ud};
@@ -92,6 +94,11 @@ static uint32_t frame(const char *title,const char *scope,const char *notice,con
  ui_page_present(false,top,bottom,&f);
  input_poll();
  u32 keys=input_keys_down();
+ bool modal=nav==CD_NAV_PICKER;
+ if(!modal && nav!=CD_NAV_HOTKEYS && keys && bb_scope_diagram_active()){
+  keys=bb_scope_diagram_keys(keys,nav==CD_NAV_TOP);
+  if(!keys)return CDP_ZERO;
+ }
  if((keys|input_keys_held())&KEY_TOUCH) {
   touchPosition tp;
   hidTouchRead(&tp);

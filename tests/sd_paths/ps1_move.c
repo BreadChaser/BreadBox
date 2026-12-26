@@ -389,8 +389,7 @@ static void test_formatter_and_paths(void)
 
 static void test_loose_names_and_owner_verify(void)
 {
-	/* The owner is the save name: game.id = "ps1:" + the name, compared byte for byte (any other length or bytes is
-	 * another game's; a file that cannot be read is unreadable). */
+	/* game.id is "ps1:" plus a save name, compared byte for byte. */
 	ps1_identity_t a, b, c;
 	assert(ps1_identity_for_name("Demo", &a) && ps1_identity_for_name("Demo [SLUS00594]", &b));
 	assert(ps1_identity_for_name("demo", &c));
@@ -405,11 +404,11 @@ static void test_loose_names_and_owner_verify(void)
 	assert(ps1_owner_check(op, &b) == BBP_OWNER_OTHER);   /* a longer name */
 	assert(ps1_owner_check(op, &c) == BBP_OWNER_OTHER);   /* the same letters in another case: 0.9.5's other name */
 	write_bytes(op, rec, (size_t)rlen - 2);
-	assert(ps1_owner_check(op, &a) == BBP_OWNER_OTHER);
+	assert(ps1_owner_check(op, &a) == BBP_OWNER_OTHER);   /* still a valid save name */
 	write_bytes(op, "BBPS1 1\nowner=Demo\n", 19);
-	assert(ps1_owner_check(op, &a) == BBP_OWNER_OTHER);
-	assert(!unlink(op));
 	assert(ps1_owner_check(op, &a) == BBP_OWNER_UNREADABLE);
+	assert(!unlink(op));
+	assert(ps1_owner_check(op, &a) == BBP_OWNER_MISSING);
 
 	/* Names no game.id can hold whole (the base keeps 64 bytes) or no receipt line can hold stay on the 0.9.5 layout. */
 	char long_name[80];

@@ -1,7 +1,7 @@
 {
   "name": "controls_diagram",
   "tag": 4,
-  "abi": 5,
+  "abi": 6,
   "import_bytes": 64,
   "sdk_headers": true,
   "entry": "bb_controls_diagram_entry",

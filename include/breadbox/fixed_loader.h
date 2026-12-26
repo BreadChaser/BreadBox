@@ -28,15 +28,38 @@ enum {
 #else
  BB_RESIDENT_MODULE_MAX_BYTES = 256u * 1024u,
 #endif
- BB_FIXED_VA_MAX_BYTES = BB_RESIDENT_MODULE_MAX_BYTES,
+
+ /* Home menu image slot at 0x0d200000 (1 MiB Home-only window, NEVER loaded during play):
+  * loaded at boot and on return from a game, released at game launch together with menu textures.
+  * Actual committed pages are page-rounded mem_bytes, not the full window limit. */
+ BB_HOME_IMAGE_BASE = 0x0d200000u,
+ BB_HOME_IMAGE_MAX_BYTES = 1024u * 1024u,
+
+ /* In-game loadable image slot at 0x0d300000 (hard-capped at 256 KiB):
+  * loaded on demand for Pause during play and Settings/Options from Home, released on close.
+  * Old 3DS 12 MiB reserve (12,288 KiB) - resident.bbm (432 KiB) = 11,856 KiB free
+  * at boot (measured) - PS1 pl_3ds_mmap peak (10,880 KiB) - concurrent transient
+  * overlay (64 KiB) = 912 KiB leftover; 256 KiB hard cap keeps 656 KiB margin. */
+ BB_INGAME_IMAGE_BASE = 0x0d300000u,
+ BB_INGAME_IMAGE_MAX_BYTES = 256u * 1024u,
+ BB_FIXED_VA_MAX_BYTES = BB_HOME_IMAGE_MAX_BYTES,
 };
+
+_Static_assert(BB_INGAME_IMAGE_MAX_BYTES <= BB_HOME_IMAGE_MAX_BYTES,
+               "in-game image cap must fit inside home image slot");
 
 _Static_assert((BB_OVERLAY_BASE & (BB_OVERLAY_PAGE_BYTES - 1u)) == 0, "overlay base page-aligned");
 _Static_assert((BB_RESIDENT_MODULE_BASE & (BB_OVERLAY_PAGE_BYTES - 1u)) == 0, "module base page-aligned");
+_Static_assert((BB_HOME_IMAGE_BASE & (BB_OVERLAY_PAGE_BYTES - 1u)) == 0, "home image base page-aligned");
+_Static_assert((BB_INGAME_IMAGE_BASE & (BB_OVERLAY_PAGE_BYTES - 1u)) == 0, "in-game image base page-aligned");
 _Static_assert(BB_OVERLAY_BASE + BB_OVERLAY_SLOT_BYTES <= BB_RESIDENT_MODULE_BASE,
                "resident module VA must not collide with menu overlay slot");
-_Static_assert(BB_RESIDENT_MODULE_BASE + BB_RESIDENT_MODULE_MAX_BYTES <= 0x0f000000u,
-               "resident module VA must stay well below PS1 mmap downward scan");
+_Static_assert(BB_RESIDENT_MODULE_BASE + BB_RESIDENT_MODULE_MAX_BYTES <= BB_HOME_IMAGE_BASE,
+               "home image VA must not collide with resident module slot");
+_Static_assert(BB_HOME_IMAGE_BASE + BB_HOME_IMAGE_MAX_BYTES <= BB_INGAME_IMAGE_BASE,
+               "in-game image VA must not collide with home image slot");
+_Static_assert(BB_INGAME_IMAGE_BASE + BB_INGAME_IMAGE_MAX_BYTES <= 0x0f000000u,
+               "in-game image VA must stay well below PS1 mmap downward scan");
 
 typedef enum {
  BB_OVERLAY_TAG_CREDITS = 1u,
@@ -44,6 +67,8 @@ typedef enum {
  BB_OVERLAY_TAG_FORWARDER_MEDIA = 3u,
  BB_OVERLAY_TAG_CONTROLS = 4u,
  BB_OVERLAY_TAG_RESIDENT = 0x52455331u,     /* "RES1": boot-loaded resident module */
+ BB_OVERLAY_TAG_HOME = 0x484f4d31u,         /* "HOM1": Home-only menu image (never loaded during play) */
+ BB_OVERLAY_TAG_INGAME = 0x494e4731u,       /* "ING1": in-game loadable image (Settings, later Pause) */
  BB_OVERLAY_TAG_TEST = 0x54535431u,         /* "TST1": host/test refusal tag */
 } bb_overlay_tag;
 
@@ -75,6 +100,7 @@ typedef enum {
  BB_OVERLAY_APP,
  BB_OVERLAY_RANGE,
  BB_OVERLAY_CRC,
+ BB_OVERLAY_DEFINES,
  BB_OVERLAY_UNAVAILABLE,
  BB_OVERLAY_QUARANTINED,
  BB_OVERLAY_RELEASE_FAILED,
@@ -98,12 +124,14 @@ typedef struct {
  uint32_t abi;
  uint32_t import_bytes;
  const uint8_t *app_id;
+ uint32_t defines_hash;   /* 0 for resident/overlays; non-zero SHA-256 prefix for home/in-game images */
 } bb_fixed_image_spec;
 
 typedef struct {
  uintptr_t entry;
  size_t slot_bytes;
  size_t code_bytes;
+ uint32_t got_defines_hash;
 } bb_fixed_loaded;
 
 typedef struct {
@@ -137,6 +165,7 @@ bool bb_fixed_slot_is_free(uint32_t base, size_t span);
 void *bb_fixed_slot_commit(uint32_t base, size_t span);
 bool bb_fixed_slot_publish(uint32_t base, size_t code_bytes);
 bool bb_fixed_slot_release(uint32_t base, size_t span);
+bool bb_fixed_slot_release_poison(uint32_t base, size_t span, bool poison);
 
 /* Load and publish a sealed BBMO image from disk into spec->base (persistent if
  * caller does not release; transient if caller releases after returning). */

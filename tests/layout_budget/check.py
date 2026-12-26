@@ -14,8 +14,14 @@ log = 'linking BreadBox.elf\nMenu layout gaps: {"stale": 1}\n' + g.gaps_line(roo
 assert g.parse(log) == room and g.parse('no packing here\n') is None
 budget = copy.deepcopy(g.load())
 assert set(budget["alarm"]) == set(g.KINDS) and all(0 <= v["fail"] < v["warn"] for v in budget["alarm"].values())
-assert g.PROFILES == {'shipping': 'folders_on', 'loose': 'shipping'}
+assert g.PROFILES == {'shipping': 'folders_on'}
 assert set(budget['free']) == {'shipping', 'gb_on'}
+try:
+    g.main(['gap_budget.py', 'check', 'loose', '/dev/null'])
+except SystemExit as err:
+    assert 'unsupported check kind' in str(err), str(err)
+else:
+    raise AssertionError('retired loose profile check must be refused')
 record = {k: v['free'] for k, v in room.items()}
 
 budget['free']['shipping'] = {**record, 'text': record['text'] + 8192 + 4096, 'late_bss': record['late_bss'] + 40}

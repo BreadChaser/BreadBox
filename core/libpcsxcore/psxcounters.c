@@ -165,6 +165,8 @@ void _psxRcntWcount( u32 index, u32 value )
     }
 }
 
+#include "counter_rate.h"
+
 static inline
 u32 _psxRcntRcount( u32 index )
 {
@@ -172,7 +174,9 @@ u32 _psxRcntRcount( u32 index )
 
     count  = psxRegs.cycle;
     count -= rcnts[index].cycleStart;
-    if (rcnts[index].rate > 1)
+    if (index == 1)
+        count = counter1_ticks(count, rcnts[index].rate);
+    else if (rcnts[index].rate > 1)
         count /= rcnts[index].rate;
 
     if( count > 0x10000 )

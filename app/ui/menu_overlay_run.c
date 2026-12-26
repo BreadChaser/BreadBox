@@ -18,7 +18,7 @@ PSX3D_COLD bb_overlay_status bb_overlay_read(bb_blob_read_fn read_image, void *c
  if(!arena || !read_image || !app_id || bytes < sizeof(header) ||
     read_image(context, &header, sizeof(header)) != sizeof(header))
   return BB_OVERLAY_IO;
- const bb_fixed_image_spec spec = {base, slot_bytes, tag, abi, import_bytes, app_id};
+ const bb_fixed_image_spec spec = {base, slot_bytes, tag, abi, import_bytes, app_id, 0u};
  bb_overlay_status status = bb_fixed_check_header(&header, bytes, &spec);
  if(status != BB_OVERLAY_OK)
   return status;

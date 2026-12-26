@@ -42,13 +42,46 @@ void controls_hotkeys(const char *);
 void controls_game_ps1(const bb_controls_diagram_request *,bool);
 void controls_game_retro(const char *,bool,bool);
 static bool edit_controls,reset_controls;
+/* Auto keeps the bottom screen lit while the game has a touch button there: the touch that wakes a dark screen never
+ * reaches the game. A chosen On or Off still decides, for this game, its system or every system. */
+static int touch_dim_choice;
+static int touch_dim_read(int command){(void)command;return touch_dim_choice;}
+static void auto_dim_with_touch_buttons(void)
+{
+ bb_system_t cartridge={.id="gb",.controls=true,.dim_preference=touch_dim_read};
+ bb_controls saved=bb_active_controls;
+ int app=config_auto_dim();
+ config_auto_dim_set(-1);
+ for(int newer=0;newer<2;newer++)for(int i=0;i<4;i++) {
+  for(int k=0;k<4;k++)bb_active_controls.profile.value[BB_CONTROL_TOUCH+k]=0;
+  bb_active_controls.profile.model=newer?BB_NEW:BB_OLD;
+  touch_dim_choice=BB_DIM_AUTO;assert(config_auto_dim_for(&cartridge));
+  bb_active_controls.profile.value[BB_CONTROL_TOUCH+i]=1;
+  assert(bb_controls_target(&bb_active_controls,BB_CONTROL_TOUCH+i));
+  assert(config_auto_dim_for(&cartridge)==(newer && i<2));   /* a New 3DS has real ZL and ZR: slots 0 and 1 are not drawn */
+  touch_dim_choice=BB_DIM_ON;assert(config_auto_dim_for(&cartridge));
+  touch_dim_choice=BB_DIM_OFF;assert(!config_auto_dim_for(&cartridge));
+  touch_dim_choice=BB_DIM_AUTO;config_auto_dim_set(1);assert(config_auto_dim_for(&cartridge));
+  config_auto_dim_set(-1);
+ }
+ bb_active_controls=saved;config_auto_dim_set(app);
+}
 #include "../../app/ui/controls_diagram_port.c"
 const bb_controls_diagram_platform bb_controls_diagram_platform_3ds={0};
 static bool fail_overlay;
+static int mapping_target;
 bb_overlay_status bb_menu_overlay_call(const char *name,uint32_t tag,const bb_overlay_imports *imports,void *request,unsigned *result)
 {
  assert(tag==BB_OVERLAY_TAG_CONTROLS && !strcmp(name,"controls_diagram"));
  if(fail_overlay)return BB_OVERLAY_UNAVAILABLE;
+ if(mapping_target){
+  const bb_controls_diagram_request *r=request;
+  assert(r->backend==CD_BACKEND_PS1 && !!r->game_key==config_in_game());
+  cd_prepare_hotkeys(r);
+  int actions[INPUT_PHYSICAL_N]={[2]=mapping_target};
+  assert(r->services->map_commit(1u<<2,actions,0,cd_commit_maps));
+  mapping_target=0;
+ }
  if(edit_controls)controls_game_ps1(request,reset_controls);
  *result=BB_CD_CLOSED;
  return BB_OVERLAY_OK;
@@ -117,7 +150,7 @@ static void physical_pad(void)
  current_preset=&enabled_fixture;
  input_touch_reset();
  input_map_reset();
- for(unsigned row=BB_CONTROL_PAUSE;row<BB_CONTROL_ROWS;row++)bb_active_controls.profile.value[row]=0;
+ for(unsigned row=BB_CONTROL_PAUSE;row<BB_CONTROL_TOUCH;row++)bb_active_controls.profile.value[row]=0;
  input_hotkey_set(0,39);
  input_hotkey_set(1,35);
  poll(0,0,0);
@@ -217,7 +250,7 @@ static void controls_game(const char *system,const char *phase)
    bb_button_command=0;button_ms+=600;poll(key,0,0);assert(!menu_touched());
   }
   // The new PS1 rows use the same L+R choice as the cartridge profile.
-  for(unsigned row=BB_CONTROL_PAUSE;row<BB_CONTROL_ROWS;row++) {
+  for(unsigned row=BB_CONTROL_PAUSE;row<BB_CONTROL_TOUCH;row++) {
    bb_active_controls.profile.value[row]=5;
    poll(0,0,0);assert(!menu_touched());
    poll(KEY_L|KEY_R,0,0);
@@ -353,6 +386,41 @@ static void controls_storage(void)
  }
  puts("PS1 Controls legacy, swap, inheritance, failed and unsafe writes PASS");
 }
+static void change_mapping(int target)
+{
+ bool found=false;
+ for(unsigned i=0;i<bb_ps1_settings.count();i++){
+  bb_settings_row row;
+  assert(bb_ps1_settings.read(i,&row));
+  if(row.id==CATEGORY_ROW+CAT_BINDINGS)found=true;
+ }
+ assert(found);
+ mapping_target=target;
+ bb_ps1_settings.change(CATEGORY_ROW+CAT_BINDINGS,1);
+ assert(!mapping_target);
+}
+static void mapping_files(void)
+{
+ clean_input(true);config_load();
+ mkdir(PSX3D_DIR "/games",0700);
+ for(int running=0;running<2;running++){
+  const char *name=running?"Live":"Shelf";
+  const char *path=running?PSX3D_DIR "/games/Live.ini":PSX3D_DIR "/games/Shelf.ini";
+  bb_settings_context ctx={.game=true,.running=running,.title=name,.key=name,.path="scope.cue"};
+  if(running)config_game_begin(name);
+  assert(bb_ps1_settings.open(&ctx));
+  assert(ps1_switch_scope(true));
+  change_mapping(running?5:3);
+  assert(contains(PSX3D_CONFIG,running?"map_X=5\n":"map_X=3\n"));
+  assert(access(path,F_OK)!=0 || !contains(path,"map_X="));
+  assert(ps1_switch_scope(false) && input_map_raw(2)==(running?5:3));
+  change_mapping(running?3:9);
+  assert(contains(path,running?"map_X=3\n":"map_X=9\n"));
+  assert(contains(PSX3D_CONFIG,running?"map_X=5\n":"map_X=3\n"));
+  model_close();if(running)config_game_end();
+ }
+ puts("PS1 shelf and Pause mapping files PASS");
+}
 int main(void){
  assert(!FT_Init_FreeType(&ft));
  assert(!FT_New_Face(ft,getenv("PSX3D_TITLE_FONT"),0,&title_face));
@@ -366,12 +434,15 @@ int main(void){
   memcpy(defs[i].values,option_defs_us[i].values,sizeof(defs[i].values));
  }
  options_register_v1(defs);
- if(getenv("CONTROLS_HOTKEYS")) {
-  controls_unavailable();
-  clean_input(true);
-  controls_hotkeys("gba");controls_hotkeys("gb");controls_hotkeys("nes");
-  controls_storage();
-  puts("Controls unavailable, hotkey pairs and reset PASS");
+ if(getenv("SCOPE_FILES") || getenv("CONTROLS_HOTKEYS")) {
+  if(getenv("SCOPE_FILES"))mapping_files();
+  else {
+   controls_unavailable();
+   clean_input(true);
+   controls_hotkeys("gba");controls_hotkeys("gb");controls_hotkeys("nes");
+   controls_storage();
+   puts("Controls unavailable, hotkey pairs and reset PASS");
+  }
   FT_Done_Face(body_face);FT_Done_Face(title_face);FT_Done_FreeType(ft);
   options_clear();clear_overrides();
   return 0;
@@ -479,6 +550,23 @@ int main(void){
   for(unsigned i=0;i<sizeof(kept)/sizeof(*kept);i++){char data[32];FILE *f=fopen(kept[i],"r");assert(f&&fgets(data,sizeof(data),f));fclose(f);assert(!strcmp(data,"preserved"));}
   model_close();assert(!config_in_game());
   config_game_begin("Running");ctx=(bb_settings_context){.game=true,.running=true,.title="Running"};assert(bb_ps1_settings.open(&ctx));
+  {
+   int old_smooth=g_cfg.smooth,old_fps=g_cfg.show_fps;
+   bb_ps1_settings.change(F_SMOOTH,1);
+   assert(g_cfg.smooth!=old_smooth && config_system_dim(BB_DIM_ON));
+   assert(ps1_switch_scope(true) && !config_in_game());
+   assert(g_cfg.smooth==old_smooth && config_system_dim(BB_DIM_READ)==BB_DIM_AUTO);
+   bb_ps1_settings.change(F_FPS,1);
+   assert(config_system_dim(BB_DIM_OFF));
+   assert(ps1_switch_scope(false) && config_in_game());
+   assert(g_cfg.smooth!=old_smooth && g_cfg.show_fps!=old_fps && config_system_dim(BB_DIM_READ)==BB_DIM_ON);
+   bb_ps1_settings.clear(F_SMOOTH);
+   assert(config_system_dim(BB_DIM_CLEAR) && config_system_dim(BB_DIM_READ)==BB_DIM_OFF);
+   assert(ps1_switch_scope(true));
+   bb_ps1_settings.change(F_FPS,-1);assert(config_system_dim(BB_DIM_CLEAR));
+   assert(ps1_switch_scope(false) && g_cfg.show_fps==old_fps && g_cfg.smooth==old_smooth);
+  }
+  auto_dim_with_touch_buttons();
   g_cfg.debug=1;model_rows();bool record=false,tone=false;
   for(unsigned i=0;i<model_count;i++){bb_settings_row row;bb_ps1_settings.read(i,&row);record|=row.id==F_RECORD;tone|=row.id==F_TONE;
    assert(row.id!=CATEGORY_ROW+CAT_CHEATS);   /* a running game's Cheats are on its pause card */

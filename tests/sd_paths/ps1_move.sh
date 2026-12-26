@@ -64,4 +64,5 @@ mkdir -p "$tmp/ps1-upgrade-card"
 (cd "$tmp/ps1-upgrade-card" && ../ps1_move_setup upgrade)
 (cd "$tmp/ps1-group-card" && ../ps1_move_setup group)
 (cd "$tmp/ps1-setup-card" && ../ps1_move_setup)
+bash "$repo/tests/sd_paths/card_open_game_id.sh"
 python3 "$repo/tests/sd_paths/resync_svc_abi.py"

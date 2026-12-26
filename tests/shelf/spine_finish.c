@@ -10,6 +10,7 @@ shelf_scene_res shelf_scene_state;
 shelf_scene_flow shelf_scene_flowed;
 C3D_Mtx shelf_scene_view_saved;
 const shelf_view *shelf_scene_view;
+int shelf_auto_face = -1;
 const u32 shelf_scene_placeholder_pal[8][2];
 
 static room_file room;

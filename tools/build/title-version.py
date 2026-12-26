@@ -33,7 +33,10 @@ BASE = 16
 STEP = 64
 # What the tree declares as published (append a version only after it is public). Test builds number
 # strictly between the last one and the next release, so a test install can never block an update.
-PUBLISHED = ('0.9.0', '0.9.1', '0.9.2', '0.9.3', '0.9.4', '0.9.5')
+PUBLISHED = ('0.9.0', '0.9.1', '0.9.2', '0.9.3', '0.9.4', '0.9.5', '0.9.6')
+# Hotfix releases: a fourth part H takes the number H above its patch release (0.9.6.1 = 25808), which is then a
+# release number and never a test number. Listed here before the first build of the hotfix, and never removed.
+HOTFIXES = ('0.9.6.1',)
 LEGACY_STEP = 16
 LAST_LEGACY = (0, 9, 4)
 
@@ -53,6 +56,11 @@ def _room(major, minor, patch):
 
 def encode(version):
     """The CIA title version of a release (see the contract above)."""
+    if version in HOTFIXES:
+        base, number = version.rsplit('.', 1)
+        if not 1 <= int(number) <= _room(*parse(base)):
+            raise ValueError(f'hotfix {version} does not fit below the release after {base}')
+        return encode(base) + int(number)
     major, minor, patch = parse(version)
     anchor = _anchor(major, minor)
     if (major, minor) == (0, 9) and patch <= 4:
@@ -66,9 +74,14 @@ def encode(version):
     return title
 
 
+def patch_release(version):
+    """The three-part release a hotfix belongs to; any other version unchanged."""
+    return version.rsplit('.', 1)[0] if version in HOTFIXES else version
+
+
 def next_release(version):
-    """The release number right after `version` (next patch, else next minor, else next major)."""
-    major, minor, patch = parse(version)
+    """The patch release number after `version` (next patch, else next minor, else next major)."""
+    major, minor, patch = parse(patch_release(version))
     for candidate in (f'{major}.{minor}.{patch + 1}', f'{major}.{minor + 1}.0', f'{major + 1}.0.0'):
         try:
             return encode(candidate)
@@ -80,14 +93,17 @@ def next_release(version):
 
 def test_title(version, n):
     """Test build n under release `version` (shown as version.n). Refuses to reach the next release."""
-    major, minor, patch = parse(version)
+    base = patch_release(version)
     next_release(version)
-    room = _room(major, minor, patch)
+    room = _room(*parse(base)) - (encode(version) - encode(base))
     if not 1 <= n <= room:
         raise ValueError(f'test build {version}.{n}: test builds under {version} are 1..{room}; the next number is '
                          f'the next release\'s ({encode(version) + room + 1}). Cut a release (bump the version) '
                          f'before packaging more test builds, or widen STEP for the next line')
-    return encode(version) + n
+    value = encode(version) + n
+    if text(value) in HOTFIXES:
+        raise ValueError(f'{value} is the hotfix release {text(value)}, never a test build')
+    return value
 
 
 def decode(value):
@@ -121,6 +137,12 @@ def text(value):
         return f'test build {value}'
     major, minor, patch, n = decoded
     return f'{major}.{minor}.{patch}' + (f'.{n}' if n else '')
+
+
+def is_release(value):
+    """Is this title number a release (a patch release or a listed hotfix)?"""
+    decoded = decode(value)
+    return decoded is not None and (decoded[3] == 0 or text(value) in HOTFIXES)
 
 
 def portable_header():
@@ -245,11 +267,11 @@ def test_floor():
 def check_test(value):
     """A test-build number: any number above the last published release that is not a release number, up to
     65422 (2.15.13.63: test builds under the last representable release 2.15.14 are refused) (owner, 2026-11-20;
-    25808 is 0.9.6.1). Only test consoles (the Old,
+    25809 is 0.9.6.2). Only test consoles (the Old,
     white) take them, so a console there is not offered the releases at or below its number: it only takes a
     real release CIA after an FBI delete. The black New never takes a test build."""
     decoded = decode(value)
-    if decoded is None or decoded[3] == 0:
+    if decoded is None or is_release(value):
         raise ValueError(f'{value} is not a test-build number ({text(value)}): a release number '
                          '(0.9.5 = 25743, 0.9.6 = 25807, ...) is never a test number; test CIAs use release + N, N >= 1 '
                          '(tools/build/title-version.py next-test)')
@@ -266,7 +288,7 @@ def next_test(current):
     if decode(current) is None:
         raise ValueError(f'{current} is not under a release; start at the latest release + 1')
     following = current + 1
-    if decode(following)[3] == 0:
+    while is_release(following):
         following += 1
     check_test(str(following))
     return following
@@ -277,7 +299,7 @@ def first_test_from(value):
     release's first test number, never a release number. A shared counter left behind by a new release (or
     sitting on a release number) moves up instead of stranding."""
     value = max(value, test_floor())
-    if decode(value)[3] == 0:
+    while is_release(value):
         value += 1
     check_test(str(value))
     return value
@@ -337,7 +359,7 @@ def main():
     r = sub.add_parser('check-release', help='only the release number of this source')
     r.add_argument('header'); r.add_argument('value')
     t = sub.add_parser('check-test', help='only a test-build number (refuses release numbers)'); t.add_argument('value')
-    rn = sub.add_parser('release-number', help='the exact release title number of a three-part VERSION'); rn.add_argument('version')
+    rn = sub.add_parser('release-number', help='the exact release title number of VERSION'); rn.add_argument('version')
     f = sub.add_parser('first-test-from', help='the first usable test number at or after VALUE'); f.add_argument('value')
     n = sub.add_parser('next-test', help='the test number after VALUE (steps over release numbers)')
     n.add_argument('value')

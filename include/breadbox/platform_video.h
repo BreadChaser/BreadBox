@@ -21,6 +21,9 @@ bool video_gpu_frame_open(void);
 
 void video_hold(void);
 bool video_display_changed(void);
+/* Pictures handed to the top LCD so far, and the system tick (low word) of the last one. Written on the GPU event thread. */
+extern u32 video_top_swaps, video_top_swap_tick;
+u32 video_refresh_tick(void);
 void video_present_screens(bool show_game, bool repaint_top, void (*draw_top)(void *),
 	void (*draw_bottom)(void *), void *ud);
 void video_present(bool show_game, void (*draw_top)(void *),
@@ -69,4 +72,5 @@ extern bool ui_room_eyes;       // this menu frame is the room's own: 3D also on
 
 bool video_room_3d(void);       // ui_wants_3d for the room's loops
 int video_ui_steps(void);       // vblanks of the last UI frame (2: the Old's room locked at 30 fps)
+bool video_top_aa(void);
 bool video_top_plain(void);     // this frame's top screen is at 1x

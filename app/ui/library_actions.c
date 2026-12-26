@@ -2,7 +2,7 @@
 #include "cold_code.h"
 
 static const ui_button_t actions[][BB_LIBRARY_ACTIONS] = {
- {{KEY_X,"Sort",UI_ICON_SORT,false},{KEY_Y,"Rescan",UI_ICON_RESCAN,false},
+ {{KEY_X,"Sort",UI_ICON_SORT,false},{KEY_Y,"Hold Y",UI_ICON_RESCAN,false},
   {KEY_SELECT,"Settings",UI_ICON_TOGGLE,false},{KEY_A,"Open",UI_ICON_OPEN,false}},
  {{KEY_B,"Back",UI_ICON_BACK,false},{KEY_Y,"Favorite",UI_ICON_STAR,false},
   {KEY_X,"Sort",UI_ICON_SORT,false},{KEY_A,"Take out",UI_ICON_OPEN,false}},

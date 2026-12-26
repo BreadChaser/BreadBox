@@ -29,7 +29,7 @@ src=(
 )
 cflags=(
 	-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-misleading-indentation -Wno-format-truncation -pthread
-	-ffunction-sections -fdata-sections -DBB_NEW_GAME_FOLDERS=1 -DBB_RETRO_SPEED -DBB_LAUNCH_PUBLISH_TEST
+	-ffunction-sections -fdata-sections -DBB_NEW_GAME_FOLDERS=1 -DBB_RETRO_SPEED -DBB_LAUNCH_PUBLISH_TEST -DBB_CART_ZIP_TEST
 	-I"$repo/include/breadbox" -I"$repo/app/ui" -I"$repo/tests/retro_host/ctr" -I"$repo/tests/common" -I"$repo/platform/3ds"
 	-I"$repo/systems/common" -I"$repo/systems/nes" -I"$repo/systems/gba" -I"$repo/systems/gb"
 	-I"$repo/core/deps/libretro-common/include" -I"$work/gb_inc/systems/gb" -I"$work/gb_inc" -I"$repo/tests/route_sweep"
@@ -43,6 +43,6 @@ for san in "" "-fsanitize=thread -Wno-error=tsan -Wno-tsan"; do
 		cc "${cflags[@]}" $san -c "$repo/$f" -o "$o"
 		objs+=("$o")
 	done
-	cc -pthread $san "${objs[@]}" "$wraps" -Wl,--gc-sections -lz -o "$work/first_start${san:+-tsan}"
+	cc -pthread $san "${objs[@]}" "$wraps" -Wl,--gc-sections -lminizip -lz -o "$work/first_start${san:+-tsan}"
 	(cd "$work" && TSAN_OPTIONS=halt_on_error=1 ./first_start${san:+-tsan})
 done

@@ -24,6 +24,9 @@
 #include "common.h"
 #include "sa1.h"
 #include "sa1cpu.h"
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+#include "../cpu65816_arm_bridge.h"
+#endif
 
 namespace MDFN_IEN_SNES_FAUST
 {
@@ -171,10 +174,76 @@ GLBVAR(SA1CPUBoundTS)
 //
 //
 //
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+static void SA1_UpdateROMFastPages(unsigned w)
+{
+ static const unsigned lo_bank_start[4] = { 0x00, 0x20, 0x80, 0xA0 };
+ const unsigned b0 = lo_bank_start[w];
+ const uint32 main_rcyc_lo = (w >= 2) ? BB_CPU65816_FP_CYC_VAR : MEMCYC_SLOW;
+ for(unsigned bank = b0; bank < b0 + 0x20; bank++)
+ {
+  for(unsigned hi = 0x80; hi < 0x100; hi++)
+  {
+   const uint32 page = (bank << 8) | hi;
+   if(page == 0x00FF)
+    continue;
+   const uint8* ptr = (const uint8*)(ROMPtr[w] + ((page << 8) & 0x7F00) + ((page << 7) & 0xF8000));
+   if(SA1CPU::CPUM.FastPage)
+    SA1CPU::CPUM.FastPage[page] = bb_cpu65816_fp_make(ptr, 2, 0);
+   if(CPUM.FastPage)
+   {
+    uint8 idx = CPUM.RWPage[page];
+    if(idx != CPU_Misc::RW_SPLIT && idx != CPU_Misc::RW_CHEAT)
+     CPUM.FastPage[page] = bb_cpu65816_fp_make(ptr, main_rcyc_lo, 0);
+   }
+  }
+ }
+ const unsigned hb0 = 0xC0 + (w << 4);
+ for(unsigned bank = hb0; bank < hb0 + 0x10; bank++)
+ {
+  for(unsigned hi = 0x00; hi < 0x100; hi++)
+  {
+   const uint32 page = (bank << 8) | hi;
+   const uint8* ptr = (const uint8*)(ROMPtr[4 + w] + (page << 8));
+   if(SA1CPU::CPUM.FastPage)
+    SA1CPU::CPUM.FastPage[page] = bb_cpu65816_fp_make(ptr, 2, 0);
+   if(CPUM.FastPage)
+   {
+    uint8 idx = CPUM.RWPage[page];
+    if(idx != CPU_Misc::RW_SPLIT && idx != CPU_Misc::RW_CHEAT)
+     CPUM.FastPage[page] = bb_cpu65816_fp_make(ptr, BB_CPU65816_FP_CYC_VAR, 0);
+   }
+  }
+ }
+}
+
+static void SA1_UpdateIRAMFastPages(void)
+{
+ if(!SA1CPU::CPUM.FastPage)
+  return;
+ const uint8 wen = IWRAMWriteEnable[1];
+ for(unsigned bank = 0x00; bank < 0x100; bank++)
+ {
+  if(bank & 0x40)
+   continue;
+  for(unsigned p = 0; p < 8; p++)
+  {
+   const uint32 wcyc = ((wen >> p) & 1) ? 2 : 0;
+   const uint32 entry = bb_cpu65816_fp_make(&IRAM[p << 8], 2, wcyc);
+   SA1CPU::CPUM.FastPage[(bank << 8) | p] = entry;
+   SA1CPU::CPUM.FastPage[(bank << 8) | (0x30 + p)] = entry;
+  }
+ }
+}
+#endif
+
 static INLINE void RecalcROMPtr(unsigned w)
 {
  ROMPtr[0 + w] = (uintptr_t)&Cart.ROM[(ROMBank[w] & 0x80) ? ((ROMBank[w] & 0x7) << 20) : (w << 20)];
  ROMPtr[4 + w] = (uintptr_t)&Cart.ROM[(ROMBank[w] & 0x7) << 20] - ((0xC0 + (w << 4)) << 16);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+ SA1_UpdateROMFastPages(w);
+#endif
 }
 
 static void AdjustTS(int32 delta)
@@ -930,6 +999,9 @@ static DEFWRITE(SA1CPU_WriteIO)
 
   case 0x222A:
 	IWRAMWriteEnable[1] = V;
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+	SA1_UpdateIRAMFastPages();
+#endif
 	break;
 
   case 0x2230:
@@ -1136,6 +1208,9 @@ static void Reset(bool powering_up)
   BWRAMWriteEnable[i] = false;
   IWRAMWriteEnable[i] = 0x00;
  }
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+ SA1_UpdateIRAMFastPages();
+#endif
  BWRAMWriteProtectSize = 0;	// ?
 
  BWRAMBitmapFormat = 0;
@@ -1220,8 +1295,19 @@ static void StateAction(StateMem* sm, const unsigned load, const bool data_only)
  {
   for(unsigned w = 0; w < 4; w++)
    RecalcROMPtr(w);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+  SA1_UpdateIRAMFastPages();
+#endif
  }
 }
+
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+static MDFN_COLD void Kill(void)
+{
+ free(SA1CPU::CPUM.FastPage);
+ SA1CPU::CPUM.FastPage = nullptr;
+}
+#endif
 
 
 void CART_SA1_Init(const int32 master_clock)
@@ -1233,6 +1319,13 @@ void CART_SA1_Init(const int32 master_clock)
  }
 
  SA1CPU::CPU_Init(&SA1CPU::CPUM);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+ free(SA1CPU::CPUM.FastPage);
+ SA1CPU::CPUM.FastPage = (uint32*)calloc(65536, sizeof(uint32));
+ if(!SA1CPU::CPUM.FastPage)
+  throw MDFN_Error(0, _("Not enough memory for SA-1 fast page table."));
+ Cart.Kill = Kill;
+#endif
  SA1CPU::CPU_ClearRWFuncs();
  SA1CPU::CPU_SetRWHandlers(0x000000, 0xFFFFFF, SA1CPU_OBRead, SA1CPU_OBWrite);
 
@@ -1246,6 +1339,16 @@ void CART_SA1_Init(const int32 master_clock)
    {
     Set_A_Handlers((bank << 16) | 0x0000, (bank << 16) | 0xFFFF, ReadBWRAM_40_43<false>, WriteBWRAM_40_43<false>);
     SA1CPU::CPU_SetRWHandlers((bank << 16) | 0x0000, (bank << 16) | 0xFFFF, ReadBWRAM_40_43<true>, WriteBWRAM_40_43<true>);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+    if(SA1CPU::CPUM.FastPage && (Cart.RAM_Mask & 0xFF) == 0xFF)
+    {
+     for(unsigned hi = 0; hi < 0x100; hi++)
+     {
+      const uint32 page = (bank << 8) | hi;
+      SA1CPU::CPUM.FastPage[page] = bb_cpu65816_fp_make(&Cart.RAM[(page << 8) & Cart.RAM_Mask], 4, 4);
+     }
+    }
+#endif
    }
   }
   else if(!(bank & 0x40))

@@ -12,6 +12,8 @@ if not cc or not qemu:
     raise SystemExit(77)
 prefix, suffix = cc.rsplit('gcc', 1)
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+growth_trial = '--ram-growth' in sys.argv
+growth_define = '-DBB_GBA_TRIAL_RAM_GROW=1' if growth_trial else ''
 
 # Current mGBA (official BIOS) on range-cases-cart.gba. Cases 0..9 are the 23 VRAM words.
 MGBA_CASES = [1419, 22, 19, 29, 5, 22, 33, 96, 42, 41, 42, 43, 56, 58, 62, 63, 71, 73, 21073, 83, 100, 110, 91]
@@ -46,7 +48,7 @@ def driver(out, source, name):
                     '-I' + str(core), '-I' + str(core / 'libretro/libretro-common/include'), '-I' + str(gba),
                     '-Dgpsp_gba_smc_unchanged=gba_smc_unchanged',
                     '-Dgpsp_gba_ram_cache_capacity=gba_ram_cache_capacity',
-                    '-Dgpsp_gba_cpu_config=gba_cpu_config',
+                    '-Dgpsp_gba_cpu_config=gba_cpu_config', *growth_define.split(),
                     source, gba / 'gba_smc.c', out / 'gpsp.a', '-lm', '-o', out / name], check=True)
     return out / name
 
@@ -57,6 +59,7 @@ with tempfile.TemporaryDirectory() as directory:
                     'platform=armv6-hardfloat', 'STATIC_LINKING=1', f'CC={cc}', f'CXX={prefix}g++{suffix}',
                     f'AR={prefix}ar', 'EXTRA_CFLAGS=-DBREADBOX_ARENA -DSMALL_TRANSLATION_CACHE '
                     '-DGPSP_INSTRUCTION_PROFILE -DBB_VERIFY_ICACHE -march=armv6k -mfpu=vfp',
+                    f'EXTRA_DEFS={growth_define}',
                     'FRONTEND_SUPPORTS_RGB565=1', 'TARGET=gpsp.a'], check=True)
     rom_cache = driver(out, here / 'rom-cache.c', 'rom-cache')
     cartridge = cart(out, here / 'range-cart.S', 'rom-cache-seed')
@@ -72,10 +75,11 @@ with tempfile.TemporaryDirectory() as directory:
         sys.exit(0)
 
     capacity = driver(out, here / 'range-capacity.c', 'capacity')
-    p = subprocess.run([qemu, capacity, cart(out, here / 'range-cart.S', 'range')],
-                       capture_output=True, text=True, timeout=300)
-    assert p.returncode == 0, ('range retirement near capacity', p.returncode, p.stderr[-400:])
-    print(p.stdout.strip())
+    capacity_cart = cart(out, here / 'range-cart.S', 'range')
+    for options in (('allow',), ('deny',)) if growth_trial else ((),):
+        p = subprocess.run([qemu, capacity, capacity_cart, *options], capture_output=True, text=True, timeout=300)
+        assert p.returncode == 0, ('range retirement near capacity', p.returncode, p.stderr[-400:])
+        print(p.stdout.strip())
     cases = cart(out, here / 'range-cases-cart.S', 'cases')
     run_cases = driver(out, here / 'range-cases.c', 'cases')
     for engine in ('dynarec', 'interpreter'):

@@ -64,8 +64,7 @@ BB_MENU_CODE void ps1_bios_store(bool game, int value)
 	else config_set_user_core_override(system_key, bb_bios_to_text(value, text));
 }
 
-BB_MENU_CODE const char *ps1_bios_row_value(bool game) { return bb_bios_label(BB_BIOS_PS1, ps1_bios_choice(game)); }
-BB_MENU_CODE void ps1_bios_change(bool game, int direction) { ps1_bios_store(game, bb_bios_step(BB_BIOS_PS1, ps1_bios_choice(game), direction)); }
+BB_MENU_CODE const char *ps1_bios_row_value(bool game) { return bb_bios_row_label(BB_BIOS_PS1, ps1_bios_choice(game)); }
 BB_MENU_CODE bool ps1_bios_overridden(void) { return gamecfg_get(game_key) != NULL; }
 
 static BB_MENU_CODE bool load_pick(const char *file, uint32_t verify)
@@ -115,7 +114,7 @@ static BB_MENU_CODE void reset_with_choice(void)
 
 /* The core determines the region immediately before resetting. Its reset
  * consumes the launch snapshot once, then uses only the cached name and CRC. */
-BB_MENU_CODE void __wrap_psxMemReset(void)
+BB_FRAME_CODE(ps1) __attribute__((noinline)) void __wrap_psxMemReset(void)
 {
 	/* The core has accepted a reset. Pause owns its safety copy now. */
 	bb_session_undo = NULL;

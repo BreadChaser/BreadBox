@@ -3,23 +3,52 @@
 #include "covers_png.h"
 #include "covers_pack.h"
 #include <png.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __3DS__
+#include "cold_code.h"
+#define BB_IMG_CODE  BB_MENU_CODE
+#define BB_IMG_CONST BB_MENU_TEXT_CONST
+#else
+#define BB_IMG_CODE
+#define BB_IMG_CONST
+#endif
+
+static const int lane_scan;
+static inline bool scan_stopped(const int *stop)
+{
+	#if defined(__3DS__) || defined(BB_TEST_SCAN_LAUNCH)
+	if (stop == &lane_scan) return covers_lane_read_stopped();
+#endif
+	return stop && __atomic_load_n(stop, __ATOMIC_ACQUIRE);
+}
 
 typedef struct {
+	const int *stop;
 	const unsigned char *data;
 	size_t len, pos;
 	FILE *file;
 	png_structp png;
 	png_infop info;
 	unsigned char *row;
+	unsigned (*bins)[3];
 	uint32_t *out;
 } decode_t;
 
 static void read_memory(png_structp png, png_bytep out, png_size_t n)
 {
 	decode_t *d = png_get_io_ptr(png);
+	if (d->file) {
+		while (n) {
+			size_t chunk = n > 16384 ? 16384 : n;
+			if (scan_stopped(d->stop) || fread(out, 1, chunk, d->file) != chunk) png_longjmp(png, 1);
+			n -= chunk;
+			out += chunk;
+		}
+		return;
+	}
 	if (n > d->len - d->pos) png_error(png, "short cover PNG");
 	memcpy(out, d->data + d->pos, n);
 	d->pos += n;
@@ -54,42 +83,76 @@ static uint32_t average(const unsigned *sum, unsigned n)
 	       (uint32_t)covers_srgb[b > 4095 ? 4095 : b] << 8 | 0xff;
 }
 
-// Preserve libpng's simplified color conversion for 16-bit and Adam7 user
-// PNGs. Database covers use the 8-bit noninterlaced streaming path.
-static uint32_t *full_image(const void *data, size_t len, const char *file, int ow, int oh)
+// Adam7 sends seven disjoint sets of pixels. Accumulate in output space
+// so a large interlaced scan never needs a source-sized canvas.
+BB_IMG_CODE static void read_passes(decode_t *d, unsigned w, unsigned h, unsigned ow, unsigned oh)
 {
-	png_image img = { .version = PNG_IMAGE_VERSION };
-	if (!(file ? png_image_begin_read_from_file(&img, file) :
-	             png_image_begin_read_from_memory(&img, data, len))) return NULL;
-	img.format = PNG_FORMAT_RGBA;
-	unsigned char *rgba = malloc(PNG_IMAGE_SIZE(img));
-	uint32_t *out = NULL;
-	if (rgba && png_image_finish_read(&img, NULL, rgba, 0, NULL)) {
-		out = malloc(ow * oh * sizeof(*out));
-		if (out) for (int y = 0; y < oh; y++) {
-			unsigned sums[512][3] = {{0}};
-			unsigned y0 = (unsigned)y * img.height / oh, y1 = (unsigned)(y + 1) * img.height / oh;
-			if (y1 <= y0) y1 = y0 + 1;
-			for (unsigned yy = y0; yy < y1; yy++)
-				accumulate(sums, rgba + (size_t)yy * img.width * 4, img.width, ow);
-			for (int x = 0; x < ow; x++) {
-				unsigned x0 = (unsigned)x * img.width / ow, x1 = (unsigned)(x + 1) * img.width / ow;
-				if (x1 <= x0) x1 = x0 + 1;
-				out[y * ow + x] = average(sums[x], (x1 - x0) * (y1 - y0));
+	d->bins = calloc(ow * oh, sizeof(*d->bins));
+	if (!d->bins) png_error(d->png, "cover allocation");
+	for (unsigned pass = 0; pass < 7; pass++) {
+		unsigned cols = PNG_PASS_COLS(w, pass);
+		if (!cols) continue;
+		for (unsigned row = 0; row < PNG_PASS_ROWS(h, pass); row++) {
+			if (scan_stopped(d->stop)) png_longjmp(d->png, 1);
+			png_read_row(d->png, d->row, NULL);
+			unsigned y = ((PNG_ROW_FROM_PASS_ROW(row, pass) + 1) * oh - 1) / h;
+			for (unsigned col = 0; col < cols; col++) {
+				unsigned x = ((PNG_COL_FROM_PASS_COL(col, pass) + 1) * ow - 1) / w;
+				accumulate(d->bins + y * ow + x, d->row + col * 4, 1, 1);
 			}
 		}
 	}
-	free(rgba);
-	png_image_free(&img);
-	return out;
+	for (unsigned y = 0; y < oh; y++)
+		for (unsigned x = 0; x < ow; x++) {
+			unsigned n = ((x + 1) * w / ow - x * w / ow) * ((y + 1) * h / oh - y * h / oh);
+			d->out[y * ow + x] = average(d->bins[y * ow + x], n);
+		}
 }
 
-uint32_t *covers_png_decode(const void *data, size_t len, const char *file, int max, int *ow_out, int *oh_out)
+#include "covers_bmp.inc"
+#if defined(__3DS__) && defined(BB_DEV_REMOTE)
+#include <3ds.h>
+#include "app_log.h"
+#include "bb_memprobe.h"
+#endif
+#include "covers_jpg.inc"
+
+BB_IMG_CODE static int sniff_cover_format(const void *data, size_t len, const char *file)
+{
+	unsigned char sig[4] = {0};
+	size_t got = 0;
+	if (file) {
+		FILE *f = fopen(file, "rb");
+		if (!f) return 0;
+		got = fread(sig, 1, sizeof(sig), f);
+		fclose(f);
+	} else if (data) {
+		got = len < sizeof(sig) ? len : sizeof(sig);
+		if (got) memcpy(sig, data, got);
+	}
+	if (got >= 2 && sig[0] == 'B' && sig[1] == 'M') return 1;
+	if (got >= 3 && sig[0] == 0xff && sig[1] == 0xd8 && sig[2] == 0xff) return 2;
+	return 0;
+}
+
+static uint32_t *decode_image(const void *data, size_t len, const char *file, int max, int *ow_out, int *oh_out, const int *stop)
 {
 	covers_gamma_init();
+	int fmt = sniff_cover_format(data, len, file);
+	if (fmt == 1) return covers_bmp_decode(data, len, file, max, ow_out, oh_out, stop);
+	if (fmt == 2) {
+#if defined(__3DS__) && defined(BB_DEV_REMOTE)
+		u64 start = osGetTime();
+#endif
+		uint32_t *pixels = covers_jpg_decode(data, len, file, max, ow_out, oh_out, stop);
+#if defined(__3DS__) && defined(BB_DEV_REMOTE)
+		if (file && pixels) log_printf("covers: JPEG %s %dx%d in %ums\n", file, *ow_out, *oh_out, (unsigned)(osGetTime()-start));
+#endif
+		return pixels;
+	}
 	decode_t *d = calloc(1, sizeof(*d));
 	if (!d) return NULL;
-	d->data = data; d->len = len;
+	d->stop = stop; d->data = data; d->len = len;
 	if (file && !(d->file = fopen(file, "rb"))) { free(d); return NULL; }
 	d->png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
 	if (!d->png) goto done;
@@ -97,8 +160,7 @@ uint32_t *covers_png_decode(const void *data, size_t len, const char *file, int 
 	if (!d->info) goto done;
 	if (setjmp(png_jmpbuf(d->png))) { free(d->out); d->out = NULL; goto done; }
 	png_set_user_limits(d->png, 4096, 4096);
-	if (d->file) png_init_io(d->png, d->file);
-	else png_set_read_fn(d->png, d, read_memory);
+	png_set_read_fn(d->png, d, read_memory);
 	png_read_info(d->png, d->info);
 	unsigned w = png_get_image_width(d->png, d->info), h = png_get_image_height(d->png, d->info);
 	if (!w || !h || max <= 0 || max > 512) goto done;
@@ -106,10 +168,10 @@ uint32_t *covers_png_decode(const void *data, size_t len, const char *file, int 
 	covers_fit(w, h, max, &ow, &oh);
 	*ow_out = ow;
 	*oh_out = oh;
-	if (png_get_interlace_type(d->png, d->info) != PNG_INTERLACE_NONE ||
-	    png_get_bit_depth(d->png, d->info) == 16) {
-		d->out = full_image(data, len, file, ow, oh);
-		goto done;
+	if (png_get_bit_depth(d->png, d->info) == 16) {
+		png_set_scale_16(d->png);
+		if (!png_get_valid(d->png, d->info, PNG_INFO_gAMA | PNG_INFO_sRGB))
+			png_set_gamma_fixed(d->png, PNG_DEFAULT_sRGB, PNG_GAMMA_LINEAR);
 	}
 	png_set_alpha_mode(d->png, PNG_ALPHA_PNG, PNG_DEFAULT_sRGB);
 	int depth = png_get_bit_depth(d->png, d->info), color = png_get_color_type(d->png, d->info);
@@ -123,12 +185,18 @@ uint32_t *covers_png_decode(const void *data, size_t len, const char *file, int 
 	d->row = malloc(png_get_rowbytes(d->png, d->info));
 	d->out = malloc(ow * oh * sizeof(*d->out));
 	if (!d->row || !d->out) { free(d->out); d->out = NULL; goto done; }
+	if (png_get_interlace_type(d->png, d->info) == PNG_INTERLACE_ADAM7) {
+		read_passes(d, w, h, ow, oh);
+		png_read_end(d->png, NULL);
+		goto done;
+	}
 	int row = -1;
 	for (int y = 0; y < oh; y++) {
 		unsigned sums[512][3] = {{0}};
 		unsigned y0 = (unsigned)y * h / oh, y1 = (unsigned)(y + 1) * h / oh;
 		if (y1 <= y0) y1 = y0 + 1;
 		for (unsigned yy = y0; yy < y1; yy++) {
+			if (scan_stopped(stop)) png_longjmp(d->png, 1);
 			while (row < (int)yy) { png_read_row(d->png, d->row, NULL); row++; }
 			accumulate(sums, d->row, w, ow);
 		}
@@ -143,10 +211,26 @@ done:
 	// Error cleanup is safe across libpng longjmp: all owned pointers live in d.
 	if (d->png) png_destroy_read_struct(&d->png, d->info ? &d->info : NULL, NULL);
 	if (d->file) fclose(d->file);
+	free(d->bins);
 	free(d->row);
 	uint32_t *out = d->out;
 	free(d);
 	return out;
+}
+
+uint32_t *covers_png_decode(const void *data, size_t len, const char *file, int max, int *ow_out, int *oh_out)
+{
+	return decode_image(data, len, file, max, ow_out, oh_out, NULL);
+}
+
+uint32_t *covers_memory_scan(const void *data, size_t len, int max, int *ow, int *oh, const int *stop)
+{
+	return decode_image(data, len, NULL, max, ow, oh, stop);
+}
+
+uint32_t *covers_scan_decode(const char *file, int max, int *ow, int *oh, const int *stop)
+{
+	return decode_image(NULL, 0, file, max, ow, oh, stop ? stop : &lane_scan);
 }
 
 // Marks are small (a few KiB); libpng's simplified reader gives straight RGBA8

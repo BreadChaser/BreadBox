@@ -113,10 +113,13 @@ bool bb_save_slots_stop_look(void)
 
 /* A launch or a slot action changed the slots (the one route for every change): every look so far, kept or still
  * running, is out of date, and Home's Continue reads its slot again (bb_save_slots_epoch). */
+extern void bbg_owner_id_drop(void) __attribute__((weak));
+
 void bb_save_slots_forget(void)
 {
 	slots_seen = (slots_seen_entry){0};
 	look_epoch++;
+	if (bbg_owner_id_drop) bbg_owner_id_drop();
 }
 BB_FRAME_SPEED unsigned bb_save_slots_epoch(void) { return look_epoch; }
 
@@ -129,6 +132,11 @@ int bb_save_slots_active(const bb_system_t *system, const char *path, const char
 	uint32_t h = 2166136261u;
 	for (const char *p = path; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
 	h |= 1u;   /* never 0, the empty entry */
+	static uint32_t owner_id_game;
+	if (owner_id_game != h) {
+		owner_id_game = h;
+		if (bbg_owner_id_drop) bbg_owner_id_drop();
+	}
 	slots_look *l = slots_looking;
 	int state = l ? __atomic_load_n(&l->state, __ATOMIC_ACQUIRE) : LOOK_QUEUED;
 	if (state >= LOOK_READY) {

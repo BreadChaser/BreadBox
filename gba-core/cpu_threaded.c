@@ -66,6 +66,34 @@ u8 *ram_translation_ptr = ram_translation_cache;
 u32 gba_ram_cache_capacity __attribute__((section(".gba_smc.bss")));
 #endif
 
+#if BB_GBA_TRIAL_STABLE_JIT && defined(BREADBOX_ARENA) && defined(ARM_ARCH)
+#define STABLE_RAM_JIT 1
+static u8 *stable_ram_end __attribute__((section(".gba_ram_trial.bss")));
+static bool ram_jit_written __attribute__((section(".gba_ram_trial.bss")));
+#ifdef BB_GBA_TRIAL_STABLE_DIAGNOSTIC
+unsigned stable_ram_batches;
+#endif
+#endif
+
+#if BB_GBA_TRIAL_RETAIN && STABLE_RAM_JIT && defined(GBA_RAM_RANGES)
+#define RETAIN_RAM_JIT 1
+/* The ordinary 384 KiB cache still accounts for every logical allocation.
+ * Retained code occupies the last 384 KiB of the existing 1 MiB loan. */
+#define RETAIN_RAM_START (RAM_TRANSLATION_CACHE_LARGE_SIZE - RAM_TRANSLATION_CACHE_SMALL_SIZE)
+#define RETAIN_RAM_BYTES RAM_TRANSLATION_CACHE_SMALL_SIZE
+static u32 ram_native_capacity __attribute__((section(".gba_ram_trial.bss")));
+#define RAM_NATIVE_CAPACITY ram_native_capacity
+static void retain_after_reset(void);
+static inline bool retain_native_address(const u8 *address)
+{
+  return RAM_NATIVE_CAPACITY > RAM_CACHE_CAPACITY &&
+      (uintptr_t)address - (uintptr_t)ram_translation_cache - RETAIN_RAM_START < RETAIN_RAM_BYTES;
+}
+#else
+#define RAM_NATIVE_CAPACITY RAM_CACHE_CAPACITY
+#define retain_native_address(address) false
+#endif
+
 u32 iwram_code_min = ~0U;
 u32 iwram_code_max =  0U;
 u32 ewram_code_min = ~0U;
@@ -252,6 +280,14 @@ typedef struct
   }
 #elif defined(_3DS)
   #include "3ds/3ds_utils.h"
+#if BB_GBA_TRIAL_ROM_SYNC
+  #include <stdint.h>
+  /* libctru and gpSP use different C types for their 32-bit aliases. */
+  extern int32_t ctr_flush_process_data_cache(uint32_t process, uint32_t address,
+                                              uint32_t bytes)
+      __asm__("svcFlushProcessDataCache");
+  #define CTR_CURRENT_PROCESS 0xffff8001u
+#endif
   void platform_cache_sync(void *baseaddr, void *endptr) {
     ctr_flush_invalidate_cache();
   }
@@ -260,12 +296,13 @@ typedef struct
   /* Host verifier: model the 3DS whole-cache sync. Bytes written to the
    * translation caches after the last sync are dirty; entering them aborts. */
   static u8 *verify_rom_clean, *verify_ram_clean;
-  static void verify_icache_snapshot(void);
+  static size_t verify_ram_capacity;
+  static void verify_icache_snapshot(bool publish);
 #endif
   void platform_cache_sync(void *baseaddr, void *endptr) {
     __clear_cache(baseaddr, endptr);
 #ifdef BB_VERIFY_ICACHE
-    verify_icache_snapshot();
+    verify_icache_snapshot(true);
 #endif
   }
 #elif defined(MIPS_ARCH)
@@ -277,16 +314,72 @@ typedef struct
   void platform_cache_sync(void *baseaddr, void *endptr) {}
 #endif
 
+#if defined(_3DS) && (BB_GBA_TRIAL_SMC || BB_GBA_TRIAL_ROM_SYNC || STABLE_RAM_JIT)
+__attribute__((noipa, section(".gba_sync_trial.text")))
+#endif
 void translate_icache_sync() {
+#if STABLE_RAM_JIT
+    if (last_ram_translation_ptr < ram_translation_ptr &&
+        stable_ram_end == ram_translation_ptr && !ram_jit_written) {
+        /* Metadata was rebuilt but no executable word changed. */
+        last_ram_translation_ptr = ram_translation_ptr;
+#ifdef BB_GBA_TRIAL_STABLE_DIAGNOSTIC
+        stable_ram_batches++;
+#endif
+    }
+#endif
+#if defined(_3DS) && BB_GBA_TRIAL_ROM_SYNC
+    /* Deferred ROM branches only patch code in the new batch. RAM retirement
+       can also patch previously published words, so it uses the whole-cache
+       path. A failed process-scoped maintenance request takes that path too. */
+    if (last_rom_translation_ptr < rom_translation_ptr &&
+        last_ram_translation_ptr >= ram_translation_ptr &&
+        rom_translation_ptr - last_rom_translation_ptr <= 2048 &&
+        ctr_flush_process_data_cache(CTR_CURRENT_PROCESS,
+                    (uint32_t)(uintptr_t)last_rom_translation_ptr,
+                    (uint32_t)(rom_translation_ptr - last_rom_translation_ptr)) >= 0) {
+        ctr_invalidate_code_cache();
+        last_rom_translation_ptr = rom_translation_ptr;
+        return;
+    }
+#endif
+#if defined(_3DS) && BB_GBA_TRIAL_SMC
+    /* A whole-cache flush publishes both arenas, including retired RAM
+       entries patched behind the watermark. Use one flush per batch. */
+    if (last_rom_translation_ptr < rom_translation_ptr ||
+        last_ram_translation_ptr < ram_translation_ptr) {
+        ctr_flush_invalidate_cache();
+        last_rom_translation_ptr = rom_translation_ptr;
+        last_ram_translation_ptr = ram_translation_ptr;
+#if STABLE_RAM_JIT
+        stable_ram_end = ram_translation_ptr;
+        ram_jit_written = false;
+#endif
+    }
+#else
     // Cache emitted code can only grow
     if (last_rom_translation_ptr < rom_translation_ptr) {
         platform_cache_sync(last_rom_translation_ptr, rom_translation_ptr);
         last_rom_translation_ptr = rom_translation_ptr;
     }
     if (last_ram_translation_ptr < ram_translation_ptr) {
+#if STABLE_RAM_JIT
+        /* Include abandoned translations whose bytes may be ahead of the
+           last committed entry, as the CTR whole-cache operation does. */
+#if RETAIN_RAM_JIT && !defined(_3DS)
+        const size_t bytes = RAM_NATIVE_CAPACITY;
+#else
+        const size_t bytes = RAM_CACHE_CAPACITY;
+#endif
+        platform_cache_sync(ram_translation_cache, ram_translation_cache + bytes);
+        stable_ram_end = ram_translation_ptr;
+        ram_jit_written = false;
+#else
         platform_cache_sync(last_ram_translation_ptr, ram_translation_ptr);
+#endif
         last_ram_translation_ptr = ram_translation_ptr;
     }
+#endif
 }
 
 /* End of Cache invalidation */
@@ -2606,7 +2699,12 @@ static void reuse_release(void *pointer) __attribute__((noipa));
 #define reuse_divert_ram_block(type, pc, ram_region)                          \
   if (__builtin_expect(reuse_divert, 0) && ram_region)                        \
     return reuse_ram_block(type, pc)
+#if BB_GBA_TRIAL_RAM_GROW && defined(GBA_RAM_RANGES)
+static void grow_ram_cache_on_capacity(void) __attribute__((noipa));
+#define flush_ram_capacity() grow_ram_cache_on_capacity()
+#else
 #define flush_ram_capacity() reuse_flush_capacity()
+#endif
 #define release_deferred_exits reuse_release
 #else
 #define reuse_divert_ram_block(type, pc, ram_region)
@@ -2633,8 +2731,16 @@ void term_dynarec_caches(void)
 u8 function_cc *block_lookup_translate_arm(u32 pc);
 u8 function_cc *block_lookup_translate_thumb(u32 pc);
 
-static bool defer_external_exit(u8 *branch_source, u32 branch_target,
- u32 thumb)
+/* The pinned template publisher historically inlines this enqueue. */
+#if RETAIN_RAM_JIT
+#define DEFER_EXIT_IMPL defer_external_exit_inline
+#define DEFER_EXIT_INLINE inline __attribute__((always_inline))
+#else
+#define DEFER_EXIT_IMPL defer_external_exit
+#define DEFER_EXIT_INLINE
+#endif
+static DEFER_EXIT_INLINE bool DEFER_EXIT_IMPL(u8 *branch_source, u32 branch_target,
+                                               u32 thumb)
 {
   if(deferred_exit_count == deferred_exit_capacity)
   {
@@ -2654,6 +2760,15 @@ static bool defer_external_exit(u8 *branch_source, u32 branch_target,
   deferred_exit_count++;
   return true;
 }
+
+#if RETAIN_RAM_JIT
+static bool defer_external_exit(u8 *branch_source, u32 branch_target, u32 thumb)
+{
+  return defer_external_exit_inline(branch_source, branch_target, thumb);
+}
+#endif
+#undef DEFER_EXIT_INLINE
+#undef DEFER_EXIT_IMPL
 
 #ifdef GBA_RAM_RANGES
 #include "arm/ram_ranges.h"
@@ -2681,8 +2796,17 @@ static bool process_deferred_exits(void)
     thumb         = deferred_exits[deferred_exit_count].thumb;
 
 #ifdef GBA_RAM_RANGES
+#if STABLE_RAM_JIT
+    bool in_ram = (uintptr_t)branch_source - (uintptr_t)ram_translation_cache < RAM_CACHE_CAPACITY ||
+                  retain_native_address(branch_source);
+    u32 old_word = in_ram ? *(u32 *)branch_source : 0;
+#endif
     if (!range_patch_exit(branch_source, branch_target, thumb))
       return false;
+#if STABLE_RAM_JIT
+    if (in_ram && old_word != *(u32 *)branch_source)
+      ram_jit_written = true;
+#endif
 #else
     u8 *translation_target;
     if(branch_target == 0x00000008)
@@ -2731,6 +2855,12 @@ static bool process_deferred_exits(void)
  * the RAM flush's dispatch clear, in the same cold hole). */
 static void unpublish_block(u32 pc, u32 thumb_block);
 
+#if RETAIN_RAM_JIT
+#define ram_lookup_result(original, trentry, type) (&ram_translation_cache[(trentry)->offset_##type])
+#else
+#define ram_lookup_result(original, trentry, type) (original)
+#endif
+
 #define block_lookup_translate_builder(type)                                  \
 u8 function_cc *block_lookup_translate_##type(u32 pc)                         \
 {                                                                             \
@@ -2771,7 +2901,7 @@ u8 function_cc *block_lookup_translate_##type(u32 pc)                         \
           deferred_exit_count = 0;                                            \
                                                                               \
         if (result)                                                           \
-          return blkptr;                                                      \
+          return ram_lookup_result(blkptr, trentry, type);                      \
         unpublish_block(pc, thumb);                                           \
       } else {                                                                \
         return &ram_translation_cache[trentry->offset_##type];                \
@@ -2851,12 +2981,32 @@ u8 function_cc *block_lookup_address_dual(u32 pc)
 }
 
 #ifdef BB_VERIFY_ICACHE
-static void verify_icache_snapshot(void)
+static size_t verify_ram_size(void)
 {
+  return RAM_NATIVE_CAPACITY;
+}
+
+static void verify_icache_snapshot(bool publish)
+{
+  size_t bytes = verify_ram_size();
   if (!verify_rom_clean) verify_rom_clean = malloc(ROM_TRANSLATION_CACHE_SIZE);
-  if (!verify_ram_clean) verify_ram_clean = malloc(RAM_TRANSLATION_CACHE_SIZE);
+  if (verify_ram_capacity < bytes) {
+    verify_ram_capacity = bytes;
+    verify_ram_clean = realloc(verify_ram_clean, verify_ram_capacity);
+    if (!verify_ram_clean) abort();
+  }
   memcpy(verify_rom_clean, rom_translation_cache, ROM_TRANSLATION_CACHE_SIZE);
-  memcpy(verify_ram_clean, ram_translation_cache, RAM_TRANSLATION_CACHE_SIZE);
+  memcpy(verify_ram_clean, ram_translation_cache, bytes);
+#ifdef BB_VERIFY_ICACHE_SHADOW
+  extern void bb_verify_icache_publish(uintptr_t rom_address, const void *rom, size_t rom_size,
+                                       uintptr_t ram_address, const void *ram, size_t ram_size);
+  if (publish)
+    bb_verify_icache_publish((uintptr_t)rom_translation_cache, verify_rom_clean,
+      ROM_TRANSLATION_CACHE_SIZE, (uintptr_t)ram_translation_cache, verify_ram_clean,
+      bytes);
+#else
+  (void)publish;
+#endif
 }
 /* The 64 bytes at a returned block entry must be as last synchronized. */
 static void verify_icache_clean(const u8 *code, u32 pc)
@@ -2864,7 +3014,7 @@ static void verify_icache_clean(const u8 *code, u32 pc)
   const u8 *clean = NULL;
   if (code >= rom_translation_cache && code + 64 <= rom_translation_cache + ROM_TRANSLATION_CACHE_SIZE)
     clean = verify_rom_clean + (code - rom_translation_cache);
-  else if (code >= ram_translation_cache && code + 64 <= ram_translation_cache + RAM_TRANSLATION_CACHE_SIZE)
+  else if (code >= ram_translation_cache && code + 64 <= ram_translation_cache + verify_ram_size())
     clean = verify_ram_clean + (code - ram_translation_cache);
   if (!clean || memcmp(code, clean, 64)) {
     fprintf(stderr, "entering unsynchronized code at %08x (pc %08x)\n",
@@ -3286,6 +3436,9 @@ if (ram_region) {                                                             \
 bool translate_block_arm(u32 pc, bool ram_region)
 {
   reuse_divert_ram_block(arm, pc, ram_region);
+#if STABLE_RAM_JIT
+  ram_jit_written |= ram_region;
+#endif
   u32 opcode = 0;
   u32 last_opcode;
   u32 condition;
@@ -3444,6 +3597,9 @@ bool translate_block_arm(u32 pc, bool ram_region)
 bool translate_block_thumb(u32 pc, bool ram_region)
 {
   reuse_divert_ram_block(thumb, pc, ram_region);
+#if STABLE_RAM_JIT
+  ram_jit_written |= ram_region;
+#endif
   u32 opcode = 0;
   u32 last_opcode;
   u32 condition;
@@ -3601,6 +3757,52 @@ static REUSE_TEXT void reuse_flush_capacity(void)
   flush_translation_cache_ram();
 }
 
+#if BB_GBA_TRIAL_RAM_GROW && defined(GBA_RAM_RANGES)
+extern bool bb_gba_jit_can_grow(void) __attribute__((weak));
+
+__attribute__((section(".sys.gba.text.grow_ram_cache_on_capacity"), optimize("Os")))
+static void grow_ram_cache_on_capacity(void)
+{
+  /* The failed translation must still flush and retry as before. Change the
+   * tag and range bases only once the old generation has been discarded. */
+  reuse_flush_capacity();
+  if (gba_ram_cache_capacity != RAM_TRANSLATION_CACHE_SMALL_SIZE ||
+      !bb_gba_jit_can_grow || !bb_gba_jit_can_grow())
+    return;
+#if RETAIN_RAM_JIT
+  /* The enlarged ordinary cache can now overwrite the retained subarena. */
+  if (retain_active())
+    reuse_clear();
+#endif
+  gba_ram_cache_capacity = RAM_TRANSLATION_CACHE_LARGE_SIZE;
+#if RETAIN_RAM_JIT
+  ram_native_capacity = RAM_CACHE_CAPACITY;
+#endif
+#ifdef _3DS
+  ram_ranges = (struct ram_block_range *)(ram_translation_cache + RAM_CACHE_CAPACITY);
+  range_aux = (struct range_aux *)(ram_ranges + RANGE_LIMIT);
+#endif
+  range_reset();
+}
+
+#ifdef BB_VERIFY_RETAIN_GROWTH
+void gba_verify_retain_growth(void)
+{
+#if RETAIN_RAM_JIT
+  if (!retain_active())
+    abort();
+#endif
+  grow_ram_cache_on_capacity();
+  if (gba_ram_cache_capacity != RAM_TRANSLATION_CACHE_LARGE_SIZE)
+    abort();
+#if RETAIN_RAM_JIT
+  if (retain_active())
+    abort();
+#endif
+}
+#endif
+#endif
+
 static REUSE_TEXT void reuse_release(void *pointer)
 {
   reuse_clear();
@@ -3651,6 +3853,20 @@ static RANGE_HOOK void range_invalidate_dispatch(void *address, int value, size_
   reuse_invalidate_dispatch(address, value, size);
 }
 
+#if STABLE_RAM_JIT
+static __attribute__((section(".sys.gba.text.stable_invalidate_dispatch"), optimize("Os"), noipa))
+void stable_invalidate_dispatch(void *address, int value, size_t size)
+{
+#if RETAIN_RAM_JIT
+  retain_after_reset();
+#endif
+  if (last_ram_translation_ptr < ram_translation_ptr && stable_ram_end != ram_translation_ptr)
+    ram_jit_written = true;
+  stable_ram_end = ram_translation_cache;
+  range_invalidate_dispatch(address, value, size);
+}
+#endif
+
 static RANGE_HOOK void range_init_dispatch(void *address, int value, size_t size)
 {
   range_init();
@@ -3662,13 +3878,21 @@ static RANGE_HOOK void range_init_dispatch(void *address, int value, size_t size
 static RANGE_HOOK bool range_reuse_arm(u32 pc)
 {
   ram_range_count = RANGE_LIMIT;
+#if RETAIN_RAM_JIT
+  return retain_build_arm(pc);
+#else
   return reuse_build_arm(pc);
+#endif
 }
 
 static RANGE_HOOK bool range_reuse_thumb(u32 pc)
 {
   ram_range_count = RANGE_LIMIT;
+#if RETAIN_RAM_JIT
+  return retain_build_thumb(pc);
+#else
   return reuse_build_thumb(pc);
+#endif
 }
 #endif
 
@@ -3759,7 +3983,9 @@ void init_bios_hooks(void)
 
 void flush_translation_cache_ram(void)
 {
-#if defined(GBA_RAM_RANGES)
+#if STABLE_RAM_JIT
+  stable_invalidate_dispatch(arm_iwram_dispatch, 0, sizeof(arm_iwram_dispatch));
+#elif defined(GBA_RAM_RANGES)
   range_invalidate_dispatch(arm_iwram_dispatch, 0, sizeof(arm_iwram_dispatch));
 #elif defined(ARM_ARCH) && defined(BREADBOX_ARENA)
   reuse_invalidate_dispatch(arm_iwram_dispatch, 0, sizeof(arm_iwram_dispatch));
@@ -3775,9 +4001,9 @@ void flush_translation_cache_ram(void)
 
   last_ram_translation_ptr = ram_translation_cache;
   ram_translation_ptr = ram_translation_cache;
-#ifdef BB_VERIFY_ICACHE
+#if defined(BB_VERIFY_ICACHE) && !STABLE_RAM_JIT
   memset(ram_translation_cache, 0xFF, RAM_CACHE_CAPACITY);
-  verify_icache_snapshot();
+  verify_icache_snapshot(false);
 #endif
 
   // Proceed to clean the SMC area if needed
@@ -3819,12 +4045,15 @@ void flush_translation_cache_rom(void)
 #ifdef BB_VERIFY_ICACHE
   /* Discarded code becomes garbage that differs from anything emitted later. */
   memset(rom_translation_ptr, 0xFF, rom_translation_cache + ROM_TRANSLATION_CACHE_SIZE - rom_translation_ptr);
-  verify_icache_snapshot();
+  verify_icache_snapshot(false);
 #endif
 }
 
 void init_dynarec_caches(void)
 {
+#if RETAIN_RAM_JIT
+  ram_native_capacity = RAM_CACHE_CAPACITY;
+#endif
 #if defined(GBA_RAM_RANGES)
   range_init_dispatch(arm_iwram_dispatch, 0, sizeof(arm_iwram_dispatch));
 #elif defined(ARM_ARCH) && defined(BREADBOX_ARENA)
@@ -3838,6 +4067,10 @@ void init_dynarec_caches(void)
   memset(rom_branch_hash, 0, sizeof(rom_branch_hash));
 
   ram_translation_ptr = last_ram_translation_ptr = &ram_translation_cache[0];
+#if STABLE_RAM_JIT
+  stable_ram_end = ram_translation_cache;
+  ram_jit_written = true;
+#endif
   memset(iwram, 0, 0x8000);
   memset(&ewram[0x40000], 0, 0x40000);
 
@@ -3861,6 +4094,9 @@ void flush_dynarec_caches(void)
    * mode after allocation failure. Keep all emitter pointers cleared. */
   if (!ctr_jit_available())
     return;
+#endif
+#if STABLE_RAM_JIT
+  ram_jit_written = true;
 #endif
   /* Flush ROM and RAM caches. */
 #if defined(ARM_ARCH) && defined(BREADBOX_ARENA)

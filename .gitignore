@@ -17,7 +17,9 @@ assets/romfs/gfx/
 *.cxi
 /artifacts/
 
-/build/3ds/build-breadbox/
+/build/3ds/build-breadbox
+/build/3ds/build-breadbox-*
+/build/3ds/.active-cfg
 /build/3ds/forwarder/
 
 __pycache__/
@@ -62,3 +64,4 @@ REVIEW*.md
 assets/romfs/cores/
 assets/romfs/modules/
 assets/romfs/overlays/
+assets/romfs/build-rev.txt

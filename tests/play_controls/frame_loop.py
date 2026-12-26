@@ -49,13 +49,10 @@ static unsigned frame(u32 buttons,int x,int y,bool touched,bool down)
 int main(void)
 {
  for(int newer=0;newer<2;newer++) {
-  g_new3ds=newer;gba_touch_settings=GBA_TOUCH_DEFAULT;
+  g_new3ds=newer;gba_touch_settings.fps=0;
   gba_speed_begin(0);assert(!gba_speed_history_kib());touch_prepare();frame(0,0,0,false,false);
   for(int f=0;f<600;f++)assert(!frame(0,0,0,false,false));
-  unsigned e=frame(KEY_B,newer?250:140,60,true,true);
-  assert((e&GBA_TOUCH_DIRTY_EVENT) && (held&KEY_B) && (held&descriptor.keys[8]));
-  assert(!(e&GBA_TOUCH_MENU_EVENT));
-  e=frame(0,20,20,true,false);assert(!(held&descriptor.keys[8]) && !(e&GBA_TOUCH_MENU_EVENT));
+  unsigned e;
   frame(0,0,0,false,false);e=frame(0,20,20,true,true);assert(e&GBA_TOUCH_MENU_EVENT);
   gba_speed_pause(0);touch_prepare();
   assert(!(frame(0,20,20,true,false)&GBA_TOUCH_MENU_EVENT)); /* a touch held from Pause stays blocked */
@@ -63,14 +60,6 @@ int main(void)
   assert(frame(0,20,20,true,true)&GBA_TOUCH_MENU_EVENT); /* first poll after postcard closes */
   assert(!(frame(0,20,20,true,false)&GBA_TOUCH_MENU_EVENT));
   frame(0,0,0,false,false);
-  frame(0,30,90,true,true);assert(gba_speed_ff());
-  frame(0,30,90,true,false);assert(gba_speed_ff());
-  frame(0,0,0,false,false);frame(0,30,90,true,true);assert(!gba_speed_ff());
-  if(newer) {frame(0,0,0,false,false);frame(0,30,150,true,true);assert(gba_speed_rewinding() && !gba_speed_ff());}
-  gba_speed_pause(0);touch_prepare();frame(0,0,0,false,false);assert(!gba_speed_rewinding());
-  gba_touch_settings.fps=1;touch_prepare();frame(0,0,0,false,false);
-  e=frame(0,30,210,true,true);assert(cycles && (e&GBA_TOUCH_STATS_EVENT) && gba_touch_settings.fps==2);
-  for(int i=0;i<4;i++)gba_touch_settings.binding[i]=-1;
   for(int fps=0;fps<3;fps++) {
    gba_touch_settings.fps=fps;touch_prepare();frame(0,0,0,false,false);
    assert(frame(0,160,110,true,true)&GBA_TOUCH_MENU_EVENT);
@@ -86,7 +75,7 @@ int main(void)
   intro_writes=0;
   gba_speed_end();
  }
- puts("PASS: production GBA loop dispatch: Old/New 600 idle frames, physical+touch guest bits, drag-out, Menu, FF, rewind, stats and hidden-button pause");
+ puts("PASS: production GBA loop dispatch: Old/New 600 idle frames, Menu and resume lock");
 }
 '''
 with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:

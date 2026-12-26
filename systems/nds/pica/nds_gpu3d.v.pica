@@ -1,0 +1,23 @@
+; Clean-room PICA200 vertex shader for Nintendo DS 3D Step 1 (flat, Gouraud & textured polygons).
+; GPL-2.0-or-later. Inputs arrive already clip-projected in 256x256 PICA200 render-target space:
+;   v0 = (clip_x, clip_y, clip_z, clip_w)  [clip_w = 1/inv_w for native perspective-correct UV & RGB]
+;   v1 = (u_norm, v_norm, 0, 0)
+;   v2 = (r, g, b, a) in 0..255 bytes (normalized by 1/255)
+.constf cnorm(0.0, 1.0, 0.00392156862745, 0.0)
+
+.out outpos position
+.out outtc0 texcoord0
+.out outclr color
+
+.alias inpos v0
+.alias intex v1
+.alias inclr v2
+
+.proc main
+	mov outpos, inpos
+	mov r0.xy, intex.xy
+	mov r0.zw, cnorm.xx
+	mov outtc0, r0
+	mul outclr, cnorm.zzzz, inclr
+	end
+.end

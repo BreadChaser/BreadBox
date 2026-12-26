@@ -87,7 +87,14 @@ bool gba_saveid_settings_key(const gba_cart_id *cart,char id[GBA_ID_LEN])
 bool ps1_touch_descriptor(unsigned i,bool n,control_descriptor_t *d){(void)i;(void)n;(void)d;return false;}
 bb_controls bb_active_controls;
 void bb_controls_device_open(bb_controls *c,const char *sys,const char *key,bool shoulders){uint32_t keys[BB_CONTROL_BUTTONS]={0};bb_controls_open(c,sys,key,g_new3ds?BB_NEW:BB_OLD,keys,shoulders);}
-bool bb_controls_ui(bb_controls *c,bool game){(void)c;(void)game;return false;}
+static int mapping_choice;
+bool bb_controls_ui(bb_controls *c,bool game)
+{
+ if(!mapping_choice)return false;
+ assert(game==(c==&bb_active_controls));
+ assert(!!c->profile.game_path[0]==(mapping_choice!=2));
+ return bb_profile_set(&c->profile,0,mapping_choice);
+}
 bool bb_cheats_ui(const bb_cheat_ops *c,bool game){(void)c;(void)game;return false;}
 void bb_menu_cheats_ui(bb_cheats *file){if(file)bb_cheats_ui(NULL,false);}
 const char *bb_cheats_keyboard(bb_cheats *c){(void)c;return NULL;}
@@ -231,10 +238,37 @@ static void profile_marker(void)
  assert(c.profile.value[0]==start && !(c.profile.overrides&1u));
  bb_controls_open(&c,"gba","marker-game",BB_OLD,keys,true);assert(!(c.profile.overrides&1u));   /* nothing stored */
 }
+static void mapping_files(void)
+{
+ const char *key="gbs-AXVE-01";
+ bb_settings_context c={.game=true,.path="emerald.gba",.title="Emerald"};
+ bb_controls disk;
+ assert(bb_gba_settings.open(&c) && find(200)>=0);
+ assert(gba_switch_scope(true) && find(200)>=0);
+ mapping_choice=2;bb_gba_settings.change(200,1);
+ bb_controls_device_open(&disk,"gba",key,true);
+ assert(disk.profile.inherited[0]==2 && disk.profile.value[0]==2 && !(disk.profile.overrides&1));
+ assert(gba_switch_scope(false));
+ mapping_choice=5;bb_gba_settings.change(200,1);
+ bb_gba_settings.close();
+ bb_controls_device_open(&bb_active_controls,"gba",key,true);
+ assert(bb_active_controls.profile.inherited[0]==2 && bb_active_controls.profile.value[0]==5);
+ c.running=true;
+ assert(bb_gba_settings.open(&c) && find(200)<0);
+ assert(gba_switch_scope(true) && find(200)<0);
+ assert(gba_switch_scope(false) && find(200)<0);
+ bb_gba_settings.close();
+ mapping_choice=6;assert(bb_controls_ui(&bb_active_controls,true));
+ bb_controls_device_open(&disk,"gba",key,true);
+ assert(disk.profile.inherited[0]==2 && disk.profile.value[0]==6 && (disk.profile.overrides&1));
+ mapping_choice=0;
+ puts("GBA shelf and Pause mapping files PASS");
+}
 int main(void){
  assert(bb_text_open());
  mkdir("sdmc:",0700);mkdir("sdmc:/3ds",0700);mkdir("sdmc:/3ds/BreadBox",0700);
  mkdir("sdmc:/3ds/BreadBox/config",0700);mkdir("sdmc:/3ds/BreadBox/saves",0700);
+ if(getenv("SCOPE_FILES")){mapping_files();return 0;}
  scoped_faults(false);scoped_faults(true);profile_faults();first_write_recovery();profile_marker();
  puts("Scoped GBA Settings blocks writes and reports open/read errors, and rolls back a failed commit PASS");
  const char *other="sdmc:/3ds/BreadBox/config/other.ini",*save="sdmc:/3ds/BreadBox/saves/kept.sav";sentinel(other);sentinel(save);
@@ -260,22 +294,30 @@ int main(void){
   bb_gba_settings.change(GBA_SET_COLOR,1);assert(bb_gba_settings.read(r,&row)&&row.source==BB_SOURCE_CHANGED);
   bb_gba_settings.change(GBA_SET_SOLAR,1);bb_gba_settings.clear(GBA_SET_COLOR);assert(bb_gba_settings.read(r,&row)&&row.source==BB_SOURCE_SYSTEM);
 
+  {
+   extern int gba_dim_preference(int);
+   int before_size=gba_settings.screen_size;
+   assert(gba_dim_preference(BB_DIM_ON));
+   assert(gba_switch_scope(true) && find(GBA_SET_SOLAR)<0);
+   assert(gba_dim_preference(BB_DIM_READ)==BB_DIM_AUTO);
+   assert(gba_dim_preference(BB_DIM_OFF));
+   bb_gba_settings.change(0,1);
+   assert(gba_switch_scope(false) && find(GBA_SET_SOLAR)>=0);
+   assert(gba_settings.screen_size!=before_size && gba_dim_preference(BB_DIM_READ)==BB_DIM_ON);
+   assert(gba_dim_preference(BB_DIM_CLEAR) && gba_dim_preference(BB_DIM_READ)==BB_DIM_OFF);
+   assert(gba_switch_scope(true));bb_gba_settings.change(0,-1);
+   assert(gba_dim_preference(BB_DIM_CLEAR) && gba_switch_scope(false));
+  }
   int sunlight=gba_settings.solar;bb_gba_settings.reset(BB_RESET_CONTROLS);assert(gba_settings.solar==sunlight&&hotkeys[0]==9);
   bb_gba_settings.reset(BB_RESET_SCOPE);assert(gba_settings.solar==5);bb_gba_settings.close();
   c.path="emerald.gba";assert(bb_gba_settings.open(&c));assert(find(GBA_SET_SOLAR)<0);bb_gba_settings.close();kept(other);kept(save);
  }
- /* The on-screen touch buttons are off in 1.0 (gba_touch.h GBA_TOUCH_BUTTONS 0): no rows on any page, a saved binding
-    in config.ini does not bring a button back (read as Hide, dropped when saved), no key is bound to a slot, no intro;
-    the FPS counter keeps its row and value. */
- assert(!GBA_TOUCH_BUTTONS);
+ /* The retired GBA keys do not affect FPS. */
  {
   FILE *f=fopen("sdmc:/3ds/BreadBox/config/gba.ini","wb");assert(f);
   fputs("touch_a=8\ntouch_b=0\ntouch_ff=18\ntouch_rewind=20\nshow_fps=1\n",f);fclose(f);
   gba_settings_load();
-  for(unsigned i=0;i<4;i++)assert(gba_touch_settings.binding[i]==GBA_TOUCH_HIDE && !gba_touch_overridden(i));
   assert(gba_touch_settings.fps==1);
-  gba_touch_setting_set(0,8);gba_touch_setting_set(2,GBA_TOUCH_FF_TOGGLE);
-  assert(gba_touch_settings.binding[0]==GBA_TOUCH_HIDE && gba_touch_settings.binding[2]==GBA_TOUCH_HIDE);
   for(int model=0;model<2;model++){
    uint32_t keys[16]={0},ta=0,tb=0;gba_touch_begin(keys,&ta,&tb,model,true);
    for(int k=0;k<16;k++)assert(!(keys[k]&GBA_TOUCH_BITS));
@@ -301,7 +343,7 @@ int main(void){
    /* Explicit rename: the shortcut rows are "FF keys" / "Rewind keys" (the touch slots keep
       "Fast forward" / "Rewind"); the frozen inventory keeps the old names */
    const char *frozen=r.label;
-   if(f==GBA_SET_SMOOTH){assert(!strcmp(r.label,"Filter"));frozen="Smoothing";}
+   if(f==GBA_SET_SMOOTH){assert(!strcmp(r.label,"Smoothing"));frozen="Smoothing";}
    if(f==GBA_SET_COLOR){assert(!strcmp(r.label,"Color"));frozen="Color correction";}
    if(f==GBA_SET_BLEND){assert(!strcmp(r.label,"LCD ghosting"));frozen="Frame blend";}
    if(f==GBA_SET_HOTKEY_FF){assert(!strcmp(r.label,"FF keys"));frozen="Fast forward";}

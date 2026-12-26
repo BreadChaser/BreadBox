@@ -30,10 +30,13 @@ asked said so and one of them has served a picture this session (or two said
 it); otherwise the game is asked again next session. The state file's stamp
 (the version plus `COVER_STATE_SUFFIX`) drops old "not found" marks once when it changes.
 
-A PNG next to the ROM wins, followed by the ROM directory's `covers/<stem>.png`,
-then `3ds/BreadBox/covers/gba/<sanitized stem>.png`. Those overrides are checked
-before downloads stored in `3ds/BreadBox/Cache/covers/`, including when the network is disabled. Removing or
-changing an override refreshes its converted texture on the next library open.
+A custom `.png`, `.jpg`/`.jpeg`, or `.bmp` next to the ROM wins (in `.png` >
+`.jpg` > `.jpeg` > `.bmp` order), followed by the ROM directory's
+`covers/<stem>.<ext>`, then `3ds/BreadBox/covers/gba/<sanitized stem>.<ext>`.
+Those overrides are checked before downloads stored in
+`3ds/BreadBox/Cache/covers/`, including when the network is disabled. Removing
+or changing an override refreshes its converted texture on the next library
+open.
 
 The cartridge-code table `assets/romfs/covers/gba-codes.txt` is adapted from
 [libretro-database's No-Intro GBA DAT](https://github.com/libretro/libretro-database/blob/master/metadat/no-intro/Nintendo%20-%20Game%20Boy%20Advance.dat),

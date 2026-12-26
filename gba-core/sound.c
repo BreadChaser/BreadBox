@@ -231,6 +231,10 @@ u32 gbc_sound_master_volume_left;
 u32 gbc_sound_master_volume_right;
 u32 gbc_sound_master_volume;
 
+/* Keep the hot PSG mixer small on ARM11. */
+#if defined(__3DS__) || defined(BB_GBA_RELAYOUT_TEST)
+#include "sound_compact.inc"
+#else
 #define update_volume_channel_envelope(channel)                               \
   volume_##channel = gbc_sound_envelope_volume_table[envelope_volume] *       \
    gbc_sound_channel_volume_table[gbc_sound_master_volume_##channel] *        \
@@ -528,6 +532,7 @@ void render_gbc_sound()
   gbc_sound_buffer_index =
    (gbc_sound_buffer_index + (buffer_ticks * 2)) % BUFFER_SIZE;
 }
+#endif
 
 // Special thanks to blarrg for the LSFR frequency used in Meridian, as posted
 // on the forum at http://meridian.overclocked.org:

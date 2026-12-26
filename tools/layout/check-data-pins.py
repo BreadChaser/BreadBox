@@ -4,11 +4,14 @@
 Every pinned address must equal its recorded value, and every freely growing frontend block must fit the fixed
 window it ends in (tools/build/system-linker.py). The windows are what keep the pins: a block that shrinks leaves
 padding, one that would grow past its window's end fails here and at the link, never by moving the pins."""
-from pathlib import Path
+import argparse
+from collections import Counter
 import json
+from pathlib import Path
 import subprocess
 import sys
 
+import candidate_output
 from compare import TOOLS, load
 
 
@@ -94,9 +97,60 @@ def optional_systems(elf):
     return [system for system in OPTIONAL if f'__bb_{system}_bss_start' in names]
 
 
+def draft(elf, template):
+    """Measure the existing contract's symbols and every linker-declared hot block."""
+    image = load(str(elf))
+    headers = subprocess.check_output([TOOLS + 'readelf', '-lW', elf], text=True)
+    segments = {flags: [hex(value) for value in extent]
+                for flags, extent in load_extents(headers).items()}
+    if set(segments) != set(template['load']):
+        raise ValueError('layout candidate has different load segment flags')
+    markers = image['linker']
+    windows = {name: hex(markers[f'__bb_window_{name}_end']) for name in template['windows']}
+    symbols = {}
+    for name in template['symbols']:
+        (address,) = image['syms'][name]
+        symbols[name] = hex(address)
+    sized = hot_definitions(elf)
+    prefix, suffix = '__bb_hot_', '_start'
+    names = {name[len(prefix):-len(suffix)] for name in markers
+             if name.startswith(prefix) and name.endswith(suffix)}
+    if removed := set(template['hot']) - names:
+        raise ValueError(f'layout candidate dropped hot blocks: {sorted(removed)}')
+    hot = {}
+    for name in sorted(names):
+        start = markers[f'{prefix}{name}_start']
+        end = markers[f'{prefix}{name}_end']
+        rows = sorted((symbol, address, size) for address, size, symbol in sized if start <= address < end)
+        if not rows or any(count > 1 for count in Counter(symbol for symbol, _, _ in rows).values()):
+            raise ValueError(f'hot block {name} is empty or has duplicate symbol names')
+        retained = template['hot'].get(name, {}).get('definitions', {})
+        if missing := set(retained) - {symbol for symbol, _, _ in rows}:
+            raise ValueError(f'layout candidate dropped definitions from {name}: {sorted(missing)}')
+        hot[name] = {'start': hex(start), 'end': hex(end),
+                     'definitions': {symbol: [hex(address), hex(size)] for symbol, address, size in rows}}
+    measured = {**template, 'load': segments, 'windows': windows, 'symbols': symbols, 'hot': hot}
+    if failures := list(check(elf, measured)):
+        raise ValueError('\n'.join(failures))
+    return measured
+
+
 def main():
-    pins = json.loads(Path(__file__).with_name('data-pins.json').read_text())
-    for arg in sys.argv[1:]:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pins', type=Path, default=Path(__file__).with_name('data-pins.json'))
+    parser.add_argument('--write-candidate', type=Path)
+    parser.add_argument('elf', type=Path, nargs='+')
+    args = parser.parse_args()
+    pins = json.loads(args.pins.read_text())
+    if args.write_candidate:
+        if len(args.elf) != 1 or optional_systems(args.elf[0]):
+            parser.error('--write-candidate requires one shipping ELF')
+        try:
+            candidate_output.write(args.write_candidate, draft(args.elf[0], pins))
+        except (KeyError, OSError, ValueError) as error:
+            sys.exit(f'FAIL candidate data pins: {error}')
+        return
+    for arg in args.elf:
         if extra := optional_systems(arg):
             print(f'SKIP {arg}: built with {" and ".join(extra)} on; the pins and fixed windows cover the shipping '
                   'systems (ps1 gba) only. tools/layout/config-report.py SHIPPING.elf THIS.elf shows what moved.')
@@ -110,6 +164,4 @@ def main():
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 1:
-        sys.exit('usage: check-data-pins.py ELF [...]')
     main()

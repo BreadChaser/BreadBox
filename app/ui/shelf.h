@@ -111,6 +111,11 @@ bool shelf_wall_pose(room_pose *out);   // the bookcase's wall view now (false: 
 // shelf_scene.c
 const shelf_box *shelf_pulled_box(const shelf_view *v);
 void shelf_scene_top(const shelf_view *v);
+#ifdef __3DS__
+void shelf_art_options(shelf_view *, const bb_system_t *, const bb_catalog_item *, void (*)(void *));
+#endif
+void shelf_scene_preview(int face, const uint8_t *pixels, bool automatic);
+void shelf_scene_art_changed(void);
 void shelf_scene_bottom(const shelf_view *v);
 void shelf_scene_backdrop(bool bottom);      // other menus in a room theme
 void shelf_scene_desk(void);                 // the list looks' Continue postcard: the desk's colour, bottom screen

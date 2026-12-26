@@ -77,6 +77,16 @@ static INLINE void Set_A_Handlers(uint32 A1, readfunc read_handler, writefunc wr
  Set_A_Handlers(A1, A1, read_handler, write_handler);
 }
 
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+enum
+{
+ SNES_FAST_MAP_LINEAR = 0,
+ SNES_FAST_MAP_LOROM,
+ SNES_FAST_MAP_HIROM,
+};
+void SNES_SetFastPages(uint32 A1, uint32 A2, const uint8* base, uint32 mask_or_off, unsigned map_kind, uint32 rcyc, uint32 wcyc);
+#endif
+
 void DMA_InitHDMA(void) MDFN_HOT;
 void DMA_RunHDMA(void) MDFN_HOT;
 

@@ -44,6 +44,11 @@ bool __real_retro_unserialize(const void *data, size_t size);
 #define EX_SCREENPIC_SIZE (128 * 96 * 3)
 #define SPU_SIZE_AT (STATE_HEAD + EX_SCREENPIC_SIZE + 0x200000 + 0x80000 + 0x10000 + \
 	offsetof(psxRegisters, gteBusyCycle) + sizeof(GPUFreeze_t) + 1024 * 512 * 2)
+BB_FRONTEND_COLD size_t state_vram_offset(void)
+{
+	return SPU_SIZE_AT - 1024 * 512 * 2;
+}
+
 #define SPU_MIN (sizeof(SPUFreeze_t) + 512 * 1024)   // must be larger
 #define SPU_MAX (SPU_MIN + SPUFREEZE_F2_MAX_SIZE)
 
@@ -112,6 +117,28 @@ BB_MENU_CODE static int s_read(void *file, void *buf, u32 len)
 	return len;
 }
 
+// Rewind aligns the large records. Transfer a cache line per iteration
+// instead of the frontend libc's individual loads and stores. Only prefetch
+// inside the record, leaving the last four lines to memcpy.
+static inline void copy_record(void *dst, const void *src, u32 len)
+{
+#if defined(__arm__) && !defined(__thumb__)
+	if (len >= 65536 && !(len & 31) && !(((uintptr_t)dst | (uintptr_t)src) & 3)) {
+		len -= 128;
+		__asm__ volatile(
+			"1: pld [%[src], #128]\n"
+			"ldmia %[src]!, {r3-r8, r10, r12}\n"
+			"subs %[len], %[len], #32\n"
+			"stmia %[dst]!, {r3-r8, r10, r12}\n"
+			"bne 1b"
+			: [dst] "+&r"(dst), [src] "+&r"(src), [len] "+&r"(len)
+			: : "r3", "r4", "r5", "r6", "r7", "r8", "r10", "r12", "cc", "memory");
+		len = 128;
+	}
+#endif
+	memcpy(dst, src, len);
+}
+
 BB_MENU_CODE static int s_write(void *file, const void *buf, u32 len)
 {
 	struct stream *s = file;
@@ -128,7 +155,7 @@ BB_MENU_CODE static int s_write(void *file, const void *buf, u32 len)
 	s->last_at[s->writes % PADS] = s->pos;
 	s->last_len[s->writes % PADS] = len;
 	s->writes++;
-	memcpy(s->buf + s->pos, buf, len);
+	copy_record(s->buf + s->pos, buf, len);
 	s->pos += len;
 	return len;
 }

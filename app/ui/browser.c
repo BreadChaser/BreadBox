@@ -371,4 +371,16 @@ bool browser_run(char *out_path, size_t out_len)
 	return browser_loop(out_path, out_len);
 }
 
+void browser_state_save(char out_back_sel[PATH_LEN])
+{
+	if (out_back_sel)
+		snprintf(out_back_sel, PATH_LEN, "%s", back_sel);
+}
+
+void browser_state_restore(const char in_back_sel[PATH_LEN])
+{
+	if (in_back_sel)
+		snprintf(back_sel, sizeof(back_sel), "%s", in_back_sel);
+}
+
 #include "components/browser.inc"

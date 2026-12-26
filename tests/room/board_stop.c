@@ -179,7 +179,7 @@ int main(void)
 	assert_board_identical(orig, orig_len);
 
 	/* 3. Requeue on return, then stop between thumbnails (after slot 0 header). */
-	requeue_deferred_scan();
+	bb_room_walls_requeue_deferred_scan();
 	assert(queued_fn && !deferred_scan);
 	thm_opens = 0; bump_on_thm_open = 1;
 	run_queued();
@@ -187,14 +187,14 @@ int main(void)
 	assert_board_identical(orig, orig_len);
 
 	/* 4. Requeue on return, then stop on the final thumbnail read (before safe_begin). */
-	requeue_deferred_scan();
+	bb_room_walls_requeue_deferred_scan();
 	thm_opens = 0; bump_on_thm_open = 4; /* slot 0 hdr+px, continue hdr+px */
 	run_queued();
 	assert(board_gen == 2 && deferred_scan != NULL);
 	assert_board_identical(orig, orig_len);
 
 	/* 5. Next return to the room without another launch completes and updates board.dat. */
-	requeue_deferred_scan();
+	bb_room_walls_requeue_deferred_scan();
 	thm_opens = 0; bump_on_thm_open = 0;
 	run_queued();
 	assert(board_gen == 3 && !deferred_scan);

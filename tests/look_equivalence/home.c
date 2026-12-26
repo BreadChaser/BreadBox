@@ -70,6 +70,11 @@ void ui_tabs_icons(const ui_button_t *buttons, int count, int lit)
 #define SYSCLOCK_ARM11 268123480
 extern u64 svcGetSystemTick(void);
 extern const hands_clip *room_picker(float *t);
+/* The Room's GPU scene (room.h declares it for the console only; in the console build it is home.bbh behind room_home_stub.c). */
+extern void room_hands_use_track(const hands_track *k, float now);
+extern void room_scene_draw(const room_view *v, const hands_clip *hands, float hands_t);
+extern void room_scene_overlay_begin(void);
+extern void room_scene_overlay_end(void);
 extern u32 accent(int i, u8 alpha);
 const char *slow_mode_notice(bool show) { (void)show; return NULL; }
 void ui_notice(const char *text, int frames) { (void)text; (void)frames; }

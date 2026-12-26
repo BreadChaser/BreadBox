@@ -177,7 +177,9 @@ static int release_transport_test(int argc,char **argv)
   * CDN, foreign HTTPS, downgrade, redirect loop, bad hostname and bad CA. Foreign hosts are never looked up or
   * contacted (curl's lookup hook refuses them); the final-URL check stays behind it. */
  update_discover_job(NULL);
- assert(!strcmp(transport_request,RELEASE_API) && update_status==2 && update_machine.state==BB_UPDATE_DOWNLOAD);
+ assert(!strcmp(transport_request,"https://github.com/BreadChaser/BreadBox/releases/download/v1/whatsnew.txt") && update_status==2 && update_machine.state==BB_UPDATE_DOWNLOAD);
+ assert(update_notes && update_notes->count==2 && !strcmp(update_notes->lines[0],"Faster saves"));
+ update_notes_clear();
  for(unsigned i=0;i<5;i++){
   update_machine.state=BB_UPDATE_IDLE;update_discover_job(NULL);
   assert(!strcmp(transport_request,RELEASE_API) && update_status!=2 && update_machine.state==BB_UPDATE_IDLE && !starts);

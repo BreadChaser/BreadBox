@@ -35,6 +35,7 @@
 #include "cold_code.h"
 #include "room_light.h"
 #include "room_steam.h"
+#include "room_workers.h"
 
 #define ROOM_PATH "romfs:/room/room.bbr"
 #define CASE_MAX (ROOM_CUBBIES * 18 * 2)   // per cubby its back, boxes or decor, a plate; per section its lamp
@@ -45,7 +46,11 @@
 #define ROOM_STYLES 4                    // room styles a file may have (Day, Night, ...)
 #define BUF_ROOM (&S.buf_style[S.style])
 
+#ifdef BB_HOME_IMAGE_BUILD
+extern float ui_top_raised(void);   // imported from BreadBox.elf (ui.c)
+#else
 __attribute__((weak)) float ui_top_raised(void) { return 0; }   // the menu's raise (ui.c); none where only the room is built (host tests)
+#endif
 
 static struct {
 	bool tried, ok;
@@ -124,31 +129,16 @@ static void library_apply(const room_section *sec, int n)
 	GSPGPU_FlushDataCache(S.case_vb, S.case_n * sizeof(room_vertex));
 }
 
-static bool tv_maps(void);
 static unsigned tv_serial;
 static void tv_discard(void);
-static u16 *tv_map;   // the TV's glass (room_scene_tv)
-static u8 *tv_k;
 const room_file *room_scene_file(void) { return S.ok ? &S.f : NULL; }
 BB_MENU_CODE const room_file *room_scene_camera_file(void) { return &S.f; }
 const room_case_plan *room_scene_case_plan(void) { return S.ok && S.plan.cubbies ? &S.plan : NULL; }
 
-// RGBA5551/RGB565, rows top first -> PICA 8x8 tiles in Morton order (first row
-// in memory = the top, t = 1, as savestates.c uploads its thumbnails)
-static void tile16(u16 *dst, const u16 *src, int w, int h)
-{
-	for (int y = 0; y < h; y++)
-		for (int x = 0; x < w; x++) {
-			u32 i = (((y >> 3) * (w >> 3) + (x >> 3)) << 6) |
-				(x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
-			dst[i] = src[y * w + x];
-		}
-}
-
 static bool texture(C3D_Tex *t, const u16 *px, int w, int h, GPU_TEXCOLOR fmt)
 {
 	if (!C3D_TexInit(t, w, h, fmt)) return false;
-	tile16(t->data, px, w, h);
+	room_tv_tile16(t->data, px, w, h);
 	C3D_TexFlush(t);
 	C3D_TexSetFilter(t, GPU_NEAREST, GPU_NEAREST);
 	C3D_TexSetWrap(t, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
@@ -202,6 +192,7 @@ static struct {
 } *Light BB_LATE_BSS;
 
 extern const bb_theme_pack *theme_pack_active(void) __attribute__((weak));
+extern const char *theme_pack_room_style_id(const bb_theme_pack *pack) __attribute__((weak));
 extern bool theme_pack_room_path(const bb_theme_pack *pack, char *out, size_t cap) __attribute__((weak));
 
 BB_MENU_CODE void room_scene_set_path(const char *path)
@@ -241,16 +232,14 @@ static BB_MENU_CODE void light_tex_delete(int slot)
 	C3D_TexDelete(&Light->tex[slot]);
 	memset(&Light->tex[slot], 0, sizeof(Light->tex[slot]));   // C3D_TexDelete leaves the freed address in the descriptor
 }
-static BB_MENU_CODE void light_uv_ready(void *uv, size_t bytes, int nstyles)
+static BB_MENU_CODE void light_uv_ready(void *uv, size_t bytes, int style)
 {
 	GSPGPU_FlushDataCache(uv, bytes);
-	for (int i = 0; i < nstyles; i++) {
-		BufInfo_Init(&Light->buf[i]);
-		const void *data[ROOM_LIGHT_STREAMS] = { S.vb, S.cols[i], uv };   // room_light_streams' order
-		for (int k = 0; k < ROOM_LIGHT_STREAMS; k++) {
-			const room_light_stream *st = &room_light_streams[k];
-			BufInfo_Add(&Light->buf[i], data[k], st->stride, st->attrs, st->order);
-		}
+	BufInfo_Init(&Light->buf[style]);
+	const void *data[ROOM_LIGHT_STREAMS] = { S.vb, S.cols[style], uv };   // room_light_streams' order
+	for (int k = 0; k < ROOM_LIGHT_STREAMS; k++) {
+		const room_light_stream *st = &room_light_streams[k];
+		BufInfo_Add(&Light->buf[style], data[k], st->stride, st->attrs, st->order);
 	}
 }
 static BB_MENU_CODE void light_bind(int slot) { C3D_TexBind(1, &Light->tex[slot]); }
@@ -277,35 +266,52 @@ static BB_MENU_CODE void light_layout(int style)
 static const room_light_ops light_ops BB_MENU_CONST = { light_alloc, light_free, light_tex_make, light_tex_delete, light_uv_ready,
 	light_bind, light_stage, light_layout, light_draw };
 
-// The room's vertices once (positions and uvs) and every room style's colours as a second vertex
-// buffer, and every style's atlas (tiled once; styles with the same atlas share it): a style change
-// only picks other ones
-/* Only load, styles_make and sprites_make run with size optimization.
+// The room's vertices once (positions and uvs) and only the active style's colours,
+// atlas and lightmap: switching Day/Night reloads the active style on demand.
+/* Only load, style_load, styles_make, style_switch and sprites_make run with size optimization.
  * They prepare the Room once. Drawing and per-frame updates retain -O2. */
+static void style_free(int i)
+{
+	if (S.atlas_tex[i].data) { C3D_TexDelete(&S.atlas_tex[i]); memset(&S.atlas_tex[i], 0, sizeof(S.atlas_tex[i])); }
+	S.atlas[i] = NULL;
+	if (S.cols[i]) { linearFree(S.cols[i]); S.cols[i] = NULL; }
+}
+
+static __attribute__((optimize("Oz"))) bool style_load(int i, const room_file *rf, const void *raw, bool switching)
+{
+	const room_bbr_header *h = rf->head;
+	if (!(S.cols[i] = linearAlloc(h->nvert * 4))) return false;
+	memcpy(S.cols[i], room_style_colours(rf, i), h->nvert * 4);
+	GSPGPU_FlushDataCache(S.cols[i], h->nvert * 4);
+	// position and uv from the shared buffer (+ 4 bytes of padding: 0xC), the colour from the style's
+	BufInfo_Init(&S.buf_style[i]);
+	BufInfo_Add(&S.buf_style[i], S.vb, sizeof(room_vertex), 3, 0xC10);
+	BufInfo_Add(&S.buf_style[i], S.cols[i], 4, 1, 0x2);
+	const room_bbr_tex *at = &rf->tex[rf->style[i].atlas];
+	if (!texture(&S.atlas_tex[i], (const u16 *)((const u8 *)raw + at->offset), at->w, at->h, GPU_RGBA5551)) { style_free(i); return false; }
+	S.atlas[i] = &S.atlas_tex[i];
+	bool lm = switching ? room_light_switch(&Light->own, &light_ops, rf, raw, i) : room_light_load(&Light->own, &light_ops, rf, raw, i);
+	if (lm) return true;
+	style_free(i);
+	return false;
+}
+
 static __attribute__((optimize("Oz"))) bool styles_make(void)
 {
 	const room_bbr_header *h = S.f.head;
 	S.nstyles = S.f.nstyle < ROOM_STYLES ? (int)S.f.nstyle : ROOM_STYLES;
+	if (S.nstyles <= 0) return false;
+	const char *init_id = want_id;
+	if (!init_id[0]) {
+		const bb_theme_pack *pack = theme_pack_active ? theme_pack_active() : NULL;
+		init_id = (pack && theme_pack_room_style_id) ? theme_pack_room_style_id(pack) : theme()->id;
+	}
+	int st = room_style_find(&S.f, init_id);
+	S.style = st >= 0 && st < S.nstyles ? st : 0;
 	if (!(S.vb = linearAlloc(h->nvert * sizeof(room_vertex)))) return false;
 	memcpy(S.vb, S.f.vdata, h->nvert * sizeof(room_vertex));
 	GSPGPU_FlushDataCache(S.vb, h->nvert * sizeof(room_vertex));
-	for (int i = 0; i < S.nstyles; i++) {
-		if (!(S.cols[i] = linearAlloc(h->nvert * 4))) return false;
-		memcpy(S.cols[i], room_style_colours(&S.f, i), h->nvert * 4);
-		GSPGPU_FlushDataCache(S.cols[i], h->nvert * 4);
-		// position and uv from the shared buffer (+ 4 bytes of padding: 0xC), the colour from the style's
-		BufInfo_Init(&S.buf_style[i]);
-		BufInfo_Add(&S.buf_style[i], S.vb, sizeof(room_vertex), 3, 0xC10);
-		BufInfo_Add(&S.buf_style[i], S.cols[i], 4, 1, 0x2);
-		for (int j = 0; j < i && !S.atlas[i]; j++)
-			if (S.f.style[j].atlas == S.f.style[i].atlas) S.atlas[i] = S.atlas[j];
-		const room_bbr_tex *at = &S.f.tex[S.f.style[i].atlas];
-		if (!S.atlas[i]) {
-			if (!texture(&S.atlas_tex[i], (const u16 *)((const u8 *)S.file + at->offset), at->w, at->h, GPU_RGBA5551)) return false;
-			S.atlas[i] = &S.atlas_tex[i];
-		}
-	}
-	return S.nstyles > 0 && room_light_load(&Light->own, &light_ops, &S.f, S.file, S.nstyles);
+	return style_load(S.style, &S.f, S.file, false);
 }
 
 // The glows (one range after the file's indices, culled per frame once faded out) and the
@@ -499,8 +505,6 @@ static __attribute__((optimize("Oz"))) bool load(void)
 	memcpy(S.ib, S.f.idx, h->nidx * 2);
 	if (!sprites_make(gf, gc)) return false;
 	GSPGPU_FlushDataCache(S.ib, (h->nidx + gc) * 2);
-	int st = room_style_find(&S.f, want_id);
-	S.style = st >= 0 && st < S.nstyles ? st : 0;
 	room_style_use(&S.f, S.style);
 	u16 *px = malloc(ROOM_SHELF_W * ROOM_SHELF_H * 2);
 	if (!px) return false;
@@ -581,18 +585,42 @@ bool room_scene_open(void)
 	return S.ok;
 }
 
-void room_scene_style(const char *id)
+static __attribute__((optimize("Oz"))) bool style_switch(int target)
 {
-	if (id) snprintf(want_id, sizeof(want_id), "%.8s", id);
-	if (!S.ok) return;
+	u64 t0 = svcGetSystemTick();
+	const char *path = (Light && Light->loaded_path[0]) ? Light->loaded_path : ROOM_PATH;
+	size_t size = 0;
+	void *raw = read_file(path, &size);
+	room_file rf;
+	char err[64];
+	if (!raw || !room_parse(&rf, raw, size, err, sizeof(err)) || (unsigned)target >= rf.nstyle || rf.head->nvert != S.f.head->nvert) {
+		free(raw);
+		return false;
+	}
+	/* Allocate the new style before freeing the old one so any failure leaves the previous style intact. */
+	video_gpu_idle();
+	int old = S.style;
+	bool loaded = style_load(target, &rf, raw, true);
+	free(raw);
+	if (!loaded) return false;
+	style_free(old);
+	log_printf("room: style %.8s (%lu ms)\n", S.f.style[target].id, (unsigned long)((svcGetSystemTick() - t0) / (SYSCLOCK_ARM11 / 1000)));
+	return true;
+}
+
+bool room_scene_style(const char *id)
+{
+	if (!S.ok) { if (id) snprintf(want_id, sizeof(want_id), "%.8s", id); return true; }
 	int i = room_style_find(&S.f, id);
 	if (i < 0 || i >= S.nstyles) i = 0;
-	if (i == S.style) return;
+	if (i == S.style) { if (id) snprintf(want_id, sizeof(want_id), "%.8s", id); return true; }
+	if (!style_switch(i)) return false;
+	if (id) snprintf(want_id, sizeof(want_id), "%.8s", id);
 	S.style = i;
 	room_style_use(&S.f, i);                       // its probes and a new light generation: the real boxes are made again (draw_boxes)
 	if (last_n) library_apply(last_sec, last_n);   // the cubbies take the new light
 	room_walls_restyle(&S.f);                      // the walls too
-	log_printf("room: style %.8s\n", S.f.style[i].id);
+	return true;
 }
 
 void room_scene_release(void)
@@ -644,6 +672,27 @@ void room_scene_exit(void)
 	}
 }
 
+/* Persist/restore tiny Room state and the idle lightmap texture owner across home.bbh unload/reload. */
+void room_scene_state_save(char out_want_id[9], room_section out_sec[ROOM_CUBBIES], int *out_n, int *out_total, void **out_light)
+{
+	memcpy(out_want_id, want_id, sizeof(want_id));
+	memcpy(out_sec, last_sec, sizeof(last_sec));
+	*out_n = last_n;
+	*out_total = last_total;
+	*out_light = Light;
+}
+
+void room_scene_state_restore(const char in_want_id[9], const room_section in_sec[ROOM_CUBBIES], int in_n, int in_total, void *in_light)
+{
+	memcpy(want_id, in_want_id, sizeof(want_id));
+	if (in_n > 0 && in_n <= ROOM_CUBBIES) {
+		memcpy(last_sec, in_sec, (size_t)in_n * sizeof(last_sec[0]));
+		last_n = in_n;
+		last_total = in_total;
+	}
+	Light = in_light;
+}
+
 // Favorites first, then every system with games, newest release first (the
 // bookcase's fixed order; systems without games get no section).
 void room_scene_library(void)
@@ -683,78 +732,8 @@ void room_scene_library_follow(bool now)
 }
 
 // ---------------------------------------------------------------- the TV
-
-// The CRT look, baked once: the picture bulges on the curved glass, every other
-// line darker, the corners fall off, a little glow lifts the lights (UI mock R9).
-// The picture fills 256x192 of the 256x256 texture (the TV's uvs: 4:3 at the top).
-// The glass's shape is worked out once (tv_map: where each texel looks in the picture,
-// tv_k: its falloff and scanline), so a new picture is a lookup per texel: a few ms on
-// the Old 3DS instead of a hitch. Initialization runs on the index worker,
-// including after games; the menu only queues owned pictures.
-static bool tv_maps(void)
-{
-	if (tv_map) return true;
-	u64 start=svcGetSystemTick();
-	tv_map = malloc(256 * 192 * 2);
-	tv_k = malloc(256 * 192);
-	if (!tv_map || !tv_k) { free(tv_map); free(tv_k); tv_map = NULL; tv_k = NULL; return false; }
-	for (int y = 0; y < 192; y++)
-		for (int x = 0; x < 256; x++) {
-			float u = (x + .5f) / 128 - 1, v = (y + .5f) / 96 - 1;
-			float cu = u * (1 + .07f * v * v), cv = v * (1 + .09f * u * u);   // barrel: the curved glass
-			int i = y * 256 + x;
-			if (fabsf(cu) > 1 || fabsf(cv) > 1) tv_map[i] = 0xffff;
-			else {
-				int sx = (int)((cu + 1) * 128), sy = (int)((cv + 1) * 96);
-				tv_map[i] = (u16)((sy > 191 ? 191 : sy) * 256 + (sx > 255 ? 255 : sx));
-			}
-			float k = (y & 1 ? .8f : 1) * (1 - .32f * (u * u + v * v) * .5f);   // scanlines, falloff
-			tv_k[i] = (u8)(k * 255);
-		}
-	log_printf("room: tv_maps worker %lu us\n",(unsigned long)((svcGetSystemTick()-start)/(SYSCLOCK_ARM11/1000000)));
-	return true;
-}
-
-static u16 rgb565i(int r, int g, int b)   // 0..255 each
-{
-	r = r > 255 ? 255 : r; g = g > 255 ? 255 : g; b = b > 255 ? 255 : b;
-	return (u16)((r >> 3) << 11 | (g >> 2) << 5 | b >> 3);
-}
-
-// Worker-only CPU bake; the single index worker initializes immutable maps.
-// Both the Continue probe and cover/snow jobs use the identical pixel operations.
-bool room_scene_tv_bake(const u16 *px, u16 *tiled, u16 *card)
-{
- if (!tv_maps()) return false;
- u16 *out = calloc(256 * 256, 2);
- if (!out) return false;
-	uint32_t seed = 0x2545f491u;
-	for (int i = 0; i < 256 * 192; i++) {
-		int k = tv_k[i], r, g, b;
-		if (px) {
-			u16 m = tv_map[i];
-			if (m == 0xffff) continue;
-			u16 c = px[m];
-			r = (c >> 11) * 527 >> 6; g = ((c >> 5) & 63) * 259 >> 6; b = (c & 31) * 527 >> 6;   // to 0..255
-			int avg = (r + g + b) / 3, glow = avg > 140 ? (avg - 140) * 57 >> 8 : 0;          // the bright parts bloom a little
-			r = (r * 271 >> 8) + glow; g = (g * 271 >> 8) + glow; b = (b * 271 >> 8) + glow;
-		} else {   // snow: a wrapping noise tile, moved per frame by the uv offset
-			seed = seed * 1664525u + 1013904223u;
-			r = g = b = 31 + (int)(140 * (seed >> 24) >> 8);
-		}
-		out[i] = rgb565i(r * k >> 8, g * k >> 8, (b * k >> 8) * 264 >> 8);
-	}
-	for (int i = 0; i < 64 * 256 && !px; i++) out[192 * 256 + i] = out[i];   // the snow wraps vertically too
-	tile16(tiled, out, 256, 256);
-
- if (card && px) {
-  memset(out, 0, 256 * 256 * 2);
-  memcpy(out, px, 256 * 192 * 2);
-  tile16(card, out, 256, 256);
- }
- free(out);
- return true;
-}
+// CPU baking, curved-glass lookup maps, cover resampling and the bb_index worker
+// live in app/ui/room_tv_bake.c so no home.bbh code pointer ever reaches bb_index.
 void room_scene_tv_upload(const u16 *tiled, bool snow)
 {
  if (!S.ok || !tiled) return;
@@ -773,34 +752,13 @@ bool room_scene_picture_upload(C3D_Tex *t, const u16 *tiled)
  C3D_TexFlush(t); C3D_TexSetFilter(t, GPU_LINEAR, GPU_LINEAR);
  return true;
 }
-typedef struct tv_job {
- unsigned serial; int done; bool ok, snow, source;
- u16 *pixels, *tiled, *texture;
- C3D_Tex tex; Tex3DS_SubTexture sub;
-} tv_job;
-static tv_job *tv_work, *tv_pending;
-static void tv_job_free(tv_job *j) { if(j){free(j->pixels);free(j->tiled);free(j->texture);free(j);} }
+static bb_room_tv_job *tv_work, *tv_pending;
+static void tv_job_free(bb_room_tv_job *j) { if(j){free(j->pixels);free(j->tiled);free(j->texture);free(j);} }
 static void tv_discard(void)
 {
  tv_job_free(tv_pending);tv_pending=NULL;
  // Usually called after index shutdown; a failed open may have an active old job.
  if(tv_work && __atomic_load_n(&tv_work->done,__ATOMIC_ACQUIRE)){tv_job_free(tv_work);tv_work=NULL;}
-}
-void room_scene_tv_maps_release(void)
-{
- tv_discard();
- if(tv_work)return; // still owned by a cancelled worker after a timed join
- free(tv_map);free(tv_k);tv_map=NULL;tv_k=NULL;
-}
-static void tv_resample(const C3D_Tex *t, const Tex3DS_SubTexture *sub, u16 *px);
-static void tv_worker(void *arg)
-{
- tv_job *j=arg;
- if (!bb_index_cancelled()) {
-  if(j->source) tv_resample(&j->tex, &j->sub, j->pixels);
-  j->ok=room_scene_tv_bake(j->snow?NULL:j->pixels,j->tiled,NULL);
- }
- __atomic_store_n(&j->done,1,__ATOMIC_RELEASE);
 }
 void room_scene_tv_poll(void)
 {
@@ -810,18 +768,18 @@ void room_scene_tv_poll(void)
  }
  if(!tv_work && tv_pending) {
   if(tv_pending->serial!=tv_serial){tv_job_free(tv_pending);tv_pending=NULL;return;}
-  if(bb_index_defer_visible(tv_worker,tv_pending)){tv_work=tv_pending;tv_pending=NULL;}
+  if(bb_room_tv_defer(tv_pending)){tv_work=tv_pending;tv_pending=NULL;}
  }
 }
-static tv_job *tv_request(bool snow)
+static bb_room_tv_job *tv_request(bool snow)
 {
- tv_job *j=calloc(1,sizeof(*j));if(!j)return NULL;
+ bb_room_tv_job *j=calloc(1,sizeof(*j));if(!j)return NULL;
  j->tiled=malloc(256*256*2);
  if(!snow)j->pixels=malloc(256*192*2);
  if(!j->tiled || (!snow && !j->pixels)){tv_job_free(j);return NULL;}
  j->snow=snow;return j;
 }
-static void tv_submit(tv_job *j)
+static void tv_submit(bb_room_tv_job *j)
 {
  if(!j)return;
  j->serial=++tv_serial;
@@ -831,7 +789,7 @@ static void tv_submit(tv_job *j)
 void room_scene_tv(const u16 *px)
 {
  if(!S.ok)return;
- tv_job *j=tv_request(!px);if(!j)return;
+ bb_room_tv_job *j=tv_request(!px);if(!j)return;
  if(px)memcpy(j->pixels,px,256*192*2);
  tv_submit(j);
 }
@@ -849,27 +807,11 @@ bool room_scene_picture_tex(C3D_Tex *t, const u16 *px)
 	return ok;
 }
 
-// a tiled RGB565 texture's region (a thumbnail, a cover) into the TV, 4:3 fitted
-static void tv_resample(const C3D_Tex *t, const Tex3DS_SubTexture *sub, u16 *px)
-{
-	const u16 *d = t->data;
-	// aspect kept: a portrait cover gets black sides, a 4:3 picture fills the screen
-	float aspect = sub->height ? (float)sub->width / sub->height : 4 / 3.0f, w = fminf(256, 192 * aspect), x0 = (256 - w) / 2;
-	for (int y = 0; y < 192; y++)
-		for (int x = 0; x < 256; x++) {
-			if (x < x0 || x >= x0 + w) { px[y * 256 + x] = 0; continue; }
-			float tu = sub->left + (sub->right - sub->left) * (x - x0 + .5f) / w, tv = sub->top + (sub->bottom - sub->top) * (y + .5f) / 192;
-			int sx = (int)(tu * t->width), sy = (int)((1 - tv) * t->height);
-			sx = sx < 0 ? 0 : sx >= t->width ? t->width - 1 : sx;
-			sy = sy < 0 ? 0 : sy >= t->height ? t->height - 1 : sy;
-			px[y * 256 + x] = d[(((sy >> 3) * (t->width >> 3) + (sx >> 3)) << 6) | (sx & 1) | ((sy & 1) << 1) | ((sx & 2) << 1) | ((sy & 2) << 2) | ((sx & 4) << 2) | ((sy & 4) << 3)];
-		}
-}
 void room_scene_tv_tex(C3D_Tex *t, const Tex3DS_SubTexture *sub)
 {
  if(!t || !sub || !t->data || t->fmt!=GPU_RGB565){room_scene_tv(NULL);return;}
  if(!S.ok)return;
- tv_job *j=tv_request(false);if(!j)return;
+ bb_room_tv_job *j=tv_request(false);if(!j)return;
  // Cover textures belong to covers: capture owned bytes before returning to it.
  size_t bytes=(size_t)t->width*t->height*2;
  j->texture=malloc(bytes);if(!j->texture){tv_job_free(j);return;}
@@ -1268,8 +1210,7 @@ static void draw(const room_pose *pp, const room_view *v, float t, const hands_c
 	bool first_eye = ui_eye <= 0;
 	// the top screen at 1x (video_room_plain): drawn straight on it; else into the 400x240 target
 	bool rt = S.rt && !video_top_plain();
-	if (first_eye) {   // once per frame: the room style (the theme), the GPU time of the last one, the sprites still visible
-		room_scene_style(theme()->id);
+	if (first_eye) {   // once per frame: the GPU time of the last one, the sprites still visible (style switches live in menu_look_apply)
 		S.gpu_ms += C3D_GetDrawingTime();
 		S.frames++;
 		S.sprites_drawn = 0;

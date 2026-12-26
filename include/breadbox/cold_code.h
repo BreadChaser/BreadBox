@@ -4,6 +4,13 @@
 // Preserve frame and bulk-data speed inside otherwise compact objects.
 #define BB_FRAME_SPEED __attribute__((optimize("O2")))
 
+// A function that belongs in the app's fixed per-system frame block.
+#if defined(__3DS__) && !defined(BB_HOME_IMAGE_BUILD)
+#define BB_FRAME_CODE(system) __attribute__((section(".bb_frame.text." #system)))
+#else
+#define BB_FRAME_CODE(system)
+#endif
+
 // Size-build a one-shot routine in a mixed object when the folder layout needs
 // the extra room. The object's frame functions keep their normal flags.
 #if defined(__3DS__) && defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
@@ -14,11 +21,30 @@
 
 // Code that runs only for saves, menus and messages: linked after all other
 // frontend code (core-first.ld), so it never moves the per-frame code.
+#if defined(BB_HOME_IMAGE_BUILD)
+#define PSX3D_COLD __attribute__((noinline))
+#define BB_LATE_COLD __attribute__((noinline))
+#define BB_LATE_BSS
+#define BB_LATE_CONST
+#define BB_MENU_BSS
+#define BB_SESSION_BSS
+#define BB_MENU_CODE __attribute__((noinline))
+#define BB_MENU_TAIL __attribute__((noinline))
+#define BB_MENU_CONST
+#define BB_MENU_TEXT_CONST
+#define BB_MENU_DATA
+#define BB_MENU_OBJECT
+#define BB_MENU_OBJECT_TEXT_CONST
+#define BB_MENU_TEXT_STRINGS
+#else
 #define PSX3D_COLD __attribute__((noinline, section(".psx3d_cold.text")))
 
 // New cold code that must not move the measured pins inside the cold code (the atlas helper, core-first.ld): it
 // links after them, as new files link last.
 #define BB_LATE_COLD __attribute__((noinline, section(".bb_late_cold.text")))
+
+// Cold code after the pinned frontend functions and before the fixed renderer slot.
+#define BB_FRONTEND_COLD __attribute__((noinline, section(".bb_frontend_cold.text")))
 
 // New data that must not move any existing object: zeroed variables and constants placed after all others
 // (core-first.ld .bb_late_bss and .rodata.whatsnew), so every trunk object keeps its address, page offset and
@@ -61,3 +87,4 @@
 
 // With BB_MENU_OBJECT, pack only the object's string literals with its code.
 #define BB_MENU_TEXT_STRINGS __asm__(".pushsection .bb_menu_text_strings,\"\",%progbits\n.popsection")
+#endif

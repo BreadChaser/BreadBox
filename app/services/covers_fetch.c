@@ -11,15 +11,27 @@
 /* Keep the cover worker's strings with its code to leave constant gaps for UI fixtures. */
 BB_MENU_OBJECT_TEXT_CONST;
 #ifdef BB_COVER_MULTIDB
-/* Game Boy builds only: the candidate list for systems with several databases; in the layout's gaps, so the shipping
- * string pool stays as it is. "id|N/name" asks for the N-th database (download() reads it). */
-BB_MENU_CONST static const char multidb_candidate[]="%s|%d/%.230s";
-/* Its own copy: a literal here would come first in this file's string pool and reorder the shipping pool. */
-BB_MENU_CONST static const char multidb_first[]="%s/%.230s";
-BB_MENU_CODE static int multidb_candidates(char (*cand)[BOXART_NAME],const char *id,const char *name,const char *cover_db)
-{
- int n=(int)covers_database_count(cover_db);if(n<1)n=1;if(n>BOXART_MAX_CANDIDATES)n=BOXART_MAX_CANDIDATES;
- for(int i=0;i<n;i++){if(i)snprintf(cand[i],BOXART_NAME,multidb_candidate,id,i,name);else snprintf(cand[i],BOXART_NAME,multidb_first,id,name);}
+/* Game Boy builds only: "id|N/name" asks for the N-th database (download() reads it). */
+BB_MENU_CONST static const char multidb_candidate[]="%s|%d/%.230s", multidb_first[]="%s/%.230s";
+BB_MENU_CODE static int multidb_add(char (*out)[BOXART_NAME],int n,const char *id,int db,const char *name) {
+ char tmp[BOXART_NAME]; if(db>0)snprintf(tmp,sizeof(tmp),multidb_candidate,id,db,name); else snprintf(tmp,sizeof(tmp),multidb_first,id,name);
+ for(int i=0;i<n;i++)if(!strcmp(out[i],tmp))return n;
+ if(n<BOXART_MAX_CANDIDATES)strcpy(out[n++],tmp);
+ return n;
+}
+BB_MENU_CODE static int multidb_candidates(char (*cand)[BOXART_NAME],const char *id,const char *name,const char *cover_db) {
+ int dc=(int)covers_database_count(cover_db),n=0; if(dc<1)dc=1;
+ for(int i=0;i<dc && n<BOXART_MAX_CANDIDATES;i++)n=multidb_add(cand,n,id,i,name);
+ return n;
+}
+BB_MENU_CODE static int multidb_expand_candidates(char (*cand)[BOXART_NAME],int raw_n,const char *id,const bb_system_t *s,const char *disc) {
+ if(raw_n>BOXART_MAX_CANDIDATES)raw_n=BOXART_MAX_CANDIDATES;
+ unsigned dc=covers_database_count(s->cover_db); int pdb=covers_database_for_path(s->cover_db,s->extensions,disc),pref[BOXART_MAX_CANDIDATES],n=0;
+ char raw[BOXART_MAX_CANDIDATES][BOXART_NAME]; const char *name[BOXART_MAX_CANDIDATES];
+ for(int i=0;i<raw_n;i++) { strcpy(raw[i],cand[i]); pref[i]=pdb>=0?pdb:0; name[i]=raw[i]; if(dc>1 && raw[i][0]>='0' && (unsigned)(raw[i][0]-'0')<dc && raw[i][1]=='|'){pref[i]=raw[i][0]-'0';name[i]+=2;} }
+ if(dc>1 && raw_n>0) { n=multidb_add(cand,n,id,pref[0],name[0]); for(unsigned d=0;d<dc;d++)if((int)d!=pref[0])n=multidb_add(cand,n,id,(int)d,name[0]); }
+ for(int i=0;i<raw_n;i++)n=multidb_add(cand,n,id,pref[i],name[i]);
+ for(int i=1;dc>1 && i<raw_n;i++)for(unsigned d=0;d<dc;d++)if((int)d!=pref[i])n=multidb_add(cand,n,id,(int)d,name[i]);
  return n;
 }
 #endif
@@ -529,8 +541,14 @@ BB_MENU_CODE enum spine_logo_answer covers_spine_download(cover_lane *lane, cons
 	if (!len || len >= sizeof(db)) return SPINE_LOGO_STOP;
 	memcpy(db, system->cover_db, len);
 	db[len] = 0;
-	if (system->cover_candidates)
+	if (system->cover_candidates) {
 		n = system->cover_candidates(r->path, *r->group ? r->group : NULL, names, BOXART_MAX_CANDIDATES);
+#ifdef BB_COVER_MULTIDB
+		for (int i = 0, dc = (int)covers_database_count(system->cover_db); dc > 1 && i < n; i++)
+			if (names[i][0] >= '0' && names[i][0] - '0' < dc && names[i][1] == '|')
+				for (char *p = names[i]; (p[0] = p[2]) != 0; p++) {}
+#endif
+	}
 	if (!n && spine->library_rows) {
 		/* A library row: the names its cover is looked up by (the file's own, else its disc serial's). */
 		char own[BOXART_NAME], serial[10] = "";
@@ -778,17 +796,14 @@ static bool fetch_cover(cover_lane *l, const game_t *g, bool *retry, cover_t *c)
  if(system && system->cover_candidates) {
   n=system->cover_candidates(disc,g->group,cand,BOXART_MAX_CANDIDATES);
 #ifdef BB_COVER_MULTIDB
-  int db=covers_database_for_path(system->cover_db,system->extensions,disc);
-#endif
+  n=multidb_expand_candidates(cand,n,id,system,disc);
+#else
   for(int i=0;i<n;i++) {
    char tmp[BOXART_NAME];
-#ifdef BB_COVER_MULTIDB
-   if(db>0)snprintf(tmp,sizeof(tmp),multidb_candidate,id,db,cand[i]);
-   else
-#endif
    snprintf(tmp,sizeof(tmp),"%s/%.230s",id,cand[i]);
    strcpy(cand[i],tmp);
   }
+#endif
  } else if(system) {
 #ifdef BB_COVER_MULTIDB
   n=multidb_candidates(cand,id,slash+1,system->cover_db);
@@ -836,61 +851,16 @@ static bool fetch_cover(cover_lane *l, const game_t *g, bool *retry, cover_t *c)
 	return ok;
 }
 
-// The cover cache holds the picture for this game's file name; a PNG of the
-// player's own beats it. Marks the cache with the PNG's size and time, so a
-// changed PNG is picked up and a removed one gives the game back to the download.
-static inline __attribute__((always_inline)) bool load_user_cover(const char *key, const char *own, bool may_png, const char *path, cover_t *c, bool *fresh)
-{
-	struct stat ps, cs;
-	long size = 0, mtime = 0;
-	bool png = may_png && !stat(own, &ps) && S_ISREG(ps.st_mode);
-	LightLock_Lock(&covers_state_lock);   // the table is changed by every lane that finishes a cover
-	bool marked = boxart_user_get(key, &size, &mtime);
-	LightLock_Unlock(&covers_state_lock);
-	if (!png) {
-		if (marked) {   // the PNG is gone: the cover made from it goes too
-			remove(path);
-			LightLock_Lock(&covers_state_lock);
-			boxart_user_clear(key);
-			LightLock_Unlock(&covers_state_lock);
-			state_later();
-		}
-		return false;
-	}
-	if (marked && size == (long)ps.st_size && mtime == (long)ps.st_mtime && !stat(path, &cs) && read_cv2(path, c)) {
-		__atomic_add_fetch(&covers_cache_hits, 1, __ATOMIC_RELAXED);
-		return true;
-	}
-	int w, h;
-	u32 *px = decode_png(NULL, 0, own, &w, &h);
-	if (!px) {
-		log_printf("covers: %s: own picture unreadable\n", own);
-		return false;
-	}
-	bool ok = pack_cover(px, w, h, c);
-	free(px);
-	if (ok) {
-		*fresh = true;
-		write_cv2(path, c);
-		LightLock_Lock(&covers_state_lock);
-		boxart_user_set(key, (long)ps.st_size, (long)ps.st_mtime);
-		LightLock_Unlock(&covers_state_lock);
-		state_later();
-	}
-	return ok;
-}
-
-// *fresh: the cover is new (not the cached one): its small copy is made again
 __attribute__((noinline, optimize("Oz"))) bool covers_worker_load_cover(cover_lane *l, const game_t *g, bool *retry, bool refresh, bool cache_only, cover_t *c, bool *fresh)
 {
-	char path[PATH_LEN], legacy[PATH_LEN], own[PATH_LEN];
+	char path[PATH_LEN], legacy[PATH_LEN];
 	covers_cache_path(g->cover_key, ".cv2", path, sizeof(path));
 
 	// 1. the player's own PNG, then our cache (a finished texture)
 	if (!refresh) {
+		own_picture own[1];
 		bool may_png = own_png_find(g->cover_key, g->ndiscs ? g->discs[0] : NULL, own, sizeof(own));
-		if (load_user_cover(g->cover_key, own, may_png, path, c, fresh))
-			return true;
+		if (covers_user_load(g->cover_key, may_png ? own : NULL, path, c, fresh, state_later)) return true;
 	}
 	if (!refresh && read_cv2_or_legacy(g->cover_key, path, c)) {
 		__atomic_add_fetch(&covers_cache_hits, 1, __ATOMIC_RELAXED);

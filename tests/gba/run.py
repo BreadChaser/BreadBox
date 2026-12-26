@@ -84,6 +84,7 @@ static unsigned bb_save_slots_present(void) {
 }
 static bool bb_save_absent(unsigned file) {return file!=1;}
 static char notice[192];
+#define pause_notice_buf notice   /* the name bb_pause.c gives it (a host-state field in the home image build) */
 static unsigned long long notice_until;
 #define log_printf(...) ((void)0)
 static unsigned long long linearSpaceFree(void) {return 0;}
@@ -281,7 +282,7 @@ static bool bb_save_pause_flush_finish(bool (*frame)(void *),void *ud,bool *left
 }
 static void bb_save_pause_put(void){pause_puts++;if(!present_count)puts_before_frame++;}
 static void bb_save_pause_over(void){}
-'''+function(ui,'visible_fields')+'\n'+function(ui,'gba_setting_rows')+'\n'+function(ui,'gba_setting_field')+'\n'+function(ui,'gba_setting_change')+'\n'+function(ui,'gba_setting_clear')+'\n'+function(s,'apply_filter')+'\n'+function(s,'settings_menu')+'\n'+re.search(r'enum \{ BB_PAUSE_RESUME[^;]*;',(root/'include/breadbox/bb_pause.h').read_text())[0]+'\n'+re.search(r'enum \{K_RESUME[^;]*;',pause)[0]+'\ntypedef struct {unsigned char kind,index;} pause_item;static pause_item items[24];static int nitems;typedef struct {int free_card,used,saved_card;unsigned long long saved_until;} bb_pause_slots;static bb_pause_slots slots_now={-1,0,-1,0};\n#define used_count slots_now.used\n#define free_slot slots_now.free_card\nstatic void bb_pause_slots_saved(bb_pause_slots *s,int c){s->saved_card=c;}static unsigned postcard_saved_slot=~0u;static void ui_postcard_saved(unsigned slot){postcard_saved_slot=slot;}static void bb_pause_scene_set(const char *t,void (*b)(float *),void (*g)(void *)){(void)t;(void)b;(void)g;}\nstatic void quit_picture_take(void){}\n#define menu_title "test"\nstatic void game_in_glass(void *p){(void)p;}\n#define PAUSE_ITEMS 24\n#define SAVED_SECONDS 3\n'+'\n'.join(function(pause,n) for n in ('system_row_shown','rows_build','system_row','pause_count','slots_scan','save_now'))+'\n'+pause[pause.index('static int closing_row=-1'):pause.index('const char *bb_pause_row_name')].replace('PSX3D_COLD ','')+'\n'+function(pause,'pause_present')+'\n'+function(pause,'pause_ready_visible')+'\n'+re.search(r'typedef struct \{ u64 entered, first_frame; \} pause_wait;',pause)[0]+'\n'+re.search(r'const char saving_postcard\[\][^;]*;',pause)[0].replace('BB_MENU_CONST','')+'\n'+function(pause,'pause_saving_frame')+'\n'+function(pause,'pause_ms')+'\nunsigned bbp_first_folder_pending(void) __attribute__((weak));\n'+function(pause,'folder_wait')+'\n'+function(pause,'pause_open_and_save')+'\n'+function(pause,'pause_reset_game')+'\n'+function(pause,'bb_pause_run')+'\n'+function(pause,'bb_pause_suspend')+'\n'+function(pause,'bb_pause_restore')+'\n'+function(s,'apt_event')+r'''
+'''+function(ui,'visible_fields')+'\n'+function(ui,'gba_setting_rows')+'\n'+function(ui,'gba_setting_field')+'\n'+function(ui,'gba_setting_change')+'\n'+function(ui,'gba_setting_clear')+'\n'+function(s,'apply_filter')+'\n'+function(s,'settings_menu')+'\n'+re.search(r'enum \{ BB_PAUSE_RESUME[^;]*;',(root/'include/breadbox/bb_pause.h').read_text())[0]+'\n'+re.search(r'enum \{K_RESUME[^;]*;',pause)[0]+'\ntypedef struct {unsigned char kind,index;} pause_item;static pause_item items[24];static int nitems;typedef struct {int free_card,used,saved_card;unsigned long long saved_until;} bb_pause_slots;static bb_pause_slots slots_now={-1,0,-1,0};\n#define used_count slots_now.used\n#define free_slot slots_now.free_card\nstatic void bb_pause_slots_saved(bb_pause_slots *s,int c){s->saved_card=c;}static unsigned postcard_saved_slot=~0u;static void ui_postcard_saved(unsigned slot){postcard_saved_slot=slot;}static void bb_pause_scene_set(const char *t,void (*b)(float *),void (*g)(void *)){(void)t;(void)b;(void)g;}\nstatic void quit_picture_take(void){}\n#define menu_title "test"\nstatic void game_in_glass(void *p){(void)p;}\n#define PAUSE_ITEMS 24\n#define SAVED_SECONDS 3\n'+'\n'.join(function(pause,n) for n in ('system_row_shown','rows_build','system_row','pause_count','slots_scan','save_now'))+'\n'+re.sub(r'(?m)^#(?:ifndef BB_HOME_IMAGE_BUILD|endif)\n','',pause[pause.index('static int closing_row=-1'):pause.index('const char *bb_pause_row_name')]).replace('PSX3D_COLD ','')+'\n'+function(pause,'pause_present')+'\n'+function(pause,'pause_ready_visible')+'\n'+re.search(r'typedef struct \{ u64 entered, first_frame; \} pause_wait;',pause)[0]+'\n'+re.search(r'const char saving_postcard\[\][^;]*;',pause)[0].replace('BB_MENU_CONST','')+'\n'+function(pause,'pause_saving_frame')+'\n'+function(pause,'pause_ms')+'\nunsigned bbp_first_folder_pending(void) __attribute__((weak));\n'+function(pause,'folder_wait')+'\n'+function(pause,'pause_open_and_save')+'\n'+function(pause,'pause_reset_game')+'\n'+function(pause,'bb_pause_run')+'\n'+function(pause,'bb_pause_suspend')+'\n'+function(pause,'bb_pause_restore')+'\n'+function(s,'apt_event')+r'''
 int main(void) {
  config.pause=session_pause;config.rebase=session_rebase;config.settings=settings_menu;config.reset=gpsp_retro_reset;config.system=&test_system;
  /* HOME > Close wakes with no GPU right. Must exit without unpausing/rendering. */
@@ -442,16 +443,18 @@ static bool aptMainLoop(void){return frames!=close_on;}
 static bool gspHasGpuRight(void){return aptMainLoop();}
 static bool pause_ready_visible(void){return gspHasGpuRight();}
 static u64 svcGetSystemTick(void){return frames*(SYSCLOCK_ARM11/60);}
-static bool cards_pause_save_start(void){return queued;}
+static unsigned playing, starts;
+static bool cards_play_pending(void){return playing!=0;}
+static bool cards_pause_save_start(void){assert(!playing);starts++;return queued;}
 static bool cards_pause_save_pending(void){return busy!=0;}
-static card_write_result cards_save_now(void){assert(frames>0);drained=true;busy=0;return result;}
+static card_write_result cards_save_now(void){assert(frames>0);drained=true;playing=busy=0;return result;}
 static void input_poll(void){polls++;}
 static void present(void *card,const char *note)
 {
  assert(aptMainLoop());
  if(!drained){
   assert(!refreshed && note==saving_postcard);
-  if(busy)busy--;
+  if(playing)playing--;else if(busy)busy--;
  }else{
   assert(refreshed==1);
   assert(result!=CARD_WRITE_FAILED || (note && strstr(note,"Check the SD card")));
@@ -462,6 +465,13 @@ static void refresh(void *card){assert(drained && !busy);refreshed++;}
 '''+function(ps1_pause.read_text(),'ps1_pause_save')+r'''
 int main(void)
 {
+ queued=true;playing=4;busy=3;close_on=100;
+ assert(ps1_pause_save(NULL,present,refresh));
+ assert(frames==8 && polls==7 && starts==1 && drained && refreshed==1);
+ frames=polls=refreshed=starts=0;playing=4;close_on=2;drained=false;
+ assert(!ps1_pause_save(NULL,present,refresh));
+ assert(frames==2 && polls==1 && !starts && drained && !playing && !refreshed);
+ frames=polls=refreshed=0;drained=false;
  queued=true;busy=5;close_on=100;
  assert(ps1_pause_save(NULL,present,refresh));
  assert(frames==6 && polls==5 && drained && refreshed==1);

@@ -80,7 +80,7 @@ static void legacy_touch_picker(void)
 int main(void)
 {
  cv_action_t a;bb_cd_svc=&svc;
- for(int i=BB_CONTROL_PAUSE;i<BB_CONTROL_ROWS;i++)profile.schema[i].nvalues=7;
+ for(int i=BB_CONTROL_PAUSE;i<BB_CONTROL_TOUCH;i++)profile.schema[i].nvalues=7;
  for(int model=0;model<2;model++) {
   g_new3ds=model;reopen();
   uint32_t m=v.ops->buttons(&v);

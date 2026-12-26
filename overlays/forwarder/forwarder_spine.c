@@ -4,6 +4,7 @@
 #include "forwarder_spine.h"
 #include "forwarder_banner.h"
 #include "spine_logo.h"
+#include "box_faces.h"
 #include "spine_direction.h"
 
 #define BB_MENU_TEXT_CONST
@@ -35,21 +36,26 @@ bool bb_forwarder_logo(uint16_t *strip, const char *system, const spine_logo_pix
 	if (!logo->data || !logo->w || !logo->h || logo->w > SPINE_LOGO_W || logo->h > SPINE_LOGO_H)
 		return false;
 	bool jewel = !strcmp(system, "ps1");
-	unsigned across = WIDTH - 6;
-	unsigned length = (jewel ? 11 : 22) * logo->w / logo->h;
-	if (!bb_spine_logo_readable(length, jewel ? 11 : 22) || length < 55)
+	bool scan = logo->publisher == BOX_SCAN_ART;
+	unsigned across = scan ? WIDTH : WIDTH - 6;
+	unsigned length = (scan ? WIDTH : jewel ? 11 : 22) * logo->w / logo->h;
+	if (!scan && (!bb_spine_logo_readable(length, jewel ? 11 : 22) || length < 55))
 		return false;
-	if (length > ROOM) {
-		across = across * ROOM / length;
-		length = ROOM;
+	unsigned room = scan ? LENGTH : ROOM;
+	if (length > room) {
+		across = across * room / length;
+		length = room;
 	}
-	if (across < 12)
-		return false;
+	if (!scan && across < 12) return false;
+	if (!across) across = 1;
+	if (!length) length = 1;
 	unsigned stride = 8;
 	while (stride < logo->w + 2u)
 		stride *= 2;
 	bool dark = logo->light >= 130;
-	stock(strip, jewel, dark);
+	if (scan) {
+		for (unsigned i = 0; i < WIDTH * LENGTH; i++) strip[i] = jewel ? 0x1083 : 0x1910;
+	} else stock(strip, jewel, dark);
 	const uint16_t *tile = (const uint16_t *)logo->data;
 	for (unsigned y = 0; y < length; ++y) {
 		unsigned sx = 1 + (2 * y + 1) * logo->w / (2 * length);

@@ -55,8 +55,11 @@ def build(system, claim_kib=None):
     out = ROOT / 'build' / 'systems' / system
     out.mkdir(parents=True, exist_ok=True)
     options, descriptors = make_parallelism(env)
+    cc_args = []
+    if env.get('BB_CCACHE', '1') != '0' and env.get('CCACHE_DIR'):
+        cc_args = [f'CC={ROOT}/tools/build/ccache-arm-gcc', f'CXX={ROOT}/tools/build/ccache-arm-g++']
     subprocess.run(['make', '-C', str(out), '-f', str(core / 'Makefile'), 'CORE_DIR=' + str(core),
-                    *cfg['MAKE'].split(), *options, 'all'], env=env, pass_fds=descriptors, check=True)
+                    *cfg['MAKE'].split(), *cc_args, *options, 'all'], env=env, pass_fds=descriptors, check=True)
     raw = out / (system + '.raw.o')
     blob = out / (system + '_core_blob.o')
     archive = out / cfg['ARCHIVE']
@@ -151,7 +154,10 @@ def build(system, claim_kib=None):
         if not re.fullmatch(r'[0-9xXa-fA-F() +*\t-]+', expr):
             sys.exit('unexpected JIT size expression: ' + expr)
         jit = eval(expr, {'__builtins__': {}}, {})
-    (out / 'jit-size.ld').write_text('__bb_%s_jit_bytes = %d;\n' % (system, jit))
+    jit_ld = out / 'jit-size.ld'
+    jit_text = '__bb_%s_jit_bytes = %d;\n' % (system, jit)
+    if not jit_ld.exists() or jit_ld.read_text() != jit_text:
+        jit_ld.write_text(jit_text)
 
 
 if __name__ == '__main__':

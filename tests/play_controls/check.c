@@ -6,6 +6,8 @@
 #include "gba_touch.h"
 #include "game_palette.h"
 #include "gba_settings.h"
+#include "bb_controls.h"
+extern bb_controls bb_active_controls;
 game_palette_t g_game_palette;
 input_contact_t input_contact(void) {return (input_contact_t){0};}
 void ui_play_draw(ui_play_controls *p) {p->draws++;}
@@ -49,55 +51,31 @@ static void adapter(void)
 {
  assert(control_schema_count==2);assert(!strcmp(control_schemas[0].system,"ps1") && !strcmp(control_schemas[1].system,"gba"));
  assert(control_schemas[1].describe==gba_touch_descriptor);
- control_descriptor_t found;assert(control_describe("gba",2,true,&found));
- assert(!strcmp(found.label,"Fast forward"));assert(!control_describe("missing",0,true,&found));
- assert(!control_describe("gba",6,true,&found));
- for(int model=0;model<2;model++) {
-  uint32_t keys[16]={0},ta=0,tb=0;gba_touch_settings=GBA_TOUCH_DEFAULT;
-  gba_touch_begin(keys,&ta,&tb,model,model);
-  assert(keys[8]==1u<<(model?18:16));assert(keys[0]==1u<<(model?19:17));
-  control_descriptor_t d;
-  for(unsigned i=0;i<6;i++) {if(i==4)continue;   /* frozen descriptor slot, no setting behind it */assert(gba_touch_descriptor(i,model,&d));assert(d.key && d.label && d.bindings && d.binding_count);}
-  assert(!gba_touch_descriptor(6,model,&d));
-  assert(gba_touch_descriptor(3,model,&d) && d.visible==(bool)model);
-  assert(gba_touch_step((input_contact_t){0})&GBA_TOUCH_DIRTY_EVENT);
-  for(int idle=0;idle<600;idle++)assert(!gba_touch_step((input_contact_t){0}));
-  unsigned edge=gba_touch_step((input_contact_t){30,90,true,true});
-  assert((edge&GBA_TOUCH_TOGGLE_EVENT) && !(edge&(GBA_TOUCH_HOLD_EVENT|GBA_TOUCH_REWIND_EVENT)));
-  assert(!(gba_touch_step((input_contact_t){30,90,true,false})&GBA_TOUCH_TOGGLE_EVENT));
-  assert(!(gba_touch_step((input_contact_t){100,230,true,false})&GBA_TOUCH_TOGGLE_EVENT));
-  assert(!(gba_touch_step((input_contact_t){30,90,true,false})&GBA_TOUCH_TOGGLE_EVENT));
-  gba_touch_step((input_contact_t){0});
-  unsigned events=gba_touch_step((input_contact_t){model?250:140,70,true,true});
-  assert(events&GBA_TOUCH_DIRTY_EVENT);assert(gba_touch_keys()==gba_touch_bit(model?2:0));
-  assert(!(gba_touch_keys()&(1u<<20)));
-  for(unsigned slot=0;slot<6;slot++)assert(!(gba_touch_bit(slot)&(1u<<20)));
-  gba_touch_step((input_contact_t){0});
-  for(int frame=0;frame<600;frame++)assert(!gba_touch_step((input_contact_t){0}));
-  gba_touch_reset();gba_touch_step((input_contact_t){30,90,true,false});assert(!gba_touch_keys());
- }
+ control_descriptor_t found;
+ assert(control_describe("gba",5,true,&found) && !strcmp(found.key,"show_fps"));
+
 }
-/* GBA's speed cells exist only where the pen panel draws them: "Detailed" keeps trunk's tap-the-screen-to-Pause */
-extern bool test_pen_panel;
-static void gba_pen_slots(void)
+/* What a new touch in the empty area does under each FPS setting (a bar of Faster and Rewind is always mapped). */
+static bool tap_pauses(int fps,bool newer)
 {
  uint32_t keys[16]={0},ta=0,tb=0;
- gba_touch_settings=(gba_touch_config){{-1,-1,-1,-1},0,2};
- test_pen_panel=true;
- gba_touch_begin_from_input(keys,&ta,&tb,false,true);
- gba_touch_step((input_contact_t){0});
- assert(gba_touch_step((input_contact_t){200,100,true,true})&GBA_TOUCH_MENU_EVENT);
- gba_touch_step((input_contact_t){0});
- gba_touch_settings.fps=0;
- gba_touch_begin_from_input(keys,&ta,&tb,false,true);
- gba_touch_step((input_contact_t){0});
- assert(!(gba_touch_step((input_contact_t){200,100,true,true})&GBA_TOUCH_MENU_EVENT));
- gba_touch_step((input_contact_t){0});
- test_pen_panel=false;
- gba_touch_begin_from_input(keys,&ta,&tb,false,true);
- gba_touch_step((input_contact_t){0});
- assert(gba_touch_step((input_contact_t){200,100,true,true})&GBA_TOUCH_MENU_EVENT);
- gba_touch_step((input_contact_t){0});
- puts("PASS: GBA speed cells only under the pen panel; Detailed and Clean keep tap-to-Pause");
+ gba_touch_settings.fps=fps;
+ gba_touch_begin_from_input(keys,&ta,&tb,newer,true);
+ gba_touch_dispatch((input_contact_t){0});
+ bool menu=gba_touch_dispatch((input_contact_t){200,100,true,true})&GBA_TOUCH_MENU_EVENT;
+ gba_touch_dispatch((input_contact_t){0});
+ return menu;
 }
-int main(void) {widget();adapter();gba_pen_slots();puts("PASS: Old/New/mirror geometry, capture priority, drag-out, release block, 600 idle frames, dirty edges and neutral descriptors");}
+static void detailed_tap(void)
+{
+ int *value=bb_active_controls.profile.value;
+ value[BB_CONTROL_TOUCH+4]=CV_RETRO_FF;value[BB_CONTROL_TOUCH+5]=CV_RETRO_REWIND;
+ for(int newer=0;newer<2;newer++) {
+  assert(tap_pauses(2,newer));
+  for(int i=0;i<4;i++)value[BB_CONTROL_TOUCH+i]=1;
+  assert(!tap_pauses(2,newer));   /* a mapped pad owns the touch */
+  for(int i=0;i<4;i++)value[BB_CONTROL_TOUCH+i]=0;
+ }
+ gba_touch_settings.fps=0;
+}
+int main(void) {widget();adapter();detailed_tap();puts("PASS: Old/New/mirror geometry, capture priority, drag-out, release block, 600 idle frames, dirty edges and neutral descriptors");}

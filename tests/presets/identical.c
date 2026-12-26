@@ -309,6 +309,17 @@ int main(int argc, char **argv)
 	}
 	quiet = false;
 	printf("PASS: %d New 3DS psxclock entries parsed (applied only with PSX3D_PS1_OVERCLOCK_PRESETS)\n", clocks);
+	// Regression for GitHub issue #20: Rising Zan (SLUS00829) disables GTE shortcuts on Old 3DS.
+	quiet = true;
+	g_new3ds = false;
+	identify("SLUS00829");
+	game_preset_options_t rz_old = game_capabilities();
+	assert(rz_old.gteregsunneeded == 0 && rz_old.nogteflags == 0);
+	g_new3ds = true;
+	game_preset_options_t rz_new = game_capabilities();
+	assert(rz_new.gteregsunneeded == -1 && rz_new.nogteflags == -1);
+	quiet = false;
+	puts("PASS: SLUS00829 (Rising Zan) disables gteregsunneeded and nogteflags on Old 3DS only");
 	precedence_checks(argv[4]);
 	index_limit_checks(argv[4]);
 	return 0;

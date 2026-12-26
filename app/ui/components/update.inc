@@ -38,3 +38,40 @@ static void update_progress_bottom(void *unused)
  else update_progress_top(NULL);
 #endif
 }
+
+#ifdef __3DS__
+BB_COLD_SIZE static BB_MENU_CODE void update_notes_r15_row(int i,void *ud,r15_row_view *out)
+{
+ const update_notes_view_t *v=ud;
+ out->label=v->notes->lines[i];
+}
+#else
+static void update_notes_card_row(int i,void *ud,ui_card_row_t *r)
+{
+ const update_notes_view_t *v=ud;
+ r->label=v->notes->lines[i];
+}
+#endif
+BB_COLD_SIZE static BB_MENU_CODE void update_notes_bottom(void *ud)
+{
+ update_notes_view_t *v=ud;
+#ifdef __3DS__
+ r15_bar_card_draw_cb(&v->list,v->header,update_notes_saves_lbl,NULL,(int)v->notes->count,-R15_ONE,update_notes_r15_row,v,update_notes_bar,UI_LOOK_TWO);
+#else
+ ui_card_t card={.title=v->header,.eyebrow_right=update_notes_saves_lbl};
+ ui_card_draw(&v->list,(int)v->notes->count,-UI_LOOK_ONE,update_notes_card_row,v,&card);
+ ui_bar_draw(update_notes_bar,UI_LOOK_TWO);
+#endif
+}
+BB_COLD_SIZE static BB_MENU_CODE void update_notes_box(void *ud)
+{
+ const update_notes_view_t *v=ud;
+ if(!v)return;
+ ui_desc_t desc={.type=update_notes_eyebrow_lbl,.text=v->top_title,.lines=UI_LOOK_ONE,.typed=true};
+ ui_desc_box(&desc);
+}
+BB_COLD_SIZE static BB_MENU_CODE void update_notes_top(void *ud)
+{
+ static const ui_destination scene BB_MENU_CONST = {.draw_top=ui_menu_top};
+ ui_destination_draw_top(&scene,update_notes_box,ud);
+}

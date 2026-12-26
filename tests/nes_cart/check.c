@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
+#include "../common/cart_unpacks.h"
 #include "nes_cart.h"
 #include "nes_header.h"
 
@@ -80,8 +81,28 @@ static void verify_size_fields(void)
 
 int main(void)
 {
+ const char *same="Same [USA].zip";
+ assert(recognized(same) && full_reads==0);
+ bb_content_id id=identify(same),again,legacy_id;
+ assert(bb_nes_cart_read(same,&again,&legacy_id,NULL,NULL,NULL,NULL,NULL));
+ assert(!strcmp(id.key,again.key) && full_reads==1);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ bb_nes_owner owner;
+ assert(bb_nes_cart_read_owned(same,&again,&legacy_id,NULL,NULL,NULL,&owner,NULL,NULL) && full_reads==1);
+#endif
+ bb_launch launch={.path=same,.id=id};
+ size_t bytes;
+ void *rom=bb_nes_read(&launch,&bytes,NULL,NULL);
+ assert(rom && full_reads==2);
+ free(rom);
+ replace_same_stamp(same);
+ again=identify(same);
+ assert(strcmp(id.key,again.key) && full_reads==3);
  verify_headers();
  verify_size_fields();
+ bb_content_id original = identify("Game [USA].nes"), copy = identify("Game [USA].zip"), different = identify("Other [Rev 1].zip");
+ assert(!strcmp(original.key, copy.key) && original.crc == copy.crc);
+ assert(strcmp(original.key, different.key) && original.crc != different.crc);
  assert(bb_nes_pal_name("cart (europe).NES") && bb_nes_pal_name("cart [e].nes"));
  assert(bb_nes_pal_name("cart (uK).nes") && bb_nes_pal_name("cart (Scandinavia).nes"));
  assert(!bb_nes_pal_name("(Europe)/cart.nes") && !bb_nes_pal_name("cart (USA, Europe).nes"));

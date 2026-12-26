@@ -97,8 +97,8 @@ enum {
 	R15_HOME_PAGE_MAX_ROWS = 6,
 	R15_SLOT_PILL_COUNT = 3,
 	R15_GAME_CARD_ROWS = 4,
-	R15_SETTINGS_VISIBLE_ROWS = 8,
-	R15_PAUSE_VISIBLE_ROWS = 8,
+	R15_SETTINGS_VISIBLE_ROWS = 7,
+	R15_PAUSE_VISIBLE_ROWS = 7,
 	R15_NOTES_TOOL_PENCIL = 0,
 	R15_NOTES_TOOL_ERASER = 1,
 	R15_DOODLE_TOOL_SOFT = 0,
@@ -167,13 +167,13 @@ enum {
 #define R15_SCR_Z_BADGE       0.35f
 #define R15_SCR_Z_TEXT        0.44f
 #define R15_SCR_DOODLE_RESERVE 34.0f  // the page's pencil (doodle.h) stands at the page's top-right: headers and slot pills keep this far clear of it while it shows
-#define R15_SCR_TITLE_FONT    0.56f
-#define R15_SCR_TITLE_MIN     0.44f
-#define R15_SCR_SUB_FONT      0.38f
-#define R15_SCR_ROW_FONT      0.48f
-#define R15_SCR_VAL_FONT      0.42f
-#define R15_SCR_PILL_FONT     0.40f
-#define R15_SCR_TAG_FONT      0.34f
+#define R15_SCR_TITLE_FONT    0.740f
+#define R15_SCR_TITLE_MIN     0.590f
+#define R15_SCR_SUB_FONT      0.536f
+#define R15_SCR_ROW_FONT      0.644f
+#define R15_SCR_VAL_FONT      0.590f
+#define R15_SCR_PILL_FONT     0.46f
+#define R15_SCR_TAG_FONT      0.33f
 #define R15_SCR_ACTION_BADGE_SZ   15.0f
 #define R15_SCR_ACTION_BADGE_FONT 0.34f
 #define R15_SCR_ACTION_GAP        6.0f
@@ -201,8 +201,8 @@ enum {
 #define R15_SCR_POPUP_PAD_X       14.0f
 #define R15_SCR_POPUP_TITLE_Y     10.0f
 #define R15_SCR_POPUP_RULE_Y      32.0f
-#define R15_SCR_POPUP_BODY_Y      38.0f
-#define R15_SCR_POPUP_BODY_STEP   13.0f
+#define R15_SCR_POPUP_BODY_Y      36.0f
+#define R15_SCR_POPUP_BODY_STEP   16.0f
 #define R15_SCR_POPUP_BODY_LINES  3
 #define R15_SCR_POPUP_BADGE_SZ    14.0f
 #define R15_SCR_POPUP_BADGE_PAD   6.0f
@@ -437,6 +437,11 @@ uint32_t r15_game_card_touch_dispatch(bool is_favorite, float x, float y,
 uint32_t r15_pause_touch_dispatch(bool can_load, bool rewind_available,
                                   bool fast_forward_active, bool has_cheats,
                                   float x, float y, int *rail_idx_out, int *row_hit_out);
+#define R15_SCOPE_HEIGHT 32.0f
+#define R15_SCOPE_GAP 4.0f
+#define R15_SCOPE_LEFT 0.43f
+#define R15_SCOPE_CHECK 12.0f
+int r15_scope_tabs(const char *,const char *,bool,bool,int,int);
 uint32_t r15_settings_touch_dispatch(const char *primary_label, bool can_clear,
                                      const char *clear_label, bool can_reset,
                                      float x, float y, int *row_hit_out);

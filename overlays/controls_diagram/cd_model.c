@@ -24,6 +24,11 @@ static unsigned neighbour(const cd_model *m,cd_input_kind dir)
  return best;
 }
 
+bool cd_top_edge(const cd_model *m)
+{
+ return !m->neutral && neighbour(m,CD_IN_UP)==m->focus;
+}
+
 static cd_out open_picker(cd_model *m)
 {
  const cd_target_t *t=&m->layout->t[m->focus];

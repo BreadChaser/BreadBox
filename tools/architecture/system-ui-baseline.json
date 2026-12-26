@@ -1,0 +1,379 @@
+{
+  "version": 1,
+  "note": "Shrinking baseline of legacy menu, dialog and player-string exceptions under systems/. Items are keyed by file and semantic key (never line numbers). The baseline may only shrink: remove cleaned items with system-ui-guard.py --update.",
+  "systems": {
+    "common": {
+      "systems/common/core_blob_load.inc": {
+        "ui-string:snprintf(error):Could not start the game SNES needs Luma3DS.": 1,
+        "ui-string:snprintf(error):Could not start the game The SNES core could not be loaded.": 1
+      },
+      "systems/common/retro_ctr.c": {
+        "dialog:ui_confirm_destructive": 3,
+        "dialog:ui_confirm_pick_n": 1,
+        "menu-model:bb_cheat_ops:bb_retro_ctr_cheats": 1,
+        "ui-string:bb_pause_notice:Not enough memory for this cheat, so it stays off.": 1,
+        "ui-string:snprintf(error):Could not read the save files. Keep them and check the SD card.": 1,
+        "ui-string:snprintf(error):Could not start the game Could not fit the cartridge in memory.": 2,
+        "ui-string:snprintf(error):Postcard load failed. Restart the game to continue.": 1,
+        "ui-string:snprintf(msg):This game's save is damaged. A copy from %s is in Backups.": 1,
+        "ui-string:speed_say:Could not save. Check the SD card before quitting.": 1,
+        "ui-string:speed_say:Enable Rewind in Settings first": 1,
+        "ui-string:speed_say:Rewound as far as it goes": 1,
+        "ui-string:ui_confirm_destructive:A Restore": 1,
+        "ui-string:ui_confirm_destructive:A Start empty": 1,
+        "ui-string:ui_confirm_destructive:A Start over": 1,
+        "ui-string:ui_confirm_destructive:B Back": 2,
+        "ui-string:ui_confirm_destructive:B Other choices": 1,
+        "ui-string:ui_confirm_destructive:Game clock problem": 1,
+        "ui-string:ui_confirm_destructive:Game save problem": 2,
+        "ui-string:ui_confirm_destructive:Start with an empty save instead? The damaged file stays on the SD card as .bad.": 1,
+        "ui-string:ui_confirm_destructive:The game's clock file is damaged. Start the clock over? The damaged file stays on the SD card as .bad.": 1,
+        "ui-string:ui_confirm_destructive:This game's save is damaged and has no good backup. Start with an empty save? The damaged file stays on the SD card as .bad.": 1
+      }
+    },
+    "gb": {
+      "systems/gb/gb_blob.c": {
+        "return-string:why:Could not start the game Game Boy games need Luma3DS (not available in an emulator).": 1,
+        "return-string:why:Could not start the game The Game Boy part of BreadBox could not be read. Reinstall BreadBox.": 1,
+        "return-string:why:Could not start the game The Game Boy part of BreadBox is from another version. Reinstall BreadBox.": 1,
+        "return-string:why:Could not start the game The Game Boy part of BreadBox is missing. Reinstall BreadBox.": 1
+      },
+      "systems/gb/gb_cart.c": {
+        "return-string:bb_gb_refusal:This cartridge uses hardware BreadBox doesn't support yet.": 1,
+        "return-string:bb_gb_refusal:This file is shorter than the game says. It may be damaged.": 1,
+        "ui-string:snprintf(error):Could not open the cartridge.": 1,
+        "ui-string:snprintf(error):Could not read the complete cartridge.": 1,
+        "ui-string:snprintf(error):Invalid Game Boy cartridge.": 1
+      },
+      "systems/gb/gb_retro.c": {
+        "return-string:bb_gb_source_label:This game": 1
+      },
+      "systems/gb/sys_gb.c": {
+        "pause-row:Fast forward": 1,
+        "pause-row:Rewind": 1,
+        "setting-row:buttons:Button mappings": 1,
+        "setting-row:cheats:Cheats": 1,
+        "setting-row:filter:Smoothing": 1,
+        "setting-row:palette:Palette": 1,
+        "setting-row:rewind:Rewind": 1,
+        "setting-row:screen_size:Screen size": 1,
+        "setting-row:show_fps:FPS counter": 1,
+        "system-name:Game Boy / Color": 1,
+        "system-short_name:GB / GBC": 1,
+        "ui-string:bb_pause_notice:Nothing to rewind yet. Play a little first.": 1,
+        "ui-string:bb_pause_notice:Rewind is off for this game. Turn it on in Settings.": 1,
+        "ui-string:snprintf(error):Could not fit the cartridge in memory.": 1
+      }
+    },
+    "gba": {
+      "systems/gba/components/gba.inc": {
+        "dialog:ui_help_panel": 1,
+        "dialog:ui_progress_draw": 1,
+        "ui-string:ui_help_panel:Left / Right: change \u00b7 X: inherit \u00b7 Y: reset this game": 1,
+        "ui-string:ui_progress_draw:Preparing GBA game": 1
+      },
+      "systems/gba/components/gba_settings_ui.inc": {
+        "dialog:ui_list_draw": 1
+      },
+      "systems/gba/gba.c": {
+        "dialog:bb_pause_confirm": 1,
+        "dialog:ui_confirm_destructive": 3,
+        "dialog:ui_confirm_pick_n": 1,
+        "dialog:video_present_vsync": 2,
+        "return-string:gba_error:Could not start the GBA game": 1,
+        "ui-string:bb_pause_confirm:Reset this game": 1,
+        "ui-string:bb_pause_confirm:Reset this game?": 1,
+        "ui-string:bb_pause_confirm:Use Game Boy Advance defaults for this game? Saves are kept.": 1,
+        "ui-string:message:Could not save. Check the SD card before quitting.": 1,
+        "ui-string:message:Enable Rewind in Settings first": 1,
+        "ui-string:message:Rewound as far as it goes": 1,
+        "ui-string:message:Touch controls are on. Tap MENU (top left) to pause. Change them in Settings.": 1,
+        "ui-string:message:Touch controls are on. Tap MENU (top right) to pause. Change them in Settings.": 1,
+        "ui-string:snprintf(error_text):Cartridge changed or is still being indexed. Rescan your collection and retry.": 1,
+        "ui-string:snprintf(error_text):Could not load the GBA game Try an uncompressed .gba file.": 1,
+        "ui-string:snprintf(error_text):Could not read this game's saves. Check the SD card.": 1,
+        "ui-string:snprintf(error_text):Not enough memory for the cartridge cache": 1,
+        "ui-string:snprintf(error_text):Not enough memory to show the GBA game": 1,
+        "ui-string:snprintf(error_text):Postcard load failed. Restart the game to continue.": 1,
+        "ui-string:snprintf(error_text):System memory is busy": 1,
+        "ui-string:snprintf(error_text):The GBA game stopped producing frames. Go to your collection and try another game.": 1,
+        "ui-string:snprintf(error_text):The latest save could not be written. Check the SD card and retry in your collection.": 1,
+        "ui-string:snprintf(msg):This game's save is damaged. A copy from %s is in Backups.": 1,
+        "ui-string:ui_confirm_destructive:A Restore": 1,
+        "ui-string:ui_confirm_destructive:A Start empty": 1,
+        "ui-string:ui_confirm_destructive:A Start over": 1,
+        "ui-string:ui_confirm_destructive:B Back": 2,
+        "ui-string:ui_confirm_destructive:B Other choices": 1,
+        "ui-string:ui_confirm_destructive:Game clock problem": 1,
+        "ui-string:ui_confirm_destructive:Game save problem": 2,
+        "ui-string:ui_confirm_destructive:Start with an empty save instead? The damaged file stays on the SD card as .bad.": 1,
+        "ui-string:ui_confirm_destructive:The game's clock file is damaged. Start the clock over? The damaged file stays on the SD card as .bad.": 1,
+        "ui-string:ui_confirm_destructive:This game's save is damaged and has no good backup. Start with an empty save? The damaged file stays on the SD card as .bad.": 1
+      },
+      "systems/gba/gba_bios_choice.c": {
+        "row-string:label:BIOS": 1,
+        "row-string:section:Compatibility": 1,
+        "setting-row:bios:BIOS": 1
+      },
+      "systems/gba/gba_cart.c": {
+        "return-string:gba_cart_error:Could not start the game Could not prepare the GBA game.": 1,
+        "return-string:gba_cart_error:Could not start the game Could not read the GBA game or write its cache file. Check the SD card.": 1,
+        "return-string:gba_cart_error:Could not start the game Encrypted ZIPs and .7z archives are not supported.": 1,
+        "return-string:gba_cart_error:Could not start the game The game inside this ZIP expands past 512 MiB. Check that it contains a GBA game.": 1,
+        "return-string:gba_cart_error:Could not start the game This ZIP contains multiple GBA games. Choose a ZIP with one .gba file.": 1,
+        "return-string:gba_cart_error:Could not start the game This ZIP is corrupt or could not be extracted completely.": 1,
+        "return-string:gba_cart_error:Could not start the game This cartridge switches between banks to use more than 32 MiB. BreadBox cannot run it yet.": 1,
+        "return-string:gba_cart_error:Could not start the game This file does not contain a valid GBA game.": 1
+      },
+      "systems/gba/gba_settings.c": {
+        "return-string:gba_settings_source:Source: Game Boy Advance defaults": 1,
+        "return-string:gba_settings_source:Source: This game": 1
+      },
+      "systems/gba/gba_settings_model.c": {
+        "menu-model:bb_settings_ops:bb_gba_settings": 1,
+        "row-string:label:Button mappings": 1,
+        "row-string:label:Cheats": 1,
+        "row-string:section:Cartridge": 1,
+        "row-string:section:Cheats": 1,
+        "row-string:section:Controls": 2,
+        "row-string:section:Picture": 2,
+        "row-string:section:Saves": 1
+      },
+      "systems/gba/gba_settings_ui.c": {
+        "return-string:gba_setting_label:FF keys": 1,
+        "return-string:gba_setting_label:LCD ghosting": 1,
+        "return-string:gba_setting_label:Rewind keys": 1,
+        "return-string:gba_setting_label:Screen size": 1,
+        "return-string:gba_setting_source:Source: All systems": 1
+      },
+      "systems/gba/gba_state_bios.c": {
+        "return-string:gba_state_bios_brief:Needs the GBA BIOS file it was made with.": 1,
+        "return-string:gba_state_bios_continue_text:Your Continue point was made with a GBA BIOS file that is not on the SD card now. Put that": 1,
+        "return-string:gba_state_bios_prepare:Not enough memory": 2,
+        "return-string:verdict_of:This save point was made with the GBA BIOS file. Put": 1
+      },
+      "systems/gba/sys_gba.c": {
+        "dialog:ui_confirm_pick_n": 3,
+        "pause-row:Fast forward": 1,
+        "pause-row:Rewind": 1,
+        "pause-row:Sunlight": 1,
+        "setting-row:color_correction:Color": 1,
+        "setting-row:frame_blend:LCD ghosting": 1,
+        "setting-row:rewind:Rewind": 1,
+        "setting-row:screen_size:Screen size": 1,
+        "setting-row:smoothing:Smoothing": 1,
+        "setting-row:solar:Sunlight": 1,
+        "system-name:Game Boy Advance": 1,
+        "system-short_name:GBA": 1,
+        "ui-string:bb_pause_notice:Nothing to rewind yet. Play a little first.": 1
+      },
+      "systems/gba/sys_gba_scan.c": {
+        "ui-string:snprintf(error):Could not identify cartridge": 1
+      }
+    },
+    "nds": {
+      "systems/nds/nds_run.c": {
+        "dialog:bb_pause_confirm": 1
+      },
+      "systems/nds/sys_nds.c": {
+        "setting-row:buttons:Button mappings": 1,
+        "setting-row:cheats:Cheats": 1,
+        "setting-row:filter:Smoothing": 1,
+        "setting-row:rewind:Rewind": 1,
+        "setting-row:screen_size:Screen size": 1,
+        "setting-row:show_fps:Show FPS": 1,
+        "system-name:Nintendo DS (test)": 1,
+        "system-short_name:NDS": 1
+      }
+    },
+    "nes": {
+      "systems/nes/nes_cart.c": {
+        "ui-string:snprintf(error):Invalid iNES cartridge": 1
+      },
+      "systems/nes/sys_nes.c": {
+        "pause-row:Fast forward": 1,
+        "pause-row:Rewind": 1,
+        "return-string:bb_retro_state_refusal:Postcard uses another NES region.": 1,
+        "return-string:bb_retro_state_refusal:This postcard uses another NES region. Change Region in the game's settings and reopen the game.": 1,
+        "setting-row:buttons:Button mappings": 1,
+        "setting-row:cheats:Cheats": 1,
+        "setting-row:filter:Smoothing": 1,
+        "setting-row:region:Region": 1,
+        "setting-row:rewind:Rewind": 1,
+        "setting-row:screen_size:Screen size": 1,
+        "setting-row:show_fps:FPS counter": 1,
+        "system-name:Nintendo Entertainment System": 1,
+        "system-short_name:NES": 1,
+        "ui-string:bb_pause_notice:Nothing to rewind yet. Play a little first.": 1,
+        "ui-string:bb_pause_notice:Rewind is off for this game. Turn it on in Settings.": 1,
+        "ui-string:snprintf(error):Could not read the save files. Keep them and check the SD card.": 1,
+        "ui-string:snprintf(error):Could not start the game Not enough memory for this NES cartridge.": 1
+      }
+    },
+    "ps1": {
+      "systems/ps1/card_question.c": {
+        "dialog:ui_confirm_choice": 1,
+        "dialog:ui_confirm_destructive": 3,
+        "dialog:ui_confirm_ok": 2,
+        "ui-string:emu_osd:Memory card put back from Backups": 1,
+        "ui-string:emu_osd_alert:Could not put the memory card back. Check the SD card.": 1,
+        "ui-string:emu_osd_alert:Memory card is not saved this time (it could not be read)": 1,
+        "ui-string:snprintf(msg):%.200s could not be read: not enough memory. Try again, or play without saving to it.": 1,
+        "ui-string:snprintf(msg):%.200s is damaged and has no good backup. Try again, or play with an empty card (the damaged file is kept).": 1,
+        "ui-string:snprintf(msg):%.200s is damaged. A copy from %s is in Backups.": 1,
+        "ui-string:snprintf(msg):%.200s is shared by every game, and this save slot has no copy of its own. Choose another memory card type in the game's settings.": 1,
+        "ui-string:ui_confirm_choice:A Try again": 1,
+        "ui-string:ui_confirm_choice:B Other choices": 1,
+        "ui-string:ui_confirm_choice:Memory card problem": 1,
+        "ui-string:ui_confirm_destructive:A Play without saving": 1,
+        "ui-string:ui_confirm_destructive:A Restore": 1,
+        "ui-string:ui_confirm_destructive:A Use an empty card": 2,
+        "ui-string:ui_confirm_destructive:B Other choices": 1,
+        "ui-string:ui_confirm_destructive:B Quit": 2,
+        "ui-string:ui_confirm_destructive:Memory card problem": 3,
+        "ui-string:ui_confirm_destructive:Play with an empty memory card instead? The damaged file stays on the SD card as .bad.": 1,
+        "ui-string:ui_confirm_destructive:Play with an empty memory card? The damaged file stays on the SD card as .bad.": 1,
+        "ui-string:ui_confirm_destructive:Play without saving to this memory card? Nothing the game saves on it is kept this time.": 1,
+        "ui-string:ui_confirm_ok:Memory card problem": 1
+      },
+      "systems/ps1/cards.c": {
+        "return-string:cards_backup_group:Memory card 1": 2,
+        "return-string:cards_backup_group:Memory card 2": 1,
+        "ui-string:emu_osd_alert:Could not keep a copy of the memory card as it is now": 1,
+        "ui-string:emu_osd_alert:Could not put that memory card back": 1,
+        "ui-string:emu_osd_alert:Could not save the memory card. Is the SD card full?": 1,
+        "ui-string:emu_osd_alert:Memory card file looks damaged and has no backup: loaded it as it is": 1,
+        "ui-string:emu_osd_alert:Memory card was damaged: loaded the backup, could not fix the file": 1,
+        "ui-string:emu_osd_alert:Memory card was damaged: restored the backup": 1,
+        "ui-string:emu_osd_alert:The game emptied the memory card: a copy of the old card is in Backups": 1
+      },
+      "systems/ps1/cheats.c": {
+        "menu-model:bb_cheat_ops:bb_legacy_cheats": 1,
+        "ui-string:snprintf(msg):Could not save the code": 1,
+        "ui-string:snprintf(msg):Not a GameShark code (8 + 4 hex digits)": 1
+      },
+      "systems/ps1/components/library.inc": {
+        "dialog:r15_draw_progress_screen": 1,
+        "dialog:ui_progress_draw": 1,
+        "ui-string:r15_draw_progress_screen:Finding your games": 1,
+        "ui-string:r15_draw_progress_screen:Still checking...": 1,
+        "ui-string:ui_progress_draw:B to skip": 1,
+        "ui-string:ui_progress_draw:Finding your games": 1,
+        "ui-string:ui_progress_draw:Still checking...": 1
+      },
+      "systems/ps1/components/savestates.inc": {
+        "dialog:r15_bar_card_draw_cb": 1,
+        "dialog:ui_list_draw": 1,
+        "ui-string:r15_bar_card_draw_cb:Auto-saves": 1,
+        "ui-string:r15_bar_card_draw_cb:BACKUPS": 1
+      },
+      "systems/ps1/emu.c": {
+        "dialog:ui_confirm_destructive_action": 1,
+        "dialog:ui_page_present": 1,
+        "return-string:emu_load_error:Could not start the game The disc could not be read.": 1,
+        "ui-string:emu_osd_alert:Could not keep a copy of the game as it is now": 2,
+        "ui-string:emu_osd_alert:Could not record which game owns these saves. Is the SD card full?": 1,
+        "ui-string:emu_osd_alert:Rewind failed: the game goes on from here": 2,
+        "ui-string:emu_osd_alert:Rewind failed: the game was restarted": 2,
+        "ui-string:menu_note:Nothing to rewind yet. Play a little first.": 1,
+        "ui-string:menu_note:Rewind is off for this game. Turn it on in Settings.": 1,
+        "ui-string:ui_confirm_destructive_action:Restart the game from the beginning. The game as it is now is kept in the backups.": 1
+      },
+      "systems/ps1/gpustereo.c": {
+        "ui-string:emu_osd:3D isn't available right now (not enough memory)": 1
+      },
+      "systems/ps1/library.c": {
+        "dialog:ui_page_present": 2
+      },
+      "systems/ps1/older_picker.inc": {
+        "dialog:ui_page_present": 1
+      },
+      "systems/ps1/ps1_bios.c": {
+        "ui-string:emu_osd_alert:BIOS search incomplete. Using Automatic.": 1,
+        "ui-string:emu_osd_alert:The BIOS you picked is not on the SD card. Using Automatic.": 1
+      },
+      "systems/ps1/ps1_button_states.c": {
+        "return-string:quick_run:Could not keep Undo": 1,
+        "return-string:quick_run:Undid load": 1
+      },
+      "systems/ps1/ps1_controls.c": {
+        "return-string:input_control_label:FF keys": 1,
+        "return-string:input_control_label:Rewind keys": 1,
+        "return-string:input_control_label:Touch bottom": 1,
+        "return-string:input_control_label:Touch right stick": 1,
+        "return-string:input_control_label:Touch top": 1,
+        "return-string:input_control_value:Fast fwd (hold)": 1,
+        "return-string:input_control_value:Fast fwd (toggle)": 1,
+        "return-string:input_control_value:Right stick": 1,
+        "return-string:input_controls_help:Map buttons to PS1 controls, turbo Circle/Cross, fast-forward toggle/hold or none. Change its hotkey pair or choose off. Hide removes a touch slot. Bind empty slots to show them. The touch screen accepts one contact at a time.": 1,
+        "return-string:input_controls_help:Map buttons to PS1 controls, turbo Circle/Cross, fast-forward toggle/hold, rewind hold or none. Change hotkey pairs or choose off. Enable Rewind in Settings first. Hide removes a touch slot. Bind empty slots to show them.": 1,
+        "return-string:input_controls_help:Map buttons to PS1 controls, turbo Circle/Cross, rewind hold or none. Change its hotkey pair or choose off. Enable Rewind in Settings first. Hide removes a touch slot. Bind empty slots to show them.": 1,
+        "return-string:input_controls_help:Map physical and touch buttons to PS1 controls, turbo Circle/Cross or none. Hide removes a touch slot. Bind empty slots to show them. The touch screen accepts one contact at a time. Touch controls can be changed in Settings.": 1,
+        "return-string:input_ps1_name:Fast forward (hold)": 1,
+        "return-string:input_ps1_name:Fast forward (toggle)": 1,
+        "return-string:input_ps1_name:Rewind (hold)": 1,
+        "return-string:input_ps1_name:Turbo Circle": 1,
+        "return-string:input_ps1_name:Turbo Cross": 1
+      },
+      "systems/ps1/ps1_launch_route.c": {
+        "dialog:ui_confirm_ok": 2,
+        "ui-string:ui_confirm_ok:Could not start the game": 1,
+        "ui-string:ui_confirm_ok:Start the game again": 1,
+        "ui-string:ui_confirm_ok:The older copy of this game's saves is back. Start the game again to play it with its own settings.": 1,
+        "ui-string:ui_confirm_ok:This game's save folder could not be checked. Its saves stay on your SD card as they are.": 1
+      },
+      "systems/ps1/ps1_settings_ui.c": {
+        "dialog:ui_confirm_destructive_action": 1,
+        "menu-model:bb_settings_ops:bb_ps1_settings": 1,
+        "return-string:row_value:Real 3D (experimental)": 1,
+        "return-string:row_value:Screen depth": 1,
+        "return-string:screen_note:This game has no widescreen fix.": 1,
+        "return-string:screen_note:Widescreen can slow this game.": 1,
+        "return-string:screen_note:Widescreen slows this game a lot.": 1,
+        "ui-string:ui_confirm_destructive_action:A Reset to recommended": 1,
+        "ui-string:ui_confirm_destructive_action:Remove this game's changes to the Advanced options. Its tested settings apply again; Display, Controls and Saves are kept.": 1,
+        "ui-string:ui_confirm_destructive_action:Reset to recommended?": 1
+      },
+      "systems/ps1/savestates.c": {
+        "dialog:ui_confirm_ok": 3,
+        "dialog:ui_page_present": 2,
+        "return-string:repair_loaded_backup:That save was damaged: loaded its backup and repaired the file": 1,
+        "return-string:repair_loaded_backup:That save was damaged: loaded its backup, could not fix the file": 1,
+        "return-string:states_load_expected:Not enough memory to load a postcard": 1,
+        "return-string:states_load_expected:Postcard %d is empty": 1,
+        "return-string:states_load_expected:That postcard changed. Open Load again to see it.": 3,
+        "return-string:states_load_expected:That postcard is gone": 1,
+        "return-string:states_load_expected:That save is damaged and has no good backup": 1,
+        "return-string:states_load_expected:That save is damaged: the game was restarted": 1,
+        "return-string:states_load_expected:That save is for a disc that is not part of this game here": 1,
+        "return-string:states_load_expected:That save is from an incompatible version": 1
+      },
+      "systems/ps1/sys_ps1.c": {
+        "setting-row:controller:Analog controller": 1,
+        "setting-row:smooth:Smoothing": 1,
+        "setting-row:stretch:Stretch": 1,
+        "system-name:PlayStation": 1,
+        "system-short_name:PS1": 1,
+        "ui-string:snprintf(error):Could not start Memory isn't ready yet": 1
+      }
+    },
+    "snes": {
+      "systems/snes/snes_cheat_menu.c": {
+        "return-string:bb_cheats_snes_note:Code not supported": 1
+      },
+      "systems/snes/snes_cheat_pause.c": {
+        "menu-model:bb_cheat_ops:bb_snes_cheat_pause": 1
+      },
+      "systems/snes/sys_snes.c": {
+        "pause-row:Fast forward": 1,
+        "pause-row:Rewind": 1,
+        "setting-row:rewind:Rewind": 1,
+        "system-name:Super Nintendo": 1,
+        "system-short_name:SNES": 1,
+        "ui-string:bb_pause_notice:Nothing to rewind yet. Play a little first.": 1,
+        "ui-string:bb_pause_notice:Rewind is off for this game. Turn it on in Settings.": 1,
+        "ui-string:snprintf(error):Could not read the SNES cartridge.": 1
+      }
+    }
+  }
+}

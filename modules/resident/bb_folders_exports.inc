@@ -607,7 +607,7 @@ BB_FOLDER_VOID(void, bbp_launch_begin,
 BB_FOLDER_VALUE(int, bbp_launch_verified,
     (const char *folder, int result, unsigned number, uint32_t generation),
     (folder, result, number, generation))
-BB_FOLDER_VOID(void, bbp_launch_end,
+BB_FOLDER_VALUE(const char *, bbp_launch_end,
     (void),
     ())
 BB_FOLDER_VOID(void, bbp_continue_toss_recover,

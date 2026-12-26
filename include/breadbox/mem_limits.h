@@ -69,9 +69,9 @@ static inline uint32_t bb_mem_spare_kib(uint32_t free_kib, uint32_t need_kib, ui
 }
 
 /* Menu box-art & spine preload budgets per memory tier (all released on game launch).
- * Old Standard (19 MiB linear) keeps the exact legacy caps; New 3DS (24 MiB linear) and
- * Old Extended (80/96 MiB -> 29.7-32 MiB linear) expand resident cache capacity and
- * neighbor preloading while keeping more non-art linear headroom than Old Standard. */
+ * Old Standard (19 MiB linear) keeps the exact legacy caps; Old Extended (80/96 MiB -> 29.7-32 MiB linear)
+ * and New 3DS (124/178 MiB -> 32 MiB linear) expand resident cache capacity and neighbor preloading while
+ * keeping more non-art linear headroom than Old Standard (14,208 KiB). */
 typedef struct {
 	uint16_t cover_slots;          /* full-size 256x256 RGB565 cover textures (128 KiB linear each) */
 	uint16_t thumb_slots;          /* small 64x64 RGB565 cover textures (8 KiB linear each) */
@@ -95,18 +95,25 @@ typedef struct {
 #define BB_ART_THUMB_KIB 8u
 #define BB_ART_SPINE_KIB 32u
 
-/* Minimum linear pool sizes required to unlock medium (New / 72 MiB) and full (80/96 MiB) budgets. */
+/* Minimum linear pool sizes required to unlock medium (72 MiB / ~24 MiB), extended (80/96 MiB), and full New 3DS (32 MiB) budgets. */
 #define BB_ART_LINEAR_MED_MIN_KIB (23u * 1024u)
 #define BB_ART_LINEAR_HIGH_MIN_KIB (28u * 1024u)
+#define BB_ART_LINEAR_NEW_MIN_KIB (31u * 1024u)
+
+/* Medium step-down budget for ~24 MiB linear pools (Old 3DS 72 MiB extended mode, or degraded New 3DS):
+ * 40*128 + 96*8 + 8*128 + 48*32 = 8,448 KiB (8.25 MiB). */
+static const bb_art_preload_budget bb_art_preload_budget_med = {
+	40u, 96u, 8u, 48u, 5u, 4u, 88u
+};
 
 static const bb_art_preload_budget bb_art_preload_budgets[BB_MEM_TIERS] = {
 	/* BB_MEM_OLD_STANDARD (19 MiB linear): 24*128 + 40*8 + 6*128 + 34*32 = 5,248 KiB (5.125 MiB) */
 	{ BB_ART_COVER_SLOTS_STD, BB_ART_THUMB_SLOTS_STD, BB_ART_POOL_BUFFERS_STD,
 	  BB_ART_SPINE_SLOTS_STD, BB_ART_SHELF_REACH_STD, BB_ART_LIST_REACH_STD, BB_ART_STALE_CLOCK_STD },
-	/* BB_MEM_OLD_EXTENDED (80/96 MiB -> 29.7-32 MiB linear): 64*128 + 160*8 + 12*128 + 68*32 = 13,184 KiB (12.875 MiB) */
-	{ 64u, 160u, 12u, 68u, 8u, 6u, 136u },
-	/* BB_MEM_NEW (24 MiB linear): 40*128 + 96*8 + 8*128 + 48*32 = 8,448 KiB (8.25 MiB) */
-	{ 40u, 96u, 8u, 48u, 5u, 4u, 88u },
+	/* BB_MEM_OLD_EXTENDED (80/96 MiB -> 29.7-32 MiB linear): 72*128 + 160*8 + 12*128 + 68*32 = 14,208 KiB (13.875 MiB) */
+	{ 72u, 160u, 12u, 68u, 10u, 6u, 168u },
+	/* BB_MEM_NEW (124/178 MiB -> 32 MiB linear): 80*128 + 160*8 + 12*128 + 68*32 = 15,232 KiB (14.875 MiB) */
+	{ 80u, 160u, 12u, 68u, 10u, 8u, 168u },
 };
 
 static inline uint32_t bb_art_preload_linear_kib(const bb_art_preload_budget *b)
@@ -126,15 +133,12 @@ static inline bb_art_preload_budget bb_art_preload_budget_for(const bb_mem_limit
 {
 	if (!limits || limits->tier == BB_MEM_OLD_STANDARD)
 		return bb_art_preload_budgets[BB_MEM_OLD_STANDARD];
-	if (limits->tier == BB_MEM_OLD_EXTENDED) {
-		if (limits->linear_pool_kib >= BB_ART_LINEAR_HIGH_MIN_KIB)
-			return bb_art_preload_budgets[BB_MEM_OLD_EXTENDED];
-		if (limits->linear_pool_kib >= BB_ART_LINEAR_MED_MIN_KIB)
-			return bb_art_preload_budgets[BB_MEM_NEW];
-		return bb_art_preload_budgets[BB_MEM_OLD_STANDARD];
-	}
-	return limits->linear_pool_kib >= BB_ART_LINEAR_MED_MIN_KIB
-		? bb_art_preload_budgets[BB_MEM_NEW]
-		: bb_art_preload_budgets[BB_MEM_OLD_STANDARD];
+	if (limits->tier == BB_MEM_NEW && limits->linear_pool_kib >= BB_ART_LINEAR_NEW_MIN_KIB)
+		return bb_art_preload_budgets[BB_MEM_NEW];
+	if (limits->linear_pool_kib >= BB_ART_LINEAR_HIGH_MIN_KIB)
+		return bb_art_preload_budgets[BB_MEM_OLD_EXTENDED];
+	if (limits->linear_pool_kib >= BB_ART_LINEAR_MED_MIN_KIB)
+		return bb_art_preload_budget_med;
+	return bb_art_preload_budgets[BB_MEM_OLD_STANDARD];
 }
 #endif

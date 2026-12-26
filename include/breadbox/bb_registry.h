@@ -32,6 +32,7 @@ bool bb_session_resume_requested(void);
 void bb_system_resume(const char *path, bool enabled);
 const char *bb_session_title(void);
 int bb_system_total(void);
+int bb_system_total_shown(void);   /* the number a screen prints: grows only until the library has settled (bb_session.c) */
 int bb_system_library_count(const bb_system_t *s);
 void bb_system_counts(char *out, size_t cap);
 

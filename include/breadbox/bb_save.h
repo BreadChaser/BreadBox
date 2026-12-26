@@ -2,6 +2,7 @@
  * only immutable snapshots reach the asynchronous file writer. GPL-2.0-or-later. */
 #ifndef BB_SAVE_H
 #define BB_SAVE_H
+#include "audio_boost.h"
 #include "bb_progress_build.h"
 #include "bb_system.h"
 #include "bb_slots.h"
@@ -315,5 +316,11 @@ void bbp_session_drained(void) __attribute__((weak));
 #else
 #define BB_SLOTS_DRAINED() ((void)0)
 #define BB_SLOTS_SESSION_RELEASE() ((void)0)
+#endif
+#if defined(BB_EXPERIMENTAL_NDS) && BB_EXPERIMENTAL_NDS
+#define BB_SAVE_MAX_RAM (8*1024*1024)
+bool bb_save_resize_battery(void);
+#else
+#define BB_SAVE_MAX_RAM (1024*1024)
 #endif
 #endif

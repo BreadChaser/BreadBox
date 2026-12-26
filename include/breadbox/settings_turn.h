@@ -6,6 +6,7 @@ bool aptShouldClose(void);
 bool gspHasGpuRight(void);
 
 #ifdef __3DS__
+void bb_settings_watch_read(int *stop);
 bool bb_settings_visible(void);
 bool bb_settings_turn(void);
 #else

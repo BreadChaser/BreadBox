@@ -1,7 +1,7 @@
 #define _DEFAULT_SOURCE
-/* Regression test for size-trusted index walks (BBI8):
+/* Regression test for size-trusted index walks (BBI9):
  * - warm boot with unchanged files opens ZERO game files and reuses every cached entry;
- * - old-format BBI7 cache is treated as uncached (full walk, no stale publication, rewrites BBI8);
+ * - old-format BBI8 cache is treated as uncached (full walk, no stale publication, rewrites BBI9);
  * - Hold-Y (refresh=true) re-probes every file;
  * - added, deleted, grown, shrank, and folder-renamed retail-named games are handled cleanly. */
 #include "bb_index.h"
@@ -77,7 +77,7 @@ int main(int argc, char **argv)
         assert(bb_index_test_last_probed() == 0 && bb_index_test_last_reused() == 4);
         assert(__atomic_load_n(&probe_calls, __ATOMIC_ACQUIRE) == 0);
         assert(__atomic_load_n(&rom_opens, __ATOMIC_ACQUIRE) == 0);
-    } else if (!strcmp(mode, "old-bbi7")) {
+    } else if (!strcmp(mode, "old-bbi8")) {
         bb_index_start("retail", false);
         wait_done();
         assert(bb_index_status() == BB_INDEX_COMPLETE && bb_index_complete());
@@ -87,7 +87,7 @@ int main(int argc, char **argv)
         FILE *f = __real_fopen("trust-index", "rb");
         assert(f);
         char magic[4] = {0};
-        assert(fread(magic, 1, 4, f) == 4 && !memcmp(magic, "BBI8", 4));
+        assert(fread(magic, 1, 4, f) == 4 && !memcmp(magic, "BBI9", 4));
         fclose(f);
     } else if (!strcmp(mode, "hold-y")) {
         bb_index_start("retail", true);

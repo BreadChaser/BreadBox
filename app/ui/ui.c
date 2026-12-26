@@ -41,7 +41,7 @@ static C2D_TextBuf textbuf;
 
 void ui_init(void)
 {
-	textbuf = C2D_TextBufNew(8192);
+	ui_c2d_shrink(); textbuf = C2D_TextBufNew(UI_C2D_TEXT_GLYPHS);
 }
 
 void ui_exit(void)
@@ -683,7 +683,7 @@ void ui_help_panel(float y0, const char *title, const char *impact, const char *
 			C2D_TextOptimize(&t);
 			C2D_DrawText(&t, C2D_WithColor | C2D_WordWrap, 24 + dx, y, 0.82f, 0.4f, 0.4f,
 				th->help_text, 352.0f);
-		}
+		} else ui_c2d_check_full(textbuf, UI_C2D_TEXT_GLYPHS);
 	}
 }
 
@@ -695,13 +695,6 @@ void ui_help_panel(float y0, const char *title, const char *impact, const char *
 // theme's highlight colour, no button letters. B is always leftmost, A
 // rightmost; physical presses light the matching tab. Colours come from the
 // theme exactly as the UI mock's barTokensFor() derives them.
-
-
-
-
-
-
-
 static float text_width(float size, const char *s) { return ui_text_width(NULL, size, s); }
 
 /* Measured widths, kept: a card asks for the same few (its title, its rows) every frame. A font
@@ -1124,6 +1117,7 @@ void ui_bar_draw(const ui_button_t *b, int n)
 		u32 c = main || lit ? ink_main : ink;
 		bar_cell(bar_icon_of(p), p->key, words ? look_bar_label(p) : NULL, cx, w, c, face, p->on);
 	}
+	ui_c2d_check_full(textbuf, UI_C2D_TEXT_GLYPHS);
 }
 
 // Tabs (the room's places): the bar's look, the given order, one tab raised.
@@ -1149,6 +1143,7 @@ static void tabs_draw(const ui_button_t *b, int n, int lit, bool icons_only)
 		(void)icons_only;
 		bar_cell(b[i].icon, b[i].key, theme_is_room() ? NULL : b[i].label ? b[i].label : "", cx, w, c, on ? main_face : strip, b[i].on);
 	}
+	ui_c2d_check_full(textbuf, UI_C2D_TEXT_GLYPHS);
 }
 
 void ui_tabs_draw(const ui_button_t *b, int n, int lit) { tabs_draw(b, n, lit, false); }

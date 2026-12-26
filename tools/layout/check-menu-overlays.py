@@ -202,6 +202,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('candidate', help='Candidate BreadBox.elf')
     ap.add_argument('--reference', help='Reference trunk/baseline ELF for byte-identical hot code and gpSP/JIT checks')
+    ap.add_argument('--pins', type=Path, default=ROOT / 'tools/layout/data-pins.json')
     args = ap.parse_args()
 
     cand = Path(args.candidate)
@@ -215,7 +216,9 @@ def main():
     app_range, ov_range = mo.check_va_disjoint(manifests, str(cand))
     print(f'VA-disjoint gate PASS: app+arena [{app_range[0]:#x}, {app_range[1]:#x}), '
           f'overlay-slot [{ov_range[0]:#x}, {ov_range[1]:#x}), '
-          f'resident-modules {[(m["name"], hex(mo.spec_layout(m)[1]), hex(mo.spec_layout(m)[1] + mo.spec_layout(m)[3])) for m in manifests if m.get("kind") == "resident"]}')
+          f'resident-modules {[(m["name"], hex(mo.spec_layout(m)[1]), hex(mo.spec_layout(m)[1] + mo.spec_layout(m)[3])) for m in manifests if m.get("kind") == "resident"]}, '
+          f'home-images {[(m["name"], hex(mo.spec_layout(m)[1]), hex(mo.spec_layout(m)[1] + mo.spec_layout(m)[3])) for m in manifests if m.get("kind") == "home"]}, '
+          f'ingame-images {[(m["name"], hex(mo.spec_layout(m)[1]), hex(mo.spec_layout(m)[1] + mo.spec_layout(m)[3])) for m in manifests if m.get("kind") == "ingame"]}')
 
     cl = load_mod('core_loadable', ROOT / 'tools/build/core-loadable.py')
     cand_syms = symbols(cand)
@@ -244,7 +247,7 @@ def main():
 
     # 2. Check data pins / fixed windows (shipping profile; skipped if NES is linked)
     cdp = load_mod('check_data_pins', ROOT / 'tools/layout/check-data-pins.py')
-    pins = json.loads((ROOT / 'tools/layout/data-pins.json').read_text())
+    pins = json.loads(args.pins.read_text())
     if not cdp.optional_systems(str(cand)):
         pin_errors = list(cdp.check(cand, pins))
         if pin_errors:

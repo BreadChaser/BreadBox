@@ -2,10 +2,12 @@
 // and the selected game's two facts. components/shelf_card.inc draws them and the row's bars
 // from the same geometry. Only letters that have games get a tab, so every tab goes somewhere.
 #include <math.h>
+#include <string.h>
 #include <time.h>
 #include "playlog.h"
 #include <citro2d.h>
 #include "shelf.h"
+#include "collection_search.h"
 #include "ui.h"
 #include "libui.h"
 #include "ui_style.h"
@@ -129,7 +131,7 @@ static BB_MENU_CODE void shelf_card_slots(const shelf_box *b, bool occ[R15_SLOT_
 static const ui_button_t shelf_wall_bar[] = {
  { KEY_A, "Open", UI_ICON_OPEN, false },
  { KEY_X, "Sort", UI_ICON_SORT, false },
- { KEY_Y, "Rescan", UI_ICON_RESCAN, false },
+ { KEY_Y, "Hold Y", UI_ICON_RESCAN, false },
  { KEY_B, "Back", UI_ICON_BACK, false },
 };
 #define SHELF_WALL_BUTTONS ((int)(sizeof(shelf_wall_bar) / sizeof(shelf_wall_bar[0])))
@@ -143,6 +145,10 @@ typedef struct {
 static void shelf_wall_row(int index, void *ud, r15_row_view *out)
 {
  shelf_wall_ctx *ctx = (shelf_wall_ctx *)ud;
+ if (ctx->v->total >= SEARCH_MIN_GAMES && index-- == 0) {
+  *out = (r15_row_view){search_label(), "", false, false, false};
+  return;
+ }
  const shelf_row *row = &ctx->v->rows[index];
  char *val = ctx->val[index % R15_LIST_MAX_VISIBLE];
  if (row->n > 0) snprintf(val, sizeof(ctx->val[0]), "%d >", row->n);
@@ -327,9 +333,11 @@ BB_MENU_CODE u32 shelf_r15_touch(shelf_view *v, u32 k, void (*draw_top)(void *))
   // The wall: the rail's buttons and the shelves' rows. A held finger never lands here - only the
   // tap edge does - so focusing a row on touch happens once, and a held touch counts for Rescan only.
   bool fresh = v->notice && v->notice[0] && v->t - v->notice_t < UI_LOOK_NOTICE_TIME;
-  int before = v->hsel;
-  u32 rk = r15_bar_card_touch(shelf_wall_bar, SHELF_WALL_BUTTONS, fresh, v->nrows, &v->hsel, k);
-  if (v->hsel != before) sfx_play(SFX_MOVE);
+  int before = search_wall_index(v), index = before;
+  u32 rk = r15_bar_card_touch(shelf_wall_bar, SHELF_WALL_BUTTONS, fresh,
+                              v->nrows + (v->total >= SEARCH_MIN_GAMES), &index, k);
+  search_wall_focus(v, index);
+  if (index != before) sfx_play(SFX_MOVE);
   return rk;
  }
  const shelf_row *row = &v->rows[v->row];

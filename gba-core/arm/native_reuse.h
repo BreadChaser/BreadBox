@@ -64,13 +64,21 @@ u32 gba_reuse_verify_budget(void)
 }
 #endif
 
+#if RETAIN_RAM_JIT
+static void *retain_or_template_alloc(u32 size) __attribute__((malloc, noipa));
+#endif
+
 static REUSE_TEXT void *reuse_pool_alloc(u32 size)
 {
 #ifdef BB_VERIFY_NATIVE_REUSE
   if (gba_reuse_verify_refuse_above && size > gba_reuse_verify_refuse_above)
     return NULL;
 #endif
+#if RETAIN_RAM_JIT
+  return retain_or_template_alloc(size);
+#else
   return malloc(size);
+#endif
 }
 
 static REUSE_TEXT void reuse_clear(void)
@@ -191,12 +199,14 @@ static REUSE_TEXT struct reuse_entry *reuse_allocate(u32 size, u32 pc_mode, u32 
   return entry;
 }
 
+/* Canonical IWRAM only. Its fetch costs are fixed and its tags and bytes
+ * have contiguous spans. */
+#define REUSE_ELIGIBLE(pc) ((pc) >= 0x03000000 && (pc) < 0x03007ff0 && \
+                           !translation_gate_targets && cheat_master_hook == ~0U)
+
 static REUSE_TEXT bool reuse_eligible(u32 pc)
 {
-  /* Canonical IWRAM only. Its instruction fetch costs are fixed, and
-   * within a page the tag and byte spans are contiguous. */
-  return pc >= 0x03000000 && pc < 0x03007ff0 &&
-         !translation_gate_targets && cheat_master_hook == ~0U;
+  return REUSE_ELIGIBLE(pc);
 }
 
 static inline block_data_type *reuse_scratch(void)
@@ -268,11 +278,78 @@ static REUSE_TEXT void reuse_remember(u32 pc, u32 end, bool thumb, const u8 *add
     cycles[i] = scratch[i].update_cycles;
 }
 
+#if STABLE_RAM_JIT
+/* Templates and their native spans are word-aligned. Compare four words
+ * together so unchanged code takes one loop branch per 16 bytes. */
+static inline __attribute__((always_inline)) bool reuse_equal_words(const u8 *destination,
+                                                                   const u8 *source, u32 bytes)
+{
+  const u32 *a = (const u32 *)destination, *b = (const u32 *)source;
+  while (bytes >= 16) {
+    if ((a[0] ^ b[0]) | (a[1] ^ b[1]) | (a[2] ^ b[2]) | (a[3] ^ b[3]))
+      return false;
+    a += 4;
+    b += 4;
+    bytes -= 16;
+  }
+  for (u32 i = 0; i < bytes / 4; ++i)
+    if (a[i] != b[i])
+      return false;
+  return true;
+}
+
+static __attribute__((section(".sys.gba.text.reuse_copy_native"), optimize("Os"), noipa))
+void reuse_copy_native(u8 *address, const u8 *saved, const struct reuse_entry *entry)
+{
+  u32 start = 0;
+  for (unsigned i = 0; i < entry->exit_count; i++) {
+    u32 branch = entry->exits[i].offset;
+    if (branch < start || branch >= entry->native_size || branch % sizeof(u32) ||
+        entry->native_size - branch < sizeof(u32)) {
+      memcpy(address, saved, entry->native_size);
+      ram_jit_written = true;
+      return;
+    }
+    if (ram_jit_written || !reuse_equal_words(address + start, saved + start, branch - start)) {
+      memcpy(address + start, saved + start, branch - start);
+      ram_jit_written = true;
+    }
+    /* The deferred linker writes the target. Until then its condition and
+     * opcode are the only bits that need to match the saved template. */
+    if ((address32(address, branch) ^ address32(saved, branch)) & 0xff000000u) {
+      address32(address, branch) = address32(saved, branch);
+      ram_jit_written = true;
+    }
+    start = branch + sizeof(u32);
+  }
+  if (ram_jit_written || !reuse_equal_words(address + start, saved + start, entry->native_size - start)) {
+    memcpy(address + start, saved + start, entry->native_size - start);
+    ram_jit_written = true;
+  }
+  if (stable_ram_end == address)
+    stable_ram_end += entry->native_size;
+}
+#endif
+
+#if RETAIN_RAM_JIT
+#define reuse_defer_exit defer_external_exit_inline
+#else
+#define reuse_defer_exit defer_external_exit
+#endif
+
 static REUSE_TEXT bool reuse_publish(u32 pc, bool thumb, const struct reuse_entry *entry)
 {
   u8 *address = ram_translation_ptr;
   const u8 *saved = (const u8 *)(entry->exits + entry->exit_count);
+#if STABLE_RAM_JIT
+  reuse_copy_native(address, saved, entry);
+#ifdef _3DS
+  /* Keep the remaining functions at their reviewed cache offsets. */
+  __asm__ volatile("nop");
+#endif
+#else
   memcpy(address, saved, entry->native_size);
+#endif
   u32 start = pc & 0x7fff;
   unsigned width = thumb ? 2 : 4;
   u32 instructions = entry->source_size / width;
@@ -298,7 +375,7 @@ static REUSE_TEXT bool reuse_publish(u32 pc, bool thumb, const struct reuse_entr
   iwram_code_min = MIN(start, iwram_code_min);
   iwram_code_max = MAX(start + entry->source_size - width, iwram_code_max);
   for (unsigned i = 0; i < entry->exit_count; i++) {
-    if (!defer_external_exit(address + entry->exits[i].offset, entry->exits[i].target, thumb))
+    if (!reuse_defer_exit(address + entry->exits[i].offset, entry->exits[i].target, thumb))
       return false;
   }
   ram_translation_ptr += entry->native_size;
@@ -307,8 +384,8 @@ static REUSE_TEXT bool reuse_publish(u32 pc, bool thumb, const struct reuse_entr
 
 /* A miss scans again only while reuse is active, keeping the ordinary
  * emitter unchanged. Use exactly its block-ending rules without writing tags. */
-#define reuse_scan(type)                                                      \
-static REUSE_TEXT u32 reuse_scan_##type(u32 pc)                                           \
+#define reuse_scan(type, name, text)                                                      \
+static text u32 name(u32 pc)                                           \
 {                                                                             \
   u32 opcode = 0, last_opcode, condition, branch_target;                        \
   u32 block_end_pc = pc, block_exit_position = 0;                              \
@@ -321,8 +398,8 @@ static REUSE_TEXT u32 reuse_scan_##type(u32 pc)                                 
   return block_end_pc;                                                        \
 }
 
-reuse_scan(arm)
-reuse_scan(thumb)
+reuse_scan(arm, reuse_scan_arm, REUSE_TEXT)
+reuse_scan(thumb, reuse_scan_thumb, REUSE_TEXT)
 
 #ifdef BB_VERIFY_NATIVE_REUSE
 static REUSE_TEXT bool reuse_verify(u32 pc, bool thumb, const struct reuse_entry *entry)
@@ -416,8 +493,15 @@ reuse_builder(thumb, true)
 
 /* Entered from the translators while reuse is active; their nested calls
  * from here must translate normally. */
+#if defined(_3DS) && RETAIN_RAM_JIT
+/* Preserve the qualified template entry order even when the retained
+ * dispatcher adds references to these two fallbacks. */
+#define REUSE_ENTRY_TEXT(type) __attribute__((section(".gba_reuse.entry." #type), optimize("Os")))
+#else
+#define REUSE_ENTRY_TEXT(type) REUSE_TEXT
+#endif
 #define reuse_entry_point(type)                                              \
-static REUSE_TEXT bool __attribute__((noipa)) reuse_build_##type(u32 pc)      \
+static REUSE_ENTRY_TEXT(type) bool __attribute__((noipa)) reuse_build_##type(u32 pc)      \
 {                                                                             \
   reuse_divert = false;                                                       \
   bool built = reuse_build_body_##type(pc);                                   \
@@ -427,3 +511,7 @@ static REUSE_TEXT bool __attribute__((noipa)) reuse_build_##type(u32 pc)      \
 
 reuse_entry_point(arm)
 reuse_entry_point(thumb)
+
+#if RETAIN_RAM_JIT
+#include "native_retain.h"
+#endif

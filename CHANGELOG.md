@@ -2,6 +2,64 @@
 
 What changed in each release, newest first. The first block lists short in-app highlights, one point per line. Longer release notes follow under Details.
 
+## v0.9.6.1 (public beta)
+
+- Faster PlayStation games
+- Faster GBA games
+- Smoother PlayStation
+- Game or system settings
+- Better PlayStation Rewind
+- Search your collection
+- Map touch buttons
+- Bigger, sharper text
+- Bigger button icons
+- Audio boost
+- JPG and BMP box art
+- Choose your box art
+- More box art found
+- 12 Game Boy palettes
+- Zipped Game Boy games
+- FPS counter on Game Boy
+- Help for every NES setting
+- Clearer messages
+- Notes before you update
+
+### Details
+
+- Many PlayStation games run faster on Old 3DS.
+- PlayStation movies need less work to show.
+- Some Game Boy Advance games run faster on Old 3DS.
+- PlayStation games keep running while BreadBox writes the memory card to the SD card.
+- Motion looks smoother in PlayStation games that run at full speed.
+- Fewer tiny gaps in the sound of PlayStation games that run a little below full speed on Old 3DS.
+- PlayStation Rewind on New 3DS keeps full speed in games it used to slow down. It goes back one second at a time and reaches much further back. Hold longer to go faster. A short hitch about once a second remains.
+- Settings for one game or a whole system. In Options or Pause → Settings, choose This game or the system at the top. X lets a game use the system setting again.
+- The Collection, play history and Favorites no longer stop at 1,024 games. PlayStation still stops at 2,048.
+- Going back to 0.9.6 keeps only the first 1,024 games in your play history and the first 1,024 in Favorites.
+- Text on the bottom screen is larger and sharper, with one fewer row per page.
+- Button icons are redrawn at a higher resolution, centered, and larger when Labels is off.
+- Audio boost in Settings raises the volume by 3, 6, 9 or 12 dB on every system. Loud games may distort at the higher steps.
+- Auto-dim bottom is off for PlayStation and on for other systems unless you choose, or map touch buttons. It is in Settings during a game too.
+- Open a game card and choose X → Box art to pick a front, spine or back from the SD card. The front also offers online matches.
+- Custom box art can be PNG, JPG or BMP on every system, next to the game or in the covers folder.
+- More plainly named Game Boy, Game Boy Color and NES games find their box art.
+- Two games whose names differ only in brackets now show the difference.
+- BIOS files are picked from a list by name for PlayStation and Game Boy Advance. A modified PlayStation BIOS shows its file name. BIOS files can also go in `bios/ps1` and `bios/gba`.
+- The 3D slider at its highest setting keeps Game Boy pictures easier to look at.
+- Rising Zan no longer uses the PlayStation shortcuts that froze it on Old 3DS.
+- PlayStation text no longer keeps old letters when frames are skipped.
+- Saving or Rewind during a PlayStation movie no longer repeats parts of the picture.
+- A PlayStation game no longer starts with the last game's picture on screen.
+- PlayStation games see an empty second controller port, as on a console with one controller.
+- PlayStation discs that keep their program in a folder get their game's own fixes.
+- A game whose save folder is empty starts again.
+- Game Boy games have the FPS counter the other systems have.
+- Large Game Boy and Game Boy Color games start much sooner.
+- Pause says Restart game. Settings says Reset settings. They used to sound the same.
+- Game Boy Advance calls its picture filter Smoothing, like the other systems.
+- The Collection button for a new scan says Hold Y, because it needs a hold.
+- Home shows the BreadBox version, and later updates show what is new before you install them.
+
 ## v0.9.6 (public beta)
 
 - Games on your HOME Menu

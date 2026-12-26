@@ -55,7 +55,7 @@ static void fake_tex_delete(int slot)
 	G.tex[slot] = false; G.live_tex--;
 	G.live_bytes -= slot == ROOM_LIGHT_IDLE ? 8 * 8 * 3 : (size_t)ROOM_LIGHT_W * ROOM_LIGHT_H * 3;
 }
-static void fake_uv_ready(void *uv, size_t bytes, int nstyles) { assert(uv && bytes && nstyles > 0); G.ready = true; }
+static void fake_uv_ready(void *uv, size_t bytes, int style) { assert(uv && bytes && style >= 0 && style < ROOM_LIGHT_STYLES); G.ready = true; }
 static void fake_bind(int slot) { assert(G.tex[slot]); G.unit1 = slot; }
 static void fake_stage(bool lit) { G.lit = lit; }
 static void fake_layout(int style) { G.layout = style; }
@@ -85,27 +85,53 @@ int main(int argc, char **argv)
 	room_light_draw(&l, &ops, 0);
 	CHECK(!G.draws && !G.live_blocks && !G.live_tex, "a draw without a room");
 
-	// 20 game launches and quits, Home drawn each time: memory ends where the first Home left it
-	CHECK(room_light_load(&l, &ops, &f, data, n), "the first load");
+	// 20 game launches and quits, Home drawn each time: memory ends where the first Home left it,
+	// and only ONE active style lightmap + the idle texel are live at any time.
+	CHECK(room_light_load(&l, &ops, &f, data, 0), "the first load");
 	size_t start_bytes = G.live_bytes;
 	int start_blocks = G.live_blocks, start_tex = G.live_tex;
-	CHECK(start_blocks == 1 && start_tex == n + 1, "one uv stream, a lightmap a style and the idle texel: %d blocks, %d textures", start_blocks, start_tex);
+	CHECK(start_blocks == 1 && start_tex == 2, "one uv stream, one active lightmap and the idle texel: %d blocks, %d textures", start_blocks, start_tex);
 	for (int i = 0; i < 20; i++) {
-		for (int s = 0; s < n; s++) {
-			room_light_draw(&l, &ops, s);
-			CHECK(G.unit1 == ROOM_LIGHT_IDLE && !G.lit && G.layout == -1, "after the draw: unit 1 slot %d, lit %d, layout %d", G.unit1, G.lit, G.layout);
+		int s = i % n;
+		CHECK(room_light_load(&l, &ops, &f, data, s), "style %d load %d", s, i);
+		CHECK(G.live_blocks == 1 && G.live_tex == 2 && G.live_bytes == start_bytes,
+			"after style %d load: %d blocks, %d textures, %zu bytes", s, G.live_blocks, G.live_tex, G.live_bytes);
+		room_light_draw(&l, &ops, s);
+		CHECK(G.unit1 == ROOM_LIGHT_IDLE && !G.lit && G.layout == -1, "after the draw: unit 1 slot %d, lit %d, layout %d", G.unit1, G.lit, G.layout);
+		/* Inactive style draws are no-ops. */
+		if (n > 1) {
+			int before_draws = G.draws;
+			room_light_draw(&l, &ops, (s + 1) % n);
+			CHECK(G.draws == before_draws, "inactive style drew");
 		}
 		room_light_release(&l, &ops);
 		CHECK(G.live_blocks == 0 && G.live_tex == 1 && G.unit1 == ROOM_LIGHT_IDLE, "in a game: %d blocks, %d textures, unit 1 slot %d", G.live_blocks, G.live_tex, G.unit1);
 		room_light_release(&l, &ops);   // a second release frees nothing again
-		room_light_draw(&l, &ops, 0);   // and a draw of the released room is no draw
-		CHECK(room_light_load(&l, &ops, &f, data, n), "reload %d", i);
+		room_light_draw(&l, &ops, s);   // and a draw of the released room is no draw
+		CHECK(room_light_load(&l, &ops, &f, data, s), "reload %d", i);
 		CHECK(G.live_blocks == start_blocks && G.live_tex == start_tex && G.live_bytes == start_bytes,
 			"after launch %d: %d blocks, %d textures, %zu bytes (started with %d, %d, %zu)", i + 1, G.live_blocks, G.live_tex, G.live_bytes, start_blocks, start_tex, start_bytes);
 	}
-	CHECK(G.draws == 20 * n, "%d draws", G.draws);
-	// a load on top of a load (no release between) drops nothing
-	CHECK(room_light_load(&l, &ops, &f, data, n) && G.live_blocks == start_blocks && G.live_tex == start_tex && G.live_bytes == start_bytes, "a second load leaked");
+	CHECK(G.draws == 20, "%d draws", G.draws);
+	// a load on top of a load (switching style with no release between) drops the previous style cleanly
+	CHECK(room_light_load(&l, &ops, &f, data, n > 1 ? 1 : 0) && G.live_blocks == start_blocks && G.live_tex == start_tex && G.live_bytes == start_bytes, "a second load leaked");
+	// atomic style switch: a failed allocation leaves the previous style intact and drawable, and retry succeeds
+	if (n > 1) {
+		CHECK(room_light_load(&l, &ops, &f, data, 0), "prepare style 0 for switch failure test");
+		G.calls = 0; G.fail_at = 0;
+		CHECK(!room_light_switch(&l, &ops, &f, data, 1), "failing style switch must return false");
+		G.fail_at = -1;
+		CHECK(l.made[0] && !l.made[1] && G.tex[0] && !G.tex[1] && G.live_blocks == start_blocks && G.live_tex == start_tex && G.live_bytes == start_bytes,
+			"failed style switch corrupted previous style: made=%d/%d tex=%d/%d blocks=%d live_tex=%d", l.made[0], l.made[1], G.tex[0], G.tex[1], G.live_blocks, G.live_tex);
+		int prev_draws = G.draws;
+		room_light_draw(&l, &ops, 0);
+		CHECK(G.draws == prev_draws + 1, "previous style must still draw after failed switch");
+		CHECK(room_light_switch(&l, &ops, &f, data, 1), "retry style switch after failure");
+		CHECK(!l.made[0] && l.made[1] && !G.tex[0] && G.tex[1] && G.live_blocks == start_blocks && G.live_tex == start_tex && G.live_bytes == start_bytes,
+			"succeeded style switch leaked or kept old style");
+		room_light_draw(&l, &ops, 1);
+		CHECK(G.draws == prev_draws + 2, "new style must draw after switch");
+	}
 	room_light_exit(&l, &ops);
 	CHECK(!G.live_blocks && !G.live_tex && !G.live_bytes, "at exit: %d blocks, %d textures, %zu bytes", G.live_blocks, G.live_tex, G.live_bytes);
 
@@ -117,12 +143,12 @@ int main(int argc, char **argv)
 			memset(&G, 0, sizeof(G));
 			G.fail_at = -1; G.unit1 = -1; G.layout = -1;
 			if (warm) {
-				CHECK(room_light_load(&l, &ops, &f, data, n), "the load before the failing reload");
+				CHECK(room_light_load(&l, &ops, &f, data, 0), "the load before the failing reload");
 				room_light_release(&l, &ops);
 			}
 			int keep_tex = G.live_tex;
 			G.calls = 0; G.fail_at = k;
-			bool ok = room_light_load(&l, &ops, &f, data, n);
+			bool ok = room_light_load(&l, &ops, &f, data, 0);
 			if (ok) { CHECK(k == G.calls, "load passed with a failure pending"); room_light_exit(&l, &ops); break; }
 			tried++;
 			CHECK(!G.live_blocks && !l.uv && G.live_tex <= keep_tex + (warm ? 0 : 1), "failure %d (warm %d) left %d blocks, %d textures", k, warm, G.live_blocks, G.live_tex);
@@ -131,11 +157,11 @@ int main(int argc, char **argv)
 			room_light_draw(&l, &ops, 0);
 			CHECK(!G.draws, "a failed load drew");
 			G.fail_at = -1;
-			CHECK(room_light_load(&l, &ops, &f, data, n), "the retry after failure %d", k);
+			CHECK(room_light_load(&l, &ops, &f, data, 0), "the retry after failure %d", k);
 			room_light_exit(&l, &ops);
 			CHECK(!G.live_blocks && !G.live_tex && !G.live_bytes, "after failure %d and exit: %d blocks, %d textures", k, G.live_blocks, G.live_tex);
 		}
-	CHECK(tried == (n + 2) + (n + 1), "%d failure points tried (expected %d)", tried, 2 * n + 3);
+	CHECK(tried == 3 + 2, "%d failure points tried (expected 5)", tried);
 	free(data);
 	{   // the lightmapped draw's layout: every attribute comes from exactly one stream, a stream is as wide as what it
 		// carries (0xC in its order = four bytes skipped: the vertex' colour, which the style's own stream replaces)

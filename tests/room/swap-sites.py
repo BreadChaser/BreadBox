@@ -56,8 +56,8 @@ def mask_audit():
                 if s[at] == ',' and not depth:
                     comma = at
             mask = re.sub(r'\s+', ' ', s[comma + 1:end - 1]).strip()
-            if mask == 'UI_SWAP_MENU' or (rel in ('app/ui/ui.c', 'app/ui/question_press.c') and mask in ('swap_mask', 'u32 swap_mask')) or \
-                    (rel == 'app/ui/bb_pause.c' and mask == 'u32 swaps'):   # the row pin's definitions
+            if mask == 'UI_SWAP_MENU' or (rel in ('app/ui/ui.c', 'app/ui/question_press.c', 'app/ui/pause_ingame_stub.c') and mask in ('swap_mask', 'u32 swap_mask')) or \
+                    (rel in ('app/ui/bb_pause.c', 'app/ui/pause_ingame_stub.c') and mask == 'u32 swaps'):   # the row pin's definitions and its stub's forwarders
                 continue
             if (rel, mask) in HANDOVERS or (rel, mask) in UNREACHABLE:
                 found.add((rel, mask))

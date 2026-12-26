@@ -280,6 +280,127 @@ def audit():
     return failures
 
 
+def check_csnd_single_hold():
+    """Execute the real music_loaded / split_music / music_play / music_unload / music_reload_later /
+    music_reload_step from app/ui/uisound.c with a counting linearAlloc fake."""
+    fn_names = ('music_loaded', 'split_music', 'music_play', 'music_unload', 'music_reload_later', 'music_reload_step')
+    body = '\n'.join(function(name, snd) for name in fn_names)
+    src = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int16_t s16; typedef uint32_t u32; typedef uint64_t u64; typedef int64_t s64;
+typedef struct { s16 *data_pcm16; u32 nsamples; bool looping; } ndspWaveBuf;
+typedef struct bb_later_file bb_later_file;
+struct bb_later_file { const char *path; void *buf; size_t size; int state; void (*cb)(bb_later_file *); };
+enum { BB_LATER_IDLE = 0, BB_LATER_DONE = 2, BB_LATER_FAILED = 3, BB_JOB_MUSIC = 1 };
+#define CH_MUSIC 1
+#define SFX_RATE 32000.0f
+typedef struct { s16 *data; u32 frames; } clip_t;
+static clip_t music;
+static s16 *music_l, *music_r;
+static ndspWaveBuf music_wb;
+static bool ok = true, csnd = true, music_on = false;
+static float music_vol, music_target;
+static struct { bool music; } g_cfg = { true };
+static struct { bb_later_file job; s16 *buf; bool play; } back;
+static size_t live_bytes, alloc_calls;
+static int fail_alloc_at = -1, csnd_play_calls, ndsp_add_calls, reload_later_calls;
+static int fake_later_state = BB_LATER_IDLE;
+static void *linearAlloc(size_t n) {
+    if ((int)alloc_calls++ == fail_alloc_at) return NULL;
+    size_t *p = malloc(n + sizeof(size_t));
+    assert(p);
+    *p = n;
+    live_bytes += n;
+    return p + 1;
+}
+static void linearFree(void *p) {
+    if (!p) return;
+    size_t *q = (size_t *)p - 1;
+    assert(live_bytes >= *q);
+    live_bytes -= *q;
+    free(q);
+}
+static void GSPGPU_FlushDataCache(void *p, size_t n) { assert(p && n > 0); }
+static void DSP_FlushDataCache(void *p, size_t n) { assert(p && n > 0); }
+static void flush_music(bb_later_file *r) { (void)r; }
+static void reload_stop(void) { if (back.buf) linearFree(back.buf); memset(&back, 0, sizeof(back)); }
+static int bb_later_state(const bb_later_file *j) { (void)j; return fake_later_state; }
+static void bb_later_read(int id, bb_later_file *j) { (void)id; (void)j; }
+static int csnd_channel(int i) { return i; }
+static void csnd_setup(int ch, bool loop, u32 rate, float vol, float pan, void *buf, size_t bytes) {
+    (void)ch; (void)loop; (void)rate; (void)vol; (void)pan; assert(buf && bytes > 0); csnd_play_calls++;
+}
+static void CSND_SetPlayState(int ch, int st) { (void)ch; (void)st; }
+static void csndExecCmds(bool wait) { (void)wait; }
+static void setup_channel(int ch, bool stereo, float vol) { (void)ch; (void)stereo; (void)vol; }
+static void ndspChnWaveBufAdd(int ch, ndspWaveBuf *wb) { (void)ch; assert(wb->data_pcm16 && wb->nsamples); ndsp_add_calls++; }
+static void ndspChnWaveBufClear(int ch) { (void)ch; }
+static void boot_mark(const char *s) { (void)s; }
+static void svcSleepThread(s64 ns) { (void)ns; }
+static FILE *fake_fopen(const char *p, const char *m) { (void)p; (void)m; reload_later_calls++; return NULL; }
+#define fopen fake_fopen
+''' + body + r'''
+#undef fopen
+int main(void) {
+    const u32 frames = 64;
+    const size_t stereo_bytes = frames * 4;
+    /* 1. CSND: split_music frees stereo source; steady-state linear bytes == stereo_bytes (not 2x). */
+    csnd = true; ok = true; music_on = false;
+    back.buf = linearAlloc(stereo_bytes);
+    for (u32 i = 0; i < frames; i++) { back.buf[i * 2] = (s16)(i + 1); back.buf[i * 2 + 1] = (s16)(-(int)(i + 1)); }
+    back.job.size = stereo_bytes;
+    back.play = true;
+    fake_later_state = BB_LATER_DONE;
+    music_reload_step();
+    assert(music.data == NULL && music_l != NULL && music_r != NULL);
+    assert(live_bytes == stereo_bytes);
+    assert(music_on && csnd_play_calls == 2);
+    for (u32 i = 0; i < frames; i++) assert(music_l[i] == (s16)(i + 1) && music_r[i] == (s16)(-(int)(i + 1)));
+    /* Reload while already loaded is a no-op (never re-opens romfs or re-allocates). */
+    reload_later_calls = 0;
+    music_reload_later(true);
+    assert(reload_later_calls == 0 && live_bytes == stereo_bytes);
+    /* Unload frees music_l and music_r cleanly. */
+    music_unload();
+    assert(!music_on && !music.data && !music_l && !music_r && live_bytes == 0);
+    /* 2. CSND OOM during split_music frees music.data too (no 3 MiB leak). */
+    for (int fail_idx = 0; fail_idx < 2; fail_idx++) {
+        back.buf = linearAlloc(stereo_bytes);
+        back.job.size = stereo_bytes;
+        back.play = true;
+        alloc_calls = 0; fail_alloc_at = fail_idx;
+        fake_later_state = BB_LATER_DONE;
+        music_reload_step();
+        fail_alloc_at = -1;
+        assert(!music_on && !music.data && !music_l && !music_r && live_bytes == 0);
+    }
+    /* 3. NDSP: keeps music.data, never splits, unloads cleanly. */
+    csnd = false;
+    back.buf = linearAlloc(stereo_bytes);
+    back.job.size = stereo_bytes;
+    back.play = true;
+    fake_later_state = BB_LATER_DONE;
+    music_reload_step();
+    assert(music.data != NULL && !music_l && !music_r && live_bytes == stereo_bytes && music_on && ndsp_add_calls == 1);
+    music_unload();
+    assert(!music_on && !music.data && live_bytes == 0);
+    puts("CSND music single-hold PASS");
+    return 0;
+}
+'''
+    with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
+        p = Path(tmp)
+        (p/'csnd.c').write_text(src)
+        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+                        '-fsanitize=address,undefined', str(p/'csnd.c'), '-o', str(p/'csnd')], check=True)
+        subprocess.run([str(p/'csnd')], check=True)
+
+
 with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
     p = Path(tmp)
     (p/'check.c').write_text(code)
@@ -287,6 +408,7 @@ with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
                     '-I' + str(root/'tests/app/host'), '-I' + str(root/'app/ui'), '-I' + str(root/'include/breadbox'),
                     str(p/'check.c'), '-lm', '-o', str(p/'check')], check=True)
     subprocess.run([str(p/'check')], check=True)
+check_csnd_single_hold()
 failures = audit()
 if failures:
     raise SystemExit('Menu sound audit FAIL:\n' + '\n'.join(failures))

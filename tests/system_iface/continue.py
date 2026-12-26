@@ -27,7 +27,7 @@ ui=source[where:]
 source=source[:where]+worker[worker.index('static bool continue_cancel('):]+ui
 for name in ['library_missing_file','library_launch_path','states_auto_read','bb_last_picture_load','bb_save_continue','identify(']:
  assert name not in ui,name
-assert 'bb_index_defer_low(cont_probe,j)' in ui
+assert 'bb_home_continue_defer(j)' in ui and 'bb_index_defer_low(cont_probe, j)' in worker   # the queueing moved to the worker file (home image split)
 prefix=r'''
 #include <assert.h>
 #include "bb_paths.h"
@@ -145,6 +145,8 @@ static bool room_scene_tv_bake(const u16 *p,u16 *t,u16 *c){assert(worker && p &&
 static void run(void){assert(queued);void (*fn)(void *)=queued;queued=NULL;worker=true;fn(queued_arg);worker=false;}
 '''
 main=r'''
+/* room_home_stub.c's boot buffer, as it behaves there: the one kept Continue picture, low in the heap, handed to Home as fixed. */
+void home_continue_init(void){if(!continue_pixels)continue_pixels_fixed=(continue_pixels=malloc(BB_PICTURE_W*BB_PICTURE_H*2))!=NULL;}
 int main(void){
  (void)home_press_snap;   /* Home's press snapshot: home.c reads it */
  strcpy(g_cfg.last_game_path,"old.cue");strcpy(g_cfg.last_game_state,"key");strcpy(g_cfg.last_game,"Moved");

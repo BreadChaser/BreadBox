@@ -2,11 +2,13 @@
 """Assemble a data pack (docs/data-pack.md): the section files and the manifest the app fetches.
 
     python3 -I tools/datapack/build.py --out DIR --pack N --date YYYY-MM-DD [--app-min N]
-        [--cheats DIR] [--presets DIR] [--preset-schema N] [--only NAME,NAME] [--newer-than N]
+        [--cheats DIR] [--presets DIR] [--preset-schema N] [--cover-presets FILE] [--only NAME,NAME] [--newer-than N]
     python3 -I tools/datapack/build.py --out DIR --pack N --date YYYY-MM-DD --builtin    # the off switch
 
 --cheats holds ps1.bbc, gba.bbc, gb.bbc and optional nes.bbc (tools/cheats/pack.py writes them); --presets
-holds the preset files (default assets/romfs/presets). --preset-schema defaults to PRESET_SCHEMA_VERSION in
+holds the preset files (default assets/romfs/presets). --cover-presets is an optional .bbcp box-art preset file
+(tools/presets/cover_presets.py); omit it and the pack has no cover-presets section, so existing builds stay
+byte-identical. --preset-schema defaults to PRESET_SCHEMA_VERSION in
 include/breadbox/preset_pack.h. DIR must not exist or be empty. The same inputs and numbers give the same bytes. The folder
 is checked with validate.py before the command succeeds, and the manifest is written last. Publishes nothing.
 """
@@ -83,6 +85,7 @@ def main():
     ap.add_argument('--cheats', type=pathlib.Path, default=REPO / 'assets/romfs/cheats')
     ap.add_argument('--presets', type=pathlib.Path, default=REPO / 'assets/romfs/presets')
     ap.add_argument('--preset-schema', type=int)
+    ap.add_argument('--cover-presets', type=pathlib.Path, help='a .bbcp box-art preset file (tools/presets/cover_presets.py); omitted, the pack has no cover-presets section')
     ap.add_argument('--only', help='comma separated section names (default: every section whose input exists)')
     ap.add_argument('--builtin', action='store_true', help='a pack with no sections that sends every app back to its built-in data')
     ap.add_argument('--newer-than', type=int, help='refuse a pack number that is not above this (the last published one)')
@@ -94,7 +97,7 @@ def main():
     room = validate.PACK_TOTAL_MAX
     if not a.builtin:
         only = set(a.only.split(',')) if a.only else None
-        known = set(CHEAT_FILES) | {'game-settings'}
+        known = set(CHEAT_FILES) | {'game-settings', 'cover-presets'}
         if only and only - known:
             fail('unknown section(s): ' + ', '.join(sorted(only - known)))
         for name, fname in CHEAT_FILES.items():
@@ -119,6 +122,14 @@ def main():
                              'version': version, 'schema': schema, 'defaults': defaults, '_bytes': settings_archive(a.presets, min(room, validate.SECTION_CAP['game-settings']))})
         elif only is not None and 'game-settings' in only:
             fail('%s has no defaults.ini' % a.presets)
+        if a.cover_presets:
+            if only is None or 'cover-presets' in only:
+                data = source(a.cover_presets, validate.SECTION_CAP['cover-presets'])
+                room -= len(data)
+                sections.append({'name': 'cover-presets', 'format': validate.COVER_PRESETS_FORMAT,
+                                 'file': 'cover-presets.bbcp', '_bytes': data})
+        elif only is not None and 'cover-presets' in only:
+            fail('--only cover-presets needs --cover-presets FILE')
         if not sections:
             fail('nothing to put in the pack (use --builtin for the off switch)')
     for s in sections:

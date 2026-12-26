@@ -80,6 +80,8 @@ void room_walls_game_ended(const bb_system_t *system,const char *path,const char
 #include "postcard_files.h"
 #include "bb_card_postcards.h"
 #include "resident_module.h"
+#include "home_image.h"
+#include "ingame_image.h"
 #include "bb_update.h"
 #include "bb_update_phase.h"
 #include "bb_datapack.h"
@@ -226,9 +228,16 @@ unsigned sw_sdlag_ms;
 #endif
 bool sw_csnd, sw_nonet, sw_nosound, sw_noirrst, sw_noaa, sw_nolcd, sw_nocovers, sw_sfxlog, sw_framelog;
 
+bool sw_wsbundle = true;
+int sw_wsscreen = -1;
+
 extern int psx3d_idle_skip;
 extern int gs_defer, gs_cap_auto;
 
+// Release builds (BB_DEV_REMOTE=0) obey none of them, whether from the launch arguments or
+// switches.txt: startup_switches is the one way in. A HOME Menu shortcut is not a switch
+// (bb_forwarder_receive), so it starts its game in every build.
+#if BB_DEV_REMOTE
 static void parse_switches(int argc, char **argv)
 {
 	for (int i = 1; i < argc; i++) {
@@ -323,9 +332,6 @@ static void parse_switches(int argc, char **argv)
 	}
 }
 
-bool sw_wsbundle = true;
-int sw_wsscreen = -1;
-
 void debug_parse_switch(const char *word)
 {
 	char *argv[2] = {NULL, (char *)word};
@@ -342,11 +348,9 @@ static void parse_switch_file(void)
 	while (fscanf(f, "%383s", word) == 1) {
 		// Control/install permission is granted only by the on-card file.
 		if (!strcmp(word, "bench-exit=home")) dev_bench_home = true;
-#if !defined(BB_DEV_REMOTE) || BB_DEV_REMOTE
 		else if (!strcmp(word, "remote")) dev_remote = true;
 		else if (!strncmp(word, "token=", 6)) snprintf(dev_token, sizeof(dev_token), "%.95s", word + 6);
 		else if (!strncmp(word, "update=", 7)) snprintf(dev_update_url, sizeof(dev_update_url), "%.255s", word + 7);
-#endif
 		else if (!strcmp(word, "bench")) dev_bench = true;
 #ifdef BB_OLDMODE
 		bb_oldmode_startup_word(word);
@@ -357,6 +361,16 @@ static void parse_switch_file(void)
 	fclose(f);
 	dev_authorize();
 }
+
+static void startup_switches(int argc, char **argv)
+{
+	parse_switches(argc, argv);
+	parse_switch_file();
+}
+#else
+void debug_parse_switch(const char *word) { (void)word; }
+static void startup_switches(int argc, char **argv) { (void)argc; (void)argv; }
+#endif
 
 float slider_get(void)
 {
@@ -410,12 +424,17 @@ static bool start_game(const char *path, const char *save_name, const char *titl
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
  /* The slot this launch plays: one read-only look, by the probed system (an archive names none). A folder not ready starts
   * nothing and says why; Home's Continue of a slot that is no longer Active starts nothing (Home looks again). */
- int refused=bb_save_slots_prelaunch(system,path,slot);
+ bool deferred=system->shell && system->shell->slot_after_open;
+ bb_loaded_slot check={bb_save_slots_prelaunch,slot,0};
+ int refused=deferred?0:bb_save_slots_prelaunch(system,path,slot);
  if(refused){bb_launch_cancel_prepared();if(refused!=BBG_CHANGED)snprintf(launch_error,sizeof(launch_error),"Could not start the game\n%s",bb_slot_ui_failure(refused));if(dev_remote_game())dev_game_ended(false);goto finished;}
 #endif
  /* No cancel target remains once verification has accepted the request. */
  bb_loading_tick(false);
  bb_launch launch={.path=path,.save_name=save_name,.title=title,.slot=BB_SLOT_NONE,.stereo=-1,.remote=dev_remote_game(),.resume=resume};
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ if(deferred)launch.loaded_slot=&check;
+#endif
  if(dev_remote_game()) {launch.slot=bb_remote_slot;launch.stereo=bb_remote_stereo;}
  else launch.postcard=bb_card_postcards_request(path);
  snprintf(launch_error,sizeof(launch_error),"System could not start");
@@ -438,6 +457,13 @@ static bool start_game(const char *path, const char *save_name, const char *titl
  bb_loading_tick(false);
  bb_card_postcards_scope(launch.postcard);
  bb_run_result result=system->run(&launch,launch_error,sizeof(launch_error));
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ if(check.refusal){
+  result=BB_RUN_FAILED;
+  if(check.refusal==BBG_CHANGED)launch_error[0]=0;
+  else snprintf(launch_error,sizeof(launch_error),"Could not start the game\n%s",bb_slot_ui_failure(check.refusal));
+ }
+#endif
 #ifdef BB_REMOTE_RUN_FAILED_REPLY
  if(result==BB_RUN_FAILED && dev_remote_game())dev_reply_load_failure(launch_error);
 #endif
@@ -470,7 +496,8 @@ static bool start_game_slot(const char *path, const char *save_name, const char 
 {
  bbp_launch_begin(slot);
  bool ok=start_game(path,save_name,title,resume,slot);
- bbp_launch_end();   /* every exit: nothing of the request reaches another launch */
+ const char *warning=bbp_launch_end();   /* every exit: nothing of the request reaches another launch */
+ if(!ok && warning)snprintf(launch_error,sizeof(launch_error),"Could not start the game\n%s",warning);
  return ok;
 }
 #define start_game(path,save_name,title,resume) start_game_slot(path,save_name,title,resume,0)
@@ -861,8 +888,7 @@ int main(int argc, char **argv)
  ht_init();
 	char path[PATH_LEN];
 	boot_t0 = svcGetSystemTick();
-	parse_switches(argc, argv);
-	parse_switch_file();
+	startup_switches(argc, argv);
 	boot_mark("switches");
 
 	// New 3DS: 804 MHz + L2 cache
@@ -890,7 +916,7 @@ int main(int argc, char **argv)
 	// Load the resident module before any folder creation, log open, migration,
 	// save, or worker starts so a failed load writes nothing to the SD card.
 	romfsInit();
-	if (!bb_resident_module_boot()) {
+	if (!bb_resident_module_boot() || !bb_home_image_boot() || !bb_ingame_image_boot()) {
 		romfsExit();
 		cfguExit();
 		if (!sw_noirrst)
@@ -912,6 +938,8 @@ int main(int argc, char **argv)
 		log_printf("running in Citra/Azahar: dynarec disabled\n");
 	log_printf("svc access: %d\n", __ctr_svchax);
 	bb_resident_module_log_boot();
+	bb_home_image_log_boot();
+	bb_ingame_image_log_boot();
 	if (sw_stats) {
 		// test: how fast the CPU reads and writes normal vs GPU-visible (linear) memory
 		const int n = 256 * 1024;

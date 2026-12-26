@@ -299,7 +299,7 @@ static const bb_theme_pack builtin_fallback[BB_THEME_BUILTIN_COUNT] = {
 			.paper_style = BB_THEME_PAPER_RULED, .bottom_bg_mode = BB_THEME_BG_STRETCH,
 			.button_style = BB_THEME_BTN_SKETCH, .highlight_style = BB_THEME_HL_MARKER,
 			.rail_side_default = BB_THEME_RAIL_LEFT, .rail_labels_default = true,
-			.row_height = 23, .rule_offset_y = 34
+			.row_height = 26, .rule_offset_y = 34
 		},
 		.colors = {
 			.surface = C(0xEB, 0xD3, 0x96), .surface_alt = C(0xD5, 0xB5, 0x6A),
@@ -342,7 +342,7 @@ static const bb_theme_pack builtin_fallback[BB_THEME_BUILTIN_COUNT] = {
 			.paper_style = BB_THEME_PAPER_RULED, .bottom_bg_mode = BB_THEME_BG_STRETCH,
 			.button_style = BB_THEME_BTN_SKETCH, .highlight_style = BB_THEME_HL_MARKER,
 			.rail_side_default = BB_THEME_RAIL_LEFT, .rail_labels_default = true,
-			.row_height = 23, .rule_offset_y = 34
+			.row_height = 26, .rule_offset_y = 34
 		},
 		.colors = {
 			.surface = C(0xD4, 0xBC, 0x88), .surface_alt = C(0xB9, 0x9B, 0x5E),
@@ -385,7 +385,7 @@ static const bb_theme_pack builtin_fallback[BB_THEME_BUILTIN_COUNT] = {
 			.paper_style = BB_THEME_PAPER_PLAIN, .bottom_bg_mode = BB_THEME_BG_STRETCH,
 			.button_style = BB_THEME_BTN_CLEAN, .highlight_style = BB_THEME_HL_BAR,
 			.rail_side_default = BB_THEME_RAIL_LEFT, .rail_labels_default = true,
-			.row_height = 23, .rule_offset_y = 34
+			.row_height = 26, .rule_offset_y = 34
 		},
 		.colors = {
 			.surface = C(0x06, 0x09, 0x18), .surface_alt = C(0x0C, 0x12, 0x30),
@@ -428,7 +428,7 @@ static const bb_theme_pack builtin_fallback[BB_THEME_BUILTIN_COUNT] = {
 			.paper_style = BB_THEME_PAPER_PLAIN, .bottom_bg_mode = BB_THEME_BG_STRETCH,
 			.button_style = BB_THEME_BTN_FLAT, .highlight_style = BB_THEME_HL_BAR,
 			.rail_side_default = BB_THEME_RAIL_LEFT, .rail_labels_default = true,
-			.row_height = 23, .rule_offset_y = 34
+			.row_height = 26, .rule_offset_y = 34
 		},
 		.colors = {
 			.surface = C(0x10, 0x11, 0x13), .surface_alt = C(0x1A, 0x1C, 0x20),

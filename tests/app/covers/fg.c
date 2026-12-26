@@ -53,20 +53,20 @@ static void test_tier_budgets(void)
  // scaled staleness window, Old 3DS 2-lane cap, and 100% linear release on covers_release_gpu().
  assert(covers_exit());
 
- // 1. Old 3DS 80 MiB extended memory: 64 covers, 160 thumbs, 12 pool buffers, 68 spines, +/-8 shelf reach, 2 lanes.
+ // 1. Old 3DS 80 MiB extended memory: 72 covers, 160 thumbs, 12 pool buffers, 68 spines, +/-10 shelf reach, 2 lanes.
  g_new3ds = false;
  test_mem_limits = bb_mem_limits_make(3, 80u * 1024u * 1024u, 19u * 1024u * 1024u, 30376u * 1024u, 2112, 4096);
  covers_init();
  covers_paused = false;
  covers_thumbs_loaded = covers_own_pngs_ok = true;
- assert(SLOTS == 64 && TSLOTS == 160 && COVER_POOL_N == 12 && SPINE_SLOT_COUNT == 68);
+ assert(SLOTS == 72 && TSLOTS == 160 && COVER_POOL_N == 12 && SPINE_SLOT_COUNT == 68);
  assert(SPINE_SLOT_CACHE_BYTES == 68u * 32u * 1024u);
- assert(covers_core->stale_clock == 136u);
- assert(covers_shelf_preload_reach() == 8 && covers_list_preload_reach() == 6);
+ assert(covers_core->stale_clock == 168u);
+ assert(covers_shelf_preload_reach() == 10 && covers_list_preload_reach() == 6);
  assert(covers_lane_count == 2); // Old 3DS stays on 2 lanes even in 80 MiB mode
 
- // Fill all 64 cover slots (1 selected + 63 preloaded) and upload textures; none of the first 64 evict.
- for (int i = 0; i < 64; i++) {
+ // Fill all 72 cover slots (1 selected + 71 preloaded) and upload textures; none of the first 72 evict.
+ for (int i = 0; i < 72; i++) {
   if (i == 0) covers_get(BASE + i, NULL);
   else covers_preload(BASE + i);
   slot_t *s = NULL;
@@ -78,28 +78,28 @@ static void test_tier_budgets(void)
   covers_pump_in_frame();
   assert(s->state == 3 && s->tex_ok && s->shown);
  }
- for (int i = 0; i < 64; i++) assert(covers_full(BASE + i));
- // 65th cover evicts the LRU slot (game 0) cleanly.
- covers_get(BASE + 64, NULL);
+ for (int i = 0; i < 72; i++) assert(covers_full(BASE + i));
+ // 73rd cover evicts the LRU slot (game 0) cleanly.
+ covers_get(BASE + 72, NULL);
  assert(!covers_full(BASE + 0));
  int present = 0;
- for (int i = 1; i <= 64; i++) {
+ for (int i = 1; i <= 72; i++) {
   for (int j = 0; j < SLOTS; j++) if (covers_slots[j].game == BASE + i) { present++; break; }
  }
- assert(present == 64);
+ assert(present == 72);
 
- // Scaled staleness window (136 ticks): 85 ticks (> legacy 40, <= 136) does NOT abandon an in-flight cover,
- // while >136 ticks DOES abandon it.
+ // Scaled staleness window (168 ticks): 120 ticks (> legacy 40, <= 168) does NOT abandon an in-flight cover,
+ // while >168 ticks DOES abandon it.
  covers_lock();
  covers_slots[0].game = BASE + 150; covers_slots[0].state = 5; covers_slots[0].last_used = covers_use_clock;
  covers_core->slot_lane[0] = 1;
  __atomic_store_n(&covers_core->fg_jobs, 1, __ATOMIC_SEQ_CST);
  __atomic_store_n(&covers_lanes[1].abandon, false, __ATOMIC_RELAXED);
  LightLock_Unlock(&covers_list_lock);
- covers_use_clock += 85;
+ covers_use_clock += 120;
  covers_pump_in_frame();
  assert(!__atomic_load_n(&covers_lanes[1].abandon, __ATOMIC_RELAXED));
- covers_use_clock += 60; // total 145 > 136
+ covers_use_clock += 60; // total 180 > 168
  covers_pump_in_frame();
  assert(__atomic_load_n(&covers_lanes[1].abandon, __ATOMIC_RELAXED));
  covers_lock();
@@ -164,14 +164,31 @@ static void test_tier_budgets(void)
  assert(covers_nthumbs == 0 && covers_core->fill_p == NULL && covers_core->hint_list == NULL);
  assert(covers_exit());
 
- // 2. New 3DS (124 MiB, 24 MiB linear): 40 covers, 96 thumbs, 8 pool buffers, 48 spines, +/-5 shelf reach, 3 lanes.
+ // 2. New 3DS (124 MiB, 32 MiB linear): 80 covers, 160 thumbs, 12 pool buffers, 68 spines, +/-10 shelf, +/-8 list, 3 lanes.
  g_new3ds = true;
- test_mem_limits = bb_mem_limits_make(6, 124u * 1024u * 1024u, 64u * 1024u * 1024u, 24u * 1024u * 1024u, 2112, 4096);
+ test_mem_limits = bb_mem_limits_make(6, 124u * 1024u * 1024u, 62u * 1024u * 1024u, 32u * 1024u * 1024u, 30 * 1024, 4096);
  covers_init();
- assert(SLOTS == 40 && TSLOTS == 96 && COVER_POOL_N == 8 && SPINE_SLOT_COUNT == 48);
- assert(covers_core->stale_clock == 88u);
- assert(covers_shelf_preload_reach() == 5 && covers_list_preload_reach() == 4);
+ covers_paused = false;
+ covers_thumbs_loaded = covers_own_pngs_ok = true;
+ assert(SLOTS == 80 && TSLOTS == 160 && COVER_POOL_N == 12 && SPINE_SLOT_COUNT == 68);
+ assert(SPINE_SLOT_CACHE_BYTES == 68u * 32u * 1024u);
+ assert(covers_core->stale_clock == 168u);
+ assert(covers_shelf_preload_reach() == 10 && covers_list_preload_reach() == 8);
  assert(covers_lane_count == COVER_LANES);
+ // Fill all 80 cover slots on New 3DS and verify 100% linear release on game launch.
+ for (int i = 0; i < 80; i++) {
+  if (i == 0) covers_get(BASE + i, NULL);
+  else covers_preload(BASE + i);
+  slot_t *s = NULL;
+  for (int j = 0; j < SLOTS; j++) if (covers_slots[j].game == BASE + i) s = &covers_slots[j];
+  assert(s && s->state == 1);
+  s->pixels = covers_buf_alloc();
+  assert(s->pixels);
+  s->w = 64; s->h = 64; s->state = 2;
+  covers_pump_in_frame();
+  assert(s->state == 3 && s->tex_ok && s->shown);
+ }
+ for (int i = 0; i < 80; i++) assert(covers_full(BASE + i));
  // Even on New 3DS, a decoded buffer from the linear pool is released on game launch so covers_core->pool trims cleanly.
  covers_slots[0].game = BASE + 1; covers_slots[0].state = 2; covers_slots[0].pixels = covers_buf_alloc();
  assert(covers_core->pool != NULL);
@@ -179,6 +196,15 @@ static void test_tier_budgets(void)
  covers_release_gpu();
  assert(covers_slots[0].pixels == NULL && covers_slots[0].state == 1);
  assert(covers_core->pool == NULL && live_tex_bytes == 0);
+ assert(covers_exit());
+
+ // 3. Step-down medium pool (e.g. Old 3DS 72 MiB or degraded 24 MiB New 3DS): 40 covers, 96 thumbs, 8 pool, 48 spines, +/-5 shelf, +/-4 list.
+ g_new3ds = false;
+ test_mem_limits = bb_mem_limits_make(2, 72u * 1024u * 1024u, 17u * 1024u * 1024u, 24912u * 1024u, 2112, 4096);
+ covers_init();
+ assert(SLOTS == 40 && TSLOTS == 96 && COVER_POOL_N == 8 && SPINE_SLOT_COUNT == 48);
+ assert(covers_core->stale_clock == 88u);
+ assert(covers_shelf_preload_reach() == 5 && covers_list_preload_reach() == 4);
  assert(covers_exit());
 }
 

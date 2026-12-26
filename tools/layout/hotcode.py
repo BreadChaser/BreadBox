@@ -177,7 +177,9 @@ class Images:
                                   check=True, timeout=300).stdout
         image.relocs, image.symtab, image.sections = {}, {}, {}
         for block in run('-r').split('\n\n'):
-            if block.lstrip().startswith(("Relocation section '.rel.text'", "Relocation section '.rel.rodata.frontend'")):
+            if block.lstrip().startswith(("Relocation section '.rel.text'", "Relocation section '.rel.rodata.frontend'",
+                                          "Relocation section '.rel.bb_hot_", "Relocation section '.rel.bb_app_tail.text'",
+                                          "Relocation section '.rel.bb_gba_cold.text'", "Relocation section '.rel.bb_adapter_frames.text'")):
                 for line in block.splitlines():
                     f = line.split()
                     if len(f) >= 4 and f[2].startswith('R_ARM_'):

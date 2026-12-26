@@ -20,6 +20,25 @@ bool bb_profile_identifier(const char *s) {
  return true;
 }
 static int choices(const bb_setting_desc *d){return d->kind==BB_SET_TOGGLE?2:d->nvalues;}
+/* Controls append six virtual buttons to the physical schema. Only the
+ * key and factory value differ from the first physical button. */
+static inline bool touch_row(const bb_profile *p,unsigned row)
+{
+ return row>=BB_CONTROL_TOUCH && p->count==BB_CONTROL_ROWS && p->schema[0].category==BB_CAT_CONTROLS;
+}
+static BB_MENU_CODE const char *profile_key(const bb_profile *p,unsigned row)
+{
+ static const char keys[][7] BB_MENU_CONST={"touch0","touch1","touch2","touch3","touch4","touch5"};
+ return touch_row(p,row)?keys[row-BB_CONTROL_TOUCH]:p->schema[row].key;
+}
+static BB_MENU_CODE int profile_default(const bb_profile *p,unsigned row)
+{
+ return touch_row(p,row)?bb_touch_default(row):p->schema[row].def[p->model];
+}
+static BB_MENU_CODE int profile_choices(const bb_profile *p,unsigned row)
+{
+ return choices(&p->schema[touch_row(p,row)?0:row]);
+}
 typedef struct { bb_profile *profile; bool game; } profile_parse;
 static inline __attribute__((always_inline)) bool read_profile_values(FILE *f,void *data,bool identity) {
  profile_parse *read=data;
@@ -28,7 +47,7 @@ static inline __attribute__((always_inline)) bool read_profile_values(FILE *f,vo
  while(fgets(line,sizeof(line),f)){
   if(!strchr(line,'\n') && !feof(f))return false;
   if(sscanf(line,"%95[^=]=%d %c",key,&v,&extra)!=2)continue;
-  for(unsigned i=0;i<p->count;i++)if(!strcmp(key,p->schema[i].key) && (identity || (v>=0 && v<choices(&p->schema[i])))) {
+  for(unsigned i=0;i<p->count;i++)if(!strcmp(key,profile_key(p,i)) && (identity || (v>=0 && v<profile_choices(p,i)))) {
    p->value[i]=v;if(read->game)p->overrides|=1u<<i;else p->system_values|=1u<<i;
   }
  }
@@ -59,7 +78,7 @@ static inline __attribute__((always_inline)) bool prepare_profile(bb_profile *p,
     const bb_setting_desc *schema,unsigned n,unsigned model) {
  const char *system=game->system,*key=game->key;
  memset(p,0,sizeof(*p));p->schema=schema;p->model=model==BB_NEW?BB_NEW:BB_OLD;p->count=n>BB_PROFILE_MAX?BB_PROFILE_MAX:n;
- for(unsigned i=0;i<p->count;i++)p->value[i]=schema[i].def[model==BB_NEW?BB_NEW:BB_OLD];
+ for(unsigned i=0;i<p->count;i++)p->value[i]=profile_default(p,i);
  if(!bb_profile_identifier(system)||!bb_profile_identifier(section)||(key&& !bb_profile_identifier(key))){p->system_read=BB_SCOPE_UNREADABLE;return false;}
  bbp_make_folders(BBP_FOLDER_CONFIG,game, false);bbp_make_folders(BBP_FOLDER_GAMES,game, false);
  bbp_path(p->system_path,sizeof(p->system_path),BBP_PROFILE_SYSTEM,game,0,section);
@@ -112,14 +131,14 @@ static BB_MENU_CODE bool controls_records(FILE *f,void *data)
   if(!eq)return false;
   *eq++=0;
   unsigned row=0;
-  while(row<p->count && strcmp(line,p->schema[row].key))row++;
+  while(row<p->count && strcmp(line,profile_key(p,row)))row++;
   if(row==p->count || (seen&(1u<<row)))return false;
   seen|=1u<<row;
   if(*eq<'0' || *eq>'9')return false;
   int value=0;
   while(*eq>='0' && *eq<='9') {
    value=value*10+*eq++-'0';
-   if(value>=choices(&p->schema[row]))return false;
+   if(value>=profile_choices(p,row))return false;
   }
   if(*eq=='\r')eq++;
   if(*eq!='\n')return false;
@@ -132,7 +151,7 @@ static bool save(bb_profile *p) {
  if(p->count==BB_CONTROL_ROWS && p->schema[0].category==BB_CAT_CONTROLS &&
     !bb_scope_can_write(bb_scope_load(path,controls_records,p)))return false;
  FILE *f=safe_begin(path);if(!f)return false;
- for(unsigned i=0;i<p->count;i++)if((p->game_path[0]?p->overrides:p->system_values)&(1u<<i))if(fprintf(f,"%s=%d\n",p->schema[i].key,p->value[i])<0)return safe_finish(f,path,false);
+ for(unsigned i=0;i<p->count;i++)if((p->game_path[0]?p->overrides:p->system_values)&(1u<<i))if(fprintf(f,"%s=%d\n",profile_key(p,i),p->value[i])<0)return safe_finish(f,path,false);
  return safe_finish(f,path,true);
 }
 /* Apply one choice atomically. A catalogue identity stays explicit at
@@ -145,15 +164,16 @@ static BB_MENU_CODE bool store_choice(bb_profile *p,unsigned i,int value,bool ex
   if(explicit_game || value!=p->inherited[i])p->overrides|=bit;
   else p->overrides&=~bit;
  } else {
-  if(value==p->schema[i].def[p->model])p->system_values&=~bit;
+  if(value==profile_default(p,i))p->system_values&=~bit;
   else p->system_values|=bit;
  }
  if(save(p))return true;
+ bb_scope_report_failure();
  p->value[i]=old;p->overrides=overrides;p->system_values=system;return false;
 }
 BB_MENU_CODE bool bb_profile_change(bb_profile *p,unsigned i,int dir) {
  if(i>=p->count)return false;
- int n=choices(&p->schema[i]);
+ int n=profile_choices(p,i);
  return n && store_choice(p,i,(p->value[i]+n+(dir<0?-1:1))%n,false);
 }
 BB_MENU_CODE bool bb_profile_set(bb_profile *p,unsigned i,int value) {
@@ -161,7 +181,7 @@ BB_MENU_CODE bool bb_profile_set(bb_profile *p,unsigned i,int value) {
 }
 bool bb_profile_clear(bb_profile *p,unsigned i) {
  if(i>=p->count)return false;
- return store_choice(p,i,p->game_path[0]?p->inherited[i]:p->schema[i].def[p->model],false);
+ return store_choice(p,i,p->game_path[0]?p->inherited[i]:profile_default(p,i),false);
 }
 BB_GB_GAP const char *bb_profile_source(const bb_profile *p,unsigned i) {
  if(i>=p->count)return "";

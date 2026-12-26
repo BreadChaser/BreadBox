@@ -143,7 +143,7 @@ static void test_shared_buffer_rows(const bb_resident_exports *exp)
  check_shared_buffer_rows("pause card", MOCK_ROWS_N);
  mock_r15_seen_n = 0;
  exp->r15_ui->draw_shelf_screen("PlayStation", "1", R15_ART_SKETCH, NULL, 0, "Game", "10 min", true, false, true, true, 1, 0x3u, NULL, mock_r15_shared_buffer_row, NULL, MOCK_ROWS_N, 3);
- check_shared_buffer_rows("shelf", MOCK_ROWS_N);
+ check_shared_buffer_rows("shelf", 4);   /* 4 visible shelf rows at 26 px row pitch (lines 4..7) */
  /* a long accented path and a long Japanese one, no spaces to break at: shortened from the front, whole characters */
  check_path_row("sdmc:/roms/J\xc3\xa9r\xc3\xb4me/\xc3\x89t\xc3\xa9/PlayStation/Pok\xc3\xa9mon-Colosseum-Les-Jeux-Pr\xc3\xa9" "f\xc3\xa9r\xc3\xa9s-de-l-\xc3\x89t\xc3\xa9-\xc3\x89t\xc3\xa9", "\xc3\x89t\xc3\xa9");
  check_path_row("sdmc:/roms/\xe3\x82\xb2\xe3\x83\xbc\xe3\x83\xa0/\xe3\x83\x97\xe3\x83\xac\xe3\x82\xa4\xe3\x82\xb9\xe3\x83\x86\xe3\x83\xbc\xe3\x82\xb7\xe3\x83\xa7\xe3\x83\xb3/\xe5\x86\x92\xe9\x99\xba\xe3\x81\xa8\xe9\x9f\xb3\xe6\xa5\xbd\xe3\x82\xb2\xe3\x83\xbc\xe3\x83\xa0\xe3\x81\xae\xe6\x9c\xac\xe6\xa3\x9a", "\xe6\x9c\xac\xe6\xa3\x9a");
@@ -331,7 +331,7 @@ static void test_part_r15_layout(const bb_resident_exports *exp)
  mock_r15_use_body_font = false;
  mock_r15_max_sz = 0.0f; mock_r15_texts = 0; mock_r15_body_font_uses = 0;
  exp->r15_ui->draw_pause_screen("Game", NULL, true, true, false, true, mock_r15_row_cb, (void *)rows, 1, 0, 0);
- assert(mock_r15_texts > 0 && mock_r15_body_font_uses == 0 && mock_r15_max_sz <= 0.57f);
+ assert(mock_r15_texts > 0 && mock_r15_body_font_uses == 0 && mock_r15_max_sz <= R15_SCR_TITLE_FONT + 0.01f);
  mock_r15_use_body_font = true;
  assert(exp->r15_ui->confirm_popup_hit(80.0f, 150.0f) == 0);
  assert(exp->r15_ui->confirm_popup_hit(200.0f, 150.0f) == 1);

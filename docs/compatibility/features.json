@@ -1,0 +1,824 @@
+{
+ "schema": 1,
+ "notes": {
+  "1": "Keep each .cue file next to the track files it names.",
+  "2": "A .chd file saves space on the SD card. On a New 3DS, decoding it in the background waits for drawing; some scenes can still pause. A .cue with .bin tracks avoids the decoding.",
+  "3": "Only raw, single-track images were checked, on a PC. Other layouts are not tested.",
+  "4": "A .m3u file lists the discs of one game. Switching discs in .pbp and .m3u files is not tested.",
+  "5": "The scanner looks at .agb files but the game is not added to the Collection or started. Rename the file to .gba.",
+  "6": "Exactly one game inside. A zipped Game Boy Advance game is unpacked when you play it, so leave about 32 MB free on the SD card. Encrypted zips are refused.",
+  "7": "Game Boy Advance shows \"Encrypted ZIPs and .7z archives are not supported.\" Unpack the archive first.",
+  "8": "Game Boy Advance games over 32 MB start with their first 32 MB mapped, as mGBA does. The 64 MB Game Boy Advance Video cartridges do not start. A NES file over 16 MB, a Dendy-region file or a file with odd bank sizes is not accepted.",
+  "9": "ROMs patched for flash carts (for example SuperCard) are not shown in the Collection. Use the original dump.",
+  "10": "Not needed. PlayStation and Game Boy Advance have built-in BIOS files. To use your own, put it in sdmc:/3ds/BreadBox/bios/ (or bios/ps1/ or bios/gba/). PlayStation names: scph5500.bin, scph5501.bin, scph5502.bin, scph1001.bin, scph7001.bin, scph101.bin, psxonpsp660.bin. Game Boy Advance: gba_bios.bin. In the system folders any file name works.",
+  "11": "Name the picture like the game file. Put it next to the game, in a covers/ folder next to the game, or in sdmc:/3ds/BreadBox/covers/<system>/. PNG up to 4096 pixels; JPG and BMP up to 2048 pixels and 8 MB. PNG wins when several exist.",
+  "12": "The Game Boy Advance and Game Boy lists are matched by the checksum of the whole file, so a modified ROM gets no list. NES has no bundled list.",
+  "13": "Codes you add in the cheat menu are kept in a .cht file for that game. Game Boy Advance and Game Boy take GameShark and Game Genie codes of the types the emulators can run; NES takes Game Genie codes and raw memory codes.",
+  "14": "PlayStation: whole 128 KB cards, GME, VGS and VMP. Game Boy Advance: raw SRAM and Flash, 512-byte and 8 KB EEPROM, mGBA saves with a clock, VBA Next .srm files and 3DS Virtual Console AGBSAVE files. Game Boy: raw battery saves, including MBC2 and MBC3 with a clock footer. NES: raw 8 KB saves. Save states and clock files do not work. Tried on a real console: Game Boy Advance (Old and New 3DS), Game Boy and NES (New 3DS). PlayStation import failed twice on a New 3DS in the 0.9.6 round (a never-played game was refused, and Slot 1 Replace broke the next start); both are fixed in the code and checked by host tests, but not tried again on a console.",
+  "15": "PlayStation games with several discs that still use saves from an older version keep playing from those saves, without Save Slots, for now.",
+  "16": "Needs free memory; the setting shows \"Unavailable\" when it runs out. Old 3DS keeps a smaller history on Game Boy (1 MB) and NES (0.5 MB). Off by default except on New 3DS for Game Boy Advance, Game Boy and NES.",
+  "17": "Needs a 3DS with the 3D screen (not a 2DS). Game Boy, Game Boy Color and Game Boy Advance show layered depth. PlayStation shows screen depth; Real 3D is experimental and has drawing problems.",
+  "18": "Original, Fit and Stretch. PlayStation Widescreen is only offered for games that have a widescreen fix, and can slow a game on Old 3DS.",
+  "19": "The Game Boy palettes are for original Game Boy games; Game Boy Color games use their own colors.",
+  "20": "On the first start BreadBox copies memory cards, postcards, per-game settings, cheats, BIOS files and play history from PSX3D. PSX3D is not changed.",
+  "21": "After 15 seconds without touch the bottom screen fades and its backlight goes off (the 2DS only fades); a touch or the Pause button wakes it. Checked on both models for PlayStation and Game Boy Advance. In the newest code the setting is Auto by default (off for PlayStation, on for all other systems); that default was not tried on a console.",
+  "22": "Pictures of the shortcut screen were checked on a New 3DS for PlayStation and Game Boy Advance. Starting a game from its shortcut has not been written down as tested yet.",
+  "23": "One setting for all systems under Settings.",
+  "24": "PlayStation shows L2, R2 and a right stick on the touch screen of an Old 3DS. The other systems start with an empty pad that you fill in under Button mappings.",
+  "25": "Without Luma3DS, PlayStation and Game Boy Advance run in a slow mode. Game Boy and NES do not start.",
+  "26": "BreadBox has code that protects saves and pauses play when the 3DS sleeps. Closing the lid was not tried on each system.",
+  "27": "WarioWare: Twisted! starts, but its minigames need the gyro.",
+  "28": "The 3DS has no rumble motor."
+ },
+ "groups": [
+  {
+   "id": "files",
+   "title": "Files",
+   "rows": [
+    {
+     "id": "ext.cue",
+     "label": ".cue and .bin disc images",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "No",
+      "gb": "No",
+      "nes": "No"
+     },
+     "notes": [
+      1
+     ],
+     "exts": [
+      ".cue",
+      ".bin"
+     ]
+    },
+    {
+     "id": "ext.chd",
+     "label": ".chd",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "No",
+      "gb": "No",
+      "nes": "No"
+     },
+     "notes": [
+      2
+     ],
+     "exts": [
+      ".chd"
+     ]
+    },
+    {
+     "id": "ext.pbp",
+     "label": ".pbp",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "No",
+      "gb": "No",
+      "nes": "No"
+     },
+     "exts": [
+      ".pbp"
+     ]
+    },
+    {
+     "id": "ext.iso",
+     "label": ".iso",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "No",
+      "gb": "No",
+      "nes": "No"
+     },
+     "exts": [
+      ".iso"
+     ]
+    },
+    {
+     "id": "ext.img",
+     "label": ".img and .mdf",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "No",
+      "gb": "No",
+      "nes": "No"
+     },
+     "notes": [
+      3
+     ],
+     "exts": [
+      ".img",
+      ".mdf"
+     ]
+    },
+    {
+     "id": "ext.m3u",
+     "label": ".m3u playlists (several discs)",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "No",
+      "gb": "No",
+      "nes": "No"
+     },
+     "notes": [
+      4
+     ],
+     "exts": [
+      ".m3u"
+     ]
+    },
+    {
+     "id": "ext.gba",
+     "label": ".gba",
+     "cells": {
+      "ps1": "No",
+      "gba": "Yes",
+      "gb": "No",
+      "nes": "No"
+     },
+     "exts": [
+      ".gba"
+     ]
+    },
+    {
+     "id": "ext.agb",
+     "label": ".agb",
+     "cells": {
+      "ps1": "No",
+      "gba": "No",
+      "gb": "No",
+      "nes": "No"
+     },
+     "notes": [
+      5
+     ],
+     "exts": [
+      ".agb"
+     ],
+     "refused": {
+      "gba": "listed by the scanner, never added or started"
+     }
+    },
+    {
+     "id": "ext.gb",
+     "label": ".gb and .gbc",
+     "cells": {
+      "ps1": "No",
+      "gba": "No",
+      "gb": "Yes",
+      "nes": "No"
+     },
+     "exts": [
+      ".gb",
+      ".gbc"
+     ]
+    },
+    {
+     "id": "ext.nes",
+     "label": ".nes",
+     "cells": {
+      "ps1": "No",
+      "gba": "No",
+      "gb": "No",
+      "nes": "Yes"
+     },
+     "exts": [
+      ".nes"
+     ]
+    },
+    {
+     "id": "ext.zip",
+     "label": ".zip",
+     "cells": {
+      "ps1": "No",
+      "gba": "Yes",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     },
+     "notes": [
+      6
+     ],
+     "exts": [
+      ".zip"
+     ]
+    },
+    {
+     "id": "ext.7z",
+     "label": ".7z",
+     "cells": {
+      "ps1": "No",
+      "gba": "No",
+      "gb": "No",
+      "nes": "No"
+     },
+     "notes": [
+      7
+     ],
+     "exts": [
+      ".7z"
+     ]
+    },
+    {
+     "id": "files.large",
+     "label": "Large or unusual games",
+     "cells": {
+      "ps1": "—",
+      "gba": "Over 32 MB: first 32 MB mapped",
+      "gb": "—",
+      "nes": "Over 16 MB: No"
+     },
+     "notes": [
+      8
+     ]
+    },
+    {
+     "id": "files.patched",
+     "label": "ROMs patched for flash carts",
+     "cells": {
+      "ps1": "—",
+      "gba": "No",
+      "gb": "—",
+      "nes": "—"
+     },
+     "notes": [
+      9
+     ]
+    },
+    {
+     "id": "files.bios",
+     "label": "BIOS file",
+     "cells": {
+      "ps1": "Optional",
+      "gba": "Optional",
+      "gb": "Not used",
+      "nes": "Not used"
+     },
+     "notes": [
+      10
+     ]
+    },
+    {
+     "id": "files.art",
+     "label": "Your own box art (.png, .jpg, .jpeg, .bmp)",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     },
+     "notes": [
+      11
+     ]
+    },
+    {
+     "id": "files.box_faces",
+     "label": "Custom spine and back pictures",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "Not tested",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     }
+    },
+    {
+     "id": "files.cheatlist",
+     "label": "Bundled cheat list",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Yes",
+      "nes": "No"
+     },
+     "notes": [
+      12
+     ]
+    },
+    {
+     "id": "files.owncheat",
+     "label": "Your own cheat codes",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     },
+     "notes": [
+      13
+     ]
+    },
+    {
+     "id": "files.themes",
+     "label": "Themes (the room, papers, fonts)",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Yes",
+      "nes": "Yes"
+     }
+    }
+   ]
+  },
+  {
+   "id": "saves",
+   "title": "Saves",
+   "rows": [
+    {
+     "id": "saves.battery",
+     "label": "Game saves",
+     "cells": {
+      "ps1": "Memory cards",
+      "gba": "Battery file",
+      "gb": "Battery file",
+      "nes": "Battery file (games that have one)"
+     }
+    },
+    {
+     "id": "saves.psx3d",
+     "label": "Copy everything from PSX3D",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "—",
+      "gb": "—",
+      "nes": "—"
+     },
+     "notes": [
+      20
+     ]
+    },
+    {
+     "id": "saves.import",
+     "label": "Bring a save from another emulator",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "Yes",
+      "gb": {
+       "old": "Not tested",
+       "new": "Yes"
+      },
+      "nes": {
+       "old": "Not tested",
+       "new": "Yes"
+      }
+     },
+     "notes": [
+      14
+     ]
+    },
+    {
+     "id": "saves.postcards",
+     "label": "Postcards (save states)",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Yes",
+      "nes": "Yes"
+     }
+    },
+    {
+     "id": "saves.slots",
+     "label": "Save Slots (three playthroughs per game)",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": {
+       "old": "Not tested",
+       "new": "Yes"
+      },
+      "nes": {
+       "old": "Not tested",
+       "new": "Yes"
+      }
+     },
+     "notes": [
+      15
+     ]
+    },
+    {
+     "id": "saves.continue",
+     "label": "Continue",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     }
+    },
+    {
+     "id": "saves.backups",
+     "label": "Earlier saves of a replaced slot",
+     "cells": {
+      "ps1": {
+       "old": "Not tested",
+       "new": "Yes"
+      },
+      "gba": {
+       "old": "Not tested",
+       "new": "Yes"
+      },
+      "gb": {
+       "old": "Not tested",
+       "new": "Yes"
+      },
+      "nes": {
+       "old": "Not tested",
+       "new": "Yes"
+      }
+     }
+    },
+    {
+     "id": "saves.quick",
+     "label": "Quick Save, Quick Load and Undo",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "Not tested",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     }
+    }
+   ]
+  },
+  {
+   "id": "playing",
+   "title": "Playing",
+   "rows": [
+    {
+     "id": "play.pause",
+     "label": "Pause",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Yes",
+      "nes": "Yes"
+     }
+    },
+    {
+     "id": "play.rewind",
+     "label": "Rewind",
+     "cells": {
+      "ps1": {
+       "old": "No",
+       "new": "Yes (off by default)"
+      },
+      "gba": {
+       "old": "No",
+       "new": "Yes"
+      },
+      "gb": {
+       "old": "Yes (off by default)",
+       "new": "Yes"
+      },
+      "nes": {
+       "old": "Yes (off by default)",
+       "new": "Yes"
+      }
+     },
+     "notes": [
+      16
+     ]
+    },
+    {
+     "id": "play.ff",
+     "label": "Fast forward",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Yes",
+      "nes": "Yes"
+     }
+    },
+    {
+     "id": "play.3d",
+     "label": "3D slider",
+     "cells": {
+      "ps1": {
+       "old": "No",
+       "new": "Yes (screen depth)"
+      },
+      "gba": "Yes",
+      "gb": {
+       "old": "Not tested",
+       "new": "Yes"
+      },
+      "nes": "No"
+     },
+     "notes": [
+      17
+     ]
+    },
+    {
+     "id": "play.sizes",
+     "label": "Screen sizes",
+     "cells": {
+      "ps1": "Original, Stretch, Widescreen",
+      "gba": "Original, Fit, Stretch",
+      "gb": "Original, Fit, Stretch",
+      "nes": "Original, Fit, Stretch"
+     },
+     "notes": [
+      18
+     ]
+    },
+    {
+     "id": "play.smooth",
+     "label": "Smoothing",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Sharp or Smooth",
+      "gb": "Yes",
+      "nes": "Yes"
+     }
+    },
+    {
+     "id": "play.palette",
+     "label": "Palettes",
+     "cells": {
+      "ps1": "No",
+      "gba": "No",
+      "gb": "12 palettes (Game Boy)",
+      "nes": "No"
+     },
+     "notes": [
+      19
+     ]
+    },
+    {
+     "id": "play.color",
+     "label": "Color setting",
+     "cells": {
+      "ps1": "No",
+      "gba": "Yes",
+      "gb": "No",
+      "nes": "No"
+     }
+    },
+    {
+     "id": "play.ghost",
+     "label": "LCD ghosting",
+     "cells": {
+      "ps1": "No",
+      "gba": "Yes",
+      "gb": "No",
+      "nes": "No"
+     }
+    },
+    {
+     "id": "play.fps",
+     "label": "FPS counter",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Not tested",
+      "nes": "Yes"
+     }
+    },
+    {
+     "id": "play.boost",
+     "label": "Audio boost",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "Not tested",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     },
+     "notes": [
+      23
+     ]
+    },
+    {
+     "id": "play.map",
+     "label": "Change buttons",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Yes",
+      "nes": "Yes"
+     }
+    },
+    {
+     "id": "play.turbo",
+     "label": "Turbo",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "Not tested",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     }
+    },
+    {
+     "id": "play.touch",
+     "label": "On-screen touch buttons",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Not tested",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     },
+     "notes": [
+      24
+     ]
+    },
+    {
+     "id": "play.circle",
+     "label": "Circle Pad",
+     "cells": {
+      "ps1": "Yes (D-pad or left stick)",
+      "gba": "Yes (D-pad)",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     }
+    },
+    {
+     "id": "play.cstick",
+     "label": "C-Stick",
+     "cells": {
+      "ps1": {
+       "old": "No",
+       "new": "Yes (right stick)"
+      },
+      "gba": {
+       "old": "No",
+       "new": "Not tested"
+      },
+      "gb": {
+       "old": "No",
+       "new": "Not tested"
+      },
+      "nes": {
+       "old": "No",
+       "new": "Not tested"
+      }
+     }
+    },
+    {
+     "id": "play.zlzr",
+     "label": "ZL and ZR",
+     "cells": {
+      "ps1": {
+       "old": "No",
+       "new": "Yes (L2, R2)"
+      },
+      "gba": {
+       "old": "No",
+       "new": "Not tested"
+      },
+      "gb": {
+       "old": "No",
+       "new": "Not tested"
+      },
+      "nes": {
+       "old": "No",
+       "new": "Not tested"
+      }
+     }
+    },
+    {
+     "id": "play.settings_scope",
+     "label": "Choose game or system settings from a game",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "Not tested",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     }
+    },
+    {
+     "id": "play.dim",
+     "label": "Auto-dim bottom screen",
+     "cells": {
+      "ps1": "Yes",
+      "gba": "Yes",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     },
+     "notes": [
+      21
+     ]
+    }
+   ]
+  },
+  {
+   "id": "system",
+   "title": "System",
+   "rows": [
+    {
+     "id": "sys.models",
+     "label": "Runs on",
+     "cells": {
+      "ps1": "Old and New",
+      "gba": "Old and New",
+      "gb": "Old and New",
+      "nes": "Old and New"
+     }
+    },
+    {
+     "id": "sys.home",
+     "label": "HOME Menu shortcuts",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "Not tested",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     },
+     "notes": [
+      22
+     ]
+    },
+    {
+     "id": "sys.sleep",
+     "label": "Closing the lid",
+     "cells": {
+      "ps1": "Not tested",
+      "gba": "Not tested",
+      "gb": "Not tested",
+      "nes": "Not tested"
+     },
+     "notes": [
+      26
+     ]
+    },
+    {
+     "id": "sys.link",
+     "label": "Link cable, Download Play, two players",
+     "cells": {
+      "ps1": "No",
+      "gba": "No",
+      "gb": "No",
+      "nes": "No"
+     }
+    },
+    {
+     "id": "sys.rtc",
+     "label": "Real-time clock games",
+     "cells": {
+      "ps1": "—",
+      "gba": {
+       "old": "Not tested",
+       "new": "Yes"
+      },
+      "gb": "Not tested",
+      "nes": "—"
+     }
+    },
+    {
+     "id": "sys.solar",
+     "label": "Sunlight sensor (Boktai)",
+     "cells": {
+      "ps1": "—",
+      "gba": "Not tested",
+      "gb": "—",
+      "nes": "—"
+     }
+    },
+    {
+     "id": "sys.motion",
+     "label": "Gyro and tilt cartridges",
+     "cells": {
+      "ps1": "—",
+      "gba": "No",
+      "gb": "—",
+      "nes": "—"
+     },
+     "notes": [
+      27
+     ]
+    },
+    {
+     "id": "sys.rumble",
+     "label": "Rumble",
+     "cells": {
+      "ps1": "No",
+      "gba": "No",
+      "gb": "No",
+      "nes": "No"
+     },
+     "notes": [
+      28
+     ]
+    },
+    {
+     "id": "sys.gbextra",
+     "label": "Infrared and Super Game Boy borders",
+     "cells": {
+      "ps1": "—",
+      "gba": "—",
+      "gb": "No",
+      "nes": "—"
+     }
+    },
+    {
+     "id": "sys.luma",
+     "label": "Luma3DS",
+     "cells": {
+      "ps1": "Needed for full speed",
+      "gba": "Needed for full speed",
+      "gb": "Needed",
+      "nes": "Needed"
+     },
+     "notes": [
+      25
+     ]
+    }
+   ]
+  }
+ ]
+}

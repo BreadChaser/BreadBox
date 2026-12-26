@@ -25,6 +25,9 @@
 #include "msu1.h"
 #include "apu.h"
 #include "ppu.h"
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+#include "cpu65816_arm_bridge.h"
+#endif
 
 #include <mednafen/mednafen.h>
 #include <mednafen/mempatcher.h>
@@ -58,10 +61,98 @@ static std::vector<ReadPatchInfoStruct> ReadPatchInfo;
 static void InitEvents(void) MDFN_COLD;
 
 
+static MDFN_COLD uint16 RWAllocSubPage(uint8 fill)
+{
+ if(CPUM.RWSubCount >= CPUM.RWSubCap)
+ {
+  uint32 next_cap = CPUM.RWSubCap ? (CPUM.RWSubCap * 2) : 64;
+  if(next_cap > 65535)
+   next_cap = 65535;
+  if(CPUM.RWSubCount >= next_cap)
+   throw MDFN_Error(0, _("Not enough memory for SNES address map."));
+  auto* next = (uint8 (*)[256])realloc(CPUM.RWSubPages, (size_t)next_cap * 256);
+  if(!next)
+   throw MDFN_Error(0, _("Not enough memory for SNES address map."));
+  CPUM.RWSubPages = next;
+  CPUM.RWSubCap = next_cap;
+ }
+ uint16 slot = (uint16)CPUM.RWSubCount++;
+ memset(CPUM.RWSubPages[slot], fill, 256);
+ return slot;
+}
+
+static MDFN_COLD void RWSetRange(uint32 A1, uint32 A2, uint8 index)
+{
+ uint32 addr = A1;
+ while(addr <= A2)
+ {
+  uint32 page = (addr >> 8) & 0xFFFF;
+  uint32 lo = addr & 0xFF;
+  uint32 page_end = (addr | 0xFF);
+  uint32 hi = (A2 < page_end) ? (A2 & 0xFF) : 0xFF;
+
+  if(lo == 0 && hi == 0xFF)
+  {
+   CPUM.RWPage[page] = index;
+  }
+  else
+  {
+   if(CPUM.RWPage[page] != index)
+   {
+    if(CPUM.RWPage[page] != CPU_Misc::RW_SPLIT)
+    {
+     CPUM.RWSubIdx[page] = RWAllocSubPage(CPUM.RWPage[page]);
+     CPUM.RWPage[page] = CPU_Misc::RW_SPLIT;
+    }
+    memset(&CPUM.RWSubPages[CPUM.RWSubIdx[page]][lo], index, hi - lo + 1);
+   }
+  }
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+  if(CPUM.FastPage)
+   CPUM.FastPage[page] = 0;
+#endif
+  if(page_end >= A2)
+   break;
+  addr = page_end + 1;
+ }
+}
+
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+void SNES_SetFastPages(uint32 A1, uint32 A2, const uint8* base, uint32 mask_or_off, unsigned map_kind, uint32 rcyc, uint32 wcyc)
+{
+ if(!CPUM.FastPage || !base)
+  return;
+ uint32 p1 = (A1 >> 8) & 0xFFFF;
+ uint32 p2 = (A2 >> 8) & 0xFFFF;
+ if((A1 & 0xFF) != 0)
+  p1++;
+ if((A2 & 0xFF) != 0xFF)
+ {
+  if(p2 == 0)
+   return;
+  p2--;
+ }
+ for(uint32 page = p1; page <= p2; page++)
+ {
+  uint8 idx = CPUM.RWPage[page];
+  if(idx == CPU_Misc::RW_SPLIT || idx == CPU_Misc::RW_CHEAT)
+   continue;
+  const uint8* ptr = nullptr;
+  if(map_kind == SNES_FAST_MAP_LINEAR)
+   ptr = base + ((page << 8) & mask_or_off);
+  else if(map_kind == SNES_FAST_MAP_LOROM)
+   ptr = (base + mask_or_off) + (((page << 8) & 0x7F00) | ((page << 7) & 0x3F8000));
+  else if(map_kind == SNES_FAST_MAP_HIROM)
+   ptr = (base + mask_or_off) + ((page << 8) & 0x3FFF00);
+  CPUM.FastPage[page] = bb_cpu65816_fp_make(ptr, rcyc, wcyc);
+ }
+}
+#endif
+
 template<bool b_bus>
 static void SetHandlers(uint32 A1, uint32 A2, readfunc read_handler, writefunc write_handler)
 {
- // entry 0xFF is reserved for game genie cheats handler
+ // entry 0xFE is reserved for game genie cheats handler; 0xFF marks split 256B pages.
  unsigned index = 0;
 
  if(A1 != A2 || b_bus)
@@ -71,16 +162,16 @@ static void SetHandlers(uint32 A1, uint32 A2, readfunc read_handler, writefunc w
  else
  {
   if(!read_handler)
-   read_handler = CPUM.ReadFuncs[CPUM.RWIndex[A1]];
+   read_handler = CPUM.ReadFuncs[CPUM.RWLookup(A1)];
 
   if(!write_handler)
-   write_handler = CPUM.WriteFuncs[CPUM.RWIndex[A1]];
+   write_handler = CPUM.WriteFuncs[CPUM.RWLookup(A1)];
  }
 
- while(index < 255 && CPUM.ReadFuncs[index] && CPUM.WriteFuncs[index] && (CPUM.ReadFuncs[index] != read_handler || CPUM.WriteFuncs[index] != write_handler))
+ while(index < CPU_Misc::RW_CHEAT && CPUM.ReadFuncs[index] && CPUM.WriteFuncs[index] && (CPUM.ReadFuncs[index] != read_handler || CPUM.WriteFuncs[index] != write_handler))
   index++;
 
- assert(index < 255);
+ assert(index < CPU_Misc::RW_CHEAT);
 
  CPUM.ReadFuncs[index] = read_handler;
  CPUM.WriteFuncs[index] = write_handler;
@@ -91,29 +182,22 @@ static void SetHandlers(uint32 A1, uint32 A2, readfunc read_handler, writefunc w
  {
   assert(A1 < 256 && A2 < 256);
 
+  for(uint32 baddr = A1; baddr <= A2; baddr++)
+  {
+   CPUM.DM_ReadFuncsB[baddr] = read_handler;
+   CPUM.DM_WriteFuncsB[baddr] = write_handler;
+  }
+
   for(unsigned bank = 0x00; bank < 0x100; bank++)
   {
    if(bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF))
-   {
-    for(uint32 baddr = A1; baddr <= A2; baddr++)
-    {
-     CPUM.DM_ReadFuncsB[baddr] = read_handler;
-     CPUM.DM_WriteFuncsB[baddr] = write_handler;
-
-     CPUM.RWIndex[(bank << 16) + 0x2100 + baddr] = index;
-    }
-   }
+    RWSetRange((bank << 16) + 0x2100 + A1, (bank << 16) + 0x2100 + A2, index);
   }
  }
  else
  {
-  for(uint32 addr = A1; addr <= A2; addr++)
-  {
-   CPUM.RWIndex[addr] = index;
-  }
+  RWSetRange(A1, A2, index);
  }
-
- CPUM.RWIndex[256 * 65536] = CPUM.RWIndex[0];
 }
 
 void Set_A_Handlers(uint32 A1, uint32 A2, readfunc read_handler, writefunc write_handler)
@@ -169,7 +253,7 @@ DEFWRITE(OBWrite_FAST) { OBWrite<MEMCYC_FAST>(A, V); }
 DEFWRITE(OBWrite_VAR) { OBWrite<-1>(A, V); }
 
 
-static uint8 WRAM[0x20000];
+alignas(256) static uint8 WRAM[0x20000];
 #ifdef SNES_DBG_ENABLE
 static std::bitset<0x20000> WRAMWritten;	// for debugging
 #endif
@@ -464,9 +548,17 @@ static MDFN_COLD void Cleanup(void)
    INPUT_Kill();
    CART_Kill();
    MSU1_Kill();
-#ifdef __3DS__
-   delete[] CPUM.RWIndex;
-   CPUM.RWIndex = nullptr;
+   free(CPUM.RWPage);
+   CPUM.RWPage = nullptr;
+   free(CPUM.RWSubIdx);
+   CPUM.RWSubIdx = nullptr;
+   free(CPUM.RWSubPages);
+   CPUM.RWSubPages = nullptr;
+   CPUM.RWSubCount = 0;
+   CPUM.RWSubCap = 0;
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+   free(CPUM.FastPage);
+   CPUM.FastPage = nullptr;
 #endif
 }
 
@@ -492,9 +584,18 @@ static MDFN_COLD void LoadReal(GameFile* gf)
 
  DBG_Init();
 
-#ifdef __3DS__
- CPUM.RWIndex = new uint8[256 * 65536 + 1]();
+ CPUM.RWPage = (uint8*)calloc(65536, 1);
+ CPUM.RWSubIdx = (uint16*)calloc(65536, sizeof(uint16));
+ CPUM.RWSubPages = nullptr;
+ CPUM.RWSubCount = 0;
+ CPUM.RWSubCap = 0;
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+ CPUM.FastPage = (uint32*)calloc(65536, sizeof(uint32));
+ if(!CPUM.FastPage)
+  throw MDFN_Error(0, _("Not enough memory to start the SNES game."));
 #endif
+ if(!CPUM.RWPage || !CPUM.RWSubIdx)
+  throw MDFN_Error(0, _("Not enough memory to start the SNES game."));
  CPU_Init(&CPUM);
 
  memset(CPUM.ReadFuncs, 0, sizeof(CPUM.ReadFuncs));
@@ -503,11 +604,11 @@ static MDFN_COLD void LoadReal(GameFile* gf)
  memset(CPUM.ReadFuncsA, 0, sizeof(CPUM.ReadFuncsA));
  memset(CPUM.WriteFuncsA, 0, sizeof(CPUM.WriteFuncsA));
 
- CPUM.ReadFuncs[0xFF] = Read_CheatHook<false>;
- CPUM.WriteFuncs[0xFF] = Write_CheatHook<false>;
+ CPUM.ReadFuncs[CPU_Misc::RW_CHEAT] = Read_CheatHook<false>;
+ CPUM.WriteFuncs[CPU_Misc::RW_CHEAT] = Write_CheatHook<false>;
 
- CPUM.ReadFuncsA[0xFF] = Read_CheatHook<true>;
- CPUM.WriteFuncsA[0xFF] = Write_CheatHook<true>;
+ CPUM.ReadFuncsA[CPU_Misc::RW_CHEAT] = Read_CheatHook<true>;
+ CPUM.WriteFuncsA[CPU_Misc::RW_CHEAT] = Write_CheatHook<true>;
 
  //
  // Map in open bus.
@@ -541,6 +642,9 @@ static MDFN_COLD void LoadReal(GameFile* gf)
  // Map WRAM and CPU registers.
  //
  Set_A_Handlers(0x7E0000, 0x7FFFFF, WRAMRead<0x1FFFF>, WRAMWrite<0x1FFFF>);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+ SNES_SetFastPages(0x7E0000, 0x7FFFFF, WRAM, 0x1FFFF, SNES_FAST_MAP_LINEAR, MEMCYC_SLOW, MEMCYC_SLOW);
+#endif
 
  Set_B_Handlers(0x80, Read_2180, Write_2180);
  Set_B_Handlers(0x81, OBRead_FAST, Write_2181);
@@ -552,6 +656,9 @@ static MDFN_COLD void LoadReal(GameFile* gf)
   if(bank <= 0x3F || (bank >= 0x80 && bank <= 0xBF))
   {
    Set_A_Handlers((bank << 16) | 0x0000, (bank << 16) | 0x1FFF, WRAMRead<0x1FFF>, WRAMWrite<0x1FFF>);
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+   SNES_SetFastPages((bank << 16) | 0x0000, (bank << 16) | 0x1FFF, WRAM, 0x1FFF, SNES_FAST_MAP_LINEAR, MEMCYC_SLOW, MEMCYC_SLOW);
+#endif
 
    Set_A_Handlers((bank << 16) | 0x4202, (bank << 16) | 0x4206, OBRead_FAST, ICRegsWrite);
    Set_A_Handlers((bank << 16) | 0x420D, OBRead_FAST, ICRegsWrite);
@@ -708,23 +815,23 @@ static MDFN_COLD void CheatInstallReadPatch(uint32 address, uint8 value, int com
    rpi.address = address;
    rpi.value = value;
    rpi.compare = compare;
-   rpi.prev_mapping = CPUM.RWIndex[address];
-   assert(rpi.prev_mapping != 0xFF);
+   rpi.prev_mapping = CPUM.RWLookup(address);
+   assert(rpi.prev_mapping != CPU_Misc::RW_CHEAT);
 
    ReadPatchInfo.insert(it, rpi);
   }
  }
  //
- CPUM.RWIndex[address] = 0xFF;
+ RWSetRange(address, address, CPU_Misc::RW_CHEAT);
 }
 
 static MDFN_COLD void CheatRemoveReadPatches(void)
 {
  for(auto const& rpie : ReadPatchInfo)
  {
-  assert(CPUM.RWIndex[rpie.address] == 0xFF);
-  assert(rpie.prev_mapping != 0xFF);
-  CPUM.RWIndex[rpie.address] = rpie.prev_mapping;
+  assert(CPUM.RWLookup(rpie.address) == CPU_Misc::RW_CHEAT);
+  assert(rpie.prev_mapping != CPU_Misc::RW_CHEAT);
+  RWSetRange(rpie.address, rpie.address, rpie.prev_mapping);
  }
 
  ReadPatchInfo.clear();

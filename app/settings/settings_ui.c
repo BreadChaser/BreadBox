@@ -1,4 +1,4 @@
-/* Settings: one list per page and a page stack, no tabs. A separate Systems submenu
+/* Settings: a list per page and a scope switch when opened from a game. A separate Systems submenu
  * accommodates additional systems. Adapters own the values; the shell owns
  * the pages, the shared card and the app's own rows.
  *
@@ -9,98 +9,10 @@
  *   Advanced     the system's Speed / Compatibility / Troubleshooting rows (bb_settings_row.advanced)
  *   Collection   Games folder, Import again from PSX3D
  *   About        Credits, How to install, Welcome (when the welcome tour is built in)
- * A game's own Settings (shelf or pause) opens straight on its system page, titled with the game. */
-#include "cold_code.h"
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
-#include <assert.h>
-#include "page_turn.h"
-#include "cold_code.h"
-#include "theme.h"
-#include "theme_pack.h"
-#include "r15_screens.h"
-#include "menu_look.h"
-#include "room.h"
-#include "ui_format.h"
-#include "ui_fit.h"
-#include "app_paths.h"
-#include "app_config.h"
-#include "customize_ids.h"
-#include "settings_ui.h"
-#include "settings_turn.h"
-#include "platform_video.h"
-#include "app_input.h"
-#include "ui_list.h"
-#include "ui_pause.h"
-#include "ui.h"
-#include "uisound.h"
-#include "libui.h"
-#include "hand_styles.h"
-#include "app_main.h"
-#include "bb_settings.h"
-#include "bb_text.h"
-#include "bb_update.h"
-#include "bb_registry.h"
-#include "bb_setup.h"
-#include "bb_feature_ui.h"
-#include "bb_paths.h"
-#include "bb_forwarder_ui.h"
-#include "bb_slot_ui.h"
-#include "breadbox_import.h"
-#include "breadbox_credits.h"
-#include "control_model.h"
-#include "room.h"
-#include "cold_code.h"
-#include "devtools.h"
-#include "ui_motion.h"
-#include "app_log.h"
-#include "dev_switches.h"
-#include "doodle.h"
-#include "question_text.h"
-#define SETTINGS_ROWS 192
-#define SETTINGS_DEPTH 4
-/* Row ids the shell owns (adapters use 0..9999). A system's row on the Systems page: APP_SYSTEM + registry index. */
-enum { APP_CUSTOMIZE=10000,APP_SYSTEMS,APP_COLLECTION,APP_UPDATES,APP_ABOUT,
- APP_THEME,APP_PAPER,APP_HANDS,APP_SKIN,APP_GLOVES,APP_HOTKEY,APP_HOTKEY_LAST=APP_HOTKEY+INPUT_HOTKEY_N-1,APP_SIDE,
- APP_RAIL_LABELS,APP_BTN_STYLE,APP_ICONS,APP_UI_FONT,APP_AUTO_DIM,
- APP_FOLDER,APP_IMPORT,APP_CREDITS,APP_INSTALL,APP_WELCOME,APP_ADVANCED,APP_DRAWINGS,APP_EARLIER,
- APP_BACKGROUND_WORK,APP_FORWARDER,APP_SAVE_SLOTS,APP_SYSTEM=11000 };
-typedef enum { PAGE_TOP,PAGE_CUSTOMIZE,PAGE_HANDS,PAGE_SYSTEMS,PAGE_SYSTEM,PAGE_ADVANCED,PAGE_COLLECTION,PAGE_ABOUT,PAGE_COUNT } settings_page;
-static const char *const page_titles[PAGE_COUNT]={"Settings","Customize","Hands","Systems",NULL,"Advanced","Collection","About"};
-typedef struct {settings_page page;const bb_system_t *system;int selected;} settings_level;
-/* A value picker (A on a row of PICKER_MIN_CHOICES or more): every choice on one card. Moving shows the highlighted choice
- * at once where it can be (preview), B puts the saved one back (restore, else preview of it), A keeps it (commit). */
-typedef struct {
- const char *title,*key;int count,current,reset;   /* current: the saved choice ("Active"); reset: the choice X selects (PICKER_NONE: none); key: the tooltip's text key */
- const char *(*label)(int,void *);const char *(*desc_key)(int,void *);   /* a choice's name, and its own tooltip key (NULL: key) */
- void (*preview)(int,void *);void (*restore)(void *);void (*commit)(int,void *);void *ud;   /* live; B puts the saved one back; A keeps */
-} value_picker;
-enum { PICKER_MIN_CHOICES=4,PICKER_BAR_MAX=3,PICKER_MARK=2,PICKER_STEPS=64,PICKER_TEXT=48,PICKER_NONE=-1,PICKER_STAY=0,PICKER_CANCEL,PICKER_ACCEPT };
-typedef struct {
- bb_settings_row row;
- char label[128],value[160],section[48],notice[192],shown[64];   /* shown: a picker row's value with its ">" */
-} settings_cached_row;
-typedef struct {
- settings_level levels[SETTINGS_DEPTH];int depth;   /* levels[depth-1] is on the card */
- int remembered[PAGE_COUNT+BB_MAX_SYSTEMS];        /* the row each page was left on: a second visit is one press */
- settings_cached_row *rows;int count,desc_lines,desc_typed,desc_note;
- bool reserve_stale;int reserve_count;   /* the box height is worked out when a page opens (or its row count changes), not on every value press */
- flist_t list;   /* the shown page's motion (one: a page reopens on its remembered row, not its scroll) */
- char folder_value[PATH_LEN];   /* one full path, in the existing static state; no per-row heap growth */
- bb_settings_context context;const bb_settings_ops *ops;const bb_system_t *ops_system;
- bool theme_picker;int value_page;
- void (*top)(void *);void *top_ud;
- const ui_destination *scene;ui_destination backdrop;float scene_time,scene_visibility,page_time;
- char scope[192],source[96],title[128];   /* title: the game's clean name (ui_clean_title), as the library and pause card say it */
- flist_t *appearance_list;int appearance_selected,appearance_previous;
- const value_picker *picker;flist_t pick_list;int pick_selected,pick_applied,pick_lines;bool pick_previewed;   /* the open value picker, its card and the box height of its longest text */
-#if BB_PROGRESS_PATHS
- bool recovery_only;   /* the game's settings could not be routed (held or unknown): only Earlier saves, no writes */
-#endif
-} settings_state;
+ * A game's own Settings (shelf or pause) opens straight on its system page, with This game selected. */
+#include "settings_state.h"
 static bool active,debug_capture,folders_requested,hands_preview;
-static settings_state state;
+static settings_state *state_ptr;
 #ifdef BB_RETRO_SPEED
 /* The profile already resolved the game folder. Keep controls on the profile
  * key and let the cartridge adapter supply the cheat database identity. */
@@ -108,9 +20,13 @@ BB_MENU_CODE BB_COLD_SIZE void bb_options_action(const bb_profile *profile,const
  const char *key,bb_options_cheats cheats,bool reset_controls)
 {
  if(!bb_profile_writable(profile))return;
- bb_controls local,*bindings=&bb_active_controls;
- if(!state.context.running){
-  bbp_game game={.system=system,.key=key && *key?key:NULL};
+ bb_controls *bindings=&bb_active_controls;
+ const bool running=state_ptr && state_ptr->context.running;
+ if(!running){
+  bool scoped=state_ptr && state_ptr->from_game;
+  bool defaults=scoped && !state_ptr->context.game;
+  if(defaults)profile=&state_ptr->held;
+  bbp_game game={.system=system,.key=profile->game_path[0] && key && *key?key:NULL};
 #if BB_PROGRESS_PATHS
   char folder[sizeof profile->game_path];
   if(bbp_new_state_base(profile->game_path)){
@@ -121,20 +37,32 @@ BB_MENU_CODE BB_COLD_SIZE void bb_options_action(const bb_profile *profile,const
   }
 #endif
   if(cheats){
-   if(state.context.path && game.key)cheats(&game,state.context.path);
+   if(state_ptr && state_ptr->context.path && game.key)cheats(&game,state_ptr->context.path);
    return;
   }
-  bindings=&local;
+  bindings=malloc(sizeof *bindings);
+  if(!bindings){
+#ifdef __3DS__
+   sfx_play(SFX_ERROR);
+#endif
+   return;
+  }
 #if BB_PROGRESS_PATHS
   bb_controls_device_open_game(bindings,&game,false);
 #else
   bb_controls_device_open(bindings,system,game.key,false);
 #endif
+  if(scoped){
+   state_ptr->diagram=&bindings->profile;
+   if(defaults)bb_profile_scope(state_ptr->diagram,&state_ptr->held_controls,true);
+  }
  }
  if(reset_controls){
   /* Shared speed hotkeys are outside the profile, just as on GBA. */
   for(unsigned i=0;i<bindings->profile.count;i++)bb_profile_clear(&bindings->profile,i);
- } else bb_controls_ui(bindings,state.context.running);
+ } else bb_controls_ui(bindings,running);
+ if(state_ptr)state_ptr->diagram=NULL;
+ if(!running)free(bindings);
 }
 #endif
 static void (*room_look_changed)(void) BB_LATE_BSS;
@@ -156,7 +84,7 @@ extern bool theme_picker_has_preview(void);
 #endif
 static settings_level *level(settings_state *s){return &s->levels[s->depth-1];}
 /* A value row with 4 or more choices opens a picker on A (">" after its value); with fewer it changes in place. */
-static bool row_picker(const bb_settings_row *r){return r->kind==BB_ROW_VALUE && r->option_count>=PICKER_MIN_CHOICES;}
+static bool row_picker(const bb_settings_row *r){return r->kind==BB_ROW_VALUE && (r->choices || r->option_count>=PICKER_MIN_CHOICES);}
 static bool row_in_place(const bb_settings_row *r){return r->kind==BB_ROW_VALUE && !row_picker(r);}
 static const char *primary_label(const bb_settings_row *r){return !r || r->read_only?NULL:row_in_place(r)?"Change":"Open";}
 static const char *shown_value(const settings_cached_row *c){return c->shown[0]?c->shown:c->row.value;}
@@ -165,8 +93,36 @@ __attribute__((section(".bb_menu.text.settings_source_name"))) const char *bb_se
  switch(source){case BB_SOURCE_SYSTEM:return "System";case BB_SOURCE_RECOMMENDED:return "Recommended";
  case BB_SOURCE_CHANGED:return "Changed";case BB_SOURCE_ALL:return "All systems";default:return "";}
 }
+/* A shared buffer is safe because the card draws each row immediately.
+ * Keep both ends. The ordinal tells apart clipped names and missing glyphs. */
+static BB_MENU_CODE const char *compact_choice(const char *name,int ordinal,char *out,size_t cap)
+{
+ enum { PREFIX=6, SUFFIX=9 };
+ size_t n=strlen(name),end=n;
+ bool ascii=true;
+ for(size_t i=0;i<n;i++)if((unsigned char)name[i]>=128)ascii=false;
+ if(n<=PICKER_SHORT_NAME && ascii)return name;
+ if(!ordinal && n<=PICKER_SHORT_NAME)return name;
+ if(n<=PICKER_SHORT_NAME){snprintf(out,cap,"%d %s",ordinal,name);return out;}
+ for(int i=0;i<SUFFIX && end;i++)end=ui_fit_utf8_floor(name,end-1);
+ size_t prefix=ui_fit_utf8_floor(name,PREFIX);
+ if(prefix>=end && !ordinal)return name;
+ if(prefix>=end)snprintf(out,cap,"%d %s",ordinal,name);
+ else if(ordinal)snprintf(out,cap,"%d %.*s..%s",ordinal,(int)prefix,name,name+end);
+ else snprintf(out,cap,"%.*s..%s",(int)prefix,name,name+end);
+ return out;
+}
 static __attribute__((noinline,section(".bb_menu.text.settings_cache_row"))) __attribute__((optimize("Os"))) void cache_row(settings_state *s,int at,bb_settings_row row)
 {
+ if(s->from_game && !s->context.game && row.kind==BB_ROW_VALUE){
+  bool changed=(row.id==APP_AUTO_DIM && s->game_dim) ||
+   (!s->ops && row.id>=0 && row.id<BB_PROFILE_MAX && (s->held.overrides&(1u<<row.id)));
+  for(int i=0;i<s->sources;i++)if(s->source_ids[i]==row.id){
+   if(s->source_kinds[i]==BB_SOURCE_RECOMMENDED)row.tag_note="Source: Recommended";
+   else changed=true;
+  }
+  if(changed)row.tag_note="Source: This game";
+ }
  settings_cached_row *r=&s->rows[at];r->row=row;
  /* whole UTF-8 characters only: a long multibyte folder name is never cut inside a character */
  ui_copy_text(r->label,sizeof(r->label),row.label?row.label:"");r->row.label=r->label;
@@ -174,7 +130,11 @@ static __attribute__((noinline,section(".bb_menu.text.settings_cache_row"))) __a
  size_t value_cap=row.id==APP_FOLDER?sizeof(s->folder_value):sizeof(r->value);
  ui_copy_text(value,value_cap,row.value?row.value:"");r->row.value=value;
  r->shown[0]=0;
- if(row_picker(&r->row)){ui_copy_text(r->shown,sizeof(r->shown)-PICKER_MARK,value);strcat(r->shown," >");}
+ if(row_picker(&r->row)){
+  char short_name[96];
+  const char *shown=row.choices?compact_choice(value,0,short_name,sizeof(short_name)):value;
+  ui_copy_text(r->shown,sizeof(r->shown)-PICKER_MARK,shown);strcat(r->shown," >");
+ }
  ui_copy_text(r->section,sizeof(r->section),row.section?row.section:"");r->row.section=r->section;
  ui_copy_text(r->notice,sizeof(r->notice),row.notice?row.notice:"");r->row.notice=r->notice;
 }
@@ -257,6 +217,14 @@ static BB_MENU_CODE int effective_rail_labels(void)
  const bb_theme_pack *pack=theme_pack_active?theme_pack_active():NULL;
  return pack?(pack->bottom.rail_labels_default?1:0):1;
 }
+static BB_MENU_CODE const char *auto_dim_value(const bb_system_t *sys)
+{
+ int pref=config_auto_dim();
+ if(pref==0)return "Off";
+ if(pref==1)return "On";
+ if(!sys)return "Auto";
+ return sys->auto_dim_off?"Auto (Off)":"Auto (On)";
+}
 /* Customize > Hotkeys: the button pairs this console can hold, off first (the app's own list, input_hotkey_combo_name). */
 static BB_MENU_CODE int hotkey_choices(int combos[PICKER_STEPS])
 {
@@ -298,8 +266,10 @@ static BB_MENU_CODE void customize_rows(settings_state *s)
  append(s,(bb_settings_row){.id=APP_UI_FONT,.label="Font",.value=choice_value(true),
   .desc_key=bb_customize_sd_name(config_ui_font_id())?"app.font.custom":"app.font",.kind=BB_ROW_VALUE,.source=BB_SOURCE_ALL,.can_clear=true,
   .option_count=(uint8_t)choice_count(true)});
- append(s,(bb_settings_row){.id=APP_AUTO_DIM,.label="Auto-dim bottom",.value=config_auto_dim()?"On":"Off",
+ append(s,(bb_settings_row){.id=APP_AUTO_DIM,.label="Auto-dim bottom",.value=auto_dim_value(NULL),
   .desc_key="app.auto_dim",.kind=BB_ROW_VALUE,.source=BB_SOURCE_ALL,.can_clear=true});
+ append(s,(bb_settings_row){.id=APP_AUDIO_BOOST,.label="Audio boost",.value=audio_boost_label(config_audio_boost()),
+  .desc_key="app.audio_boost",.kind=BB_ROW_VALUE,.source=BB_SOURCE_ALL,.can_clear=true,.option_count=AUDIO_BOOST_COUNT});
  page_row(s,APP_DRAWINGS,doodle_clear_all_label(),doodle_clear_all_desc_key());
 }
 /* The row cache owns the section text even when an adapter reuses a buffer. */
@@ -376,8 +346,9 @@ void collection_rows(settings_state *s)
 #if R15_SAVE_SLOTS
 static BB_MENU_CODE void settings_save_slots_value(settings_state *s)
 {
- if(!s->count || s->rows[0].row.id!=APP_SAVE_SLOTS)return;
- settings_cached_row *row=&s->rows[0];
+ int i=s->count && s->rows[0].row.id==APP_BOX_ART;
+ if(i>=s->count || s->rows[i].row.id!=APP_SAVE_SLOTS)return;
+ settings_cached_row *row=&s->rows[i];
  int slot=bb_save_slots_active(level(s)->system,s->context.path,s->context.key,NULL);
  row->row.value=bb_save_slots_row(row->value,sizeof(row->value),slot).value;
 }
@@ -391,6 +362,10 @@ static BB_MENU_CODE void list_game_actions(settings_state *s)
 #endif
  if(bb_forwarder_ui_open)page_row(s,APP_FORWARDER,bb_forwarder_shortcut_row(BB_CARD_SHORTCUT_NEW).label,NULL);
 }
+#ifdef __3DS__
+static const char *art_title(void);
+static void art_rows(settings_state *);
+#endif
 static BB_MENU_CODE void build_rows(settings_state *s)
 {
  s->count=0;settings_level *l=level(s);
@@ -411,11 +386,28 @@ static BB_MENU_CODE void build_rows(settings_state *s)
   for(unsigned i=0;i<bb_system_count;i++)if(has_settings(bb_systems[i]))page_row(s,APP_SYSTEM+(int)i,system_label(bb_systems[i]),"app.system");
   break;
  case PAGE_SYSTEM:case PAGE_ADVANCED:
+#ifdef __3DS__
+  if(l->page==PAGE_SYSTEM && s->context.game && s->art)
+   append(s,(bb_settings_row){.id=APP_BOX_ART,.kind=BB_ROW_ACTION,.label=art_title(),
+    .value=art_name(s->art,0,s->art->faces[0].current),.no_description=true});
+#endif
   list_game_actions(s);
 #if BB_PROGRESS_PATHS
   if(!s->recovery_only)
 #endif
   {if(s->ops)system_rows(s,l->page==PAGE_ADVANCED);else descriptor_rows(s,l->system);}
+  if(l->page==PAGE_SYSTEM && s->context.running && s->count>0){
+   heading(s,"Sound");
+   append(s,(bb_settings_row){.id=APP_AUDIO_BOOST,.label="Audio boost",.value=audio_boost_label(config_audio_boost()),
+    .desc_key="app.audio_boost",.kind=BB_ROW_VALUE,.source=BB_SOURCE_ALL,.can_clear=true,.option_count=AUDIO_BOOST_COUNT});
+  }
+  if(l->page==PAGE_SYSTEM && s->count && s->ops_system && (!s->from_game || scope_available(s)) && (l->system->dim_preference || s->context.running)){
+   int pref=l->system->dim_preference?l->system->dim_preference(BB_DIM_READ):BB_DIM_AUTO;
+   heading(s,"Screen");
+   append(s,(bb_settings_row){.id=APP_AUTO_DIM,.label="Auto-dim bottom",
+    .value=!l->system->dim_preference?auto_dim_value(l->system):pref==BB_DIM_ON?"On":pref==BB_DIM_OFF?"Off":config_auto_dim()<0?auto_dim_value(l->system):config_auto_dim()?"Auto (On)":"Auto (Off)",
+    .desc_key="app.auto_dim",.describe_long_value=true,.kind=BB_ROW_VALUE,.source=l->system->dim_preference?BB_SOURCE_SYSTEM:BB_SOURCE_ALL,.can_clear=true});
+  }
 #if BB_PROGRESS_PATHS
   /* a game's own page before play: its Earlier saves (one entry, bbp_earlier_saves; the row's place is not final) */
   if(l->page==PAGE_SYSTEM && s->context.game && !s->context.running && l->system && l->system->shell &&
@@ -424,6 +416,9 @@ static BB_MENU_CODE void build_rows(settings_state *s)
 #endif
   break;
  case PAGE_COLLECTION: collection_rows(s);break;
+#ifdef __3DS__
+ case PAGE_BOX_ART:art_rows(s);break;
+#endif
  case PAGE_ABOUT:
   page_row(s,APP_CREDITS,"Credits","app.credits");
   page_row(s,APP_INSTALL,"How to install",NULL);
@@ -437,12 +432,13 @@ static BB_MENU_CODE void build_rows(settings_state *s)
  s->desc_lines=s->desc_typed=s->desc_note=0;
  for(int i=0;i<s->count;i++){
   char text[UI_SETTINGS_DESC_CAP];const bb_settings_row *r=&s->rows[i].row;
-  if(row_tag_text(r,text,sizeof(text))){int n=desc_max_lines(r->desc_key);if(n>s->desc_lines)s->desc_lines=n;if(r->tag_note)s->desc_typed=1;if(r->desc_key && bb_text_cost_any(r->desc_key,g_new3ds))s->desc_note=1;}
+  if(row_tag_text(r,text,sizeof(text))){int n=r->choices?UI_DESC_LINES:desc_max_lines(r->desc_key);if(n>s->desc_lines)s->desc_lines=n;if(r->tag_note)s->desc_typed=1;if(r->desc_key && bb_text_cost_any(r->desc_key,g_new3ds))s->desc_note=1;}
  }
  reserved:
  if(l->selected>=s->count)l->selected=s->count?s->count-1:0;
  while(l->selected<s->count-1 && s->rows[l->selected].row.kind==BB_ROW_HEADING)l->selected++;
 }
+#include "scope.inc"
 static int memory_slot(const settings_level *l)
 {
  if(l->page!=PAGE_SYSTEM || !l->system)return l->page;
@@ -454,6 +450,7 @@ bool open_adapter(settings_state *s,const bb_system_t *sys)
 {
  if(!bb_settings_visible())return false;
  if(sys->settings_model){
+  s->context.scope_switch=&s->switch_model;
   if(!sys->settings_model->open(&s->context))return false;
   s->ops=sys->settings_model;
  }
@@ -475,7 +472,7 @@ static bool system_open(settings_state *s,const bb_system_t *sys)
 {
  if(s->ops_system==sys)return true;
  if(s->ops && s->ops->close)s->ops->close();
- s->ops=NULL;
+ s->ops=NULL;s->switch_model=NULL;
  s->ops_system=NULL;
  return !sys || open_adapter(s,sys);
 }
@@ -532,6 +529,17 @@ BB_MENU_CODE static const char *row_tag_text(const bb_settings_row *r,char *out,
  const char *t=bb_text_value(r->desc_key,r->value);
  if(!t)t=bb_text(r->desc_key);
  if(!t)return NULL;
+ /* Keep the full selected text on the paper slip even when the card
+  * needs the abbreviated spelling. A very long name takes priority. */
+ const char *full=NULL;
+ if(state_ptr && state_ptr->picker && state_ptr->picker->options && state_ptr->pick_selected>=PICKER_FIRST_FILE)
+  full=state_ptr->picker->options[state_ptr->pick_selected].label;
+ else if(r->choices && r->value && strlen(r->value)>PICKER_SHORT_NAME)full=r->value;
+ if(full){
+  snprintf(out,cap,"%s\n%s",full,t);
+  if(ui_desc_fits(out))return out;
+  return full;
+ }
  ui_fit_copy(out,cap,t,strlen(t));   /* whole UTF-8 characters */
  return ui_desc_fits(out)?out:NULL;
 }
@@ -583,7 +591,7 @@ __attribute__((optimize("Os"))) static void reset(settings_state *s)
    return;
   }
  }
- const char *name=app?"Reset Customize?":s->context.game?"Reset this game?":"Reset system defaults?";
+ const char *name=app?"Reset Customize?":UI_RESET_SETTINGS_ASK;
  const char *scope=app?"The Day room, the default hands, fast-forward and rewind keys and bottom-screen buttons come back. Games and saves are kept."
   :s->context.game?"This game's own settings and controls are removed. Saves and postcards are kept."
   :"This system's settings and controls go back to the defaults. Saves and postcards are kept.";
@@ -602,8 +610,9 @@ __attribute__((optimize("Os"))) static void reset(settings_state *s)
   const bb_system_t *sys=s->ops_system;
   /* Include mappings even while paused. Cheats are a separate file. */
   for(unsigned i=0;i<sys->nsettings;i++)
-   if(sys->settings[i].category!=BB_CAT_CHEATS)sys->setting_clear(i);
+   if(sys->settings[i].category!=BB_CAT_CHEATS && (s->context.game || !(sys->settings[i].flags&BB_SET_GAME_ONLY)))sys->setting_clear(i);
  }
+ if(!app && s->ops_system && (!s->from_game || scope_available(s)) && s->ops_system->dim_preference)s->ops_system->dim_preference(BB_DIM_CLEAR);
 }
 /* ---- The value picker: one loop for Paper, Font, Icons, Hands, the hotkeys and every system row of 4 or more choices ---- */
 static BB_MENU_CODE int picker_bar(const value_picker *p,ui_button_t bar[PICKER_BAR_MAX])
@@ -626,11 +635,12 @@ static BB_MENU_CODE int picker_keys(settings_state *s,u32 keys)
 }
 static void settings_picker_present(settings_state *s);
 /* Opens the picker on its saved choice; true when A kept a choice. B (or leaving Settings) puts the saved choice back. */
-static BB_MENU_CODE bool value_pick(settings_state *s,const value_picker *p)
+static BB_MENU_CODE bool value_pick(settings_state *s,value_picker *p)
 {
  if(!bb_settings_visible() || p->count<=0)return false;
- s->picker=p;s->pick_list=(flist_t){0};s->pick_selected=s->pick_applied=p->current;s->pick_previewed=false;s->theme_picker=true;s->pick_lines=0;
- for(int i=0;p->key && i<p->count;i++){const char *key=p->desc_key && p->desc_key(i,p->ud)?p->desc_key(i,p->ud):p->key;int n=desc_max_lines(key);if(n>s->pick_lines)s->pick_lines=n;}
+ s->picker=p;s->pick_list=(flist_t){0};s->pick_selected=s->pick_applied=p->current<0?0:p->current;s->pick_previewed=false;s->theme_picker=true;s->pick_lines=0;
+ if(p->options)s->pick_lines=UI_DESC_LINES;
+ else for(int i=0;p->key && i<p->count;i++){const char *key=p->desc_key && p->desc_key(i,p->ud)?p->desc_key(i,p->ud):p->key;int n=desc_max_lines(key);if(n>s->pick_lines)s->pick_lines=n;}
  ui_page_navigate(PAGE_THEME_OPEN);ui_swap_enter();
  int result=PICKER_STAY;
  while(bb_settings_turn() && result==PICKER_STAY) {
@@ -642,6 +652,12 @@ static BB_MENU_CODE bool value_pick(settings_state *s,const value_picker *p)
   keys=r15_bar_card_touch_max(bar,picker_bar(p,bar),false,p->count,&s->pick_selected,0,keys);
 #endif
   result=picker_keys(s,keys);
+#ifdef __3DS__
+  if(result==PICKER_STAY && p->label==art_label){
+   box_tick(s->art,&s->art_task,s->pick_selected);
+   p->title=s->art_task.fn?box_loading():art_title();
+  }
+#endif
   ui_card_update(&s->pick_list,s->pick_selected,p->count);
   settings_picker_present(s);
  }
@@ -659,6 +675,8 @@ static BB_MENU_CODE bool value_pick(settings_state *s,const value_picker *p)
 /* Customize: Paper, Font and Icons (live previews), Skin tone and Gloves (live in the room's hands). */
 static BB_MENU_CODE const char *paper_label(int i,void *ud){(void)ud;return papers[i];}
 static BB_MENU_CODE void paper_preview(int i,void *ud){(void)ud;config_paper_style_set(i-1);reload_theme_assets();}
+static BB_MENU_CODE const char *audio_boost_label_cb(int i,void *ud){(void)ud;return audio_boost_label(i);}
+static BB_MENU_CODE void audio_boost_preview(int i,void *ud){(void)ud;config_audio_boost_set(i);audio_boost_apply_ndsp(i);}
 static BB_MENU_CODE void save_commit(int i,void *ud){(void)i;(void)ud;config_save();}
 typedef struct {bool font;char saved[BB_CUSTOMIZE_ID_MAX];} choice_pick;
 static BB_MENU_CODE const char *choice_label(int i,void *ud)
@@ -696,11 +714,18 @@ static BB_MENU_CODE void hotkey_commit(int i,void *ud)
 }
 /* A system row of 4 or more choices: names from the adapter (or the descriptor), A steps the setting to the chosen one.
  * No live preview: stepping writes the game's own value, so B leaves the row exactly as it was. */
-typedef struct {settings_state *s;int id,count,current;char names[PICKER_STEPS][PICKER_TEXT];} system_pick;
-static BB_MENU_CODE const char *system_choice_label(int i,void *ud){return ((system_pick *)ud)->names[i];}
+typedef struct {settings_state *s;int id,count,current;bb_setting_list list;} system_pick;
+static BB_MENU_CODE const char *system_choice_label(int i,void *ud){system_pick *p=ud;
+ if(p->list.items){
+  const char *name=p->list.items[i].label;
+  return i<PICKER_FIRST_FILE?name:compact_choice(name,i-PICKER_FIRST_FILE+1,p->s->pick_name,sizeof(p->s->pick_name));
+ }
+ if(p->s->ops)return p->s->ops->option_name(p->id,(unsigned)i);
+ return level(p->s)->system->settings[p->id].values[i];}
 static BB_MENU_CODE void system_commit(int to,void *ud)
 {
  system_pick *p=ud;settings_state *s=p->s;
+ if(p->list.items){if(p->list.apply)p->list.apply(p->list.items[to].value);return;}
  const bb_system_t *sys=level(s)->system;
  int forward=(to-p->current+p->count)%p->count,dir=forward*2<=p->count?1:-1,steps=dir>0?forward:p->count-forward;
  for(int i=0;i<steps && bb_settings_visible();i++){
@@ -708,19 +733,51 @@ static BB_MENU_CODE void system_commit(int to,void *ud)
   else if(sys && sys->setting_change)sys->setting_change(p->id,dir);
  }
 }
+static void settings_backdrop(void *);
+#ifdef __3DS__
+typedef struct {const bb_settings_row *row;bb_setting_list *list;} choice_read;
+static BB_MENU_CODE void read_options(void *arg)
+{
+ choice_read *read=arg;
+ read->row->choices(read->list);
+}
+#endif
 /* The choices of a system row, from its adapter (option_name) or its descriptor (values); false when they cannot be named. */
 static BB_MENU_CODE bool system_choices(settings_state *s,const bb_settings_row *r,system_pick *sp)
 {
  const bb_system_t *sys=level(s)->system;
  *sp=(system_pick){.s=s,.id=r->id,.current=-1};
- for(int i=0;i<r->option_count && i<PICKER_STEPS;i++){
+ if(r->choices){
+#ifdef __3DS__
+  choice_read read={r,&sp->list};
+  bb_later_task task={.fn=read_options,.arg=&read};
+  bb_settings_watch_read(&sp->list.stop);
+  bb_later_do_first(&task);
+  bool leave=false;
+  while(!bb_later_done(&task)){
+   bool active=bb_settings_turn();
+   if(active){dev_tick_keys();input_poll();}
+   leave=bb_settings_read_stop(&sp->list,active,active && (input_keys_down()&KEY_B));
+   if(leave){bb_later_finish(&task);break;}
+   ui_menu_read_frame(r->label,settings_backdrop,s);
+  }
+  bb_settings_watch_read(NULL);
+  if(leave){free(sp->list.items);return false;}
+#else
+  r->choices(&sp->list);
+#endif
+  sp->count=sp->list.count;sp->current=sp->list.current;
+  return sp->count>0;
+ }
+ for(int i=0;i<r->option_count;i++){
   const char *name=NULL;
   if(s->ops)name=s->ops->option_name?s->ops->option_name(r->id,(unsigned)i):NULL;
   else if(sys && (unsigned)r->id<sys->nsettings && sys->settings[r->id].values)name=sys->settings[r->id].values[i];
   if(!name)return false;
-  ui_copy_text(sp->names[sp->count++],sizeof(sp->names[0]),name);
+  if(r->value && !strcmp(r->value,name))sp->current=i;
+  sp->count++;
  }
- for(int i=0;i<sp->count;i++)if(r->value && !strcmp(r->value,sp->names[i]))sp->current=i;
+
  return sp->current>=0;
 }
 static void appearance(settings_state *s);
@@ -732,6 +789,7 @@ static BB_MENU_CODE bool open_picker(settings_state *s,bb_settings_row *r)
  union {system_pick sys;hotkey_pick hotkey;} *room=NULL;
  if(r->id==APP_THEME){appearance(s);return true;}
  if(r->id==APP_PAPER){p.current=config_paper_style()+1;p.reset=0;p.label=paper_label;p.preview=paper_preview;p.commit=save_commit;}
+ else if(r->id==APP_AUDIO_BOOST){p.current=config_audio_boost();p.reset=0;p.label=audio_boost_label_cb;p.preview=audio_boost_preview;p.commit=save_commit;}
  else if(r->id==APP_ICONS || r->id==APP_UI_FONT) {
   choice.font=r->id==APP_UI_FONT;
   snprintf(choice.saved,sizeof(choice.saved),"%s",choice.font?config_ui_font_id():config_icon_pack_id());
@@ -746,12 +804,15 @@ static BB_MENU_CODE bool open_picker(settings_state *s,bb_settings_row *r)
   for(int i=0;i<h->count;i++)if(h->combos[i]==bb_settings_hotkey_get(h->slot))p.current=i;
   p.label=hotkey_label;p.commit=hotkey_commit;p.ud=h;
  } else if(r->id<APP_CUSTOMIZE) {
-  room=calloc(1,sizeof(*room));if(!room)return false;
+  room=calloc(1,sizeof(*room));if(!room)return r->choices!=NULL;
   system_pick *sys=&room->sys;
-  if(!system_choices(s,r,sys)){free(room);return false;}
+  if(!system_choices(s,r,sys)){free(room);return r->choices!=NULL;}
+  if(sys->list.notice)p.title=sys->list.notice;
+  p.options=sys->list.items;
   p.count=sys->count;p.current=sys->current;p.label=system_choice_label;p.commit=system_commit;p.ud=sys;
  } else return false;
  value_pick(s,&p);
+ if(p.commit==system_commit)free(room->sys.list.items);
  free(room);
  return true;
 }
@@ -770,7 +831,7 @@ void appearance_finish(int original, bool accepted)
 static BB_MENU_CODE void appearance(settings_state *s)
 {
  if(!bb_settings_visible())return;
- int original=g_cfg.theme,selected=original,count=theme_count();
+ int original=g_cfg.theme,selected=original,settled=original,count=theme_count(),settle=0;
  flist_t list={0};
  bool accepted=false;
  if(theme_assets_load_preview && theme_pack_get)theme_assets_load_preview(theme_pack_get(selected));
@@ -791,12 +852,26 @@ static BB_MENU_CODE void appearance(settings_state *s)
   if(k&KEY_B)break;
   bool confirm=(k&KEY_A)!=0;
   if(confirm || selected!=previous) {
-   if(select_appearance(selected,confirm?MENU_LOOK_SELECT:MENU_LOOK_PREVIEW) && confirm) {
-    config_user_changed("theme");config_save();accepted=true;
-    break;
+   bool defer=!confirm && theme_get(selected)->look==BB_LOOK_ROOM && room_scene_file()!=NULL;
+   settle=defer?20:0;
+   if(select_appearance(selected,confirm?MENU_LOOK_SELECT:MENU_LOOK_PREVIEW)) {
+    if(confirm) {
+     config_user_changed("theme");config_save();accepted=true;
+     break;
+    }
+    if(!defer)settled=selected;
+   } else if(!confirm) {
+    settle=0;
    }
    if(!bb_settings_turn())break;
    if(!confirm && theme_assets_load_preview && theme_pack_get)theme_assets_load_preview(theme_pack_get(selected));
+  } else if(settle>0 && --settle==0) {
+   if(select_appearance(selected,MENU_LOOK_RESUME))settled=selected;
+   else {
+    theme_show(settled);
+    if(theme_assets_sync_active)theme_assets_sync_active();
+   }
+   if(!bb_settings_turn())break;
   }
   if(room!=theme_is_room())list=(flist_t){0};
   if(theme_is_room())ui_card_update(&list,selected,count);
@@ -851,17 +926,23 @@ static bool heading_jump(settings_state *s,int dir)
  *sel=i;return true;
 }
 static void draw_bottom(void *);static void draw_top(void *);
-static void settings_backdrop(void *);
 static __attribute__((noinline,section(".bb_menu.text.setup_open_system_settings")))
 void open_system_settings(settings_state *s,const bb_system_t *system)
 {
  if(!push(s,PAGE_SYSTEM,system))
   ui_confirm_action("Settings unavailable","This system's settings could not be opened safely.","A  Back",s->context.running);
 }
+#ifdef __3DS__
+#include "box_choices.inc"
+#endif
 /* Returns true when the row's own value was changed in place (its sound is the value's, decided by the caller).
    press: A (a row of 4 or more choices opens its picker; left / right change it in place). */
 __attribute__((optimize("Os"))) static BB_MENU_CODE bool activate(settings_state *s,bb_settings_row *r,int direction,bool press)
 {
+#ifdef __3DS__
+ if(r->id==APP_BOX_ART){s->art->error=NULL;push(s,PAGE_BOX_ART,level(s)->system);return false;}
+ if(r->id>=APP_FACE && r->id<APP_FACE+3){art_choose(s,r->id-APP_FACE);return false;}
+#endif
  if(r->id>=APP_SYSTEM){open_system_settings(s,bb_systems[r->id-APP_SYSTEM]);return false;}
  if(press && row_picker(r) && open_picker(s,r))return false;   /* the picker has its own sound and the rows are read again */
  if(r->id>=APP_HOTKEY && r->id<=APP_HOTKEY_LAST){bb_settings_hotkey_cycle(r->id-APP_HOTKEY,direction);return true;}
@@ -883,7 +964,19 @@ __attribute__((optimize("Os"))) static BB_MENU_CODE bool activate(settings_state
  case APP_PAPER:config_paper_style_set(cycle_pref(config_paper_style(),direction,BB_THEME_PAPER_PREF_COUNT));reload_theme_assets();return true;
  case APP_ICONS:choice_step(false,direction);return true;
  case APP_UI_FONT:choice_step(true,direction);return true;
- case APP_AUTO_DIM:config_auto_dim_set(!config_auto_dim());return true;
+ case APP_AUTO_DIM:{
+  const bb_system_t *sys=s->ops_system;
+  if(sys && sys->dim_preference){
+   int choice=sys->dim_preference(BB_DIM_READ);
+   if(!sys->dim_preference((choice+3+direction)%3))sfx_play(SFX_ERROR);
+   return true;
+  }
+  static const int8_t order[3]={-1,1,0};
+  int cur=config_auto_dim(),idx=cur<0?0:cur?1:2;
+  config_auto_dim_set(order[(idx+3+direction)%3]);
+  return true;
+ }
+ case APP_AUDIO_BOOST:{int next=(config_audio_boost()+AUDIO_BOOST_COUNT+direction)%AUDIO_BOOST_COUNT;config_audio_boost_set(next);audio_boost_apply_ndsp(next);return true;}
  case APP_SKIN:g_cfg.hand_skin=(g_cfg.hand_skin+HAND_SKINS+direction)%HAND_SKINS;config_save();return true;
  case APP_GLOVES:g_cfg.hand_glove=(g_cfg.hand_glove+HAND_GLOVES+direction)%HAND_GLOVES;config_save();return true;
  case APP_FOLDER:folders_requested=true;break;
@@ -934,18 +1027,25 @@ static __attribute__((noinline,section(".bb_menu.text.settings_clear_row"))) voi
  else if(row->id==APP_PAPER){config_paper_style_set(-1);reload_theme_assets();sfx_play(SFX_VALUE);}
  else if(row->id==APP_ICONS){choice_set(false,0);sfx_play(SFX_VALUE);}
  else if(row->id==APP_UI_FONT){choice_set(true,0);sfx_play(SFX_VALUE);}
- else if(row->id==APP_AUTO_DIM){config_auto_dim_set(1);config_user_forget("auto_dim_bottom");sfx_play(SFX_VALUE);}
+ else if(row->id==APP_AUTO_DIM){
+  if(s->ops_system && s->ops_system->dim_preference){
+   if(!s->ops_system->dim_preference(BB_DIM_CLEAR)){sfx_play(SFX_ERROR);return;}
+  }else config_auto_dim_set(-1);
+  sfx_play(SFX_VALUE);
+ }
+ else if(row->id==APP_AUDIO_BOOST){config_audio_boost_set(0);config_user_forget("audio_boost");audio_boost_apply_ndsp(0);sfx_play(SFX_VALUE);}
  else if(row->source==BB_SOURCE_ALL) {
   if(ui_confirm_destructive_action("Restore shared value?","Applies to all systems. Restore this value to its built-in default. Game exceptions and saved data are kept.","A  Restore",s->context.running) && s->ops && bb_settings_visible())s->ops->clear(row->id);
  } else if(s->ops){s->ops->clear(row->id);sfx_play(SFX_VALUE);}
  else {const bb_system_t *sys=level(s)->system;if(sys && sys->setting_clear){sys->setting_clear(row->id);sfx_play(SFX_VALUE);}}
 }
 static void settings_backdrop(void *ud){settings_state *s=ud;if(s->top)s->top(s->top_ud);else libui_draw_backdrop();}
-bool bb_settings_child_tag_visible(void){return !active || !state.context.game || state.context.running;}
+bool bb_settings_child_tag_visible(void){return !active || !state_ptr || !state_ptr->from_game || state_ptr->context.running;}
+static void scope_tag(void *ud);
 bool bb_settings_child_top(void)
 {
- if(!active)return false;
- ui_destination_draw_top(state.scene?state.scene:&state.backdrop,NULL,NULL);return true;
+ if(!active || !state_ptr)return false;
+ ui_destination_draw_top(state_ptr->scene?state_ptr->scene:&state_ptr->backdrop,scope_tag,state_ptr);return true;
 }
 /* One frame's keys on the current page, before the swap gate: list moves, heading skips and jumps, title taps. */
 /* The page's name for its drawing (doodle.h); none in a game: the pause pages get no drawings. */
@@ -953,7 +1053,7 @@ static BB_MENU_CODE const char *settings_doodle(const settings_state *s,char *ou
 {
  const settings_level *l=&s->levels[s->depth-1];
  if(s->context.running || s->theme_picker || s->scene_visibility<1)return NULL;   /* in a game; still arriving */
- return doodle_settings_name(out,size,s->context.game?(s->context.key?s->context.key:""):NULL,(int)l->page,l->system?l->system->id:NULL);
+ return doodle_settings_name(out,size,s->from_game?(s->context.key?s->context.key:""):NULL,(int)l->page,l->system?l->system->id:NULL);
 }
 static __attribute__((noinline,section(".bb_menu.text.settings_doodle_keys")))
 u32 settings_doodle_keys(settings_state *s,u32 keys)
@@ -969,15 +1069,19 @@ static BB_MENU_CODE u32 settings_keys(settings_state *s)
 #ifndef __3DS__
  ui_button_t bar[UI_BAR_MAX];int nbar=settings_bar(s,bar);
 #endif
+#ifdef __3DS__
+ bool was_scope=s->scope_focus;
+#endif
+ if(keys || s->scope_focus){keys=scope_keys(s,keys,false);if(!keys)return 0;}
  keys=settings_doodle_keys(s,keys);
  if(!bb_settings_visible())return 0;
 #ifdef __3DS__
  if(keys&KEY_TOUCH){
   touchPosition tp;hidTouchRead(&tp);
   const bb_settings_row *f=s->count>0?&s->rows[l->selected].row:NULL;
-  const char *primary=primary_label(f);
+  const char *primary=was_scope?NULL:primary_label(f);
   int rhit=-1;
-  u32 rk=r15_settings_touch_dispatch(primary,f && !f->read_only && f->can_clear,
+  u32 rk=r15_settings_touch_dispatch(primary,!was_scope && f && !f->read_only && f->can_clear,
                                      s->context.game?"Inherit":"Default",reset_scope(s),
                                      (float)tp.px,(float)tp.py,&rhit);
   if(rk)return (keys&~KEY_TOUCH)|rk;
@@ -985,7 +1089,7 @@ static BB_MENU_CODE u32 settings_keys(settings_state *s)
    int scroll=l->selected>=R15_SETTINGS_VISIBLE_ROWS?l->selected-R15_SETTINGS_VISIBLE_ROWS+1:0;
    int target=scroll+rhit;
    if(target>=0 && target<s->count && s->rows[target].row.kind!=BB_ROW_HEADING){
-    if(target==l->selected)return (keys&~KEY_TOUCH)|KEY_A;
+    if(!was_scope && target==l->selected)return (keys&~KEY_TOUCH)|KEY_A;
     l->selected=target;s->value_page=0;return ui_moved(keys&~KEY_TOUCH);
    }
   }
@@ -1026,6 +1130,7 @@ static BB_MENU_CODE void settings_turn(settings_page child, settings_page parent
   [PAGE_SYSTEM] = { PAGE_SYSTEM_OPEN, PAGE_SYSTEM_BACK },
   [PAGE_ADVANCED] = { PAGE_SYSTEM_ADVANCED_OPEN, PAGE_SYSTEM_ADVANCED_BACK },
   [PAGE_COLLECTION] = { PAGE_SETTINGS_COLLECTION_OPEN, PAGE_SETTINGS_COLLECTION_BACK },
+  [PAGE_BOX_ART] = { PAGE_THEME_OPEN, PAGE_THEME_BACK },
   [PAGE_ABOUT] = { PAGE_ABOUT_OPEN, PAGE_ABOUT_BACK },
  };
  if (child == PAGE_ADVANCED && parent == PAGE_TOP)
@@ -1050,6 +1155,9 @@ static __attribute__((noinline,noclone,optimize("Os"),section(".bb_menu.text.set
  settings_value_input(s,k);
  if(k&KEY_B){
   settings_page child=l->page;
+#ifdef __3DS__
+  if(child==PAGE_BOX_ART && s->art)s->art->target.show(-1,NULL,false);
+#endif
   if(!pop(s))return false;
   settings_turn(child,level(s)->page,true);ui_swap_enter();return true;
  }
@@ -1095,11 +1203,12 @@ __attribute__((optimize("Os"))) static bool run_model(const bb_system_t *system,
  // A nested run would overwrite the state referenced by the installed backdrop.
  if(active || !bb_settings_turn())return false;
  u64 entered=svcGetSystemTick();
- settings_state *s=&state;memset(s,0,sizeof(*s));
- s->rows=calloc(SETTINGS_ROWS,sizeof(*s->rows));
+ settings_state *s=calloc(1,sizeof(*s));
+ if(s)s->rows=calloc(SETTINGS_ROWS,sizeof(*s->rows));
  bb_text_open();   /* the description texts, until Settings closes (a missing file leaves the rows without) */
- if(!s->rows){if(bb_settings_visible())ui_confirm_action("Settings unavailable","There is not enough free memory to open Settings.","A  Back",context->running);bb_text_close();return false;}
- s->context=*context;s->scene_visibility=scene?0:1;s->top=top;s->top_ud=ud;s->scene=scene;
+ if(!s || !s->rows){if(bb_settings_visible())ui_confirm_action("Settings unavailable","There is not enough free memory to open Settings.","A  Back",context->running);bb_text_close();free(s);return false;}
+ state_ptr=s;
+ s->from_game=context->game;s->context=*context;s->scene_visibility=scene?0:1;s->top=top;s->top_ud=ud;s->scene=scene;
  ui_clean_title(context->title?context->title:"",s->title,sizeof(s->title));
  s->backdrop=(ui_destination){.userdata=s,.draw_top=settings_backdrop};
  active=true;debug_capture=false;
@@ -1115,8 +1224,18 @@ __attribute__((optimize("Os"))) static bool run_model(const bb_system_t *system,
  bool opened=bb_settings_visible() && (context->game?push(s,PAGE_SYSTEM,system):push(s,PAGE_TOP,NULL) && (!system || (push(s,PAGE_SYSTEMS,NULL) && push(s,PAGE_SYSTEM,system))));
  if(!opened){
   if(bb_settings_visible())ui_confirm_action("Settings unavailable","This game's settings could not be opened safely. Return to your collection and try again.","A  Back",context->running);
-  system_open(s,NULL);ui_dialog_scene_set(old_scene);bb_text_close();free(s->rows);s->rows=NULL;active=false;return false;
+  system_open(s,NULL);ui_dialog_scene_set(old_scene);bb_text_close();free(s->rows);s->rows=NULL;state_ptr=NULL;free(s);active=false;return false;
  }
+#ifdef __3DS__
+ if(context->game && !context->running && ud && top && !scene){
+  s->art=calloc(1,sizeof(*s->art));
+  if(s->art){
+   s->art->target=*(const box_target *)ud;
+   if(!box_work(s->art,settings_backdrop,s,box_read_choices)){free(s->art);s->art=NULL;}
+   else {level(s)->selected=0;build_rows(s);}
+  }
+ }
+#endif
  bool resume=false, back=false;
  while(bb_settings_turn()) {
   if(dev_tick(context->running)||dev_ui_pending()||!bb_settings_visible())break;
@@ -1159,10 +1278,14 @@ __attribute__((optimize("Os"))) static bool run_model(const bb_system_t *system,
   }
  }
  u64 left=svcGetSystemTick();ui_pause_motion(1);ui_dialog_scene_set(old_scene);
+ if(s->from_game && !s->context.game)scope_bind(s,false);
  system_open(s,NULL);
  doodle_release();   /* the page closes: its drawing's memory goes with it */
  if(back && bb_settings_turn())ui_page_navigate(PAGE_SETTINGS_BACK);
- active=false;hands_preview=false;debug_capture=false;bb_text_close();free(s->rows);s->rows=NULL;if(aptMainLoop())config_save();
+#ifdef __3DS__
+ free(s->art);
+#endif
+ active=false;hands_preview=false;debug_capture=false;bb_text_close();free(s->rows);s->rows=NULL;state_ptr=NULL;free(s);if(aptMainLoop())config_save();
  room_pace_span(pace_exit,left);return resume;
 }
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
@@ -1202,9 +1325,9 @@ bool settings_ui_debug_capture(void){return active && debug_capture;}
 static __attribute__((noinline,section(".bb_menu.text.settings_debug_capture")))
 bool set_debug_capture(const char *key)
 {
- if(!active || (strcmp(key,"debug-on") && strcmp(key,"debug-off")) || !bb_settings_visible())return false;
+ if(!active || !state_ptr || (strcmp(key,"debug-on") && strcmp(key,"debug-off")) || !bb_settings_visible())return false;
  debug_capture=!strcmp(key,"debug-on");
- build_rows(&state);
+ build_rows(state_ptr);
  return true;
 }
 bool settings_ui_debug_key(const char *key)
@@ -1217,8 +1340,10 @@ bool settings_session_cheats(void)
  const bb_system_t *s=bb_session_system();
  return s ? bb_cheats_ui(s->cheats,true) : false;
 }
+#ifndef BB_HOME_IMAGE_BUILD
 bool settings_ui_cheats(void)
 {
  return bb_settings_visible() && settings_session_cheats();
 }
+#endif
 #include "components/settings_ui.inc"

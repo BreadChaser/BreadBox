@@ -1,6 +1,6 @@
 /* Game Boy layered 3D: the two eyes are mirror images around the picture's center. For a known row and every slider
  * strength: the shifts are half of each layer's disparity each way (the odd pixel to one eye), slider 0 gives two
- * identical flat pictures, and at full strength the pictures are exactly the layers moved 4 / 1 / -1 px each way with
+ * identical flat pictures, and at full strength the pictures are exactly the layers moved 2 / 1 / -1 px each way with
  * the background past either edge taken from the edge strips. */
 #include <cassert>
 #include <cstdio>
@@ -46,23 +46,29 @@ static void eyes(unsigned strength, bool window, bool objects, uint16_t *l, uint
 
 int main(void)
 {
-	/* The shifts: mirrored, and together the layer's whole disparity, at every strength. */
+	uint16_t l[W], r[W];
+	/* The shifts: mirrored, and together the layer's whole disparity, at every strength; edges fill both ends. */
 	for (unsigned s = 0; s <= 256; ++s) {
-		StereoShifts const r = stereoShifts(s, true), l = stereoShifts(s, false);
-		int const bgd = (E * s + 128) / 256, objd = (2 * s + 128) / 256;
-		assert(r.bg - l.bg == bgd && r.scenery - l.scenery == objd && r.actor - l.actor == -objd);
-		assert(r.bg >= 0 && l.bg <= 0 && r.scenery >= 0 && l.scenery <= 0 && r.actor <= 0 && l.actor >= 0);
-		assert(r.bg + l.bg >= 0 && r.bg + l.bg <= 1 && r.bg <= E / 2 && -l.bg <= E / 2);   /* centered to half a pixel */
-		assert(r.scenery + l.scenery >= 0 && r.scenery + l.scenery <= 1);
-		assert(r.actor + l.actor >= 0 && r.actor + l.actor <= 1);
-		if (bgd % 2 == 0) assert(r.bg == -l.bg);
-		if (objd % 2 == 0) assert(r.scenery == -l.scenery && r.actor == -l.actor);
+		StereoShifts const rs = stereoShifts(s, true), ls = stereoShifts(s, false);
+		int const bgd = (4 * s + 128) / 256, objd = (2 * s + 128) / 256;
+		assert(rs.bg - ls.bg == bgd && rs.scenery - ls.scenery == objd && rs.actor - ls.actor == -objd);
+		assert(rs.bg >= 0 && ls.bg <= 0 && rs.scenery >= 0 && ls.scenery <= 0 && rs.actor <= 0 && ls.actor >= 0);
+		assert(rs.bg + ls.bg >= 0 && rs.bg + ls.bg <= 1 && rs.bg <= 2 && -ls.bg <= 2);   /* centered to half a pixel */
+		assert(rs.scenery + ls.scenery >= 0 && rs.scenery + ls.scenery <= 1);
+		assert(rs.actor + ls.actor >= 0 && rs.actor + ls.actor <= 1);
+		if (bgd % 2 == 0) assert(rs.bg == -ls.bg);
+		if (objd % 2 == 0) assert(rs.scenery == -ls.scenery && rs.actor == -ls.actor);
+		fill(false, false);
+		eyes(s, false, false, l, r);
+		for (int x = 0; x < W; ++x) {
+			assert(r[x] == bg(x - rs.bg));
+			assert(l[x] == bg(x - ls.bg));
+		}
 	}
 	StereoShifts const full = stereoShifts(256, true), fullLeft = stereoShifts(256, false);
-	assert(full.bg == 4 && fullLeft.bg == -4 && full.scenery == 1 && fullLeft.scenery == -1);
+	assert(full.bg == 2 && fullLeft.bg == -2 && full.scenery == 1 && fullLeft.scenery == -1);
 	assert(full.actor == -1 && fullLeft.actor == 1);
 
-	uint16_t l[W], r[W];
 	/* Slider 0: two identical pictures, the flat one, centered. */
 	fill(true, true);
 	eyes(0, true, true, l, r);
@@ -71,15 +77,15 @@ int main(void)
 	eyes(0, false, false, l, r);
 	assert(!memcmp(l, r, sizeof l) && !memcmp(l, row.base, sizeof l));
 
-	/* Full strength, background only: right = background moved 4 right, left = 4 left; edges fill both ends. */
+	/* Full strength, background only: right = background moved 2 right, left = 2 left; edges fill both ends. */
 	fill(false, false);
 	eyes(256, false, false, l, r);
 	for (int x = 0; x < W; ++x) {
-		assert(r[x] == bg(x - 4));   /* x < 4 reads the left strip: bg(-4..-1) */
-		assert(l[x] == bg(x + 4));   /* x >= 156 reads the right strip: bg(160..163) */
+		assert(r[x] == bg(x - 2));   /* x < 2 reads the left strip: bg(-2..-1) */
+		assert(l[x] == bg(x + 2));   /* x >= 158 reads the right strip: bg(160..161) */
 	}
-	/* Mirror: the left eye is the right eye reflected about the picture's center (columns 4..155 match). */
-	for (int x = 4; x < W - 4; ++x) assert(l[x - 4] == r[x + 4]);
+	/* Mirror: the left eye is the right eye reflected about the picture's center (columns 2..157 match). */
+	for (int x = 2; x < W - 2; ++x) assert(l[x - 2] == r[x + 2]);
 
 	/* Full strength with sprites: far sprite moves +1 / -1, near sprite -1 / +1; where nothing blocks them. */
 	fill(false, true);
@@ -94,28 +100,31 @@ int main(void)
 	fill(true, false);
 	eyes(256, true, false, l, r);
 	for (int x = 100; x < W; ++x) assert(l[x] == bg(x) && r[x] == bg(x));
-	assert(r[50] == bg(46) && l[50] == bg(54));
+	assert(r[50] == bg(48) && l[50] == bg(52));
 
-	/* Left eye next to a window: the background that would slide in from under the window (x 100..103) is not shown;
+	/* Left eye next to a window: the background that would slide in from under the window (x 100..101) is not shown;
 	 * the columns before the window keep their own background. */
 	fill(true, false);
 	eyes(256, true, false, l, r);
-	for (int x = 96; x < 100; ++x) assert(l[x] == bg(x));
-	assert(l[95] == bg(99));   /* the first column the shift can still take from outside the window */
+	for (int x = 98; x < 100; ++x) assert(l[x] == bg(x));
+	assert(l[97] == bg(99));   /* the first column the shift can still take from outside the window */
 
 	/* Opaque background in the strip past column 159 hides a far sprite there in the left eye, a clear one does not. */
 	fill(false, false);
 	for (int x = 0; x < W; ++x) row.flags[x] = 0;
-	row.flags[157] = row.flags[158] = BB_GB_OBJ | BB_GB_OBJ_BEHIND;
-	row.edge_right_flags[0] = BB_GB_BG_BLOCKS;   /* background column 160, shown at x 156 in the left eye */
+	row.flags[158] = row.flags[159] = BB_GB_OBJ | BB_GB_OBJ_BEHIND;
+	row.edge_right_flags[0] = BB_GB_BG_BLOCKS;   /* background column 160, shown at x 158 in the left eye */
 	{
 		unsigned features = BB_GB_OBJ;
 		StereoShifts const ls = stereoShifts(256, false);
-		stereoRow(row, l, ls.bg, ls.scenery, ls.actor, features, 157, 158);
-		assert(l[156] == row.edge_right[0] && l[156] != sprite(157));   /* the sprite pixel for x 156 is hidden */
+		stereoRow(row, l, ls.bg, ls.scenery, ls.actor, features, 158, 159);
+		assert(l[158] == row.edge_right[0] && l[158] != sprite(159));   /* the sprite pixel for x 158 is hidden */
 		assert(l[157] == sprite(158));                                  /* the one over clear background shows */
+		row.edge_right_flags[0] = 0;
+		stereoRow(row, l, ls.bg, ls.scenery, ls.actor, features, 158, 159);
+		assert(l[158] == sprite(159));                                  /* clearing the strip pixel reveals it */
 		/* The strip is the real next background: column 160 is not column 0. */
-		for (int i = 0; i < 4; ++i) assert(row.edge_right[i] == bg(W + i) && row.edge_right[i] != row.base[i]);
+		for (int i = 0; i < 2; ++i) assert(row.edge_right[i] == bg(W + i) && row.edge_right[i] != row.base[i]);
 	}
 
 	puts("Game Boy layered 3D eyes: mirrored shifts at every strength, slider 0 flat and centered, edges filled both sides, window fixed: PASS");

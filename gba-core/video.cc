@@ -23,6 +23,13 @@ extern "C" {
 }
 #include "video_layers.h"
 
+#if (defined(__3DS__) || defined(BB_GBA_RELAYOUT_TEST)) && \
+    defined(__ARM_ARCH_6K__) && !defined(USE_XBGR1555_FORMAT) && !defined(GBA_VIDEO_C_REF)
+#define GBA_VIDEO_USE_ARM 1
+#include "arm/gba_video_arm.h"
+#define GBA_VIDEO_ARM_HELPER_SEC __attribute__((noinline))
+#endif
+
 // Diagnostic scopes account exclusive time, including recursive OBJ windows.
 #ifdef BBGBA_TIMING
 extern "C" unsigned long long svcGetSystemTick(void);
@@ -292,6 +299,111 @@ void video_reload_counters()
 // If isbase is not set, color 0 is interpreted as transparent, otherwise
 // we are drawing the base layer, so palette[0] is used (backdrop).
 
+#ifdef GBA_VIDEO_USE_ARM
+static GBA_VIDEO_ARM_HELPER_SEC void gba_text_prep_arm(
+  GbaTextArmArgs *a, u32 layer, u32 start, u32 end,
+  void *scanline, const u16 *paltbl, u32 elem_size, bool is8bpp)
+{
+  u32 bg_control = read_ioreg(REG_BGxCNT(layer));
+  u16 vcount = read_ioreg(REG_VCOUNT);
+  if (bg_control & 0x40) {
+    u32 mosv = (read_ioreg(REG_MOSAIC) >> 4) & 0x0F;
+    if (mosv)
+      vcount -= vcount % (mosv + 1);
+  }
+  u32 map_size = (bg_control >> 14) & 0x03;
+  u32 map_width = map_widths[map_size];
+  u32 hoffset = (start + read_ioreg(REG_BGxHOFS(layer))) % 512;
+  u32 voffset = (vcount + read_ioreg(REG_BGxVOFS(layer))) % 512;
+  u32 base_block = (bg_control >> 8) & 0x1F;
+  u16 *map_base = (u16 *)&vram[base_block * 2048];
+  u16 *map_ptr, *second_ptr;
+
+  if ((map_size & 0x02) && (voffset >= 256))
+    map_base += ((map_width / 8) * 32);
+  map_base += (((voffset % 256) / 8) * 32);
+  second_ptr = map_ptr = map_base;
+
+  if (map_size & 0x01) {
+    if (hoffset >= 256) {
+      hoffset -= 256;
+      map_ptr += (32 * 32);
+    } else {
+      second_ptr += (32 * 32);
+    }
+  } else {
+    hoffset %= 256;
+  }
+  map_ptr += hoffset / 8;
+
+  u32 tilewidth = is8bpp ? tile_width_8bpp : tile_width_4bpp;
+  u32 vert_pix_offset = (voffset % 8) * tilewidth;
+  s32 vflip_off = is8bpp ?
+       tile_size_8bpp - 2*vert_pix_offset - tile_width_8bpp :
+       tile_size_4bpp - 2*vert_pix_offset - tile_width_4bpp;
+  u32 tilecntrl = (bg_control >> 2) & 0x03;
+
+  a->map_ptr = map_ptr;
+  a->second_ptr = second_ptr;
+  a->tile_base = &vram[tilecntrl * 16*1024 + vert_pix_offset];
+  a->paltbl = paltbl;
+  a->dest_ptr = (u8 *)scanline + start * elem_size;
+  a->vflip_off = vflip_off;
+  a->count = end - start;
+  a->pixel_run = 256 - hoffset;
+  a->tile_hoff = hoffset & 7;
+  a->bg_comb = color_flags(5);
+  a->px_comb = color_flags(layer);
+  a->dual_off = (s32)stereo_dual_offset;
+}
+
+template<typename stype, rendtype rdtype, bool isbase, bool is8bpp>
+static inline void render_scanline_text_fast(u32 layer,
+ u32 start, u32 end, void *scanline, const u16 * paltbl)
+{
+  GbaTextArmArgs a;
+  gba_text_prep_arm(&a, layer, start, end, scanline, paltbl, sizeof(stype), is8bpp);
+  if (is8bpp) {
+    if (rdtype == FULLCOLOR) {
+      if (isbase) gba_text_8bpp_full_base_arm(&a);
+      else        gba_text_8bpp_full_over_arm(&a);
+    } else if (rdtype == STCKCOLOR) {
+      if (isbase) gba_text_8bpp_stck_base_arm(&a);
+      else        gba_text_8bpp_stck_over_arm(&a);
+    } else if (rdtype == INDXCOLOR) {
+      if (sizeof(stype) == 2) {
+        if (isbase) gba_text_8bpp_indx16_base_arm(&a);
+        else        gba_text_8bpp_indx16_over_arm(&a);
+      } else {
+        if (isbase) gba_text_8bpp_indx32_base_arm(&a);
+        else        gba_text_8bpp_indx32_over_arm(&a);
+      }
+    } else if (rdtype == DUALCOLOR) {
+      if (isbase) gba_text_8bpp_dual_base_arm(&a);
+      else        gba_text_8bpp_dual_over_arm(&a);
+    }
+  } else {
+    if (rdtype == FULLCOLOR) {
+      if (isbase) gba_text_4bpp_full_base_arm(&a);
+      else        gba_text_4bpp_full_over_arm(&a);
+    } else if (rdtype == STCKCOLOR) {
+      if (isbase) gba_text_4bpp_stck_base_arm(&a);
+      else        gba_text_4bpp_stck_over_arm(&a);
+    } else if (rdtype == INDXCOLOR) {
+      if (sizeof(stype) == 2) {
+        if (isbase) gba_text_4bpp_indx16_base_arm(&a);
+        else        gba_text_4bpp_indx16_over_arm(&a);
+      } else {
+        if (isbase) gba_text_4bpp_indx32_base_arm(&a);
+        else        gba_text_4bpp_indx32_over_arm(&a);
+      }
+    } else if (rdtype == DUALCOLOR) {
+      if (isbase) gba_text_4bpp_dual_base_arm(&a);
+      else        gba_text_4bpp_dual_over_arm(&a);
+    }
+  }
+}
+#else
 template<typename dtype, rendtype rdtype, bool is8bpp, bool isbase, bool hflip>
 static inline void rend_part_tile_Nbpp(u32 bg_comb, u32 px_comb,
   dtype *dest_ptr, u32 start, u32 end, u16 tile,
@@ -564,6 +676,7 @@ static void render_scanline_text_fast(u32 layer,
         bg_comb, px_comb, dest_ptr, 0, end, tile, tile_base, vflip_off, paltbl);
   }
 }
+#endif /* GBA_VIDEO_USE_ARM */
 
 // A slow version of the above function that allows for mosaic effects
 template<typename stype, rendtype rdtype, bool isbase, bool is8bpp>
@@ -705,7 +818,12 @@ static void render_scanline_text(u32 layer,
   u32 bg_control = read_ioreg(REG_BGxCNT(layer));
   bool is8bpp = (read_ioreg(REG_BGxCNT(layer)) & 0x80);
   const u32 mosamount = read_ioreg(REG_MOSAIC) & 0xFF;
+#ifdef GBA_VIDEO_USE_ARM
+  /* Vertical-only mosaic (mosh == 1) is handled in gba_text_prep_arm. */
+  bool has_mosaic = (bg_control & 0x40) && ((mosamount & 0x0F) != 0);
+#else
   bool has_mosaic = (bg_control & 0x40) && (mosamount != 0);
+#endif
 
   if (has_mosaic) {
     if (is8bpp)
@@ -1075,6 +1193,19 @@ static inline void render_scanline_bitmap(
                         ((pair & 0x03e003e0u) << 1) |
                         ((pair >> 10) & 0x001f001fu);
         memcpy(__builtin_assume_aligned(dst_ptr, 4), &converted, sizeof(converted));
+        valptr += 2;
+        dst_ptr += 2;
+        pixcnt -= 2;
+      }
+    }
+#endif
+    /* Mode 4 palette index zero leaves the destination pixel transparent. */
+#if defined(GBA_VIDEO_USE_ARM)
+    if (rdtype == FULLCOLOR && mode == 4 && !mosaic) {
+      while (pixcnt >= 2) {
+        const unsigned first = valptr[0], second = valptr[1];
+        if (first) dst_ptr[0] = palptr[first];
+        if (second) dst_ptr[1] = palptr[second];
         valptr += 2;
         dst_ptr += 2;
         pixcnt -= 2;
@@ -1668,7 +1799,7 @@ void render_scanline_objs(
     bool is_trans = ((obj_attr0 >> 10) & 0x3) == OBJ_MOD_SEMITRAN;
 
     t_sprite obji = {
-      .obj_x = ((s32)(obj_attr1 << 23) >> 23) + stereo_obj_shift[priority],
+      .obj_x = ((s32)((u32)obj_attr1 << 23) >> 23) + stereo_obj_shift[priority],
       .obj_y = obj_attr0 & 0xFF,
       .obj_w = obj_dim_table[obj_shape][obj_size][0],
       .obj_h = obj_dim_table[obj_shape][obj_size][1],
@@ -1798,7 +1929,7 @@ static void order_obj(u32 video_mode)
 
     if(((obj_y + obj_height) > 0) && (obj_y < 160))
     {
-      s32 obj_x = (s32)(obj_attr1 << 23) >> 23;
+      s32 obj_x = (s32)((u32)obj_attr1 << 23) >> 23;
 
       if(((obj_x + obj_width) > 0) && (obj_x < 240))
       {
@@ -1981,6 +2112,19 @@ static u32 merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
   u32 blend_b = MIN(16, (bldalpha >> 8) & 0x1F);
 
   bool can_saturate = blend_a + blend_b > 16;
+#ifdef GBA_VIDEO_USE_ARM
+  if (!stereo_mask && cpu_blend) {
+    prepare_blend_products(blend_a, blend_b);
+    if (start < end) {
+      u32 flags = (u32)bldtype | (st_objs ? 4u : 0u) |
+                  (can_saturate ? 8u : 0u) | (brightf << 8);
+      gba_merge_blend_arm(dst + start, src + start, end - start,
+                          palette_ram_converted,
+                          blend_products[0], blend_products[1], flags);
+    }
+    return 0;
+  }
+#endif
   if(cpu_blend)prepare_blend_products(blend_a,blend_b);
 
   u32 backdrop_columns=0;
@@ -2065,6 +2209,12 @@ static void merge_brightness(u32 start, u32 end, u16 *srcdst) {
   CPU_TIME(2);
   u32 brightness = MIN(16, read_ioreg(REG_BLDY) & 0x1F);
 
+#ifdef GBA_VIDEO_USE_ARM
+  if (start < end)
+    gba_merge_brightness_arm(srcdst + start, end - start,
+                             palette_ram_converted, brightness,
+                             bldtype == BLEND_BRIGHT ? 1u : 0u);
+#else
   while (start < end) {
     u16 spix = srcdst[start];
     u16 pixcol = palette_ram_converted[spix & 0x1FF];
@@ -2076,6 +2226,7 @@ static void merge_brightness(u32 start, u32 end, u16 *srcdst) {
 
     srcdst[start++] = pixcol;
   }
+#endif
 }
 
 // Fills a segment using the backdrop color (in the right mode).
@@ -2915,7 +3066,12 @@ bb_bitmap_effect_span(u32 start, u32 end, u16 *scanline, u32 enable_flags)
   unsigned bldcnt = read_ioreg(REG_BLDCNT);
   unsigned effect = enable_flags & 0x20 ? (bldcnt >> 6) & 3 : 0;
   bool translucent = obj_alpha_count[read_ioreg(REG_VCOUNT)] > 0;
+#if BB_GBA_TRIAL_MODE4
+#include "bitmap_direct.inc"
+  if (mode != 4) {
+#else
   if (mode != 4 || (!effect && !translucent)) {
+#endif
     render_bitmap_effects(start, end, scanline, enable_flags);
     return;
   }

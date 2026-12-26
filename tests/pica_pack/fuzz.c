@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "../../core/plugins/gpu_pica/pica_pack_verts.h"
+#include "../../core/plugins/gpu_pica/packet_bounds.h"
 
 static uint32_t rng_state = 0x51a7c3d9u;
 static uint32_t next_u32(void)
@@ -84,6 +85,26 @@ static uint8_t *alloc_guarded(size_t page)
 
 int main(void)
 {
+	for (int i = 0; i < 100000; i++) {
+		int n = 3 + (i & 1), tex = (i >> 1) & 1, step = 1 + tex + ((i >> 2) & 1);
+		uint32_t packet[12];
+		int min[4] = {1024,1024,255,255}, max[4] = {-1024,-1024,0,0};
+		for (int j = 0; j < n; j++) {
+			uint32_t xy = packet[j*step] = next_u32(), uv = next_u32();
+			if (tex) packet[j*step+1] = uv;
+			int val[] = {ref_sext11(xy), ref_sext11(xy >> 16), uv & 255, (uv >> 8) & 255};
+			for (int k = 0; k < 4; k++) {
+				if (val[k] < min[k]) min[k] = val[k];
+				if (val[k] > max[k]) max[k] = val[k];
+			}
+		}
+		packet_box box = packet_bounds(packet,n,step,tex);
+		assert(((int16_t)box.lo >> 5) == min[0] && ((int32_t)box.lo >> 21) == min[1]);
+		assert(((int16_t)box.hi >> 5) == max[0] && ((int32_t)box.hi >> 21) == max[1]);
+		assert(!tex || ((box.uvlo & 65535) == (unsigned)(min[2]+256*min[3]) &&
+			(box.uvhi & 65535) == (unsigned)(max[2]+256*max[3])));
+	}
+
 	size_t page = (size_t)sysconf(_SC_PAGESIZE);
 	uint8_t *in_page = alloc_guarded(page);
 	uint8_t *out_page = alloc_guarded(page);

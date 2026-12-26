@@ -1,4 +1,176 @@
 #include "ui_format.h"
+#include "gb_cart.h"
+#include <stdio.h>
+#ifdef BB_RESIDENT_MODULE_BUILD
+#include "cold_code.h"
+#include "bb_folders_shim.h"
+#endif
+enum { WINDOW_BYTES=512, WINDOWS=8 };
+/* The key is a fingerprint of the size and eight 512-byte windows spread over the file (the first covers the
+ * header, the last the end), so listing a library reads a few kilobytes per cartridge and never the whole file.
+ * Two files that differ only between the windows share a key; their states differ by the full-content CRC the
+ * runner records, so one never loads the other's. */
+typedef bool (*window_reader)(void *context, uint64_t offset, uint8_t *out, size_t bytes);
+
+static size_t window_offset(size_t size,unsigned i)
+{
+ return i==WINDOWS-1?size-WINDOW_BYTES:size/WINDOWS*i/WINDOW_BYTES*WINDOW_BYTES;
+}
+
+static bool fingerprint(window_reader read, void *context, uint64_t size, char key[BB_KEY_LEN])
+{
+ uint8_t window[WINDOW_BYTES];
+ uint32_t crc = bb_gb_crc32(0, "BBGBID01", 8);
+ uint8_t length[4] = {(uint8_t)size, (uint8_t)(size >> 8), (uint8_t)(size >> 16), (uint8_t)(size >> 24)};
+ crc = bb_gb_crc32(crc, length, sizeof(length));
+ for(unsigned i = 0; i < WINDOWS; ++i) {
+  uint64_t offset = window_offset(size,i);
+  if(!read(context, offset, window, sizeof(window)))
+   return false;
+  crc = bb_gb_crc32(crc, window, sizeof(window));
+ }
+ snprintf(key, BB_KEY_LEN, "GB-%08lX", (unsigned long)crc);
+ return true;
+}
+
+
+#if !defined(BB_RESIDENT_MODULE_BUILD) && (defined(__3DS__) || defined(BB_CART_ZIP_TEST))
+#include "gb_cart.h"
+#include "cold_code.h"
+#include "../common/cart_identity.h"
+#include "cart_list_key.h"
+#include "bb_forwarder_identity.h"
+#include <stdlib.h>
+#if defined(BB_USE_FOLDERS_MODULE) && BB_NEW_GAME_FOLDERS
+BB_MENU_OBJECT;
+#endif
+
+/* A probe stops after 512 bytes. Continue hashes a chunk at a time. Play
+ * inflates directly into the core's destination, with no staging image. */
+static bool zip_read(uint8_t *windows,const char *path,bb_gb_member *m,void *dst,size_t capacity,
+                    bb_gb_digest *digest,bool (*cancel)(void *),void *arg)
+{
+ unz_file_info64 info={0};
+ unzFile z=cart_zip_open(path,true,m->leaf,&info);
+ if(!z)return false;
+ bool ok=false;
+ if(info.uncompressed_size<16384 || info.uncompressed_size>BB_GB_ROM_MAX ||
+    info.uncompressed_size%16384 || info.compressed_size>BB_GB_ROM_MAX+65536u ||
+    (dst && capacity!=info.uncompressed_size) || unzOpenCurrentFile(z)!=UNZ_OK)goto done;
+ m->size=(size_t)info.uncompressed_size;
+ m->crc=(uint32_t)info.crc;
+ enum { CHUNK=16384 };
+ unsigned char *chunk=digest && !dst?malloc(CHUNK):NULL;
+ if(digest)bb_gb_digest_begin(digest,m->size);
+ size_t limit=digest?m->size:sizeof m->head;
+ for(size_t at=0;at<limit;){
+  unsigned want=limit-at<CHUNK?(unsigned)(limit-at):CHUNK;
+  unsigned char *out=dst?(unsigned char *)dst+at:digest?chunk:m->head;
+  if(!out || (cancel && cancel(arg)) || unzReadCurrentFile(z,out,want)!=(int)want)goto close_member;
+  if(digest){
+   if(!at)memcpy(m->head,out,sizeof m->head);
+   if(windows)for(unsigned i=0;i<WINDOWS;i++){
+    size_t offset=window_offset(m->size,i);
+    if(offset>=at && offset<at+want)memcpy(windows+i*WINDOW_BYTES,out+(offset-at),WINDOW_BYTES);
+   }
+   bb_gb_digest_add(digest,out,want);
+  }
+  at+=want;
+ }
+ ok=bb_gb_accepts(m->head,m->size) && (!digest || (digest->crc==m->crc && unzReadCurrentFile(z,chunk?chunk:m->head,1)==0));
+close_member:
+ free(chunk);
+ if(unzCloseCurrentFile(z)!=UNZ_OK)ok=false;
+done:
+ return unzClose(z)==UNZ_OK && ok;
+}
+
+bool bb_gb_zip_read(const char *path,bb_gb_member *m,void *dst,size_t capacity,
+                    bb_gb_digest *digest,bool (*cancel)(void *),void *arg)
+{
+ return zip_read(NULL,path,m,dst,capacity,digest,cancel,arg);
+}
+
+static bool next_window(void *context,uint64_t offset,uint8_t *out,size_t bytes)
+{
+ (void)offset;
+ uint8_t **at=context;
+ memcpy(out,*at,bytes);
+ *at+=bytes;
+ return true;
+}
+
+typedef struct {
+ bb_gb_digest digest;
+ char sampled[BB_KEY_LEN];
+ uint8_t head[512];
+} gb_identity;
+
+typedef struct { const char *path; gb_identity *result; } gb_request;
+
+static bool gb_compute(void *data,bb_cart_cancel cancel,void *arg)
+{
+ gb_request *request=data;
+ gb_identity *id=request->result;
+ bb_gb_member member;
+ uint8_t *windows=malloc(WINDOWS*WINDOW_BYTES),*at=windows;
+ bool ok=windows && zip_read(windows,request->path,&member,NULL,0,&id->digest,cancel,arg) &&
+         fingerprint(next_window,&at,member.size,id->sampled);
+ if(ok)memcpy(id->head,member.head,sizeof id->head);
+ free(windows);
+ return ok;
+}
+
+/* A negative result leaves the ordinary file path to the resident reader. */
+int bb_gb_archive(const char *path,gb_zip_op op,void *out,void *aux,size_t cap,
+                  bool (*cancel)(void *),void *arg)
+{
+ if(!bb_gb_zip_path(path))return -1;
+ bb_gb_member m;
+ static cart_cache cache BB_MENU_BSS;
+ if(op==GB_ZIP_SAMPLE || op==GB_ZIP_HOME || op==GB_ZIP_KEY){
+  gb_identity id;
+  gb_request request={path,&id};
+  if(!cart_identity(&cache,path,true,&id,sizeof id,gb_compute,&request,cancel,arg))return 0;
+  if(op==GB_ZIP_KEY)return bb_gb_digest_key(&id.digest,out,aux);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+  if(aux)bb_gb_caption_read(id.head,aux);
+#endif
+  if(op==GB_ZIP_SAMPLE){
+   bb_content_id *sample=out;
+   strcpy(sample->key,id.sampled);
+   sample->crc=0;
+   return 1;
+  }
+  gb_zip_home *home=out;
+  if(home->sampled)strcpy(home->sampled,id.sampled);
+  return bb_gb_digest_key(&id.digest,home->key,home->crc);
+ }
+ if(!zip_read(NULL,path,&m,NULL,0,NULL,cancel,arg))return 0;
+ switch(op){
+ default:return 0;
+ case GB_ZIP_ARENA:*(size_t *)out=bb_gb_arena_bytes_from(m.head,m.size);break;
+ case GB_ZIP_COLOR:return (m.head[0x143]&0x80)!=0;
+ case GB_ZIP_TITLE:bb_gb_title_from_name(m.leaf,out,cap);break;
+ case GB_ZIP_PROBE:{
+  bb_entry *entry=out;
+  bb_gb_title_from_name(m.leaf,entry->title,sizeof entry->title);
+  bb_cart_list_key(entry,path,"GB-LIST-%016llX");
+  break;
+ }
+ }
+ return 1;
+}
+
+/* Keep existing loose shortcut identities. The archive search also polls Back
+ * between inflate calls, like the NES shortcut search. */
+bool bb_forwarder_cart_gb(const char *path,bb_content_id *id,const bb_forwarder_poll *poll)
+{
+ int result=bb_gb_archive(path,GB_ZIP_SAMPLE,id,NULL,0,poll?poll->poll:NULL,poll?poll->ctx:NULL);
+ return result<0?bb_gb_identify(path,NULL,id,NULL,0):result!=0;
+}
+#endif
+
 #if !defined(BB_USE_FOLDERS_MODULE) || !BB_NEW_GAME_FOLDERS
 /* Game Boy cartridge identity. GPL-2.0-or-later. */
 #include "gb_cart.h"
@@ -12,9 +184,7 @@
 #include "cold_code.h"
 
 /* A Game Boy file: all of it goes to the layout's gaps (docs/dev/loadable-core.md). */
-#ifdef BB_RESIDENT_MODULE_BUILD
-#include "bb_folders_shim.h"
-#else
+#ifndef BB_RESIDENT_MODULE_BUILD
 #ifdef __3DS__
 #include <zlib.h>
 #else
@@ -36,7 +206,7 @@ uint32_t bb_gb_crc32(uint32_t crc, const void *data, size_t bytes)
 #endif
 }
 
-enum { ROM_BANK_BYTES = 16 * 1024, WINDOW_BYTES = 512, WINDOWS = 8 };
+enum { ROM_BANK_BYTES = 16 * 1024 };
 
 /* What the launcher lists is what the core loads: its own Sachen detector and type table (cart_support.h, the
  * functions its loader calls), plus the size rules below. Gambatte loads any bank-multiple file, even one with a
@@ -118,17 +288,33 @@ size_t bb_gb_arena_bytes_from(const unsigned char *head, size_t file_bytes)
  return bb_gb_arena_cartridge_bytes(head, file_bytes) + BB_GB_ARENA_REST + BB_GB_ARENA_MARGIN;
 }
 
+#if defined(__3DS__) || (defined(BB_RESIDENT_MODULE_BUILD) && defined(__arm__))
+#include "safefile.h"
+#define GB_READ_CANCELED() safe_read_cancelled(NULL)
+#else
+#define GB_READ_CANCELED() false
+#endif
+
+/* The same raw header supplies identity, allocation, refusal and palette checks. */
+static long raw_header(const char *path,uint8_t head[512],size_t minimum,FILE **keep)
+{
+ FILE *file=path && !GB_READ_CANCELED()?fopen(path,"rb"):NULL;
+ if(!file)return -1;
+ long size=GB_READ_CANCELED() || fseek(file,0,SEEK_END)?-1:ftell(file);
+ size_t n=size>0 && !GB_READ_CANCELED() && !fseek(file,0,SEEK_SET) && !GB_READ_CANCELED()?
+          fread(head,1,512,file):0;
+ if(keep)*keep=file;
+ else fclose(file);
+ return n>=minimum && n==(size<512?(size_t)size:512)?size:-1;
+}
+
 bool bb_gb_arena_bytes(const char *path, size_t *bytes)
 {
- FILE *file = path ? fopen(path, "rb") : NULL;
- if(!file)
-  return false;
- unsigned char head[0x200];
- long size = fseek(file, 0, SEEK_END) ? -1 : ftell(file);
- size_t read = size > 0 && !fseek(file, 0, SEEK_SET) ? fread(head, 1, sizeof(head), file) : 0;
- fclose(file);
- if(size < 0 || read < BB_GB_HEADER_SIZE || size > BB_GB_ROM_MAX)
-  return false;
+ int result=bb_gb_archive(path,GB_ZIP_ARENA,bytes,NULL,0,NULL,NULL);
+ if(result>=0)return result;
+ uint8_t head[512];
+ long size=raw_header(path,head,BB_GB_HEADER_SIZE,NULL);
+ if(size<0 || size>BB_GB_ROM_MAX)return false;
  *bytes = bb_gb_arena_bytes_from(head, (size_t)size);
  return true;
 }
@@ -140,49 +326,14 @@ const char *bb_gb_refusal(const char *path)
  const char *dot = path ? strrchr(path, '.') : NULL;
  if(!dot || (strcasecmp(dot, ".gb") && strcasecmp(dot, ".gbc")))
   return NULL;
- FILE *file = fopen(path, "rb");
- if(!file)
-  return NULL;
- uint8_t head[0x200];
- long size = fseek(file, 0, SEEK_END) ? -1 : ftell(file);
- size_t read = size > 0 && !fseek(file, 0, SEEK_SET) ? fread(head, 1, sizeof(head), file) : 0;
- fclose(file);
- if(size < 0)
-  return NULL;
- int state = header_state(head, read, (uint64_t)size, false);
+ uint8_t head[512];
+ long size=raw_header(path,head,BB_GB_HEADER_SIZE,NULL);
+ if(size<0)return NULL;
+ int state=header_state(head,size<512?(size_t)size:512,(uint64_t)size,false);
  if(state == HEADER_UNSUPPORTED)
   return "This cartridge uses hardware BreadBox doesn't support yet.";
  return state == HEADER_TRUNCATED ? "This file is shorter than the game says. It may be damaged." : NULL;
 }
-
-/* The key is a fingerprint of the size and eight 512-byte windows spread over the file (the first covers the
- * header, the last the end), so listing a library reads a few kilobytes per cartridge and never the whole file.
- * Two files that differ only between the windows share a key; their states differ by the full-content CRC the
- * runner records, so one never loads the other's. */
-typedef bool (*window_reader)(void *context, uint64_t offset, uint8_t *out, size_t bytes);
-
-static bool fingerprint(window_reader read, void *context, uint64_t size, char key[BB_KEY_LEN])
-{
- uint8_t window[WINDOW_BYTES];
- uint32_t crc = bb_gb_crc32(0, "BBGBID01", 8);
- uint8_t length[4] = {(uint8_t)size, (uint8_t)(size >> 8), (uint8_t)(size >> 16), (uint8_t)(size >> 24)};
- crc = bb_gb_crc32(crc, length, sizeof(length));
- for(unsigned i = 0; i < WINDOWS; ++i) {
-  uint64_t offset = i == WINDOWS - 1 ? size - WINDOW_BYTES : size / WINDOWS * i / WINDOW_BYTES * WINDOW_BYTES;
-  if(!read(context, offset, window, sizeof(window)))
-   return false;
-  crc = bb_gb_crc32(crc, window, sizeof(window));
- }
- snprintf(key, BB_KEY_LEN, "GB-%08lX", (unsigned long)crc);
- return true;
-}
-
-#if defined(__3DS__) || (defined(BB_RESIDENT_MODULE_BUILD) && defined(__arm__))
-#include "safefile.h"
-#define GB_READ_CANCELED() safe_read_cancelled(NULL)
-#else
-#define GB_READ_CANCELED() false
-#endif
 
 static bool read_file(void *context, uint64_t offset, uint8_t *out, size_t bytes)
 {
@@ -252,6 +403,8 @@ bool bb_gb_storage_key(const void *rom, size_t size, char key[BB_KEY_LEN], uint3
 
 bool bb_gb_storage_key_path(const char *path, char key[BB_KEY_LEN], uint32_t *crc_out, bool (*cancel)(void *), void *arg)
 {
+ int result=bb_gb_archive(path,GB_ZIP_KEY,key,crc_out,0,cancel,arg);
+ if(result>=0)return result;
  FILE *file = fopen(path, "rb");
  if(!file)
   return false;
@@ -336,7 +489,12 @@ bool bb_gb_home_key(const char *path, char key[BB_KEY_LEN], uint32_t *crc, bool 
  bb_content_id listed = {0};
 #if !defined(BB_NEW_GAME_FOLDERS) || !BB_NEW_GAME_FOLDERS
  void *caption=NULL;
+ char *sampled=NULL;
 #endif
+ gb_zip_home request={key,crc,sampled};
+ int result=bb_gb_archive(path,GB_ZIP_HOME,&request,caption,0,cancel,arg);
+ (void)request;
+ if(result>=0)return result;
  if(!bb_gb_stamp_read(path, &stamp) || !read_identity(path, &listed, NULL, 0, caption))
   return false;
  if(!home.key[0] || strcmp(home.path, path) || strcmp(home.listed, listed.key) ||
@@ -369,19 +527,18 @@ bool bb_gb_key_from_bytes(const void *rom, size_t size, char key[BB_KEY_LEN])
 
 static bool read_identity(const char *path, bb_content_id *id, char *error, size_t cap, progress_caption *caption)
 {
- FILE *file = GB_READ_CANCELED() ? NULL : fopen(path, "rb");
- if(!file) {
-  snprintf(error, cap, "Could not open the cartridge.");
+ int result=bb_gb_archive(path,GB_ZIP_SAMPLE,id,caption,0,NULL,NULL);
+ if(result>0)return true;
+ FILE *file=NULL;
+ uint8_t header[512];
+ long size=result<0?raw_header(path,header,BB_GB_HEADER_SIZE,&file):-1;
+ if(result<0 && !file){
+  snprintf(error,cap,"Could not open the cartridge.");
   return false;
  }
-
- uint8_t header[0x200];
- long size = GB_READ_CANCELED() || fseek(file, 0, SEEK_END) ? -1 : ftell(file);
- size_t read = size > 0 && !GB_READ_CANCELED() && !fseek(file, 0, SEEK_SET) && !GB_READ_CANCELED() ?
-               fread(header, 1, sizeof(header), file) : 0;
- if(size < 0 || !valid_header(header, read, (uint64_t)size)) {
-  snprintf(error, cap, "Invalid Game Boy cartridge.");
-  fclose(file);
+ if(size<0 || !valid_header(header,size<512?(size_t)size:512,(uint64_t)size)){
+  snprintf(error,cap,"Invalid Game Boy cartridge.");
+  if(file)fclose(file);
   return false;
  }
  bool ok = fingerprint(read_file, file, (uint64_t)size, id->key);
@@ -414,13 +571,10 @@ bool bb_gb_accepts(const void *rom, size_t size)
 
 bool bb_gb_path_is_color(const char *path)
 {
- unsigned char flag = 0;
- FILE *file = path ? fopen(path, "rb") : NULL;
- if(!file)
-  return false;
- bool ok = !fseek(file, 0x143, SEEK_SET) && fread(&flag, 1, 1, file) == 1;
- fclose(file);
- return ok && (flag & 0x80);
+ int result=bb_gb_archive(path,GB_ZIP_COLOR,NULL,NULL,0,NULL,NULL);
+ if(result>=0)return result;
+ uint8_t head[512];
+ return raw_header(path,head,0x144,NULL)>=0 && (head[0x143]&0x80);
 }
 
 /* A listed game's title is its file name without the extension. */
@@ -431,12 +585,16 @@ void bb_gb_title_from_name(const char *name, char *title, size_t cap)
 
 void bb_gb_title_from_path(const char *path, char *title, size_t cap)
 {
+ int result=bb_gb_archive(path,GB_ZIP_TITLE,title,NULL,cap,NULL,NULL);
+ if(result>=0)return;
  const char *slash = strrchr(path, '/');
  bb_gb_title_from_name(slash ? slash + 1 : path, title, cap);
 }
 
 bb_probe_result bb_gb_probe(const bb_probe_input *in, bb_entry *out)
 {
+ int result=bb_gb_archive(in->path,GB_ZIP_PROBE,out,NULL,0,NULL,NULL);
+ if(result>=0)return result?BB_PROBE_YES:BB_PROBE_NO;
  /* The catalog and play log need distinct keys even for ROMs with identical
   * headers: a few windows of the file, never the whole of it. With a path the
   * file's first 512 bytes decide (a Sachen header lies beyond the registry's

@@ -14,6 +14,36 @@
 // ui.c - text drawing on the bottom screen
 void ui_init(void);
 void ui_exit(void);
+
+/* Re-size citro2d object and text buffers right after video_init() without touching
+ * pinned platform/3ds/video.c. Sized from C3D_FrameEnd + C2D_TextParse peak tour
+ * across PSX3D (mono; ui_wants_3d is Room-only), Room (3D), Simple, 30-game CJK list,
+ * Save Slots, Controls, and PS1/GBA Pause + Detailed stats: measured peak = 10,589v /
+ * 15,873i (PSX3D) and 355 glyphs (Detailed stats). 8,192 objects (32,768v / 49,152i)
+ * gives 3.09x headroom over measured peak (~1.9x v / ~2.4x i over static PSX3D grid
+ * bound 13,972v + ~3k) and returns 1.09 MiB linear RAM; 2,048 glyphs gives 5.77x
+ * headroom and returns 216 KiB heap RAM. */
+#define UI_C2D_MAX_OBJECTS 8192u
+#define UI_C2D_TEXT_GLYPHS 2048u
+
+static inline void ui_c2d_shrink(void)
+{
+#ifdef __3DS__
+	C2D_Fini();
+	C2D_Init(UI_C2D_MAX_OBJECTS);
+	C2D_Prepare();
+#endif
+}
+
+#ifdef __3DS__
+void ui_c2d_drop_log(unsigned vp, unsigned vc, unsigned ip, unsigned ic, unsigned gp, unsigned gc);
+void ui_c2d_check_full(C2D_TextBuf tb, unsigned glyph_cap);
+#else
+static inline void ui_c2d_drop_log(unsigned vp, unsigned vc, unsigned ip, unsigned ic, unsigned gp, unsigned gc)
+{ (void)vp; (void)vc; (void)ip; (void)ic; (void)gp; (void)gc; }
+static inline void ui_c2d_check_full(const void *tb, unsigned glyph_cap)
+{ (void)tb; (void)glyph_cap; }
+#endif
 void ui_text(float x, float y, float size, u32 color, const char *fmt, ...);
 void ui_rect(float x, float y, float w, float h, u32 color);
 void ui_begin(void);

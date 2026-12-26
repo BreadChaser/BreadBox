@@ -50,10 +50,21 @@ static const char *r15_io_fit_ex(const void *font, const char *s, float size,
  return ui_fit_ex((C2D_Font)(uintptr_t)font, s, size, min_size, width, out_size);
 }
 
+void r15_search_icon(float x, float y, uint32_t ink)
+{
+ static const unsigned char mask[][UI_SEARCH_FIELDS] = {
+#include "../search_pen.inc"
+ };
+ for (unsigned i = UI_LOOK_ZERO; i < sizeof(mask) / sizeof(mask[UI_LOOK_ZERO]); i++)
+  C2D_DrawRectSolid(x + mask[i][UI_LOOK_ZERO], y + mask[i][UI_LOOK_ONE], UI_Z_TEXT + UI_Z_STEP, UI_LOOK_ONE, UI_LOOK_ONE,
+                    theme_alpha(ink, mask[i][UI_LOOK_TWO]));
+}
+
 static void r15_io_icon_draw(int icon_id, float cx, float cy, float size,
                              uint32_t fg, uint32_t bg)
 {
- ui_icon_draw(icon_id, cx, cy, size, fg, bg);
+ if (icon_id == UI_ICON_SEARCH) r15_search_icon(cx - UI_SEARCH_RADIUS, cy - UI_SEARCH_RADIUS, fg);
+ else ui_icon_draw(icon_id, cx, cy, size, fg, bg);
 }
 
 static const void *r15_io_title_font(void)

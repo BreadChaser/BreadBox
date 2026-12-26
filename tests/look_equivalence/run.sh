@@ -7,7 +7,7 @@ export PSX3D_TITLE_FONT="$root/tests/app/host/Michroma-Regular.ttf" PSX3D_BODY_F
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections,--wrap=rename \
  -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/assets/romfs/presets\"" $(pkg-config --cflags freetype2) \
- "$root/tests/look_equivalence/settings.c" "$root/app/services/bb_slot_look.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/services/bb_paths.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
+ "$root/tests/look_equivalence/settings.c" "$root/app/services/bb_slot_look.c" "$root/platform/3ds/audio_boost.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/services/bb_paths.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -o "$out/settings"
 python3 "$root/tests/look_equivalence/extract.py" systems/gba/sys_gba.c gba_legacy_choose > "$out/gba-ownership-dialog.inc"
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
@@ -82,7 +82,7 @@ python3 - "$root" "$out/ps1-menu.inc" <<'PYCODE'
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(sys.argv[1])/'tests/look_equivalence'))
-from extract import function
+from extract import function,strip_image_guards
 src=(Path(sys.argv[1])/'systems/ps1/emu.c').read_text()
 a=src.index('enum { M_RESUME');b=src.index('static void menu_draw_top',a)
 text=src[a:b]
@@ -97,7 +97,8 @@ for start,end in (('static const char *const kind_name','static bool system_row_
  a=shared.index(start);b=shared.index(end,a);text=shared[a:b]+text
 text+='#define SAVED_SECONDS 3\n'
 for name in ('bb_pause_slots_saved','bb_pause_row_value','bb_pause_hotkey'):text+=function(shared,name)+'\n'
-Path(sys.argv[2]).write_text(text)
+# The image build's guards (home image split) cut across the slices above: this build has no image.
+Path(sys.argv[2]).write_text(strip_image_guards(text))
 PYCODE
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
@@ -107,9 +108,11 @@ cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sect
 python3 - "$root" "$out/features-controller.inc" <<'PYCODE'
 from pathlib import Path
 import sys
+sys.path.insert(0,str(Path(sys.argv[1])/'tests/look_equivalence'))
+from extract import strip_image_guards
 src=(Path(sys.argv[1])/'app/ui/bb_feature_ui.c').read_text()
 a=src.index('bb_controls bb_active_controls');b=src.rindex('static __attribute__', a, src.index('bool cheat_keyboard_input',a))
-Path(sys.argv[2]).write_text(src[a:b])
+Path(sys.argv[2]).write_text(strip_image_guards(src[a:b]))
 PYCODE
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$out" -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
@@ -125,7 +128,7 @@ python3 "$root/tests/look_equivalence/extract.py" app/ui/list_look.c list_scroll
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \
  -I"$root/tests/app/host" -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" -I"$root/systems/ps1" -I"$root/core/deps/libretro-common/include" \
  -DPSX3D_TEST_PRESETS="\"$root/tests/settings/fixtures/presets\"" -DPSX3D_DEFAULTS="\"$root/assets/romfs/presets/defaults.ini\"" $(pkg-config --cflags freetype2) \
- -I"$out" "$root/app/services/bb_paths.c" "$root/app/services/bb_bios.c" "$root/systems/ps1/ps1_bios_files.c" "$root/systems/gba/gba_bios_files.c" "$root/systems/ps1/ps1_bios.c" -I"$root/core/include" "$root/systems/gba/gba_bios_choice.c" "$root/tests/look_equivalence/settings_systems.c" "$root/tests/look_equivalence/gba_adapter.c" "$root/systems/gba/gba_settings.c" "$root/systems/gba/gba_color.c" "$root/systems/gba/gba_settings_ui.c" "$root/systems/gba/gba_touch.c" "$root/systems/common/control_schemas.c" "$root/app/ui/bb_controls.c" "$root/app/ui/bb_profile.c" "$root/app/ui/bb_cheats.c" "$root/app/ui/bb_cheatdb.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
+ -I"$out" "$root/app/services/bb_paths.c" "$root/app/services/bb_bios.c" "$root/systems/ps1/ps1_bios_files.c" "$root/systems/gba/gba_bios_files.c" "$root/systems/ps1/ps1_bios.c" -I"$root/core/include" "$root/systems/gba/gba_bios_choice.c" "$root/platform/3ds/audio_boost.c" "$root/tests/look_equivalence/settings_systems.c" "$root/tests/look_equivalence/gba_adapter.c" "$root/systems/gba/gba_settings.c" "$root/systems/gba/gba_color.c" "$root/systems/gba/gba_settings_ui.c" "$root/systems/gba/gba_touch.c" "$root/systems/common/control_schemas.c" "$root/app/ui/bb_controls.c" "$root/app/ui/bb_profile.c" "$root/app/ui/bb_cheats.c" "$root/app/ui/bb_cheatdb.c" "$root/systems/ps1/clip.c" "$root/app/ui/safefile.c" "$root/app/ui/bb_text.c" "$root/app/ui/desc_note.c" "$root/tools/input-replay/mock-core.c" \
  $(pkg-config --libs freetype2) -lz -lm -I"$root/systems/gba" -o "$out/settings_systems"
 sed '/^#include "components\/savestates.inc"/d' "$root/systems/ps1/savestates.c" > "$out/ps1-slots-real.inc"
 cc -std=gnu11 -w -g -fsanitize=address,undefined -ffunction-sections -fdata-sections -Wl,--gc-sections \

@@ -4,6 +4,8 @@
 #include "spine_kept.h"
 #include "spine_direction.h"
 #include "spine_recipe.h"
+#include "box_faces.h"
+#include "box_rows.h"
 #include "covers_match.h"
 #include "look_theme.h"
 #include "box_fallback.h"
@@ -290,13 +292,6 @@ static void spine_across(const char *s, float cx, float cy, float w, float h, u3
 	if (tw > w * .86f) { sc *= w * .86f / tw; tw = w * .86f; }
 	C2D_DrawText(&t, C2D_WithColor, even(cx - tw / 2), even(cy - 15 * sc), Z, sc, sc, ink);
 }
-// A real spine scan of the game, fetched at runtime like the covers (gba-spine-sources.md).
-// Hook for a later round: none yet, every spine is drawn.
-static const C3D_Tex *spine_scan(const shelf_box *b)
-{
-	(void)b;
-	return NULL;
-}
 // The maker's logo block at the head of a PlayStation spine (0-11 %): the downloaded
 // logo, else the name as plain text down the spine like the title (nothing Sony shipped).
 static void spine_head_block(const shelf_box *b, float x, float y, float w, float h, float scale, u32 ink)
@@ -337,7 +332,8 @@ BB_MENU_CODE static void spine_offer(const shelf_box *b, int rank)
 
 BB_MENU_CODE static bool spine_art_get(const shelf_box *b, int rank, spine_art *art)
 {
-	if (b->cover < 0 || !b->system->spine_art) return true;
+	// A system without downloaded logos can still have a player's spine scan.
+	if (b->cover < 0 || (!b->system->spine_art && !box_library_rows(b->system))) return true;
 	return covers_spine_get(b->cover, shelf_scene_view->layout, shelf_scene_state.frame, rank,
 	                        &art->tex, &art->sub, &art->light, &art->publisher, &art->lowres);
 }
@@ -494,13 +490,22 @@ LOOK_FN static bool bake(shelf_box *b, int cell, const spine_art *art)
 	int cx0, cy0;
 	cell_rect(cell, &cx0, &cy0);
 	float x = cx0, y = cy0, w = spine_width(b), h = K * px_of(b->h, s), cx = x + w / 2;
-	const float p[4][2] = { { x, y }, { x + w, y }, { x + w, y + h }, { x, y + h } };
-	const C3D_Tex *scan = spine_scan(b);
-	if (scan) {
-		const float uv[4][2] = { { 0, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } };
+	const spine_art drawn = {0};
+	if (shelf_auto_face == BOX_SPINE && art->publisher == BOX_SCAN_ART && b == shelf_scene_pulled(shelf_scene_view))
+		art = &drawn;
+	if (art->tex && art->publisher == BOX_SCAN_ART) {
+		rect(x, y, w, h, cased ? grey565(24) : carton_stock(b));
+		const Tex3DS_SubTexture *sub = &art->sub;
+		float length = sub->width - 2, across = sub->height - 2;
+		float scale = fminf(w / across, h / length);
+		float dx = across * scale / 2, dy = length * scale / 2, cy = y + h / 2;
+		const float p[4][2] = {{cx-dx,cy-dy}, {cx+dx,cy-dy}, {cx+dx,cy+dy}, {cx-dx,cy+dy}};
+		float du = 1.0f / art->tex->width, dv = 1.0f / art->tex->height;
+		float r = sub->right - du, bottom = sub->bottom + dv;
+		const float uv[4][2] = {{du,bottom}, {du,1-dv}, {r,1-dv}, {r,bottom}};
 		const u32 white[4] = { 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff };
-		shelf_scene_tquad((C3D_Tex *)scan, p, uv, white);
-		return false;
+		shelf_scene_tquad(art->tex, p, uv, white);
+		return true;
 	}
 	if (!cased) {
 		u32 c = carton_stock(b);
@@ -589,7 +594,7 @@ static BB_MENU_CODE
 bool bake_studio_spine(shelf_box *b, int cell, const spine_art *art)
 {
 	const bb_package *package = b->system->package;
-	if (!package || !package->upright_spine) return bake(b, cell, art);
+	if (!package || !package->upright_spine || art->publisher == BOX_SCAN_ART) return bake(b, cell, art);
 	int x, y;
 	cell_rect(cell, &x, &y);
 	const float scale = shelf_scene_view->rows[shelf_scene_state.cell_row].s;

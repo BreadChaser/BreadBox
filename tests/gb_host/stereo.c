@@ -57,13 +57,13 @@ static void poll(void){}
 static int16_t input(unsigned a,unsigned b,unsigned c,unsigned d)
 {(void)a;(void)b;(void)c;(void)d;return 0;}
 
-/* Full strength, no layers: the background moves 4 px right in the right eye and 4 px left in the left eye. */
+/* Full strength, no layers: the background moves 2 px right in the right eye and 2 px left in the left eye. */
 static void check_flat(unsigned i)
 {
  for(unsigned y=0;y<H;++y)
   for(unsigned x=0;x<W;++x){
-   if(x>=4)assert(right[y][x]==flat[i][y][x-4]);
-   if(x+4<W)assert(left[y][x]==flat[i][y][x+4]);
+   if(x>=2)assert(right[y][x]==flat[i][y][x-2]);
+   if(x+2<W)assert(left[y][x]==flat[i][y][x+2]);
   }
 }
 
@@ -77,12 +77,14 @@ static void check_layers(const char *name,unsigned i)
  assert(right[32][159]==f[32][159] && left[32][159]==f[32][159]);
  /* The first sprite (screen x 24..31) is behind the background. In the flat picture it shows at x28..31 only; it
   * stays hidden under background pixels and shows where the shifted background is color zero. CGB with master
-  * priority off does not hide it: it is then a near sprite. The background pattern repeats every 8 px, so a 4 px
-  * shift swaps its light and dark columns. */
+  * priority off does not hide it: it is then a near sprite. The background repeats opaque x%8 in 0..3 and color
+  * zero in 4..7, shifted +2 right / -2 left: right eye exposes x25 and x30..32 (hiding x26..29), left eye exposes
+  * x26..29 (hiding x23..25 and x30). */
  if(!master){
   assert(f[32][24]==f[32][16] && f[32][28]!=f[32][24]);
-  assert(right[32][26]==f[32][28] && left[32][25]==f[32][28]);   /* far sprite: 1 px right in the right eye, 1 left in the left */
-  assert(right[32][29]==f[32][25] && right[32][29]!=f[32][28]);  /* hidden under an opaque background pixel */
+  assert(right[32][25]==f[32][28] && right[32][30]==f[32][28] && left[32][26]==f[32][28]);   /* far sprite: 1 px right in the right eye, 1 left in the left */
+  assert(right[32][26]==f[32][24] && right[32][26]!=f[32][28]);  /* hidden under an opaque background pixel */
+  assert(left[32][25]==f[32][27] && left[32][25]!=f[32][28]);
  } else {
   assert(right[32][23]==f[32][28] && right[32][30]==f[32][28]);  /* near sprite: 1 px left / 1 px right */
   assert(left[32][25]==f[32][28] && left[32][32]==f[32][28]);
@@ -159,11 +161,11 @@ int main(int argc,char **argv)
      if(pass==1)assert(!memcmp(left,right,sizeof(left)) && !memcmp(left,flat[i],sizeof(left)));
      else if(!strcmp(name,"edge.gb")){
       check_flat(i);
-      /* Tile 1 sits at columns 8..15 and -8..-1 (period 16): the right eye's first 4 columns come from the strip
-       * left of the picture, the left eye's last 4 from the strip right of it (tile 0, as at the left end). */
-      for(unsigned x=0;x<4;++x){
-       assert(right[32][x]==flat[i][32][x+12] && right[32][x]!=flat[i][32][0]);
-       assert(left[32][W-4+x]==flat[i][32][x]);
+      /* Tile 1 sits at columns 8..15 and -8..-1 (period 16): the right eye's first 2 columns come from the strip
+       * left of the picture, the left eye's last 2 from the strip right of it (tile 0, as at the left end). */
+      for(unsigned x=0;x<2;++x){
+       assert(right[32][x]==flat[i][32][x+14] && right[32][x]!=flat[i][32][0]);
+       assert(left[32][W-2+x]==flat[i][32][x]);
       }
      } else if(!strcmp(name,"hud.gb")){
       for(unsigned x=152;x<W;++x)

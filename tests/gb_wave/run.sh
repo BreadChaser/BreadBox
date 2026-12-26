@@ -15,6 +15,14 @@ for mode in fast exact; do
   c++ $san tests/gb_wave/ultrasonic.cpp "$core/src/sound/channel3.cpp" "$core/src/sound/length_counter.cpp" -o "$out/ultrasonic-$mode"
   c++ $san tests/gb_wave/noise.cpp "$core/src/sound/channel4.cpp" "$core/src/sound/envelope_unit.cpp" \
     "$core/src/sound/length_counter.cpp" -o "$out/noise-$mode"
+  if [[ $mode == fast ]]; then
+    # The long noise generator must match the individual steps, including every block remainder.
+    c++ $san -DBB_GB_NOISE_SCALAR tests/gb_wave/noise.cpp "$core/src/sound/channel4.cpp" \
+      "$core/src/sound/envelope_unit.cpp" "$core/src/sound/length_counter.cpp" -o "$out/noise-scalar"
+    "$out/noise-scalar" stagger > "$out/scalar.txt"
+    "$out/noise-fast" stagger > "$out/fast.txt"
+    cmp "$out/scalar.txt" "$out/fast.txt"
+  fi
   c++ $san tests/gb_wave/square.cpp "$core/src/sound/channel1.cpp" "$core/src/sound/channel2.cpp" \
     "$core/src/sound/duty_unit.cpp" "$core/src/sound/envelope_unit.cpp" "$core/src/sound/length_counter.cpp" -o "$out/square-$mode"
   { "$out/ultrasonic-$mode"; "$out/noise-$mode"; "$out/square-$mode"; } > "$out/ultrasonic-$mode.txt"

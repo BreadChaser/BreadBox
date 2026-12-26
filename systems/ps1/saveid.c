@@ -36,6 +36,7 @@
 #include "bb_pause.h"
 #include "app_paths.h"
 #include "app_log.h"
+#include "cold_code.h"
 #include "saveid.h"
 #include "bb_loading.h"
 #include "ps1_playlist.h"
@@ -900,6 +901,13 @@ void saveid_refuse(char *name, size_t len)
 }
 #endif
 
+BB_MENU_DATA char saveid_disc_id[10] = "";
+/* In serial_norm's place, so that saveid_confirm keeps its size (measured code lies behind it). */
+static BB_MENU_CODE __attribute__((noipa)) void owner_serial(const char *core_serial, char *out)
+{
+	serial_norm(saveid_disc_id[0] ? saveid_disc_id : core_serial, out);
+}
+
 bool saveid_confirm(const char *core_serial, char *name, size_t len, bool *created)
 {
 #ifdef __3DS__
@@ -910,7 +918,7 @@ bool saveid_confirm(const char *core_serial, char *name, size_t len, bool *creat
 	char serial[10], final[PATH_LEN] = "";
 	rec_t r, empty_rec;
 	bool empty_mine = false;
-	serial_norm(core_serial, serial);
+	owner_serial(core_serial, serial);
 	*created = false;
 	seen_bad = false;
 	if (saveid_unreadable || !decide(serial, final, &r, created, &empty_mine, &empty_rec)) {

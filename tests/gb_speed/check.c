@@ -240,11 +240,11 @@ static void mapping_rows(void)
 	bb_controls c;
 	bb_controls_open(&c, "gb", NULL, BB_NEW, keys, false);
 	assert(c.speed_ff_row && c.speed_rewind_row && c.speed_reserved);
-	assert(bb_controls_rows_shown(&c) == BB_CONTROL_ROWS + 2);
-	for (unsigned i = 0; i < BB_CONTROL_ROWS; i++)
+	assert(bb_controls_rows_shown(&c) == BB_CONTROL_TOUCH + 2);
+	for (unsigned i = 0; i < BB_CONTROL_TOUCH; i++)
 		assert(bb_controls_row_at(&c, i) == i);
-	assert(bb_controls_row_at(&c, BB_CONTROL_ROWS) == BB_CONTROL_FF_ROW);
-	assert(bb_controls_row_at(&c, BB_CONTROL_ROWS + 1) == BB_CONTROL_REWIND_ROW);
+	assert(bb_controls_row_at(&c, BB_CONTROL_TOUCH) == BB_CONTROL_FF_ROW);
+	assert(bb_controls_row_at(&c, BB_CONTROL_TOUCH + 1) == BB_CONTROL_REWIND_ROW);
 	assert(bb_controls_row_shared(BB_CONTROL_FF_ROW) && bb_controls_row_shared(BB_CONTROL_REWIND_ROW) && !bb_controls_row_shared(BB_CONTROL_LOAD));
 	assert(!strcmp(bb_controls_label(&c, BB_CONTROL_FF_ROW), "FF keys") && !strcmp(bb_controls_label(&c, BB_CONTROL_REWIND_ROW), "Rewind keys"));
 	assert(!strcmp(bb_controls_label(&c, 0), "A button"));
@@ -285,13 +285,13 @@ static void mapping_rows(void)
 	/* Old 3DS: both speed rows are available. The physical ZL / ZR rows are hidden. */
 	bb_controls_open(&c, "gb", NULL, BB_OLD, keys, false);
 	assert(c.speed_ff_row && c.speed_rewind_row);
-	assert(bb_controls_rows_shown(&c) == BB_CONTROL_ROWS - 2 + 2);
+	assert(bb_controls_rows_shown(&c) == BB_CONTROL_TOUCH - 2 + 2);
 	assert(bb_controls_row_at(&c, bb_controls_rows_shown(&c) - 1) == BB_CONTROL_REWIND_ROW);
 	/* a system without the capabilities is exactly what it was: no extra rows, no reservation unless it asks */
 	bb_controls_open(&c, "nes", NULL, BB_NEW, keys, false);
 	assert(!c.speed_ff_row && !c.speed_rewind_row && !c.speed_reserved);
-	assert(bb_controls_rows_shown(&c) == BB_CONTROL_ROWS);
-	assert(bb_controls_row_at(&c, BB_CONTROL_ROWS - 1) == BB_CONTROL_LOAD);
+	assert(bb_controls_rows_shown(&c) == BB_CONTROL_TOUCH);
+	assert(bb_controls_row_at(&c, BB_CONTROL_TOUCH - 1) == BB_CONTROL_LOAD);
 	/* GBA's reservation still follows its own argument */
 	bb_controls_open(&c, "nes", NULL, BB_NEW, keys, true);
 	assert(c.speed_reserved && !c.speed_ff_row);

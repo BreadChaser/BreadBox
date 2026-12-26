@@ -1,6 +1,7 @@
 #include "covers_internal.h"
 #include "covers_match.h"
 #include "cold_code.h"
+#include "box_rows.h"
 
 BB_MENU_OBJECT;
 #ifdef __3DS__
@@ -11,7 +12,7 @@ BB_MENU_TEXT_STRINGS;
 BB_MENU_CODE static const bb_system_t *row_system(void)
 {
 	for (unsigned i = 0; i < bb_system_count; i++)
-		if (bb_systems[i]->spine_art && bb_systems[i]->spine_art->library_rows) return bb_systems[i];
+		if (box_library_rows(bb_systems[i])) return bb_systems[i];
 	return NULL;
 }
 

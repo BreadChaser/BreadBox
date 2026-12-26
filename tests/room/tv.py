@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
-new=(root/'app/ui/room_scene.c').read_text()
+new=(root/'app/ui/room_tv_bake.c').read_text()   # the worker-safe bake moved out of room_scene.c (home image split)
 old=(root/'tests/room/tv-reference.c').read_text()
 def function(source,name):
  import re
@@ -25,7 +25,7 @@ static u64 svcGetSystemTick(void){return 0;}
 static void log_printf(const char *fmt,...){(void)fmt;}
 typedef struct {void *data;int width,height,fmt;} C3D_Tex;
 typedef struct {int width,height;float left,top,right,bottom;} Tex3DS_SubTexture;
-static u16 *tv_map;static u8 *tv_k;
+static u16 *tv_map;static u8 *tv_k;static int tv_active;
 static struct {bool ok,tv_static,tv_ok;C3D_Tex tv;} S;
 #define GPU_RGB565 0
 #define GPU_LINEAR 0
@@ -36,11 +36,11 @@ static void C3D_TexSetFilter(C3D_Tex *t,int a,int b){(void)t;(void)a;(void)b;}
 static void C3D_TexSetWrap(C3D_Tex *t,int a,int b){(void)t;(void)a;(void)b;}
 '''
 body='\n'.join(function(old,n) for n in ['tile16','rgb565i'])
-body+='\n'+function(new,'tv_maps')
+body+='\n'+function(new,'room_tv_tile16')+'\n'+function(new,'tv_maps')
 body+='\n'+function(old,'room_scene_tv').replace('room_scene_tv(', 'reference(')
 body+='\n'+function(new,'room_scene_tv_bake')
 body+='\n'+function(new,'tv_resample')
-life=new.index('typedef struct tv_job');body+='\n'+new[life:new.index('static void tv_resample',life)]
+body+='\n'+function(new,'room_scene_tv_maps_release')
 # Original texture fitting body, extracted unchanged from the former GPU entrypoint.
 f=function(old,'room_scene_tv_tex');a=f.index('\tconst u16 *d');b=f.index('\troom_scene_tv(px);')
 body+='\nstatic void reference_fit(const C3D_Tex *t,const Tex3DS_SubTexture *sub,u16 *px){\n'+f[a:b]+'}\n'
@@ -66,9 +66,9 @@ int main(void){
   tv_resample(&tex,&sub,out);reference_fit(&tex,&sub,card);assert(!memcmp(out,card,256*192*2));
  }
  free(px);free(out);free(card);free(expected);free(S.tv.data);
- tv_work=calloc(1,sizeof(*tv_work));assert(tv_work);
- room_scene_tv_maps_release();assert(tv_work && tv_map && tv_k); // live callback keeps readers alive
- tv_work->done=1;room_scene_tv_maps_release();assert(!tv_work && !tv_map && !tv_k);
+ tv_active=1;
+ room_scene_tv_maps_release();assert(tv_map && tv_k); // a live worker keeps readers alive
+ tv_active=0;room_scene_tv_maps_release();assert(!tv_map && !tv_k);
  assert(tv_maps());room_scene_tv_maps_release();assert(!tv_map && !tv_k); // safe reentry/release
  return 0;
 }

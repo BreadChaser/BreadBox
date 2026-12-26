@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "bb_system.h"
 #include "app_policy.h"
 #include "gba_settings_snapshot.h"
 #include "gba_color.h"
@@ -29,18 +30,28 @@ static const char *system_path = BBP_SYSTEM_CONFIG(GBA_SYSTEM_ID);
 #endif
 static char game_path[512];
 static unsigned overrides;
-gba_touch_config gba_touch_settings = {{GBA_TOUCH_BUTTONS?8:-1,GBA_TOUCH_BUTTONS?0:-1,GBA_TOUCH_BUTTONS?18:-1,GBA_TOUCH_BUTTONS?20:-1},0,0};
-/* The stored defaults: with the buttons off (gba_touch.h) every binding is Hide, so nothing differs and nothing is saved. */
+/* The frozen setup reads four reserved fields. Never load or save them. */
+gba_touch_config gba_touch_settings={{-1,-1,-1,-1},0,0};
+/* The fixed color window includes this snapshot validator before the
+ * stereo helpers. Only field 5 reaches it. Keep its compiled layout. */
+#define FROZEN_DEFAULT ((gba_touch_config){{8,0,18,20},0,0})
+static inline int gba_touch_validate(unsigned field,int value)
+{
+ if(field==4)return -1;   /* retired, keep the FPS index and frozen layout */
+ if(field==5)return value>=0 && value<=2?value:0;
+ if(value==-1 || value==0 || (value>=2 && value<=8) || value==10 || value==11 || (value>=16 && value<=20))return value;
+ return field<4?FROZEN_DEFAULT.binding[field]:-1;
+}
 static gba_touch_config touch_default(void)
 {
- gba_touch_config d=GBA_TOUCH_DEFAULT;
- if(!GBA_TOUCH_BUTTONS)for(unsigned i=0;i<4;i++)d.binding[i]=GBA_TOUCH_HIDE;
+ gba_touch_config d=FROZEN_DEFAULT;
+ for(unsigned i=0;i<4;i++)d.binding[i]=-1;
  return d;
 }
-static bool touch_stored(unsigned i) {return i<6 && i!=4 && (GBA_TOUCH_BUTTONS || i==5);}
+static bool touch_stored(unsigned i){return i<6 && i!=4 && i==5;}
 static gba_touch_config touch_inherited;
 static unsigned touch_overrides;
-static const char *const touch_keys[]={"touch_a","touch_b","touch_ff","touch_rewind",NULL,"show_fps"};
+static const char *const touch_keys[]={[5]="show_fps"};
 static int *touch_field(gba_touch_config *c,unsigned i) {return i<4?&c->binding[i]:&c->fps;}
 BB_MENU_CODE bool gba_touch_overridden(unsigned i) {gba_touch_config defaults=touch_default();return touch_stored(i) && (game_path[0]?((touch_overrides&(1u<<i)) && *touch_field(&gba_touch_settings,i)!=*touch_field(&touch_inherited,i)):(*touch_field(&gba_touch_settings,i)!=*touch_field(&defaults,i)));}   /* an exception only while it differs from the system's value */
 bool gba_touch_inherited(unsigned i,int *value) {if(!touch_stored(i))return false;*value=*touch_field(&touch_inherited,i);return true;}
@@ -64,17 +75,19 @@ static int *field(GbaSettings *s,int row) {
 }
 static const char *keys[]={"screen_size","smoothing","color_correction","frame_blend","stereo","solar","rewind"};
 typedef gba_settings_values settings_values;
+enum { DIM_BIT=1u<<6 };
+static int dim,inherited_dim;
 static settings_values committed;
 static bb_scope_read system_read=BB_SCOPE_UNREADABLE,game_read;
 static bool save_failed;
 
 static settings_values current_values(void)
-{return (settings_values){gba_settings,gba_touch_settings,overrides,touch_overrides};}
+{return (settings_values){gba_settings,gba_touch_settings,overrides,touch_overrides,dim};}
 
 static void publish(const settings_values *v)
 {
  gba_settings=v->picture;gba_touch_settings=v->touch;
- overrides=v->picture_mask;touch_overrides=v->touch_mask;
+ dim=v->dim;overrides=v->picture_mask;touch_overrides=v->touch_mask;
 }
 
 const char *gba_settings_problem(void)
@@ -90,6 +103,9 @@ static BB_MENU_CODE bool parse_settings(FILE *f, void *data)
  while(fgets(line,sizeof(line),f)){
   if(!strchr(line,'\n') && !feof(f))return false;
   if(sscanf(line,"%47[^=]=%d",key,&value)!=2)continue;
+  if(!strcmp(key,"auto_dim_bottom") && value>=BB_DIM_AUTO && value<=BB_DIM_OFF){
+   v->dim=value;v->touch_mask|=DIM_BIT;
+  }
   for(unsigned i=0;i<6;i++)if(touch_stored(i) && !strcmp(key,touch_keys[i])){
    *touch_field(&v->touch,i)=gba_touch_validate(i,value);
    v->touch_mask|=1u<<i;
@@ -139,6 +155,7 @@ __attribute__((noinline,section(".bb_menu.text.gba_settings_snapshot_apply"))) v
  strcpy(game_path,game?s->path:"");
  system_read=s->system_read;
  game_read=game?s->game_read:BB_SCOPE_MISSING;
+ inherited_dim=s->system.dim;
  inherited=s->system.picture;
  touch_inherited=s->system.touch;
  committed=game?s->game:s->system;
@@ -160,6 +177,7 @@ static PSX3D_COLD bb_scope_read read_settings(const char *path,bool game)
 
 PSX3D_COLD void gba_settings_load(void)
 {
+ dim=BB_DIM_AUTO;
  game_path[0]=0;overrides=touch_overrides=0;
  gba_touch_settings=touch_default();
  gba_settings=GBA_SETTINGS_DEFAULT;
@@ -170,7 +188,7 @@ PSX3D_COLD void gba_settings_load(void)
  system_read=read_settings(system_path,false);
 #endif
  game_read=BB_SCOPE_MISSING;
- inherited=gba_settings;touch_inherited=gba_touch_settings;
+ inherited_dim=dim;inherited=gba_settings;touch_inherited=gba_touch_settings;
  committed=current_values();save_failed=false;
 }
 
@@ -230,17 +248,49 @@ static PSX3D_COLD bool write_settings(void)
  gba_touch_config defaults=touch_default();
  for(unsigned i=0;i<6;i++)if(touch_stored(i) && (game_path[0]?(touch_overrides&(1u<<i)):(*touch_field(&gba_touch_settings,i)!=*touch_field(&defaults,i))))
   fprintf(f,"%s=%d\n",touch_keys[i],*touch_field(&gba_touch_settings,i));
+ if(game_path[0]?(touch_overrides&DIM_BIT)!=0:dim!=0)fprintf(f,"auto_dim_bottom=%d\n",dim);
  return safe_finish(f,path,!ferror(f));
 }
 
 PSX3D_COLD bool gba_settings_save(void)
 {
  save_failed=!write_settings();
- if(save_failed){publish(&committed);return false;}
+ if(save_failed){publish(&committed);bb_scope_report_failure();return false;}
  committed=current_values();
- if(!game_path[0]){inherited=gba_settings;touch_inherited=gba_touch_settings;}
+ if(!game_path[0]){inherited_dim=dim;inherited=gba_settings;touch_inherited=gba_touch_settings;}
  if(gba_settings_changed)gba_settings_changed();
  return true;
+}
+
+BB_MENU_CODE int gba_dim_preference(int command)
+{
+ if(command==BB_DIM_READ)return dim;
+ if(command==BB_DIM_SOURCE)return !!(touch_overrides&DIM_BIT);
+ dim=command==BB_DIM_CLEAR?(game_path[0]?inherited_dim:BB_DIM_AUTO):command;
+ if(game_path[0] && dim!=inherited_dim)touch_overrides|=DIM_BIT;
+ else touch_overrides&=~DIM_BIT;
+ return gba_settings_save();
+}
+
+/* The game path stays bound to the launch. Keep the cartridge values aside
+ * while the existing atomic writer addresses the system file. */
+BB_MENU_CODE void gba_scope_swap(gba_settings_snapshot *held,bool system)
+{
+ if(system){
+  strcpy(held->path,game_path);
+  held->game=current_values();
+  game_path[0]=0;
+  committed=(settings_values){inherited,touch_inherited,0,0,inherited_dim};
+ }else{
+  strcpy(game_path,held->path);
+  committed=held->game;
+  for(int i=0;i<GBA_SETTING_FIELDS;i++)
+   if(!(committed.picture_mask&(1u<<i)))*field(&committed.picture,i)=*field(&inherited,i);
+  if(!(committed.touch_mask&(1u<<5)))committed.touch.fps=touch_inherited.fps;
+  if(!(committed.touch_mask&DIM_BIT))committed.dim=inherited_dim;
+ }
+ publish(&committed);
+ if(!system && gba_settings_changed)gba_settings_changed();
 }
 
 BB_MENU_CODE bool gba_settings_set(int row,int dir)
@@ -277,22 +327,18 @@ void gba_touch_fps_save_global(void)
  settings_values saved_committed=committed;bb_scope_read saved_read=game_read;
  void (*changed)(void)=gba_settings_changed;gba_settings_changed=NULL;
  game_path[0]=0;game_read=BB_SCOPE_MISSING;
- committed=(settings_values){inherited,touch_inherited,0,0};publish(&committed);
+ committed=(settings_values){inherited,touch_inherited,0,0,inherited_dim};publish(&committed);
  gba_touch_settings.fps=selected;gba_settings_save();
  strcpy(game_path,saved_path);gba_settings=saved_settings;gba_touch_settings=saved_touch;
  overrides=saved_overrides;touch_overrides=saved_touch_overrides;
- committed=saved_committed;game_read=saved_read;gba_settings_changed=changed;
+ dim=saved_committed.dim;committed=saved_committed;game_read=saved_read;gba_settings_changed=changed;
 }
 #if BB_PROGRESS_PATHS
 #define intro_path bbp_touch_intro_marker()
 #else
 static const char *intro_path=BBP_TOUCH_INTRO_MARKER;
 #endif
-bool gba_touch_intro(void)
-{
- if(!GBA_TOUCH_BUTTONS)return false;   /* no buttons to introduce */
- FILE *f=fopen(intro_path,"r");if(f){fclose(f);return false;}return true;
-}
+bool gba_touch_intro(void){return false;}
 /* Its plain text keeps its trunk size in every build: it shares the fixed GBA color hole with pinned GBA 3D helpers. */
 void gba_touch_intro_shown(void)
 {

@@ -324,7 +324,7 @@ void room_scene_exit(void);      // at the app's exit, with the GPU: the room an
 // The room style to draw (an id of the file's style table: "day", "night"; unknown or NULL:
 // the file's first). Cheap to call every frame: a change only picks the style's colour buffer, atlas and probes
 // (all made at load) and relights the case and the walls.
-void room_scene_style(const char *id);
+bool room_scene_style(const char *id);
 void room_scene_set_path(const char *path);
 bool room_scene_path_differs(const char *path);
 

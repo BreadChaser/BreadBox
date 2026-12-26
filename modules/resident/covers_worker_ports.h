@@ -147,6 +147,7 @@ extern bb_storage_result mod_storage_finish_bg(bool (*should_stop)(void));
 #define mkdir (*worker_io->mkdir)
 #define osGetTime (*worker_io->osGetTime)
 #define own_png_find (*worker_io->own_png_find)
+#define covers_user_load (*worker_io->covers_user_load)
 #define own_pngs_scan (*worker_io->own_pngs_scan)
 #define pack_cover (*worker_io->pack_cover)
 #define read_cv2 (*worker_io->read_cv2)

@@ -6,7 +6,7 @@ typedef struct miniature {
  cd_rect pause,expanded[4];
  int bar_h;
  cv_action_t action[CV_TOUCH_COUNT];
- bool live[CV_TOUCH_COUNT+1],fixed,pen;
+ bool live[CV_TOUCH_COUNT+1],fixed,pen,cartridge;
 } miniature;
 
 static cd_rect project(cd_rect lcd,r15_rect r){return cdp_mini(lcd,r.x,r.y,r.w,r.h);}
@@ -23,11 +23,12 @@ static __attribute__((noinline)) void mini_build(miniature *m,cd_model *model,co
  bool newer=v->new_model;
  bool fixed=!(buttons&(1u<<CV_TOUCH2)),rail_only=fixed && !c->shoulders;
  bool mirror=style.mirror;
- int fps=rail_only?0:fixed?style.cartridge_fps:style.flat?2:0;
+ bool cartridge=(buttons&(1u<<CV_UP))!=0;
+ int fps=rail_only?0:cartridge?0:fixed?style.cartridge_fps:style.flat?2:0;
  bool pen=fps!=2;
  cd_rect lcd=pic->lcd;
  const cd_layout_t *base=v->family==CV_FAMILY_SLATE?cd_slate_layout():cd_layout(newer);
- *m=(miniature){.fixed=fixed,.pen=pen,.layout={m->targets,base->n}};
+ *m=(miniature){.fixed=fixed,.pen=pen,.cartridge=cartridge,.layout={m->targets,base->n}};
  for(unsigned i=0;i<base->n;i++)m->targets[i]=base->t[i];
  if(!fixed)model->layout=&m->layout;
  if(fps==2) {
@@ -47,7 +48,10 @@ static __attribute__((noinline)) void mini_build(miniature *m,cd_model *model,co
    m->action[i].sym=i==4?CV_SYM_FAST_FORWARD:CV_SYM_REWIND;
   } else if((buttons>>(CV_TOUCH0+i))&1u) {
    cv_action_t *a=&m->action[i];
-   m->live[i]=v->ops->assigned(v,CV_TOUCH0+i,a) && (!pen || !style.offered || style.offered(i,a->id,newer));
+   m->live[i]=v->ops->assigned(v,CV_TOUCH0+i,a);
+   if(cartridge) {
+    if(a->id==CV_REWIND && (!c->speed_rewind_row || (style.running && !style.rewind)))m->live[i]=false;
+   } else if(m->live[i] && pen && style.offered)m->live[i]=style.offered(i,a->id,newer);
   }
   flat.slots[i].visible=m->live[i];
   if(i<4 && m->live[i])panel.shown|=1u<<(i-first);
@@ -90,7 +94,7 @@ static __attribute__((noinline)) void mini_build(miniature *m,cd_model *model,co
   add_slot(m,i,b);
  }
  if(fixed)return;
- if(!newer) {
+ if(!newer && (buttons&(1u<<CV_TOUCH_STICK))) {
   /* Resolve the stick first where its cap overlaps a corner tile. */
   float x=pen?all.cx:UI_PLAY_STICK_CENTER_X,y=pen?all.cy:UI_PLAY_STICK_CENTER_Y;
   int r=analog?R15_PP_WELL_R:R15_PP_CAP_R;

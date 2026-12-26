@@ -13,12 +13,18 @@
 #include <zlib.h>
 #include "test_tmpdir.h"
 #include "bb_bios.h"
-static bool track_scan;
+static bool track_scan, closing;
+static bb_setting_list *waiting;
+static unsigned stop_at;
 static unsigned entries_seen, tick_ms, tick_step;
 struct dirent *__real_readdir(DIR *);
 struct dirent *__wrap_readdir(DIR *dir)
 {
 	if (track_scan) entries_seen++;
+	if (waiting && bb_bios_card_reads() >= stop_at) {
+		assert(bb_settings_read_stop(waiting, !closing, !closing) == closing);
+		waiting = NULL;
+	}
 	return __real_readdir(dir);
 }
 int __real_clock_gettime(clockid_t, struct timespec *);
@@ -112,6 +118,44 @@ int main(void)
 	assert(bb_bios_step(BB_BIOS_PS1, BB_BIOS_BUILTIN, 1) == BB_BIOS_AUTOMATIC);
 	bb_bios_forget();
 
+	/* Stop from the UI between two actual reads. A close also abandons the card. */
+	const char *paths[] = {"T-10.bin", "t-2.bin", "Alpha.bin", "ps1/Alpha.bin",
+		"Silent Hill (Japan) [T-Chinese v2.0].bin", "Silent Hill (Japan) [T-Chinese v1.0].bin"};
+	char subdir[1024];
+	snprintf(subdir,sizeof(subdir),"%s/ps1",dir);
+	assert(!mkdir(subdir,0777));
+	for (unsigned i=0;i<6;i++) ps1_file(paths[i],"2.2"," J",100+i);
+	for (int mode=0;mode<2;mode++) {
+		bb_setting_list partial={0};
+		bb_bios_forget();
+		closing=mode!=0;
+		waiting=&partial;
+		stop_at=bb_bios_card_reads()+2;
+		bb_bios_choices(BB_BIOS_PS1,0,&partial);
+		assert(!waiting && partial.stop && partial.count==4 && !strcmp(partial.notice,"Search incomplete"));
+		assert(bb_bios_card_reads()==stop_at);
+		free(partial.items);
+	}
+	bb_setting_list sorted={0};
+	bb_bios_choices(BB_BIOS_PS1,0,&sorted);
+	assert(sorted.count==8 && !sorted.notice);
+	assert(!strcmp(sorted.items[2].label,paths[2]) && !strcmp(sorted.items[3].label,paths[3]));
+	assert(!strcmp(sorted.items[4].label,paths[5]) && !strcmp(sorted.items[5].label,paths[4]));
+	assert(!strcmp(bb_bios_row_label(BB_BIOS_PS1,sorted.items[5].value),paths[4]));
+	assert(strstr(sorted.items[6].label,"t-2.bin") && strstr(sorted.items[7].label,"T-10.bin"));
+	for (int i=0;i<sorted.count;i++) {
+		assert(bb_bios_step(BB_BIOS_PS1,sorted.items[i].value,1)==sorted.items[(i+1)%sorted.count].value);
+		assert(bb_bios_step(BB_BIOS_PS1,sorted.items[i].value,-1)==sorted.items[(i+sorted.count-1)%sorted.count].value);
+	}
+	free(sorted.items);
+	for (unsigned i=0;i<6;i++) {
+		char file[1100];
+		snprintf(file,sizeof(file),"%s/%s",dir,paths[i]);
+		assert(!unlink(file));
+	}
+	assert(!rmdir(subdir));
+	bb_bios_forget();
+
 	/* Real format markers do not make a short image or an excluded filename usable. */
 	const struct { const char *name; off_t size; } rejected[] = {
 		{"short.bin", 524287}, {"gba_bios.bin", 16383},
@@ -152,9 +196,9 @@ int main(void)
 	assert(!strcmp(bb_bios_at(BB_BIOS_PS1, 2)->file, "zzz-europe.bin"));
 	assert(bb_bios_at(BB_BIOS_PS1, 3) == NULL);
 	assert(bb_bios_at(BB_BIOS_PS1, 2)->region == BB_BIOS_REGION_EU && bb_bios_at(BB_BIOS_PS1, 1)->region == BB_BIOS_REGION_US);
-	/* names: unknown checksum (made-up contents), so read from the image's own text */
-	assert(!strcmp(bb_bios_at(BB_BIOS_PS1, 0)->name, "PlayStation BIOS (USA, 3.0)"));
-	assert(!strcmp(bb_bios_at(BB_BIOS_PS1, 2)->name, "PlayStation BIOS (Europe, 4.1)"));
+	/* names: no retail checksum (made-up contents), so the file's own name, then the image's own region and version */
+	assert(!strcmp(bb_bios_at(BB_BIOS_PS1, 0)->name, "scph5501.bin (USA, 3.0)"));
+	assert(!strcmp(bb_bios_at(BB_BIOS_PS1, 2)->name, "zzz-europe.bin (Europe, 4.1)"));
 	assert(bb_bios_count(BB_BIOS_GBA) == 0);   /* other.bin is not the one file the GBA core reads */
 	bb_bios_forget();
 
@@ -162,7 +206,7 @@ int main(void)
 	before = bb_bios_card_reads();
 	assert(refresh(BB_BIOS_PS1) == 3);
 	assert(bb_bios_card_reads() == before);
-	assert(!strcmp(bb_bios_at(BB_BIOS_PS1, 0)->name, "PlayStation BIOS (USA, 3.0)"));
+	assert(!strcmp(bb_bios_at(BB_BIOS_PS1, 0)->name, "scph5501.bin (USA, 3.0)"));
 	bb_bios_forget();
 	ps1_file("scph7001.bin", "4.1", "  ", 4);
 	assert(refresh(BB_BIOS_PS1) == 4 && bb_bios_card_reads() - before == 1);
@@ -175,7 +219,7 @@ int main(void)
 	assert(!utime(path, &later));
 	before = bb_bios_card_reads();
 	assert(refresh(BB_BIOS_PS1) == 4 && bb_bios_card_reads() - before == 1);
-	assert(!strcmp(bb_bios_at(BB_BIOS_PS1, 1)->name, "PlayStation BIOS (USA, 4.5)"));
+	assert(!strcmp(bb_bios_at(BB_BIOS_PS1, 1)->name, "scph7001.bin (USA, 4.5)"));
 	assert(!unlink(path));
 	assert(refresh(BB_BIOS_PS1) == 3);
 	bb_bios_forget();
@@ -194,15 +238,15 @@ int main(void)
 	assert(us30 != BB_BIOS_AUTOMATIC && us30 != BB_BIOS_BUILTIN && eu41 != BB_BIOS_AUTOMATIC && eu41 != BB_BIOS_BUILTIN && us30 != eu41);
 	assert(!strcmp(bb_bios_label(BB_BIOS_PS1, BB_BIOS_AUTOMATIC), "Automatic"));
 	assert(!strcmp(bb_bios_label(BB_BIOS_PS1, BB_BIOS_BUILTIN), "Built-in"));
-	assert(!strcmp(bb_bios_label(BB_BIOS_PS1, us30), "PlayStation BIOS (USA, 3.0)"));
+	assert(!strcmp(bb_bios_label(BB_BIOS_PS1, us30), "scph5501.bin (USA, 3.0)"));
 	assert(!strcmp(bb_bios_label(BB_BIOS_PS1, 12345), "Missing file"));
 	int v = BB_BIOS_AUTOMATIC, seen[8], n = 0;
 	do { seen[n++] = v; v = bb_bios_step(BB_BIOS_PS1, v, 1); } while (v != BB_BIOS_AUTOMATIC && n < 8);
-	assert(n == 5 && seen[1] == BB_BIOS_BUILTIN && seen[2] == us30);   /* Automatic, Built-in, then each file */
+	assert(n == 5 && seen[1] == BB_BIOS_BUILTIN && seen[2] == (int)bb_bios_at(BB_BIOS_PS1, 1)->crc && seen[3] == us30);   /* Automatic, Built-in, then each file */
 	assert(bb_bios_step(BB_BIOS_PS1, BB_BIOS_AUTOMATIC, -1) == eu41);   /* and back the other way */
 	assert(bb_bios_step(BB_BIOS_PS1, 12345, -1) == eu41);
 	assert(bb_bios_step(BB_BIOS_PS1, 12345, 1) == BB_BIOS_BUILTIN);
-	assert(bb_bios_step(BB_BIOS_PS1, us30, -1) == BB_BIOS_BUILTIN);
+	assert(bb_bios_step(BB_BIOS_PS1, us30, -1) == seen[2]);
 	/* text form in the option files */
 	char text[9];
 	int back = -1;
@@ -227,6 +271,125 @@ int main(void)
 	p = bb_bios_resolve(BB_BIOS_PS1, 424242, BB_BIOS_REGION_US);   /* the file is gone: Automatic, and it says so */
 	assert(p && p->crc != 424242 && !strcmp(p->file, "scph5501.bin"));
 	bb_bios_forget();
+
+	/* Per-system folders: bios/ps1 and bios/gba hold their own system's files under any name, beside the flat folder. */
+	{
+		char sub[1000];
+		snprintf(sub, sizeof(sub), "%s/ps1", folder);
+		assert(!mkdir(sub, 0777));
+		snprintf(sub, sizeof(sub), "%s/gba", folder);
+		assert(!mkdir(sub, 0777));
+		ps1_file("ps1/SilentHill.bin", "3.0", " J", 21);       /* a modified BIOS: no retail checksum */
+		ps1_file("ps1/scph5501.bin", "3.0", "  ", 2);          /* the very file that is also in the flat folder */
+		ps1_file("ps1/Silent Hill.bin", "3.0", "  ", 25);    /* names with a space, in the folder and beside it */
+		ps1_file("Silent Hill.bin", "3.0", "  ", 26);
+		ps1_file("ps1/UniRom-9.bin", "3.0", "  ", 23);         /* never a BIOS, wherever it is */
+		junk_file("ps1/save-card.bin", 524288);                 /* the size of a BIOS, not one */
+		ps1_file("gba/misplaced.bin", "3.0", "  ", 24);        /* a PlayStation image in the GBA folder is nothing */
+		gba_file("ps1/gba_bios.bin", 0x18, 5);                  /* and a GBA image in the PlayStation folder */
+		gba_file("gba/custom.bin", 0x18, 5);
+		gba_file("gba/not-a-bios.bin", 0x20, 6);                /* the core only takes an image starting with its branch */
+		junk_file("gba/too-big.bin", 16385);
+		unsigned before_sub = bb_bios_card_reads();
+		assert(refresh(BB_BIOS_PS1) == 6 && bb_bios_count(BB_BIOS_GBA) == 1);
+		/* read once each: the modified BIOS, the copy, the junk of BIOS size, and the two 16 KiB files of the right size;
+		 * UniRom and the files of a size the folder's system never takes stay closed */
+		assert(bb_bios_card_reads() - before_sub == 7);
+		const bb_bios_entry *custom = NULL;
+		for (unsigned i = 0; i < bb_bios_count(BB_BIOS_PS1); i++)
+			if (!strcmp(bb_bios_at(BB_BIOS_PS1, i)->file, "ps1/SilentHill.bin")) custom = bb_bios_at(BB_BIOS_PS1, i);
+		assert(custom && !strcmp(custom->name, "SilentHill.bin (Japan, 3.0)") && custom->region == BB_BIOS_REGION_JP);
+		/* the same BIOS in the flat folder and in ps1/ is one choice, the flat file (same rank, listed first) */
+		assert(!strcmp(bb_bios_at(BB_BIOS_PS1, 0)->file, "scph5501.bin"));
+		for (unsigned i = 0; i < bb_bios_count(BB_BIOS_PS1); i++) {
+			assert(strcmp(bb_bios_at(BB_BIOS_PS1, i)->file, "ps1/scph5501.bin"));
+			assert(!strstr(bb_bios_at(BB_BIOS_PS1, i)->file, "..") && strcmp(bb_bios_at(BB_BIOS_PS1, i)->file, "ps1/UniRom-9.bin"));
+		}
+		assert(!strcmp(bb_bios_at(BB_BIOS_GBA, 0)->file, "gba/custom.bin") && !strcmp(bb_bios_at(BB_BIOS_GBA, 0)->name, "gba/custom.bin"));
+		/* a space in a name is part of it: listed, labelled, remembered and found again by path */
+		unsigned spaced = 0;
+		for (unsigned i = 0; i < bb_bios_count(BB_BIOS_PS1); i++) {
+			const bb_bios_entry *e = bb_bios_at(BB_BIOS_PS1, i);
+			if (!strcmp(e->file, "ps1/Silent Hill.bin") || !strcmp(e->file, "Silent Hill.bin")) {
+				assert(!strcmp(e->name, "Silent Hill.bin (USA, 3.0)"));
+				spaced++;
+				const bb_bios_entry *r = bb_bios_resolve(BB_BIOS_PS1, (int)e->crc, BB_BIOS_REGION_US);
+				assert(r && !strcmp(r->file, e->file) && !strcmp(bb_bios_label(BB_BIOS_PS1, (int)e->crc), e->name));
+			}
+		}
+		assert(spaced == 2);
+		/* the choice is the checksum; it resolves to the file in its folder, whatever the disc's region */
+		const uint32_t custom_crc = custom->crc;
+		p = bb_bios_resolve(BB_BIOS_PS1, (int)custom_crc, BB_BIOS_REGION_EU);
+		assert(p && p->crc == custom_crc && !strcmp(p->file, "ps1/SilentHill.bin"));
+		assert(!strcmp(bb_bios_label(BB_BIOS_PS1, (int)custom_crc), "SilentHill.bin (Japan, 3.0)"));
+		/* remembered, with the folder in the path: a second look opens no file */
+		bb_bios_forget();
+		before_sub = bb_bios_card_reads();
+		assert(refresh(BB_BIOS_PS1) == 6 && bb_bios_count(BB_BIOS_GBA) == 1 && bb_bios_card_reads() == before_sub);
+		assert(!strcmp(bb_bios_label(BB_BIOS_PS1, (int)custom_crc), "SilentHill.bin (Japan, 3.0)"));
+		spaced = 0;
+		for (unsigned i = 0; i < bb_bios_count(BB_BIOS_PS1); i++)   /* the same, read back from the cache file */
+			spaced += !strcmp(bb_bios_at(BB_BIOS_PS1, i)->name, "Silent Hill.bin (USA, 3.0)") &&
+			          (!strcmp(bb_bios_at(BB_BIOS_PS1, i)->file, "ps1/Silent Hill.bin") || !strcmp(bb_bios_at(BB_BIOS_PS1, i)->file, "Silent Hill.bin"));
+		assert(spaced == 2);
+		/* a file moved out of its folder is one new file and one gone, never two */
+		snprintf(sub, sizeof(sub), "%s/ps1/SilentHill.bin", folder);
+		char moved[1000];
+		snprintf(moved, sizeof(moved), "%s/SilentHill.bin", folder);
+		assert(!rename(sub, moved));
+		assert(refresh(BB_BIOS_PS1) == 6 && !strcmp(bb_bios_resolve(BB_BIOS_PS1, (int)custom_crc, 0)->file, "SilentHill.bin"));
+		assert(!strcmp(bb_bios_label(BB_BIOS_PS1, (int)custom_crc), "SilentHill.bin (Japan, 3.0)"));
+		/* a copy in both: still one choice */
+		ps1_file("ps1/SilentHill.bin", "3.0", " J", 21);
+		assert(refresh(BB_BIOS_PS1) == 6);
+		bb_bios_forget();
+
+		/* a damaged cache row naming a path outside the BIOS folder, or a folder of the other system, is read again */
+		const struct { const char *file; unsigned kind; } bad[] = {
+			{"ps1/../scph5501.bin", BB_BIOS_PS1 + 1}, {"../ps1/x.bin", BB_BIOS_PS1 + 1}, {"ps1/ps1/x.bin", BB_BIOS_PS1 + 1},
+			{"gba/custom.bin", BB_BIOS_PS1 + 1}, {"ps1/", BB_BIOS_PS1 + 1}, {"ps1/.", BB_BIOS_PS1 + 1}, {"ps1/..", BB_BIOS_PS1 + 1},
+		};
+		fixture_record rows2[sizeof(bad) / sizeof(*bad)];
+		for (unsigned i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
+			memset(&rows2[i], 0, sizeof(rows2[i]));
+			strcpy(rows2[i].e.file, bad[i].file);
+			strcpy(rows2[i].e.name, "Planted");
+			rows2[i].e.crc = 0x12345678u + i;
+			rows2[i].size = 524288;
+			rows2[i].kind = bad[i].kind;
+		}
+		const uint32_t header2[] = {0x35465742, sizeof(bad) / sizeof(*bad), crc32(0, (const Bytef *)rows2, sizeof(rows2))};
+		f = fopen(index_file, "wb");
+		assert(f && fwrite(header2, sizeof(header2), 1, f) == 1 && fwrite(rows2, sizeof(rows2), 1, f) == 1 && !fclose(f));
+		assert(refresh(BB_BIOS_PS1) == 6 && bb_bios_count(BB_BIOS_GBA) == 1);
+		for (unsigned i = 0; i < bb_bios_count(BB_BIOS_PS1); i++)
+			assert(strcmp(bb_bios_at(BB_BIOS_PS1, i)->name, "Planted") && !strstr(bb_bios_at(BB_BIOS_PS1, i)->file, ".."));
+		bb_bios_forget();
+
+		/* the older cache (before paths and file names in labels) is not trusted */
+		f = fopen(index_file, "wb");
+		const uint32_t old_header[] = {0x34465742, 0, 0};
+		assert(f && fwrite(old_header, sizeof(old_header), 1, f) == 1 && !fclose(f));
+		before_sub = bb_bios_card_reads();
+		assert(refresh(BB_BIOS_PS1) == 6 && bb_bios_card_reads() > before_sub);
+		bb_bios_forget();
+
+		/* clean up: the later checks start from the flat folder alone */
+		const char *gone[] = {"ps1/SilentHill.bin", "ps1/Silent Hill.bin", "Silent Hill.bin", "ps1/scph5501.bin", "ps1/UniRom-9.bin", "ps1/save-card.bin", "gba/misplaced.bin",
+		                      "ps1/gba_bios.bin", "gba/custom.bin", "gba/not-a-bios.bin", "gba/too-big.bin", "SilentHill.bin"};
+		for (unsigned i = 0; i < sizeof(gone) / sizeof(*gone); i++) {
+			snprintf(sub, sizeof(sub), "%s/%s", folder, gone[i]);
+			assert(!unlink(sub));
+		}
+		snprintf(sub, sizeof(sub), "%s/ps1", folder);
+		assert(!rmdir(sub));
+		snprintf(sub, sizeof(sub), "%s/gba", folder);
+		assert(!rmdir(sub));
+		assert(!unlink(index_file));
+		assert(refresh(BB_BIOS_PS1) == 3 && bb_bios_count(BB_BIOS_GBA) == 0);
+		bb_bios_forget();
+	}
 
 	/* GBA: the one file the core reads, if it starts like a BIOS */
 	gba_file("gba_bios.bin", 0x20, 3);
@@ -262,6 +425,36 @@ int main(void)
 	head[0x12c] = 'X';
 	assert(!bb_bios_classify_ps1(head, sizeof(head), tail, sizeof(tail), 0x37157331u, &e));
 
+	/* a BIOS with no retail checksum is named by its file; a retail one keeps its model whatever its file is called */
+	head[0x12c] = 'P';
+	bb_bios_entry named = {0};
+	strcpy(named.file, "ps1/SilentHill.bin");
+	assert(bb_bios_classify_ps1(head, sizeof(head), tail, sizeof(tail), 0x12345678u, &named));
+	assert(!strcmp(named.name, "SilentHill.bin (USA, 2.2)"));
+	memset(&named, 0, sizeof(named));
+	strcpy(named.file, "scph5500_chs.bin");
+	assert(bb_bios_classify_ps1(head, sizeof(head), tail, sizeof(tail), 0x12345678u, &named) && !strcmp(named.name, "scph5500_chs.bin (USA, 2.2)"));
+	memset(&named, 0, sizeof(named));
+	strcpy(named.file, "ps1/scph1001-patched.bin");
+	assert(bb_bios_classify_ps1(head, sizeof(head), tail, sizeof(tail), 0x37157331u, &named) && !strcmp(named.name, "SCPH-1001 (USA, 2.2)"));
+	memset(&named, 0, sizeof(named));
+	assert(bb_bios_classify_ps1(head, sizeof(head), tail, sizeof(tail), 0x12345678u, &named) && !strcmp(named.name, "PlayStation BIOS (USA, 2.2)"));
+	/* too long to fit: cut at the end of a character, never past the label's room */
+	memset(&named, 0, sizeof(named));
+	strcpy(named.file, "ps1/translated-silent-hill-chinese-simplified-v2.bin");
+	assert(bb_bios_classify_ps1(head, sizeof(head), tail, sizeof(tail), 0x12345678u, &named));
+	assert(!strcmp(named.name, "translated-silent-hill-chinese.. (USA, 2.2)") && strlen(named.name) < BB_BIOS_NAME_LEN);
+	memset(&named, 0, sizeof(named));
+	strcpy(named.file, "ps1/");
+	for (unsigned i = 0; i < 25; i++) strcat(named.file, "\xc3\xa9");
+	assert(bb_bios_classify_ps1(head, sizeof(head), tail, sizeof(tail), 0x12345678u, &named));
+	{
+		char expected[BB_BIOS_NAME_LEN * 2] = "";
+		for (unsigned i = 0; i < 15; i++) strcat(expected, "\xc3\xa9");
+		strcat(expected, ".. (USA, 2.2)");
+		assert(!strcmp(named.name, expected));   /* whole characters only */
+	}
+
 	ps1_file("second-copy.bin", "4.1", " E", 7);
 	assert(refresh(BB_BIOS_PS1) == 3);
 	for (unsigned i = 0; i < 20; i++) {
@@ -269,6 +462,21 @@ int main(void)
 		snprintf(name, sizeof(name), "other-%u.bin", i);
 		ps1_file(name, "1.0", " J", i + 10);
 	}
+	/* A cold Settings scan takes multiple bounded slices with a slow card.
+	 * A GBA picker must get past the PS1 images even when no index exists. */
+	bb_bios_forget();
+	assert(!unlink(index_file));
+	track_scan = true;
+	tick_step = 2;
+	bb_setting_list list = {0};
+	bb_bios_choices(BB_BIOS_GBA, BB_BIOS_AUTOMATIC, &list);
+	assert(!list.notice && list.count == 3 && tick_ms > 750);
+	free(list.items);
+	bb_bios_choices(BB_BIOS_PS1, BB_BIOS_AUTOMATIC, &list);
+	assert(!list.notice && list.count == 26);
+	free(list.items);
+	track_scan = false;
+	tick_step = entries_seen = 0;
 	assert(refresh(BB_BIOS_PS1) == 23);
 	before = bb_bios_card_reads();
 	bb_bios_forget();
@@ -283,7 +491,7 @@ int main(void)
 		index_entry("scph1001.bin", BB_BIOS_PS1 + 1, BB_BIOS_BUILTIN),
 		index_entry("notes.bin", 0, 0),
 	};
-	const uint32_t header[] = {0x34465742, 3, crc32(0, (const Bytef *)rows, sizeof(rows))};
+	const uint32_t header[] = {0x35465742, 3, crc32(0, (const Bytef *)rows, sizeof(rows))};
 	assert(f && fwrite(header, sizeof(header), 1, f) == 1 && fwrite(rows, sizeof(rows), 1, f) == 1);
 	assert(!fclose(f));
 	before = bb_bios_card_reads();

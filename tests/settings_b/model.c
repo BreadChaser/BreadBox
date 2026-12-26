@@ -23,7 +23,7 @@ bool video_room_3d(void){return true;}
 bool room_scene_open(void){room_opens++;return room_loaded=room_available;}
 const room_file *room_scene_file(void){static const room_file file={0};return room_loaded?&file:NULL;}
 void room_scene_release(void){room_loaded=false;}
-void room_scene_style(const char *id){assert(room_loaded && !strcmp(id,theme()->id));}
+bool room_scene_style(const char *id){assert(room_loaded && !strcmp(id,theme()->id));return true;}
 void room_scene_library_follow(bool now){assert(room_loaded && now);bookcases++;}
 bool shelf_scene_prepare(void){assert(room_loaded);shelf_prepares++;return true;}
 void shelf_scene_release(void){}
@@ -36,7 +36,7 @@ static bool customize_reset(const char *name,const char *text,const char *action
 {
  if(descriptor_answer){
   assert(!strcmp(action,"A  Reset"));
-  assert(!strcmp(name,"Reset this game?") || !strcmp(name,"Reset system defaults?"));
+  assert(!strcmp(name,"Reset settings?"));
   assert(strstr(text,"Saves and postcards are kept."));
   return descriptor_answer>0;
  }
@@ -120,8 +120,8 @@ static void nested_top(void *ud){
 #if BB_PS1_FOLDERS
  if(reading){assert(!active && ud==&parent_frames);nested_waits++;return;}
 #endif
- assert(ud==&parent_frames && active);settings_cached_row *rows=state.rows;
- assert(!settings_ui_run(false,ui_menu_top));assert(active && state.rows==rows);
+ assert(ud==&parent_frames && active && state_ptr);settings_cached_row *rows=state_ptr->rows;
+ assert(!settings_ui_run(false,ui_menu_top));assert(active && state_ptr->rows==rows);
  parent_frames++;host_menu_key=KEY_B;
 }
 
@@ -170,17 +170,17 @@ static int earlier_empty(const char *path)
 static void check_game_page(void *ud)
 {
  if(reading){assert(ud==&parent_frames);read_tops++;return;}
- assert(move_held && active && state.rows && state.count);
+ assert(move_held && active && state_ptr && state_ptr->rows && state_ptr->count);
  if(moving){
-  assert(state.recovery_only && !state.ops);
-  for(int i=0;i<state.count;i++)
-   assert(state.rows[i].row.id==APP_EARLIER);
-  assert(state.rows[state.count-1].row.id==APP_EARLIER);
-  if(!earlier_calls)activate(&state,&state.rows[state.count-1].row,1,true);
+  assert(state_ptr->recovery_only && !state_ptr->ops);
+  for(int i=0;i<state_ptr->count;i++)
+   assert(state_ptr->rows[i].row.id==APP_EARLIER);
+  assert(state_ptr->rows[state_ptr->count-1].row.id==APP_EARLIER);
+  if(!earlier_calls)activate(state_ptr,&state_ptr->rows[state_ptr->count-1].row,1,true);
  }else {
-  assert(!state.recovery_only && state.ops && ops_read);
-  build_rows(&state);   /* this harness links without the shortcut editor */
-  for(int i=0;i<state.count;i++)assert(strcmp(state.rows[i].row.label,"Home Menu shortcut"));
+  assert(!state_ptr->recovery_only && state_ptr->ops && ops_read);
+  build_rows(state_ptr);   /* this harness links without the shortcut editor */
+  for(int i=0;i<state_ptr->count;i++)assert(strcmp(state_ptr->rows[i].row.label,"Home Menu shortcut"));
  }
  close_top(ud);
 }
@@ -197,7 +197,7 @@ static void settings_move_checks(void)
   host_menu_frames=20;confirm_step=0;
   bb_settings_game(&sys,"fixture.cue","Fixture","Fixture",check_game_page,&parent_frames);
   host_menu_frames=-1;host_menu_key=0;
-  assert(parent_frames && !active && !state.rows && !move_held);
+  assert(parent_frames && !active && !state_ptr && !move_held);
   assert(ops_opened==1 && !ops_changed && ops_closed==attempt);
   if(moving)assert(!ops_read);
   assert(options_frames==1 && earlier_frames==1 && earlier_calls==1);
@@ -221,7 +221,7 @@ static bool settings_lifecycle(void)
  assert(++lifecycle_turns<32);
  fake_down=fake_held=0;
  if(!read_before_loss){
-  assert(state.context.running && ops_opened==1 && ops_read);
+  assert(state_ptr && state_ptr->context.running && ops_opened==1 && ops_read);
   read_before_loss=ops_read;
  }
  host_menu_key=KEY_RIGHT;
@@ -475,21 +475,21 @@ static void maximum_value_checks(void)
 static int paging_frame;
 static void paging_input_top(void *unused)
 {
- (void)unused;assert(active);settings_level *l=level(&state);
+ (void)unused;assert(active && state_ptr);settings_level *l=level(state_ptr);
  switch(paging_frame++) {
  case 0:assert(l->page==PAGE_TOP);host_menu_key=KEY_DOWN;break;                       /* Systems */
  case 1:assert(l->selected==1);host_menu_key=KEY_A;break;
  case 2:assert(l->page==PAGE_SYSTEMS && l->selected==0);host_menu_key=KEY_A;break;      /* First system */
- case 3:assert(l->page==PAGE_SYSTEM && l->system==&one && l->selected==1 && state.value_page==0);
-  assert(ui_value_card_pages(state.rows[1].row.label,state.rows[1].row.value)>1);host_menu_key=KEY_SELECT;break;
- case 4:assert(state.value_page==1);host_menu_key=KEY_DOWN;break;
- case 5:assert(l->selected==2 && state.value_page==0);host_menu_key=KEY_UP;break;
- case 6:assert(l->selected==1 && state.value_page==0);host_menu_key=KEY_UP;break;        /* the heading above: the press wraps to the last row */
- case 7:assert(l->selected==state.count-1);l->selected=1;host_menu_key=KEY_SELECT;break;   /* Up past the first row wraps to the last (the heading is passed); back to row 1 */
- case 8:assert(state.value_page==1);host_menu_key=KEY_RIGHT;break;
- case 9:assert(changed==1 && state.value_page==0 && !strcmp(state.rows[1].row.value,"Changed"));host_menu_key=KEY_R;break;
- case 10:assert(!strcmp(state.rows[l->selected].row.label,"Shared shortcut") || !strcmp(state.rows[l->selected].row.label,"Equal but overridden"));
-  assert(state.rows[l->selected-1].row.kind==BB_ROW_HEADING);host_menu_key=KEY_B;break;   /* R: Controls' first row */
+ case 3:assert(l->page==PAGE_SYSTEM && l->system==&one && l->selected==1 && state_ptr->value_page==0);
+  assert(ui_value_card_pages(state_ptr->rows[1].row.label,state_ptr->rows[1].row.value)>1);host_menu_key=KEY_SELECT;break;
+ case 4:assert(state_ptr->value_page==1);host_menu_key=KEY_DOWN;break;
+ case 5:assert(l->selected==2 && state_ptr->value_page==0);host_menu_key=KEY_UP;break;
+ case 6:assert(l->selected==1 && state_ptr->value_page==0);host_menu_key=KEY_UP;break;        /* the heading above: the press wraps to the last row */
+ case 7:assert(l->selected==state_ptr->count-1);l->selected=1;host_menu_key=KEY_SELECT;break;   /* Up past the first row wraps to the last (the heading is passed); back to row 1 */
+ case 8:assert(state_ptr->value_page==1);host_menu_key=KEY_RIGHT;break;
+ case 9:assert(changed==1 && state_ptr->value_page==0 && !strcmp(state_ptr->rows[1].row.value,"Changed"));host_menu_key=KEY_R;break;
+ case 10:assert(!strcmp(state_ptr->rows[l->selected].row.label,"Shared shortcut") || !strcmp(state_ptr->rows[l->selected].row.label,"Equal but overridden"));
+  assert(state_ptr->rows[l->selected-1].row.kind==BB_ROW_HEADING);host_menu_key=KEY_B;break;   /* R: Controls' first row */
  case 11:assert(l->page==PAGE_SYSTEMS && l->selected==0);host_menu_key=KEY_B;break;
  case 12:assert(l->page==PAGE_TOP && l->selected==1);host_menu_key=KEY_B;break;          /* B at the top: Settings closes */
  default:assert(!"unexpected Settings frame");
@@ -554,7 +554,7 @@ static void value_inspection_checks(void)
   g_new3ds=newer;
   rows[0].row=(bb_settings_row){.id=0,.label="Rewind",.value="On",.desc_key="ps1.rewind",.kind=BB_ROW_VALUE};
   v.desc_note=1;host_text_begin();settings_tag(&v);host_text_on=false;
-  int note=0,body=0;for(int t=0;t<host_text_n;t++){note+=!strcmp(host_texts[t].s,"Much slower: games hitch often.");body+=!!strstr(host_texts[t].s,"Hold Rewind");}
+  int note=0,body=0;for(int t=0;t<host_text_n;t++){note+=!strcmp(host_texts[t].s,"A tiny hitch about once a second.");body+=!!strstr(host_texts[t].s,"Hold Rewind");}
   assert(note==newer && body>0);
   rows[0].row.value="Off";host_text_begin();settings_tag(&v);host_text_on=false;   /* no cost: no note */
   for(int t=0;t<host_text_n;t++)assert(!strstr(host_texts[t].s,"slower"));
@@ -655,6 +655,8 @@ static void text_table_checks(void)
    continue;
   }
   if(!strcmp(key[i],"cost.minor") || !strcmp(key[i],"cost.major")){assert(ui_desc_lines(text[i])==1);continue;}
+  /* A label is a word on a row or button, not a description: one short line, no full stop. */
+  if(!strncmp(key[i],"label.",6)){assert(ui_desc_lines(text[i])==1 && strlen(text[i])<=16 && !strchr(text[i],'.') && !strcmp(bb_text(key[i]),text[i]));continue;}
   if(dot){char base[96];snprintf(base,sizeof(base),"%.*s",(int)(dot-key[i]),key[i]);for(int j=0;j<n;j++)value|=!strcmp(key[j],base);}
   if(!ui_desc_fits(text[i]) || (value && ui_desc_lines(text[i])>2) || !strchr(text[i],'.') || strstr(text[i],"...")){fprintf(stderr,"text does not fit its box: %s\n",key[i]);assert(0);}
   assert(!strcmp(bb_text(key[i]),text[i]));
@@ -709,7 +711,7 @@ static void tree_checks(void)
   fit_checks(&s,false);assert(!reset_scope(&s));
   /* Customize: Theme; the shared shortcuts once (Rewind keys and the button side on the New only); rail prefs */
   assert(push(&s,PAGE_CUSTOMIZE,NULL));fit_checks(&s,true);assert(reset_scope(&s));
-  assert(count_id(&s,APP_THEME)==1 && count_id(&s,APP_HOTKEY)==1 && count_id(&s,APP_HOTKEY+1)==newer && count_id(&s,APP_SIDE)==1 && count_id(&s,APP_RAIL_LABELS)==1 && count_id(&s,APP_PAPER)==1 && count_id(&s,APP_BTN_STYLE)==1 && count_id(&s,APP_ICONS)==1 && count_id(&s,APP_UI_FONT)==1 && count_id(&s,APP_AUTO_DIM)==1 && count_id(&s,APP_HANDS)==0);
+  assert(count_id(&s,APP_THEME)==1 && count_id(&s,APP_HOTKEY)==1 && count_id(&s,APP_HOTKEY+1)==newer && count_id(&s,APP_SIDE)==1 && count_id(&s,APP_RAIL_LABELS)==1 && count_id(&s,APP_PAPER)==1 && count_id(&s,APP_BTN_STYLE)==1 && count_id(&s,APP_ICONS)==1 && count_id(&s,APP_UI_FONT)==1 && count_id(&s,APP_AUTO_DIM)==1 && count_id(&s,APP_AUDIO_BOOST)==1 && count_id(&s,APP_HANDS)==0);
   for(int i=0;i<s.count;i++)printf("CUSTOMIZE\t%d\t%s\n",newer,s.rows[i].row.label);
   fit_dump(&s,newer);
   room_show_hands=true;build_rows(&s);assert(count_id(&s,APP_HANDS)==1);assert(push(&s,PAGE_HANDS,NULL) && s.count==2 && settings_ui_hands_row());fit_dump(&s,newer);
@@ -876,6 +878,14 @@ static const char *a_button(settings_state *s,const char *label,int *icon)
 }
 static int picky_v,picky_changes,desc_v;
 static const char *const picky_names[]={"Off","Low","Mid","High","Max"};
+static int applied;
+static void apply_many(int value){applied=value;}
+static void many_choices(bb_setting_list *list)
+{
+ *list=(bb_setting_list){.count=100,.current=91,.items=calloc(100,sizeof(*list->items)),.apply=apply_many};
+ assert(list->items);
+ for(int i=0;i<100;i++)list->items[i]=(bb_setting_option){"A long display name shared by choices with different stored values",1000+i};
+}
 static unsigned picky_count(void){return 2;}
 static bool picky_read(unsigned i,bb_settings_row *r)
 {
@@ -969,6 +979,17 @@ static void value_picker_checks(void)
  picky_v=0;picky_changes=0;build_rows(&y);
  PICK(NULL,KEY_UP,0,KEY_A);pick_open(&y,"Quality");assert(picky_v==4 && picky_changes==1);   /* Off -> Max: one step back */
  {bb_settings_row mode=y.rows[find_label(&y,"Mode")].row;picky_v=0;assert(activate(&y,&mode,1,true) && picky_v==1);}   /* A on a 2-choice row still changes it */
+ char compact_a[96],compact_b[96];
+ const char *one="Silent Hill (Japan) [T-Chinese v1.0].bin",*two="Silent Hill (Japan) [T-Chinese v2.0].bin";
+ assert(strstr(compact_choice(one,1,compact_a,sizeof(compact_a)),"v1.0].bin"));
+ assert(strstr(compact_choice(two,2,compact_b,sizeof(compact_b)),"v2.0].bin"));
+ assert(strcmp(compact_a,compact_b));
+ assert(strstr(compact_choice("寂静岭中文汉化第二版.bin",3,compact_a,sizeof(compact_a)),"第二版.bin"));
+ bb_settings_row many={.id=0,.label="Many",.kind=BB_ROW_VALUE,.choices=many_choices};
+ settings_apt_hook=pick_apt;
+ PICK(NULL,KEY_DOWN,0,KEY_B);assert(open_picker(&y,&many) && !applied);
+ PICK(NULL,KEY_DOWN,0,KEY_A);assert(open_picker(&y,&many) && applied==1092);
+ settings_apt_hook=NULL;fake_down=fake_held=0;
  system_open(&y,NULL);
  /* a descriptor system (no adapter): the same card from its values */
  static settings_state d;static settings_cached_row dcache[SETTINGS_ROWS];memset(&d,0,sizeof(d));d.rows=dcache;
@@ -989,9 +1010,31 @@ static void value_picker_checks(void)
    d.context=(bb_settings_context){.game=mode!=0,.running=mode==2};
    d.ops_system=&game;
    page_only(&d,PAGE_SYSTEM,&game);
-   assert(d.count==(mode==2?5:mode==1?9:7) && level(&d)->selected==1);
+   assert(d.count==(mode==2?9:mode==1?9:7) && level(&d)->selected==1);
    const char *expected[]={"Picture","Screen size","Smoothing","Controls","Button mappings","Saves","Rewind","Cheats","Cheats"};
-   for(int i=0;i<d.count;i++)assert(!strcmp(d.rows[i].row.label,expected[i+(mode==2 && i>=3?2:0)]));
+   int core_n=mode==2?5:d.count;
+   for(int i=0;i<core_n;i++)assert(!strcmp(d.rows[i].row.label,expected[i+(mode==2 && i>=3?2:0)]));
+   if(mode==2){
+    assert(!strcmp(d.rows[5].row.label,"Sound") && d.rows[5].row.kind==BB_ROW_HEADING);
+    assert(d.rows[6].row.id==APP_AUDIO_BOOST && !strcmp(d.rows[6].row.label,"Audio boost"));
+    assert(!strcmp(d.rows[7].row.label,"Screen") && d.rows[7].row.kind==BB_ROW_HEADING);
+    assert(d.rows[8].row.id==APP_AUTO_DIM && !strcmp(d.rows[8].row.label,"Auto-dim bottom"));
+    assert(!strcmp(d.rows[8].row.value,"Auto (On)"));
+    assert(d.rows[8].row.describe_long_value);   /* name and value do not fit one line: the explanation stays */
+    /* System with auto_dim_off=true (PlayStation) shows Auto (Off) in-game, cycles Auto->On->Off->Auto, X resets to Auto. */
+    bb_system_t ps1_like=game;ps1_like.auto_dim_off=true;
+    page_only(&d,PAGE_SYSTEM,&ps1_like);
+    assert(!strcmp(d.rows[8].row.value,"Auto (Off)"));
+    assert(activate(&d,&d.rows[8].row,1,true) && config_auto_dim()==1);
+    build_rows(&d);assert(!strcmp(d.rows[8].row.value,"On"));
+    assert(activate(&d,&d.rows[8].row,1,true) && config_auto_dim()==0);
+    build_rows(&d);assert(!strcmp(d.rows[8].row.value,"Off"));
+    assert(activate(&d,&d.rows[8].row,1,true) && config_auto_dim()==-1);
+    build_rows(&d);assert(!strcmp(d.rows[8].row.value,"Auto (Off)"));
+    assert(activate(&d,&d.rows[8].row,1,true) && config_auto_dim()==1);
+    clear_row(&d,&d.rows[8].row);assert(config_auto_dim()==-1);
+    page_only(&d,PAGE_SYSTEM,&game);
+   }
    assert(d.rows[1].row.id==1 && d.rows[2].row.id==3);
    if(mode!=2)assert(d.rows[4].row.id==2);
    if(mode==1)assert(d.rows[8].row.id==4);
@@ -1098,12 +1141,47 @@ static void room_failure_checks(void)
  puts("PASS: rejected Theme and Reset preserve the active and saved look; restore and preview keep their preference");
 }
 #ifndef BB_SETTINGS_EQ
+static bool switch_test(bool system){opened=!system;return true;}
+static void scope_checks(void)
+{
+ settings_state s={.from_game=true,.ops=&test_ops,.ops_system=&one,.switch_model=switch_test};
+ s.context.game=true;
+ s.rows=calloc(SETTINGS_ROWS,sizeof(*s.rows));assert(s.rows);
+ page_only(&s,PAGE_SYSTEM,&one);
+ assert(scope_available(&s) && s.context.game && !s.scope_focus);
+ assert(!scope_keys(&s,KEY_UP,false) && s.scope_focus);
+ assert(!scope_keys(&s,KEY_RIGHT,false) && !s.context.game && !opened);
+ bool changed=false,recommended=false;
+ for(int i=0;i<s.count;i++){
+  const bb_settings_row *r=&s.rows[i].row;
+  if(r->id==2)changed=r->tag_note && !strcmp(r->tag_note,"Source: This game");
+  if(r->id==1)recommended=r->tag_note && !strcmp(r->tag_note,"Source: Recommended");
+ }
+ assert(changed && recommended);
+ assert(!scope_keys(&s,KEY_DOWN,false) && !s.scope_focus);
+ assert(scope_keys(&s,KEY_RIGHT,false)==KEY_RIGHT);
+ page_only(&s,PAGE_ADVANCED,&one);
+ assert(scope_available(&s) && !s.context.game);
+ assert(!scope_keys(&s,KEY_UP,false) && !scope_keys(&s,KEY_LEFT,false));
+ assert(s.context.game && opened);
+ s.from_game=false;
+ assert(!scope_available(&s));
+ free(s.rows);
+ bb_profile p={.count=2,.value={2,0},.inherited={1,0},.overrides=1,.game_path="game.ini"},held;
+ bb_profile_scope(&p,&held,true);
+ assert(!p.game_path[0] && p.value[0]==1 && !p.overrides);
+ p.value[0]=0;p.value[1]=1;p.system_values=2;
+ bb_profile_scope(&p,&held,false);
+ assert(!strcmp(p.game_path,"game.ini") && p.overrides==1 && p.value[0]==2 && p.value[1]==1);
+ assert(p.inherited[0]==0 && p.inherited[1]==1 && p.system_values==2);
+}
 int main(void){
  assert(bb_text_open());   /* the description table: rows carry its keys */
  assert(!FT_Init_FreeType(&ft));   /* the fonts first: building a page measures its descriptions */
  assert(!FT_New_Face(ft,getenv("PSX3D_TITLE_FONT"),0,&title_face));
  assert(!FT_New_Face(ft,getenv("PSX3D_BODY_FONT"),0,&body_face));
  assert(!FT_Set_Pixel_Sizes(title_face,0,30));assert(!FT_Set_Pixel_Sizes(body_face,0,30));
+ scope_checks();
  appearance_lifecycle_check();
  look_switch_checks();icons_font_checks();value_picker_checks();
  room_failure_checks();
@@ -1120,9 +1198,10 @@ int main(void){
   assert(fabsf(measured-expected)<.001f);
  }
  text_table_checks();desc_frame_cost_checks();tree_checks();navigation_checks();
- state.depth=1;state.levels[0].page=PAGE_TOP;state.rows=calloc(SETTINGS_ROWS,sizeof(*state.rows));active=true;
+ settings_state dbg_state={0};
+ dbg_state.depth=1;dbg_state.levels[0].page=PAGE_TOP;dbg_state.rows=calloc(SETTINGS_ROWS,sizeof(*dbg_state.rows));state_ptr=&dbg_state;active=true;
  assert(settings_ui_debug_key("debug-on")&&settings_ui_debug_capture());
- assert(!settings_ui_debug_key("down"));assert(settings_ui_debug_key("debug-off")&&!settings_ui_debug_capture());active=false;free(state.rows);state.rows=NULL;
+ assert(!settings_ui_debug_key("down"));assert(settings_ui_debug_key("debug-off")&&!settings_ui_debug_capture());active=false;free(dbg_state.rows);dbg_state.rows=NULL;state_ptr=NULL;
  host_menu_frames=4;confirm_step=0;assert(settings_ui_run(true,NULL));host_menu_frames=-1;
  assert(settings_ui_cheats()&&seen_cheats==&test_cheats);
  bb_settings_context stopped={0};host_menu_frames=4;assert(!run_model(&one,&stopped,NULL,NULL,NULL));host_menu_frames=-1;
@@ -1151,7 +1230,7 @@ int main(void){
 #if BB_PS1_FOLDERS
  assert(nested_waits==1);
 #endif
- host_menu_frames=-1;host_menu_key=0;assert(parent_frames && !active && !state.rows);
+ host_menu_frames=-1;host_menu_key=0;assert(parent_frames && !active && !state_ptr);
 #ifdef SHARE_TOP_TEST
  parent_frames=0;host_menu_frames=20;confirm_step=0;
  bb_settings_run(NULL,&stopped,share_over_settings,NULL);

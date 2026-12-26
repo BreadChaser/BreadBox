@@ -24,6 +24,7 @@ bool menu_look_apply(int index, menu_look_mode mode)
 
  bool uses_room = theme_get(index)->look == BB_LOOK_ROOM;
  bool room_open = room_scene_file() != NULL;
+ int prev_theme = g_cfg.theme, prev_saved = theme_saved_index();
  char want_room[BB_THEME_PATH_MAX] = "";
  if (uses_room && theme_pack_get && theme_pack_room_path) {
   const bb_theme_pack *target_pack = theme_pack_get(index);
@@ -35,6 +36,7 @@ bool menu_look_apply(int index, menu_look_mode mode)
   room_scene_release();
   room_open = false;
  }
+ bool was_open = room_open;
  if (uses_room && !room_open) {
   if (room_scene_set_path && want_room[0]) room_scene_set_path(want_room);
   if (!room_scene_open()) {
@@ -57,7 +59,12 @@ bool menu_look_apply(int index, menu_look_mode mode)
  if (theme_assets_sync_active) theme_assets_sync_active();
  if (uses_room) {
   const char *style_id = (pack && theme_pack_room_style_id) ? theme_pack_room_style_id(pack) : theme()->id;
-  room_scene_style(style_id);
+  if (!(mode == MENU_LOOK_PREVIEW && was_open) && !room_scene_style(style_id)) {
+   if (mode == MENU_LOOK_SELECT) theme_select(prev_saved);
+   if (g_cfg.theme != prev_theme) theme_show(prev_theme);
+   if (theme_assets_sync_active) theme_assets_sync_active();
+   return false;
+  }
   room_scene_library_follow(true);
  } else if (room_open && mode != MENU_LOOK_PREVIEW) {
   video_gpu_idle();

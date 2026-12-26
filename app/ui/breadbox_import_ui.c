@@ -246,6 +246,9 @@ PSX3D_COLD void breadbox_import_notice(void)
   snprintf(notice,sizeof(notice),"%s",notice_next);notice_next[0]=0;notice_until=svcGetSystemTick()+SYSCLOCK_ARM11*8ULL;
  }
  if(notice[0] && svcGetSystemTick()<notice_until)ui_notice(notice,60);
+#ifdef __3DS__
+ ui_c2d_check_full(NULL, 0);
+#endif
 }
 PSX3D_COLD void breadbox_import_notice_quiet(void)
 {

@@ -497,11 +497,39 @@ bool spine_download_checked(cover_lane *lane,const cover_record *r,const char *m
 	return true;
 }
 
+// Store scans horizontally in the existing bounded logo pool. The shelf
+// rotates every texture clockwise, so undo that turn for an upright source.
+static bool spine_from_picture(const char *file, cover_t *out)
+{
+	int w, h;
+	u32 *px = box_scan(file, SPINE_LOGO_W, &w, &h, NULL);
+	if (!px) return false;
+	bool upright = h > w;
+	int length = upright ? h : w, across = upright ? w : h;
+	int height = across > SPINE_LOGO_H ? SPINE_LOGO_H : across;
+	int width = (length * height + across / 2) / across;
+	u32 *turned = malloc(width * height * sizeof(*turned));
+	spine_logo_pixels logo = {0};
+	if (turned) {
+		for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+			int u = x * length / width, v = y * across / height;
+			turned[y * width + x] = px[upright ? u * w + w - 1 - v : v * w + u];
+		}
+		bool ok = pack_logo(turned, width, height, &logo);
+		free(turned);
+		if (ok) *out = (cover_t){ .data = logo.data, .w = width, .h = height, .publisher = BOX_SCAN_ART };
+	}
+	free(px);
+	return logo.data != NULL;
+}
+
 bool covers_spine_load(cover_lane *lane, const cover_record *r, bool cache_only, bool *retry, cover_t *out)
 {
 	spine_logo_pixels logo = {0};
 	const bb_spine_art *spine = r->system ? r->system->spine_art : NULL;
 	*retry = false;
+	char scan[PATH_LEN];
+	if (box_face_find(r->path, BOX_SPINE, scan, sizeof(scan)) && spine_from_picture(scan, out)) return true;
 	if (!spine || (spine->eligible && !spine->eligible(r->path))) return false;
 	const char *system = r->system->id;
 	char path[PATH_LEN], other[PATH_LEN];

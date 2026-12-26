@@ -19,7 +19,7 @@ Two branches that each add their own file rebase onto each other without a confl
 number again. `--summary` prints the base, every declaration and the projected free room; `merge-check`
 (tools/build/merge-to-trunk.sh) refuses a merge whose projected room would cross a fail floor.
 
-  python3 tools/layout/gap_budget.py check KIND BUILD.log   (KIND: shipping (folders_on ledger), loose (old shipping ledger), gb_on or nes_on)
+  python3 tools/layout/gap_budget.py check KIND BUILD.log   (KIND: shipping (folders_on ledger), gb_on or nes_on)
   python3 tools/layout/gap_budget.py --summary | merge-check [REV]
   python3 tools/layout/gap_budget.py fixture BUILD.log PERCENT   (check.sh: growth fixture sizes)
 """
@@ -32,7 +32,8 @@ import sys
 KINDS = ('text', 'rodata', 'data', 'late_bss')
 BUILDS = ('shipping', 'gb_on', 'nes_on', 'folders_on')
 INHERIT = {'gb_on': 'shipping', 'nes_on': 'gb_on', 'folders_on': 'nes_on'}
-PROFILES = {'shipping': 'folders_on', 'loose': 'shipping'}  # immutable historical ledger keys
+PROFILES = {'shipping': 'folders_on'}  # immutable historical ledger keys
+CHECK_KINDS = ('shipping', 'gb_on', 'nes_on')
 FILE = Path(__file__).with_name('gap-budget.json')
 DRAWS = Path(__file__).with_name('gap-budget.d')
 LINE = re.compile(r'^Menu layout gaps: (\{.*\})$', re.M)
@@ -162,7 +163,7 @@ def check(build, log_text, budget, declared=None):
 
 def summary(budget, declared):
     lines = [f'gap budget base {budget.get("base", "?")} (tools/layout/gap-budget.json), '
-             f'{len(declared)} declared draws (tools/layout/gap-budget.d; shipping product = folders_on, loose = shipping):']
+             f'{len(declared)} declared draws (tools/layout/gap-budget.d; shipping product = folders_on):']
     for build in BUILDS:
         base = resolve(build, budget['free'])
         if base is None:
@@ -223,6 +224,8 @@ def main(argv):
         return 0
     if len(argv) != 4 or argv[1] != 'check':
         sys.exit('usage: gap_budget.py check KIND BUILD.log | --summary | merge-check [REV] | fixture BUILD.log PERCENT')
+    if argv[2] not in CHECK_KINDS:
+        sys.exit(f'gap_budget.py: unsupported check kind {argv[2]!r} (expected one of {", ".join(CHECK_KINDS)})')
     ok, message = check(PROFILES.get(argv[2], argv[2]), Path(argv[3]).read_text(errors='replace'), load())
     print(message)
     return 0 if ok else 1

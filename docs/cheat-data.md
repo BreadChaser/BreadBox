@@ -35,7 +35,9 @@ python3 -I tools/cheats/pack.py libretro-database/ assets/romfs/cheats/
 ```
 
 The script reads the `cht/` and `metadat/no-intro/` folders of that checkout and prints how many games and entries each file holds.
-`tools/cheats/name-fixes.tsv` lists the names changed (or entries left out) after the cheat was run in an emulator and its effect did not match its name; `tools/cheats/rename.py` applies the cleanup and that list to packed files without the checkout. The same checkout gives the same bytes. `tests/cheatdb/run.sh` checks the packer on a small fixture and that the files
+With `--lint` (before the other arguments) it also reports naming problems found in the source — a control byte,
+a name and code listed twice, a name that documents a typed value with `?`, and a one-letter placeholder name —
+without changing what ships. `tools/cheats/name-fixes.tsv` lists the names changed (or entries left out) after the cheat was run in an emulator and its effect did not match its name; `tools/cheats/rename.py` applies the cleanup and that list to packed files without the checkout. The same checkout gives the same bytes. `tests/cheatdb/run.sh` checks the packer on a small fixture and that the files
 in `assets/romfs/cheats/` open with the reader the app uses.
 
 ## Checking the lists on a host core

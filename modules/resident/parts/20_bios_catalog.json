@@ -28,7 +28,7 @@
       "forget",
       "recheck_file",
       "label",
-      "step",
+      "next",
       "from_text",
       "to_text",
       "resolve_other",

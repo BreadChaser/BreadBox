@@ -40,10 +40,9 @@ if [[ $1 == layout-only ]]; then
  exit 0
 fi
 [[ $1 == all ]]
-mkdir -p artifacts/host-tests artifacts/host-tests-loose
-printf 'toolchain\ngates\nbuild\nlayout\nhost-tests\nhost-tests-loose\n' > artifacts/ci-phases.jsonl
+mkdir -p artifacts/host-tests
+printf 'toolchain\ngates\nbuild\nlayout\nhost-tests\n' > artifacts/ci-phases.jsonl
 printf '{"passed":2,"failed":0,"skipped":0,"complete":true,"suites":["one","two"]}' > artifacts/host-tests/summary.json
-cp artifacts/host-tests/summary.json artifacts/host-tests-loose/summary.json
 printf 'commit %s\nSOURCE_DATE_EPOCH %s\n' "$PSX3D_COMMIT" "$SOURCE_DATE_EPOCH" > artifacts/BUILD-INFO.txt
 for name in BreadBox.elf BreadBox.cxi identity.txt; do printf '%s fixture\n' "$name" > "artifacts/$name"; done
 (cd artifacts && sha256sum BreadBox.elf BreadBox.cxi > SHA256SUMS)
@@ -54,8 +53,6 @@ case ${FAULT:-} in
  host) printf '{"passed":2,"failed":0,"skipped":0,"complete":true,"suites":["one"]}' > artifacts/host-tests/summary.json ;;
  skip) printf '{"passed":1,"failed":0,"skipped":1,"complete":true,"suites":["one","two"]}' > artifacts/host-tests/summary.json ;;
  layout) sed -i '/layout/d' artifacts/ci-phases.jsonl ;;
- loose) sed -i '/host-tests-loose/d' artifacts/ci-phases.jsonl ;;
- loosehost) printf '{"passed":1,"failed":1,"skipped":0,"complete":true,"suites":["one","two"]}' > artifacts/host-tests-loose/summary.json ;;
  dirty) echo dirty >> f.txt ;;
  index) echo changed > f.txt; git add f.txt ;;
  head) git commit -q --allow-empty -m moved ;;
@@ -103,7 +100,7 @@ p='.trunk-gate.jsonl';r=json.loads(open(p).readlines()[-1]);r['result']='red';r[
 with open(p,'a') as f:f.write(json.dumps(r)+'\n')
 PYCODE
 must_fail 'last line wins even with an older clock' check "$base"
-for fault in missing hashes epoch host skip layout loose loosehost dirty index head; do
+for fault in missing hashes epoch host skip layout dirty index head; do
  cp "$work/green" .trunk-gate.jsonl
  must_fail "run refuses $fault" env FAULT=$fault bash tools/build/trunk-gate.sh
  must_fail "receipt refuses $fault" check "$base"

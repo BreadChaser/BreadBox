@@ -97,6 +97,8 @@ for sid in ids:
         for driver in drivers:
             if subprocess.run([sys.executable, str(root / 'tests/system_conformance' / driver), sid]).returncode:
                 problems.append(sid + ': ' + driver + ' failed')
+    elif sid == 'nds':   # a loadable image driven through a function table, not libretro: its own host suites ran in check()
+        print('nds PARTIAL: the engine\'s own host suites (systems/nds/tests/conformance.py); no libretro driver, shared host or Continue yet', flush=True)
     elif sid == 'ps1':
         import re
         adapter = (root / 'systems/ps1/sys_ps1.c').read_text()   # its box row from the shared table, wired into the descriptor

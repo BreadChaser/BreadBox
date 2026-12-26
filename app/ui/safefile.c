@@ -626,8 +626,12 @@ static BB_MENU_CODE bool write_tmp(const char *tmp, const void *data, size_t siz
 // A damaged file makes room: renamed to the first free <file>.bad, .bad2 ...
 // .bad99. An existing .bad is never removed or written over; a name the SD
 // card cannot answer for stops it (the file stays where it is).
+extern void bbg_owner_id_invalidate_path(const char *path) __attribute__((weak));
+static void safe_invalidate_owner(const char *path) { if (bbg_owner_id_invalidate_path) bbg_owner_id_invalidate_path(path); }
+
 bool safe_park(const char *path)
 {
+	safe_invalidate_owner(path);
 	char bad[544];
 	safe_name_t at = safe_name(path, NULL);
 	if (at != SAFE_NAME_PRESENT)   // there must be no doubt that it is there
@@ -810,6 +814,7 @@ static void drop_tmp(const char *path, const char *tmp)
 
 static PSX3D_COLD bool safe_write_direct(const char *path, const safe_format_t *fmt, const void *data, bool keep_backup)
 {
+	safe_invalidate_owner(path);
 	unsigned pauses=2;
 	refusal_t why={.op="write",.role="temporary",.pauses=&pauses};
 	char tmp[528], bak[528];
@@ -828,8 +833,10 @@ static PSX3D_COLD bool safe_write_direct(const char *path, const safe_format_t *
 		if (safe_test_crash_after != -2)
 #endif
 			drop_tmp(path, tmp);
+		safe_invalidate_owner(path);
 		return refused(&why);
 	}
+	safe_invalidate_owner(path);
 	return retried(&why);
 }
 
@@ -863,6 +870,7 @@ BB_MENU_CODE bool safe_write(const char *path,const safe_format_t *fmt,const voi
 
 BB_MENU_CODE bool safe_write_sidecar(const char *path, const void *data, size_t size)
 {
+	safe_invalidate_owner(path);
 	FILE *f = fopen(path, "wb");
 	if (!f) return false;
 	if (size >= 4096) (void)setvbuf(f, NULL, _IONBF, 0);
@@ -870,6 +878,7 @@ BB_MENU_CODE bool safe_write_sidecar(const char *path, const void *data, size_t 
 	safe_worker_note(got);
 	bool ok = got == size;
 	if (fclose_at(f, path)) ok = false;
+	safe_invalidate_owner(path);
 	return ok;
 }
 
@@ -1329,6 +1338,7 @@ bool safe_stat(const char *path, const safe_format_t *fmt, time_t *mtime)
 
 void safe_remove(const char *path)
 {
+	safe_invalidate_owner(path);
 	static const char *const ext[] = { "", ".bak", ".tmp", ".rep" };   // a .bad stays
 	char other[528];
 	for (size_t i = 0; i < sizeof(ext) / sizeof(ext[0]); i++) {

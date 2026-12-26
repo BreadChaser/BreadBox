@@ -49,13 +49,18 @@ SOURCES_CXX += $(MEDNAFEN_DIR)/snes_faust/apu.cpp \
 					$(MEDNAFEN_DIR)/snes_faust/snes.cpp \
 					$(MEDNAFEN_DIR)/snes_faust/cart/dsp1.cpp \
 					$(MEDNAFEN_DIR)/snes_faust/cart/dsp2.cpp \
+					$(MEDNAFEN_DIR)/snes_faust/cart/obc1.cpp \
+					$(MEDNAFEN_DIR)/snes_faust/cart/srtc.cpp \
 					$(MEDNAFEN_DIR)/snes_faust/cart/sdd1.cpp \
 					$(MEDNAFEN_DIR)/snes_faust/cart/cx4.cpp \
 					$(MEDNAFEN_DIR)/snes_faust/cart/superfx.cpp \
 					$(MEDNAFEN_DIR)/snes_faust/cart/sa1.cpp \
 					$(MEDNAFEN_DIR)/snes_faust/cart/sa1cpu.cpp \
 					$(MEDNAFEN_DIR)/snes_faust/msu1.cpp \
-					$(MEDNAFEN_DIR)/snes_faust/ppu_st.cpp
+					$(MEDNAFEN_DIR)/snes_faust/ppu_st.cpp \
+					$(MEDNAFEN_DIR)/snes_faust/ppu_arm.cpp
 
 SOURCES_CXX += $(CORE_DIR)/libretro.cpp $(CORE_DIR)/retro_cheats.cpp
+SOURCES_S := $(MEDNAFEN_DIR)/snes_faust/cpu65816_arm.S \
+				$(MEDNAFEN_DIR)/snes_faust/apu_spc700_arm.S
 

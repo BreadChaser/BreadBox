@@ -10,11 +10,13 @@ the Collection opens while BreadBox checks for new,
 removed and renamed games in the background. Hold **Y** at the Room bookcase to
 check right away.
 
+**Search.** With 50 or more games, move up to **Search** in the Collection and press **A**. Type words from the title or file name in any order. The file extension is ignored. **L** and **R** page through matches across systems. Press **A** to open a game card or edit the first row to search again. **B** goes back one page. Browsing results keeps your place on each shelf.
+
 | System | Files |
 |---|---|
 | PlayStation | `.cue/.bin`, `.chd`, `.pbp`, `.img`, `.mdf`, and `.m3u` playlists |
 | Game Boy Advance | `.gba`, and `.zip` with exactly one game inside (extract `.7z` first; rename `.agb` files to `.gba`) |
-| Game Boy / Game Boy Color | `.gb`, `.gbc` |
+| Game Boy / Game Boy Color | `.gb`, `.gbc`, or a `.zip` with one `.gb` or `.gbc` game inside |
 | Nintendo Entertainment System | `.nes`, and `.zip` with exactly one `.nes` game inside |
 
 `.iso` images are untested. The `.img` and `.mdf` checks cover raw, single-track
@@ -34,16 +36,38 @@ both formats are available.
 **BIOS.** Not needed. If you have a real BIOS, copy it to `sdmc:/3ds/BreadBox/bios/`:
 for PlayStation `scph5500.bin`, `scph5501.bin`, `scph5502.bin`, `scph1001.bin`,
 `scph7001.bin`, `scph101.bin` or `psxonpsp660.bin`; for Game Boy Advance
-`gba_bios.bin`. **Automatic** can choose an added file, while **Built-in** or a
+`gba_bios.bin`. Each system's files can also sit in `bios/ps1/` or `bios/gba/`;
+there any name works, so a modified or translated BIOS is picked by its file name.
+**Automatic** can choose an added file, while **Built-in** or a
 per-game choice can select another BIOS. Continue points and postcards keep the BIOS
 they were made with.
 
 **Box art** downloads when BreadBox finds a match by file name, disc serial or
-cartridge code and a source has a usable picture. To use your own picture, add a valid
-PNG named like the game file (up to 4096 pixels wide and high; it is scaled to fit):
-for PlayStation in `sdmc:/3ds/BreadBox/covers/` (for multi-disc games, name it after
-disc 1), for Game Boy Advance next to the game or in `sdmc:/3ds/BreadBox/covers/gba/`.
-A valid local picture is used instead of the download.
+cartridge code and a source has a usable picture. To use your own picture (for
+example, for ROM hacks or multi-game discs), add a `.png`, `.jpg` (or `.jpeg`),
+or `.bmp` named like the game file. On every system, put the
+file next to the game, in a `covers/` subfolder next to the game, or in
+`sdmc:/3ds/BreadBox/covers/<system>/` (for PlayStation,
+`sdmc:/3ds/BreadBox/covers/` also works; for multi-disc games, the playlist name
+or disc 1 name both match). When more than one format exists for the same name,
+`.png` wins over `.jpg`, `.jpeg` and `.bmp`. A valid local picture is used
+instead of the download.
+
+On a game's card, press **X** and open **Box art**. Choose **Front**,
+**Spine** or **Back**. Move through the pictures to preview them. Press **A**
+to keep one or **B** to cancel. While **Loading picture.** is shown, you can
+move on or press **B**. BreadBox keeps a small copy in the cache for next time. **Browse SD card** lets you choose a file
+anywhere on the card. Keep the picture in place. BreadBox remembers its path
+and falls back to Automatic if the file is missing.
+
+For `Atlas.gba`, use `Atlas.png`, `Atlas.spine.png` and `Atlas.back.png`
+beside the game or in its `covers/` folder. A spine can be upright or sideways.
+**Automatic** looks for a matching file first. Without one, BreadBox uses its usual front or draws the spine or back.
+The suffixes `.top`, `.bottom` and `.side` are reserved for future use.
+
+Each dimension can be up to 4,096 pixels. JPEG and BMP files can be up to
+68 MiB. For large scans, save a standard JPEG. Progressive JPEGs need extra
+memory and must fit a 4 MiB coefficient buffer.
 
 **Your files** live under `sdmc:/3ds/BreadBox/`:
 

@@ -84,3 +84,8 @@ cancelled:
 #endif
  __atomic_store_n(&j->done,2,__ATOMIC_RELEASE);
 }
+
+bool bb_home_continue_defer(continue_job *j)
+{
+ return j && bb_index_defer_low(cont_probe, j);
+}

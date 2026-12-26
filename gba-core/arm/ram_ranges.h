@@ -183,7 +183,7 @@ static RANGE_TEXT bool range_patch_exit(u8 *source, u32 pc, u32 thumb)
     return false;
 
   if (range_ram_pc(pc) &&
-      (uintptr_t)source - (uintptr_t)ram_translation_cache >= RAM_CACHE_CAPACITY) {
+      (uintptr_t)source - (uintptr_t)ram_translation_cache >= RAM_NATIVE_CAPACITY) {
     if (!range_thunk_fits(rom_translation_ptr, rom_translation_cache + ROM_TRANSLATION_CACHE_SIZE,
                           sizeof(hashhdr_type)))
       return false; /* the outer failed lookup discards and retries both caches */
@@ -226,6 +226,17 @@ static RANGE_HOOK void range_release_deferred_exits(void *exits)
   release_deferred_exits(exits);
 }
 
+#if STABLE_RAM_JIT
+static __attribute__((section(".sys.gba.text.range_retirement_thunk"), optimize("Os"), noipa))
+u8 *range_retirement_thunk(u8 *dst, u32 pc, bool thumb)
+{
+  ram_jit_written = true;
+  return range_thunk(dst, pc, thumb);
+}
+#else
+#define range_retirement_thunk range_thunk
+#endif
+
 static RANGE_TEXT void range_retire(const struct ram_block_range *block)
 {
   u32 pc = block->pc_mode & ~1U;
@@ -248,7 +259,7 @@ static RANGE_TEXT void range_retire(const struct ram_block_range *block)
    * is still a single direct branch. A retired entry only dispatches by PC,
    * so any number of writes/retranslations can follow without a stale link. */
   *(u32 *)entry = 0xea000000 | arm_relative_offset(entry, ram_translation_ptr);
-  ram_translation_ptr = range_thunk(ram_translation_ptr, pc, thumb);
+  ram_translation_ptr = range_retirement_thunk(ram_translation_ptr, pc, thumb);
 #ifndef _3DS
   /* The 3DS syncs the whole cache at the resume lookup because the thunk
    * just grew the cache. Other ARM hosts must also sync this older word. */
@@ -439,7 +450,7 @@ static RANGE_TEXT bool range_word_diff(u32 address, u32 value, u32 *changed)
 static RANGE_TEXT bool range_finish_stm(const u8 *caller)
 {
   u32 offset = (uintptr_t)caller - (uintptr_t)ram_translation_cache;
-  if (offset >= RAM_CACHE_CAPACITY) {
+  if (offset >= RAM_NATIVE_CAPACITY) {
     range_apply(0, 0, true);
     return false;
   }

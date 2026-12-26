@@ -154,6 +154,16 @@ static bbg_result private_mask(const transaction *tx, unsigned *mask)
 	return *mask ? BBG_OK : BBG_HOLD;
 }
 
+static bbg_result finish_private_mask(const transaction *tx, unsigned mask)
+{
+	unsigned existing;
+	bbg_result r = private_mask(tx, &existing);
+	if (r != BBG_OK || existing == mask) return r;
+	if (existing) return BBG_HOLD;
+	unsigned char mode = mask;
+	return bb_slot_replace(&tx->root, BBP_PS1_PRIVATE_CARDS, &mode, sizeof mode, tx->aside);
+}
+
 static bbg_result finish_cards(const transaction *tx, const install_note *note)
 {
 	unsigned mask = note->card_mask;
@@ -184,12 +194,7 @@ static bbg_result finish_cards(const transaction *tx, const install_note *note)
 		if (rc != BBFS_OK) return result(rc);
 		if (!tx->io->fence()) return BBG_UNKNOWN;
 	}
-	unsigned existing;
-	bbg_result r = private_mask(tx, &existing);
-	if (r != BBG_OK || existing == mask) return r;
-	if (existing) return BBG_HOLD;
-	unsigned char mode = mask;
-	return bb_slot_replace(&tx->root, BBP_PS1_PRIVATE_CARDS, &mode, sizeof mode, tx->aside);
+	return finish_private_mask(tx, mask);
 }
 
 #include "import_files.inc"
@@ -242,7 +247,8 @@ static bbg_result finish_install(const transaction *tx, const install_note *note
 			return quarantine(tx, note, target, backup, failed, !manifest.revision);
 		if (rc != BBFS_ABSENT) return result(rc);
 	}
-	r = finish_cards(tx, note);
+	bool to_target = note->action == BB_SLOT_IMPORT && note->target == 1;
+	r = to_target ? BBG_OK : finish_cards(tx, note);
 	if (r == BBG_OK) r = install_folder(tx, initial, backup, record->generation);
 	if (r == BBG_OK) r = install_folder(tx, data, target, record->generation);
 	install_note payload;
@@ -254,6 +260,9 @@ static bbg_result finish_install(const transaction *tx, const install_note *note
 		if (r == BBG_CHANGED)
 			return quarantine(tx, note, target, backup, failed, !manifest.revision);
 	}
+	/* Publish private card mode only after the imported Slot 1 verifies, so a quarantined
+	 * import never flips the restored original Slot 1 off its shared card. */
+	if (r == BBG_OK && to_target && note->card_mask) r = finish_private_mask(tx, note->card_mask);
 	if (r == BBG_OK && !installed) r = bb_slot_publish(tx->req->owner, note->target, note->revision, 0, record,
 		note->action == BB_SLOT_IMPORT);
 	if (r != BBG_OK) return r;
@@ -705,14 +714,22 @@ static bbg_result stage_cards(const transaction *tx, install_note *note, bool du
 {
 	unsigned mask = note->card_mask;
 	if (!mask) return BBG_OK;
+	bool to_target = note->action == BB_SLOT_IMPORT && note->target == 1;
 	char cards[BBG_PATH], data[BBG_PATH], initial[BBG_PATH], slot[BBG_PATH];
 	if (!join(tx, cards, tx->stage, CARDS) || !join(tx, data, tx->stage, DATA) ||
 	    !join(tx, initial, tx->stage, INITIAL) ||
 	    !slot_path(tx, BBP_STATE_BASE, BBP_FIRST_PLAYTHROUGH, BBP_INITIAL_GENERATION, slot)) return BBG_FAILED;
-	bbfs_rc rc = tx->io->mkdir(cards);
-	if (rc != BBFS_OK) return result(rc);
+	bbfs_rc rc;
+	if (!to_target) {
+		rc = tx->io->mkdir(cards);
+		if (rc != BBFS_OK) return result(rc);
+	}
 	for (unsigned card = 1; card <= 2; card++) {
 		if (!(mask & (1u << (card - 1)))) continue;
+		if (to_target && card == 1) {   /* imported Memory card 1.mcr already owns port 1 */
+			note->card_crc[0] = 0, note->card_fnv[0] = 0;
+			continue;
+		}
 		char from[BBG_PATH], to[BBG_PATH];
 		int n = tx->io->format(from, BBG_PATH, PS1_SHARED_CARD_FMT, card);
 		if (n <= 0 || n >= BBG_PATH || !card_path(tx, slot, card, to)) return BBG_FAILED;
@@ -735,8 +752,9 @@ static bbg_result stage_cards(const transaction *tx, install_note *note, bool du
 		if (size != 128 * 1024 || (!crc && !fnv)) return BBG_HOLD;
 		note->card_crc[card - 1] = crc;
 		note->card_fnv[card - 1] = fnv;
-		const char *dirs[] = {cards, data, initial};
-		for (unsigned i = 0; i < (duplicate ? 3u : 1u); i++) {
+		const char *dirs[3] = {to_target ? data : cards, to_target ? initial : data, initial};
+		unsigned copies = to_target ? 2u : (duplicate ? 3u : 1u);
+		for (unsigned i = 0; i < copies; i++) {
 			uint64_t bytes, digest;
 			uint32_t sum;
 			if (!card_path(tx, dirs[i], card, to)) return BBG_FAILED;
@@ -751,23 +769,32 @@ static bbg_result stage_cards(const transaction *tx, install_note *note, bool du
 static bbg_result shared_snapshot(const transaction *tx, const bb_slot_manifest *manifest, uint32_t *mask)
 {
 	const bb_slot_request *req = tx->req;
-	/* The PlayStation ports on a shared card when the player makes another playthrough (bb_slot_card_ports): Slot 1 gets
-	 * a private copy of each, the shared files stay as they are. A port shared only since the game went private is
-	 * refused, never converted behind the player's back. */
+	/* The PlayStation ports on a shared card when the player makes another playthrough (bb_slot_card_ports) or
+	 * imports/replaces Slot 1 (BB_SLOT_IMPORT): the new slot gets a private copy of each shared card (port 1 on
+	 * Slot 1 import keeps the imported .mcr), and the shared files stay as they are. A port shared only since the
+	 * game went private is refused, never converted behind the player's back. */
 	if (req->shared_cards) {
-		if (req->shared_cards > 3 || strcmp(req->game->system, "ps1") || req->target == 1) return BBG_FAILED;
+		bool slot1_import = req->action == BB_SLOT_IMPORT && req->target == 1;
+		if (req->shared_cards > 3 || strcmp(req->game->system, "ps1") || (req->target == 1 && !slot1_import))
+			return BBG_FAILED;
 		unsigned current;
 		bbg_result r = private_mask(tx, &current);
 		if (r != BBG_OK) return r;
 		if (req->shared_cards & ~current) {
 			/* No private ports does not mean this is the first playthrough. A deleted
 			 * slot leaves its generation behind, and a restored manifest can be older
-			 * than the layout marker. A rename alone leaves both unchanged. */
-			if (current || manifest->slot[0].generation != BBP_INITIAL_GENERATION ||
-			    manifest->last_generation != BBP_INITIAL_GENERATION)
+			 * than the layout marker. A rename alone leaves both unchanged.
+			 * During Slot 1 import, BB_SLOT_REMOVE just cleared gen-1 Slot 1 and wrote
+			 * the layout marker immediately before start() runs. */
+			bool post_remove_slot1 = slot1_import && !manifest->slot[0].generation &&
+				manifest->last_generation == BBP_INITIAL_GENERATION;
+			if (current || manifest->last_generation != BBP_INITIAL_GENERATION ||
+			    (!post_remove_slot1 && manifest->slot[0].generation != BBP_INITIAL_GENERATION))
 				return BBG_HOLD;
-			r = tx->io->recover_file(&tx->root, BBP_SLOT_MANAGED, tx->aside);
-			if (r != BBG_ABSENT) return r == BBG_OK ? BBG_HOLD : r;
+			if (!post_remove_slot1) {
+				r = tx->io->recover_file(&tx->root, BBP_SLOT_MANAGED, tx->aside);
+				if (r != BBG_ABSENT) return r == BBG_OK ? BBG_HOLD : r;
+			}
 			*mask = req->shared_cards;
 		}
 	}
@@ -942,6 +969,7 @@ unsigned bb_save_slots_entry(const bb_overlay_imports *imports, void *arg)
 	bb_slot_request *req = arg;
 	const bb_save_slots_imports *io = imports->table;
 	bb_save_slots_io = io;
+	if (req->action == BB_SLOT_PICTURE) return picture_browse(io, req);
 	if (!req->owner || !req->game || !req->game->system || !req->game->progress_dir ||
 	    strcmp(req->owner->game_dir, req->game->progress_dir)) return BBG_FAILED;
 	if (req->action == BB_SLOT_PLAY) return play(req);   /* a launch: read only */

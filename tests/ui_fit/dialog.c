@@ -12,7 +12,7 @@
 
 static int side;
 static float advance[128];
-static bb_theme_pack room = { .bottom = { .border_width=4, .row_height=23, .rule_offset_y=34 } };
+static bb_theme_pack room = { .bottom = { .border_width=4, .row_height=26, .rule_offset_y=34 } };
 int config_rail_side(void) { return side; }
 const bb_theme_pack *theme_pack_active(void) { return &room; }
 const bb_theme_pack *theme_pack_builtin(bb_theme_base base) { (void)base; return &room; }
@@ -67,7 +67,10 @@ int main(int argc, char **argv)
    r15_frame_geo f;r15_frame_active(&f);
    r15_list_geo list;r15_list_layout(&room,&f.content,1,false,&list);
    float header=f.content.w-2*R15_SCR_HEADER_PAD_X-R15_SCR_DOODLE_RESERVE;
-   assert(slot_measure("SAVE SLOTS",R15_SCR_SUB_FONT,NULL)<=r15_right_room(header,3*30*R15_SCR_TITLE_FONT));
+   char fitted_e[32];
+   bool cut_e = false;
+   ui_fit_bounded("SAVE SLOTS",R15_SCR_SUB_FONT,R15_SCR_TAG_FONT,r15_right_room(header,3*30*R15_SCR_TITLE_FONT),slot_measure,NULL,fitted_e,sizeof fitted_e,&cut_e);
+   assert(!cut_e && !strcmp(fitted_e,"SAVE SLOTS"));
    for(int i=1;i<argc;i++)check_slots(list.text_right-list.text_x,argv[i]);
   }
   return 0;

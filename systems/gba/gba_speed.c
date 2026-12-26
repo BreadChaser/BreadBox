@@ -20,10 +20,17 @@
 #include "gba_saveid.h"
 #include "bb_feature_ui.h"
 #include "control_runtime.h"
+#include "gba_touch.h"
 extern u32 __real_gba_speed_input(u32);
 BB_MENU_CODE u32 __wrap_gba_speed_input(u32 keys)
 {
- if(control_early_needed)keys=control_early_sample(&bb_active_controls,keys,input_keys_down());
+ /* The release sample also clears a held speed action. */
+ if(control_early_needed || (keys&KEY_TOUCH) || control_mapped_speed.toggle ||
+    control_mapped_speed.rewind || control_mapped_speed.hold) {
+  uint32_t down=input_keys_down();
+  keys|=gba_touch_sample(&down);
+  keys=control_early_sample(&bb_active_controls,keys,down);
+ }
  return __real_gba_speed_input(keys);
 }
 #endif

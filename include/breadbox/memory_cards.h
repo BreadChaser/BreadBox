@@ -19,6 +19,7 @@ typedef enum { CARD_WRITE_CLEAN, CARD_WRITE_SAVED, CARD_WRITE_FAILED } card_writ
 card_write_result cards_finalize(void); /* retains failures in shared final-save owner */
 card_write_result cards_save_now(void);                // leaving, sleep, HOME, pause menu
 #ifdef __3DS__
+bool cards_play_pending(void);
 bool cards_pause_save_start(void);
 bool cards_pause_save_pending(void);
 #endif

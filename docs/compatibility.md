@@ -1,432 +1,193 @@
+<!-- Made from docs/compatibility/*.json by tools/compat_pages.py -->
 # Compatibility
 
-What we have tested so far, and on which console. A game that isn't listed hasn't
-been tried yet; tell us how yours runs (see [Tell us what you find](#tell-us-what-you-find)).
+What works where, and how each game plays on your console. A game that is not listed has not been tried yet; tell us how yours runs (see [Tell us what you find](#tell-us-what-you-find)).
 
-- [PlayStation](#playstation)
-- [Game Boy Advance](#game-boy-advance)
+## What works where
 
-## PlayStation
+The tables say what each system can do. Old 3DS and New 3DS are shown apart where they differ. A cell that says **Not tested** is in the program but has not been tried on a console.
 
-BreadBox's PlayStation emulator comes from PSX3D 0.5.2. The start-up checks and
-player reports below were made with PSX3D. All tested discs are US (NTSC-U).
+### Files
 
-### Speed
+| | PS1 | GBA | GB / GBC | NES |
+|---|---|---|---|---|
+| .cue and .bin disc images [1](#note-1) | Yes | No | No | No |
+| .chd [2](#note-2) | Yes | No | No | No |
+| .pbp | Not tested | No | No | No |
+| .iso | Not tested | No | No | No |
+| .img and .mdf [3](#note-3) | Not tested | No | No | No |
+| .m3u playlists (several discs) [4](#note-4) | Not tested | No | No | No |
+| .gba | No | Yes | No | No |
+| .agb [5](#note-5) | No | No | No | No |
+| .gb and .gbc | No | No | Yes | No |
+| .nes | No | No | No | Yes |
+| .zip [6](#note-6) | No | Yes | Not tested | Not tested |
+| .7z [7](#note-7) | No | No | No | No |
+| Large or unusual games [8](#note-8) | — | Over 32 MB: first 32 MB mapped | — | Over 16 MB: No |
+| ROMs patched for flash carts [9](#note-9) | — | No | — | — |
+| BIOS file [10](#note-10) | Optional | Optional | Not used | Not used |
+| Your own box art (.png, .jpg, .jpeg, .bmp) [11](#note-11) | Yes | Yes | Not tested | Not tested |
+| Custom spine and back pictures | Not tested | Not tested | Not tested | Not tested |
+| Bundled cheat list [12](#note-12) | Yes | Yes | Yes | No |
+| Your own cheat codes [13](#note-13) | Yes | Yes | Not tested | Not tested |
+| Themes (the room, papers, fonts) | Yes | Yes | Yes | Yes |
 
-Measured speed on real consoles, per game and per console, is in
-[Performance](performance.md).
+### Saves
 
-### Player reports (from PSX3D)
+| | PS1 | GBA | GB / GBC | NES |
+|---|---|---|---|---|
+| Game saves | Memory cards | Battery file | Battery file | Battery file (games that have one) |
+| Copy everything from PSX3D [14](#note-14) | Yes | — | — | — |
+| Bring a save from another emulator [15](#note-15) | Not tested | Yes | Old: Not tested; New: Yes | Old: Not tested; New: Yes |
+| Postcards (save states) | Yes | Yes | Yes | Yes |
+| Save Slots (three playthroughs per game) [16](#note-16) | Yes | Yes | Old: Not tested; New: Yes | Old: Not tested; New: Yes |
+| Continue | Yes | Yes | Not tested | Not tested |
+| Earlier saves of a replaced slot | Old: Not tested; New: Yes | Old: Not tested; New: Yes | Old: Not tested; New: Yes | Old: Not tested; New: Yes |
+| Quick Save, Quick Load and Undo | Not tested | Not tested | Not tested | Not tested |
 
-- Worms World Party runs slowly on Old 3DS.
-- Resident Evil 2 (Spain, PAL) showed "lines on screen" for one player. We couldn't reproduce it with the US disc; a photo would help.
-- Capcom vs. SNK: the flash during a super move is part of the game.
+### Playing
 
-### Start-up checks (63 discs)
+| | PS1 | GBA | GB / GBC | NES |
+|---|---|---|---|---|
+| Pause | Yes | Yes | Yes | Yes |
+| Rewind [17](#note-17) | New only (off by default) | New only | Old: Yes (off by default); New: Yes | Old: Yes (off by default); New: Yes |
+| Fast forward | Yes | Yes | Yes | Yes |
+| 3D slider [18](#note-18) | New only (screen depth) | Yes | Old: Not tested; New: Yes | No |
+| Screen sizes [19](#note-19) | Original, Stretch, Widescreen | Original, Fit, Stretch | Original, Fit, Stretch | Original, Fit, Stretch |
+| Smoothing | Yes | Sharp or Smooth | Yes | Yes |
+| Palettes [20](#note-20) | No | No | 12 palettes (Game Boy) | No |
+| Color setting | No | Yes | No | No |
+| LCD ghosting | No | Yes | No | No |
+| FPS counter | Yes | Yes | Not tested | Yes |
+| Audio boost [21](#note-21) | Not tested | Not tested | Not tested | Not tested |
+| Change buttons | Yes | Yes | Yes | Yes |
+| Turbo | Not tested | Not tested | Not tested | Not tested |
+| On-screen touch buttons [22](#note-22) | Yes | Not tested | Not tested | Not tested |
+| Circle Pad | Yes (D-pad or left stick) | Yes (D-pad) | Not tested | Not tested |
+| C-Stick | New only (right stick) | Old: No; New: Not tested | Old: No; New: Not tested | Old: No; New: Not tested |
+| ZL and ZR | New only (L2, R2) | Old: No; New: Not tested | Old: No; New: Not tested | Old: No; New: Not tested |
+| Choose game or system settings from a game | Not tested | Not tested | Not tested | Not tested |
+| Auto-dim bottom screen [23](#note-23) | Yes | Yes | Not tested | Not tested |
 
-Each disc was started from scratch in a PC simulator for about 100 seconds of game time with the built-in BIOS. A real BIOS ran the same discs for comparison.
-This checks that the game starts and gets to the scene below, not speed or sound.
+### System
 
-- 61 of 63 reached the scene named below.
-- 2 did not: **Gran Turismo** (hangs after its loading screen with the built-in BIOS) and **Mega Man Legends 2** (black after the intro).
-- These start-up checks do not establish full playthroughs, sound or general battery-save preservation.
+| | PS1 | GBA | GB / GBC | NES |
+|---|---|---|---|---|
+| Runs on | Old and New | Old and New | Old and New | Old and New |
+| HOME Menu shortcuts [24](#note-24) | Not tested | Not tested | Not tested | Not tested |
+| Closing the lid [25](#note-25) | Not tested | Not tested | Not tested | Not tested |
+| Link cable, Download Play, two players | No | No | No | No |
+| Real-time clock games | — | Old: Not tested; New: Yes | Not tested | — |
+| Sunlight sensor (Boktai) | — | Not tested | — | — |
+| Gyro and tilt cartridges [26](#note-26) | — | No | — | — |
+| Rumble [27](#note-27) | No | No | No | No |
+| Infrared and Super Game Boy borders | — | — | No | — |
+| Luma3DS [28](#note-28) | Needed for full speed | Needed for full speed | Needed | Needed |
 
-| Game (US disc) | Reached |
-|---|---|
-| Alundra (Rev 1) | Ship gameplay. |
-| Ape Escape | Menus. Shows a "digital controller" warning until the controller is set to Analog; analog play not checked. |
-| Blood Omen - Legacy of Kain | Opening tavern gameplay. |
-| Brave Fencer Musashi | Opening forest gameplay. |
-| CTR - Crash Team Racing | Adventure hub; a new save was created and loaded again (card data unchanged). |
-| Castlevania - Symphony of the Night | Richter prologue gameplay. |
-| Chrono Cross (Disc 1) | Name-entry menu. |
-| Crash Bandicoot | N. Sanity Beach gameplay. |
-| Crash Bandicoot - Warped | Warp-room opening; later gameplay not checked. |
-| Crash Bandicoot 2 - Cortex Strikes Back | Warp-room gameplay. |
-| Diablo (En,Fr,De,Sv) | Tristram gameplay. |
-| Digimon World | Player-name entry. |
-| Dino Crisis (Rev 1) | Opening playable sequence. |
-| Driver - You Are the Wheelman (Rev 1) | Garage driving test. |
-| Driver 2 (Disc 1) (Rev 1) | Street gameplay; missions not checked. |
-| Einhaender | First-stage gameplay. |
-| Final Fantasy Anthology - Final Fantasy VI (Rev 1) | Opening story after New Game; gameplay not checked. |
-| Final Fantasy Chronicles - Chrono Trigger (Rev 1) | Title/load menu. |
-| Final Fantasy IX (Disc 1) (Rev 1) | Empty-card load menu. |
-| Final Fantasy Origins (Rev 1) | Game-selection title and the first game's load menu. |
-| Final Fantasy Tactics | Name-entry menu. |
-| Final Fantasy VII (Disc 1) | Title/New Game/Continue menu. |
-| Final Fantasy VIII (Disc 1) | Empty-card load menu. |
-| Gran Turismo | **Hangs** after its loading screen (black picture). Works with a real BIOS. |
-| Gran Turismo 2 (Arcade Mode) (Rev 1) | Arcade race gameplay. |
-| Grandia (Disc 1) | Empty-card load menu. |
-| Harvest Moon - Back to Nature | Load-diary menu; saving not checked. |
-| Klonoa - Door to Phantomile | Name entry and controller-settings menu. |
-| Legacy of Kain - Soul Reaver | Opening sequence; control not checked. |
-| Legend of Dragoon, The (Disc 1) | Title and opening town/movie; gameplay not checked. |
-| Legend of Legaia | Title and opening story; gameplay not reached. |
-| Medal of Honor | Opening forest-mission gameplay. |
-| MediEvil | Dan's Crypt gameplay/dialogue. |
-| Mega Man Legends 2 | **Black screen** after the opening movie, with and without a real BIOS. |
-| Mega Man X4 | Opening-stage X gameplay. |
-| Metal Gear Solid (Disc 1) (Rev 1) | Title menu. |
-| Need for Speed - High Stakes | Race gameplay. |
-| Oddworld - Abe's Oddysee (Rev 2) | RuptureFarms gameplay. |
-| Parasite Eve (Disc 1) | Empty-card slot menu. |
-| R4 - Ridge Racer Type 4 | Team-selection/car-data menus. |
-| Rayman | Gameplay; a save was created and loaded again. |
-| Resident Evil | Mansion opening; later progress not checked. |
-| Resident Evil 2 - Dual Shock Ver. (Disc 1) | Title/load menu. |
-| Resident Evil 3 - Nemesis | Title/load menu. |
-| Silent Hill | Opening fog-street gameplay. |
-| Soul Blade (Rev 1) | Character-selection menu. |
-| Spider-Man | Rooftop gameplay. |
-| Spyro - Year of the Dragon (Rev 1) | Sunrise Spring gameplay. |
-| Spyro 2 - Ripto's Rage! | Glimmer gameplay. |
-| Spyro the Dragon | Gameplay on a fresh card; loading saved progress not checked. |
-| Star Ocean - The Second Story (Disc 1) | Opening playable sequence; battles not checked. |
-| Street Fighter Alpha 3 | Fight (may be the demo). |
-| Suikoden II | Load menu. |
-| Tekken 3 | Fight (may be the demo). |
-| Tenchu - Stealth Assassins (Rev 1) | Opening mission gameplay. |
-| Tomb Raider (Rev 6) | Caves gameplay. |
-| Tomba! | Opening playable village/dialogue. |
-| Tony Hawk's Pro Skater 2 | Hangar gameplay. |
-| Twisted Metal 2 | Arena gameplay. |
-| Vagrant Story | Opening playable area. |
-| Wild Arms | Empty-card load menu. |
-| Wipeout XL | Race gameplay. |
-| Xenogears (Disc 1) | Empty-card load menu. |
+<a id="note-1"></a>**1.** Keep each .cue file next to the track files it names.
 
-## Game Boy Advance
+<a id="note-2"></a>**2.** A .chd file saves space on the SD card. On a New 3DS, decoding it in the background waits for drawing; some scenes can still pause. A .cue with .bin tracks avoids the decoding.
 
-- **Start-up checks:** 301 cartridges, each started on a 3DS emulator (Old 3DS
-  model) and in a PC build of BreadBox's Game Boy Advance emulator, and compared
-  with mGBA. Built-in BIOS. These ran on a test build a few days before 0.9.0;
-  the fixes made after it are marked in the table.
-- **Saves** (battery saves, Continue, postcards, Start over, power cut) were
-  checked on 12 games covering SRAM, EEPROM 512 B and 8 KB, and Flash 64 KB and
-  128 KB. The save files match the ones mGBA writes.
-- **Speed** on real consoles: see [Performance](performance.md#game-boy-advance).
+<a id="note-3"></a>**3.** Only raw, single-track images were checked, on a PC. Other layouts are not tested.
 
-### Not supported
+<a id="note-4"></a>**4.** A .m3u file lists the discs of one game. Switching discs in .pbp and .m3u files is not tested.
 
-- The 64 MB Game Boy Advance Video cartridges (Shrek, Shrek 2, Shark Tale) don't start. Other cartridges over 32 MB start with their first 32 MB mapped, as mGBA does.
-- ROMs patched for flash carts (for example SuperCard). They are not shown in the Collection; the original dumps work.
-- Gyro and tilt sensors, rumble, the link cable and the e-Reader. WarioWare: Twisted! starts, but its minigames need the gyro.
+<a id="note-5"></a>**5.** The scanner looks at .agb files but the game is not added to the Collection or started. Rename the file to .gba.
 
-### Known problems
+<a id="note-6"></a>**6.** Exactly one game inside. A zipped Game Boy Advance game is unpacked when you play it, so leave about 32 MB free on the SD card. Encrypted zips are refused.
 
-- **Activision Anthology**: the menus work; entering a game shows a link-cable message and stops.
-- **Game Boy Advance Video - Disney Channel Collection - Volume 2** and **Cartoon Network Collection - Special Edition** (Rev 5 dumps): white, frozen picture, as in other emulators. BreadBox keeps running, and the pause menu works.
-- **ChuChu Rocket!** reached a link-cable notice in one run where mGBA reached a puzzle; not confirmed.
+<a id="note-7"></a>**7.** Game Boy Advance shows "Encrypted ZIPs and .7z archives are not supported." Unpack the archive first.
 
-### Start-up checks (301 cartridges)
+<a id="note-8"></a>**8.** Game Boy Advance games over 32 MB start with their first 32 MB mapped, as mGBA does. The 64 MB Game Boy Advance Video cartridges do not start. A NES file over 16 MB, a Dendy-region file or a file with odd bank sizes is not accepted.
 
-- 288 reached their title screen or play with scripted START and A presses.
-- 2 that stopped in that run were fixed for 0.9.0 and checked on a real Old 3DS: Ms. Pac-Man - Maze Madness, and Disney Channel Collection Volume 1 (when the cart's own rewind was used).
-- The rest are listed above.
+<a id="note-9"></a>**9.** ROMs patched for flash carts (for example SuperCard) are not shown in the Collection. Use the original dump.
 
-| Game | Result |
-|---|---|
-| 4 Games on One Game Pak (Nicktoons) | Starts |
-| Activision Anthology | Problem (see above) |
-| Advance Guardian Heroes | Starts |
-| Advance Wars | Starts |
-| Advance Wars 2 - Black Hole Rising | Starts |
-| Alien Hominid | Starts |
-| Astro Boy - Omega Factor | Starts |
-| Avatar - The Last Airbender | Starts |
-| Avatar - The Last Airbender - The Burning Earth | Starts |
-| Boktai - The Sun Is in Your Hand | Starts |
-| Boktai 2 - Solar Boy Django | Starts |
-| Zoku Bokura no Taiyou - Taiyou Shounen Django | Starts |
-| Bookworm | Starts |
-| Boulder Dash EX | Starts |
-| Breath of Fire | Starts |
-| Breath of Fire II | Starts |
-| Bruce Lee - Return of the Legend | Starts |
-| CIMA - The Enemy | Starts |
-| CT Special Forces | Starts |
-| CT Special Forces 2 - Back in the Trenches | Starts |
-| Car Battler Joe | Starts |
-| Castlevania - Aria of Sorrow | Starts |
-| Castlevania - Circle of the Moon | Starts |
-| Castlevania - Harmony of Dissonance | Starts |
-| ChuChu Rocket! | Starts |
-| Classic NES Series - Bomberman | Starts |
-| Classic NES Series - Castlevania | Starts |
-| Classic NES Series - Donkey Kong | Starts |
-| Classic NES Series - Dr. Mario | Starts |
-| Classic NES Series - Excitebike | Starts |
-| Classic NES Series - Ice Climber | Starts |
-| Classic NES Series - Metroid | Starts |
-| Classic NES Series - Pac-Man | Starts |
-| Classic NES Series - Super Mario Bros. | Starts |
-| Classic NES Series - The Legend of Zelda | Starts |
-| Classic NES Series - Xevious | Starts |
-| Classic NES Series - Zelda II - The Adventure of Link | Starts |
-| Codename - Kids Next Door - Operation S.O.D.A. | Starts |
-| Crash Bandicoot - The Huge Adventure | Starts |
-| Crash Bandicoot 2 - N-Tranced | Starts |
-| Crash Bandicoot Purple - Ripto's Rampage | Starts |
-| Crouching Tiger, Hidden Dragon | Starts |
-| Donkey Kong 2 | Starts |
-| Donkey Kong Country | Starts |
-| Donkey Kong Country 2 | Starts |
-| Donkey Kong Country 3 | Starts |
-| Doom 2 | Starts |
-| Doom | Starts |
-| Dragon Ball - Advanced Adventure | Starts |
-| Dragon Ball GT - Transformation | Starts |
-| Dragon Ball Z - Buu's Fury | Starts |
-| Dragon Ball Z - Collectible Card Game | Starts |
-| Dragon Ball Z - Supersonic Warriors | Starts |
-| Dragon Ball Z - Taiketsu | Starts |
-| Dragon Ball Z - The Legacy of Goku | Starts |
-| Dragon Ball Z - The Legacy of Goku II | Starts |
-| Dragon Quest Monsters - Caravan Heart | Starts |
-| Drill Dozer | Starts |
-| Driver 2 Advance | Starts |
-| F-Zero - GP Legend | Starts |
-| F-Zero - Maximum Velocity | Starts |
-| Final Fantasy 6 Advance # GBA | Starts |
-| Final Fantasy I & II - Dawn of Souls | Starts |
-| Final Fantasy IV Advance | Starts |
-| Final Fantasy Tactics Advance | Starts |
-| Final Fantasy V Advance | Starts |
-| Finding Nemo | Starts |
-| Finding Nemo - The Continuing Adventures | Starts |
-| Fire Emblem | Starts |
-| Fire Emblem - The Sacred Stones | Starts |
-| Fire Pro Wrestling | Starts |
-| Fire Pro Wrestling 2 | Starts |
-| Fortress | Starts |
-| Frogger Advance - The Great Quest | Starts |
-| Frogger's Adventures - Temple of the Frog (2) | Starts |
-| Frogger's Adventures 2 - The Lost Wand | Starts |
-| Ghost Rider | Starts |
-| Golden Sun | Starts |
-| Golden Sun - The Lost Age | Starts |
-| Gradius Advance | Starts |
-| Gradius Galaxies | Starts |
-| Grand Theft Auto Advance | Starts |
-| Gunstar Super Heroes | Starts |
-| Guru Logic Champ | Starts |
-| Hamtaro - Ham-Ham Games | Starts |
-| Hamtaro - Ham-Ham Heartbreak | Starts |
-| Harvest Moon - Friends of Mineral Town | Starts |
-| Harvest Moon - More Friends of Mineral Town | Starts |
-| International Superstar Soccer | Starts |
-| Invincible Iron Man, The | Starts |
-| Iridion 3D | Starts |
-| Iridion II | Starts |
-| Jackie Chan Adventures - Legend of the Dark Hand | Starts |
-| Karnaaj Rally | Starts |
-| Kingdom Hearts - Chain of Memories | Starts |
-| Kirby & The Amazing Mirror | Starts |
-| Kirby - Nightmare in Dream Land | Starts |
-| Klonoa - Empire of Dreams | Starts |
-| Klonoa 2 - Dream Champ Tournament | Starts |
-| Kururin Paradise | Starts |
-| LEGO Bionicle | Starts |
-| LEGO Island 2 - The Brickster's Revenge | Starts |
-| LEGO Racers 2 | Starts |
-| LEGO Star Wars - The Video Game | Starts |
-| LEGO Star Wars II - The Original Trilogy | Starts |
-| Lady Sia | Starts |
-| Legend of Zelda, The - A Link To The Past Four Swords | Starts |
-| Legend of Zelda, The - The Minish Cap | Starts |
-| Lilo & Stitch | Starts |
-| Lilo & Stitch 2 - Haemsterviel Havoc | Starts |
-| Lufia - The Ruins of Lore | Starts |
-| Lunar Legend | Starts |
-| Mario & Luigi - Superstar Saga | Starts |
-| Mario Golf - Advance Tour | Starts |
-| Mario Kart - Super Circuit | Starts |
-| Mario Tennis - Power Tour | Starts |
-| Mario vs. Donkey Kong | Starts |
-| Super Mario Advance | Starts |
-| Super Mario Advance 2 - Super Mario World | Starts |
-| Super Mario Advance 3 - Yoshi's Island (Virtual Console) | Starts |
-| Super Mario Advance 3 - Yoshi's Island | Starts |
-| Super Mario Advance 4 - Super Mario Bros. 3 (V1.1) | Starts |
-| Super Mario Advance 4 - Super Mario Bros. 3 | Starts |
-| Max Payne | Starts |
-| Mazes of Fate | Starts |
-| Medabots - Metabee | Starts |
-| Medabots - Rokusho | Starts |
-| Medal of Honor - Infiltrator | Starts |
-| Medal of Honor - Underground | Starts |
-| Megaman & Bass | Starts |
-| Megaman - Battle Chip Challenge | Starts |
-| Megaman - Battle Network | Starts |
-| Megaman - Battle Network 2 | Starts |
-| Megaman - Battle Network 3 - Blue Version | Starts |
-| Megaman - Battle Network 3 - White Version | Starts |
-| Megaman - Battle Network 4 - Blue Moon | Starts |
-| Megaman - Battle Network 4 - Red Sun | Starts |
-| Megaman - Battle Network 5 - Team Colonel | Starts |
-| Megaman - Battle Network 5 - Team Protoman | Starts |
-| Megaman - Battle Network 6 - Cybeast Falzar | Starts |
-| Megaman - Battle Network 6 - Cybeast Gregar | Starts |
-| Megaman Zero | Starts |
-| Megaman Zero 2 | Starts |
-| Megaman Zero 3 | Starts |
-| Megaman Zero 4 | Starts |
-| Metal Slug Advance | Starts |
-| Metroid - Zero Mission | Starts |
-| Metroid Fusion | Starts |
-| Monster House | Starts |
-| Monsters, Inc. | Starts |
-| Mortal Kombat Advance | Starts |
-| Mother 1+2 | Starts |
-| Mother 3 | Starts |
-| Mother 3 (Tr) | Starts |
-| Mr. Driller 2 | Starts |
-| Ms. Pac-Man - Maze Madness | Starts (fixed in 0.9.0; checked on Old 3DS) |
-| Naruto - Ninja Council 2 | Starts |
-| Need for Speed - Underground 2 (M4) | Starts |
-| Ninja Five-0 | Starts |
-| One Piece | Starts |
-| Phantasy Star Collection | Starts |
-| Pitfall - The Lost Expedition | Starts |
-| Planet Monsters | Starts |
-| Pokemon - Emerald Version | Starts |
-| Pokemon - FireRed Version | Starts |
-| Pokemon - LeafGreen Version | Starts |
-| Pokemon - Ruby Version | Starts |
-| Pokemon - Sapphire Version | Starts |
-| Pokemon Mystery Dungeon - Red Rescue Team | Starts |
-| Pokemon Pinball - Ruby & Sapphire | Starts |
-| Pokemon - Adventure Red Chapter | Starts |
-| Pokemon - Noon Version (11-11-23) | Starts |
-| Power Pro Kun Pocket 1, 2 | Starts |
-| Power Pro Kun Pocket 3 | Starts |
-| Power Pro Kun Pocket 4 | Starts |
-| Power Pro Kun Pocket 5 | Starts |
-| Power Pro Kun Pocket 6 | Starts |
-| Power Pro Kun Pocket 7 | Starts |
-| Prince of Persia - The Sands of Time | Starts |
-| Puyo Pop | Starts |
-| Puyo Pop Fever | Starts |
-| Racing Gears Advance | Starts |
-| Rebelstar - Tactical Command | Starts |
-| Rescue Heroes - Billy Blazes! | Starts |
-| Rhythm Tengoku | Starts |
-| Riviera - The Promised Land | Starts |
-| Rock 'N Roll Racing | Starts |
-| Scurge - Hive | Starts |
-| Shaman King - Legacy of the Spirits - Soaring Hawk | Starts |
-| Shaman King - Legacy of the Spirits - Sprinting Wolf | Starts |
-| Shaman King - Master of Spirits | Starts |
-| Shaman King - Master of Spirits 2 | Starts |
-| Shin Bokura no Taiyou - Gyakushuu no Sabata | Starts |
-| Shining Force - Resurrection of the Dark Dragon | Starts |
-| Shining Soul | Starts |
-| Shining Soul II | Starts |
-| Shrek - Hassle at the Castle | Starts |
-| Shrek - Reekin' Havoc | Starts |
-| Shrek - Smash n' Crash Racing | Starts |
-| Shrek - Super Slam | Starts |
-| Shrek - Swamp Kart Speedway | Starts |
-| Shrek 2 | Starts |
-| Shrek 2 - Beg for Mercy | Starts |
-| Shrek the Third | Starts |
-| Sigma Star Saga | Starts |
-| Sonic 3 - Fighter Sonic | Starts |
-| Sonic Advance | Starts |
-| Sonic Advance 2 | Starts |
-| Sonic Advance 3 (M6) | Starts |
-| Sonic Battle | Starts |
-| Sonic Pinball Party | Starts |
-| Sonic The Hedgehog - Genesis | Starts |
-| Spirits & Spells | Starts |
-| Legend of Spyro, The - A New Beginning | Starts |
-| Legend of Spyro, The - The Eternal Night | Starts |
-| Spyro - Attack of the Rhynocs | Starts |
-| Spyro - Season of Ice | Starts |
-| Spyro 2 - Season of Flame | Starts |
-| Spyro Orange - The Cortex Conspiracy | Starts |
-| Star Wars - Episode II - Attack of the Clones | Starts |
-| Star Wars - Episode III - Revenge of the Sith | Starts |
-| Star Wars - Flight of the Falcon | Starts |
-| Star Wars - Jedi Power Battles | Starts |
-| Star Wars - The New Droid Army | Starts |
-| Star Wars Trilogy - Apprentice of the Force | Starts |
-| Star X | Starts |
-| Street Fighter Alpha 3 | Starts |
-| Summon Night - Swordcraft Story | Starts |
-| Summon Night - Swordcraft Story 2 | Starts |
-| Super Collapse! II | Starts |
-| Super Monkey Ball Jr. | Starts |
-| Super Robot Taisen - Original Generation | Starts |
-| Super Robot Taisen - Original Generation 2 | Starts |
-| Super Street Fighter II Turbo - Revival | Starts |
-| Sword of Mana | Starts |
-| TMNT | Starts |
-| Tactics Ogre - The Knight of Lodis | Starts |
-| Tales of Phantasia | Starts |
-| Tang Tang | Starts |
-| Tim Burton's The Nightmare Before Christmas - The Pumpkin King | Starts |
-| Tom Clancy's Rainbow Six - Rogue Spear | Starts |
-| Lara Croft Tomb Raider - Legend | Starts |
-| Lara Croft Tomb Raider - The Prophecy | Starts |
-| Turbo Turtle Adventure | Starts |
-| Turok - Evolution | Starts |
-| Ultimate Spider-Man | Starts |
-| V-Rally 3 | Starts |
-| Wario Land 4 | Starts |
-| WarioWare - Twisted! | Starts |
-| WarioWare, Inc. - Mega Microgame$! | Starts |
-| WarioWare, Inc. - Minigame Mania | Starts |
-| Wolfenstein 3D | Starts |
-| Yggdra Union - We'll Never Fight Alone | Starts |
-| Yu-Gi-Oh! - 7 Trials to Glory - World Championship Tournament 2005 | Starts |
-| Yu-Gi-Oh! - Destiny Board Traveler | Starts |
-| Yu-Gi-Oh! - Dungeon Dice Monsters | Starts |
-| Yu-Gi-Oh! - GX Duel Academy | Starts |
-| Yu-Gi-Oh! - Reshef of Destruction | Starts |
-| Yu-Gi-Oh! - The Eternal Duelist Soul | Starts |
-| Yu-Gi-Oh! - The Sacred Cards | Starts |
-| Yu-Gi-Oh! - Ultimate Masters - World Championship Tournament 2006 | Starts |
-| Yu-Gi-Oh! - World Championship Tournament 2004 | Starts |
-| Yu-Gi-Oh! - Worldwide Edition - Stairway to the Destined Duel | Starts |
-| Game Boy Advance Video - All Grown Up! - Volume 1 | Starts |
-| Game Boy Advance Video - Cartoon Network Collection - Limited Edition | Starts |
-| Game Boy Advance Video - Cartoon Network Collection - Platinum Edition | Starts |
-| Game Boy Advance Video - Cartoon Network Collection - Premium Edition | Starts |
-| Game Boy Advance Video - Cartoon Network Collection - Special Edition | Does not play (see above) |
-| Game Boy Advance Video - Cartoon Network Collection - Volume 1 | Starts |
-| Game Boy Advance Video - Cartoon Network Collection - Volume 2 | Starts |
-| Game Boy Advance Video - Codename - Kids Next Door - Volume 1 | Starts |
-| Game Boy Advance Video - Disney Channel Collection - Volume 1 | Starts (fixed in 0.9.0; checked on Old 3DS) |
-| Game Boy Advance Video - Disney Channel Collection - Volume 2 | Does not play (see above) |
-| Game Boy Advance Video - Dora the Explorer - Volume 1 | Starts |
-| Game Boy Advance Video - Dragon Ball GT - Volume 1 | Starts |
-| Game Boy Advance Video - Nicktoons - Volume 3 | Starts |
-| Game Boy Advance Video - Nicktoons Collection - Volume 1 | Starts |
-| Game Boy Advance Video - Nicktoons Collection - Volume 2 | Starts |
-| Game Boy Advance Video - Pokemon - Volume 1 | Starts |
-| Game Boy Advance Video - Pokemon - Volume 2 | Starts |
-| Game Boy Advance Video - Pokemon - Volume 3 | Starts |
-| Game Boy Advance Video - Pokemon - Volume 4 | Starts |
-| Game Boy Advance Video - Shark Tale | Does not start (64 MB) |
-| Game Boy Advance Video - Shrek | Does not start (64 MB) |
-| Game Boy Advance Video - Shrek 2 | Does not start (64 MB) |
-| Game Boy Advance Video - Sonic X - Volume 1 | Starts |
-| Game Boy Advance Video - SpongeBob SquarePants - Volume 1 | Starts |
-| Game Boy Advance Video - SpongeBob SquarePants - Volume 2 | Starts |
-| Game Boy Advance Video - SpongeBob SquarePants - Volume 3 | Starts |
-| Game Boy Advance Video - Strawberry Shortcake - Volume 1 | Starts |
-| Game Boy Advance Video - Super Robot Monkey Team - Hyper Force Go! - Volume 1 | Starts |
-| Game Boy Advance Video - Teenage Mutant Ninja Turtles - Things Change | Starts |
-| Game Boy Advance Video - The Adventures of Jimmy Neutron Boy Genius - Volume 1 | Starts |
-| Game Boy Advance Video - The Fairly OddParents! - Volume 1 | Starts |
-| Game Boy Advance Video - The Fairly OddParents! - Volume 2 | Starts |
-| Game Boy Advance Video - The Proud Family - Volume 1 | Starts |
-| Game Boy Advance Video - Yu-Gi-Oh! - Yugi vs. Joey | Starts |
+<a id="note-10"></a>**10.** Not needed. PlayStation and Game Boy Advance have built-in BIOS files. To use your own, put it in sdmc:/3ds/BreadBox/bios/ (or bios/ps1/ or bios/gba/). PlayStation names: scph5500.bin, scph5501.bin, scph5502.bin, scph1001.bin, scph7001.bin, scph101.bin, psxonpsp660.bin. Game Boy Advance: gba_bios.bin. In the system folders any file name works.
+
+<a id="note-11"></a>**11.** Name the picture like the game file. Put it next to the game, in a covers/ folder next to the game, or in sdmc:/3ds/BreadBox/covers/<system>/. PNG up to 4096 pixels; JPG and BMP up to 2048 pixels and 8 MB. PNG wins when several exist.
+
+<a id="note-12"></a>**12.** The Game Boy Advance and Game Boy lists are matched by the checksum of the whole file, so a modified ROM gets no list. NES has no bundled list.
+
+<a id="note-13"></a>**13.** Codes you add in the cheat menu are kept in a .cht file for that game. Game Boy Advance and Game Boy take GameShark and Game Genie codes of the types the emulators can run; NES takes Game Genie codes and raw memory codes.
+
+<a id="note-14"></a>**14.** On the first start BreadBox copies memory cards, postcards, per-game settings, cheats, BIOS files and play history from PSX3D. PSX3D is not changed.
+
+<a id="note-15"></a>**15.** PlayStation: whole 128 KB cards, GME, VGS and VMP. Game Boy Advance: raw SRAM and Flash, 512-byte and 8 KB EEPROM, mGBA saves with a clock, VBA Next .srm files and 3DS Virtual Console AGBSAVE files. Game Boy: raw battery saves, including MBC2 and MBC3 with a clock footer. NES: raw 8 KB saves. Save states and clock files do not work. Tried on a real console: Game Boy Advance (Old and New 3DS), Game Boy and NES (New 3DS). PlayStation import failed twice on a New 3DS in the 0.9.6 round (a never-played game was refused, and Slot 1 Replace broke the next start); both are fixed in the code and checked by host tests, but not tried again on a console.
+
+<a id="note-16"></a>**16.** PlayStation games with several discs that still use saves from an older version keep playing from those saves, without Save Slots, for now.
+
+<a id="note-17"></a>**17.** Needs free memory; the setting shows "Unavailable" when it runs out. Old 3DS keeps a smaller history on Game Boy (1 MB) and NES (0.5 MB). Off by default except on New 3DS for Game Boy Advance, Game Boy and NES.
+
+<a id="note-18"></a>**18.** Needs a 3DS with the 3D screen (not a 2DS). Game Boy, Game Boy Color and Game Boy Advance show layered depth. PlayStation shows screen depth; Real 3D is experimental and has drawing problems.
+
+<a id="note-19"></a>**19.** Original, Fit and Stretch. PlayStation Widescreen is only offered for games that have a widescreen fix, and can slow a game on Old 3DS.
+
+<a id="note-20"></a>**20.** The Game Boy palettes are for original Game Boy games; Game Boy Color games use their own colors.
+
+<a id="note-21"></a>**21.** One setting for all systems under Settings.
+
+<a id="note-22"></a>**22.** PlayStation shows L2, R2 and a right stick on the touch screen of an Old 3DS. The other systems start with an empty pad that you fill in under Button mappings.
+
+<a id="note-23"></a>**23.** After 15 seconds without touch the bottom screen fades and its backlight goes off (the 2DS only fades); a touch or the Pause button wakes it. Checked on both models for PlayStation and Game Boy Advance. In the newest code the setting is Auto by default (off for PlayStation, on for all other systems); that default was not tried on a console.
+
+<a id="note-24"></a>**24.** Pictures of the shortcut screen were checked on a New 3DS for PlayStation and Game Boy Advance. Starting a game from its shortcut has not been written down as tested yet.
+
+<a id="note-25"></a>**25.** BreadBox has code that protects saves and pauses play when the 3DS sleeps. Closing the lid was not tried on each system.
+
+<a id="note-26"></a>**26.** WarioWare: Twisted! starts, but its minigames need the gyro.
+
+<a id="note-27"></a>**27.** The 3DS has no rumble motor.
+
+<a id="note-28"></a>**28.** Without Luma3DS, PlayStation and Game Boy Advance run in a slow mode. Game Boy and NES do not start.
+
+## Games
+
+- [PlayStation](compatibility/playstation.md): 69 games listed; 12 with a result from a console on Old 3DS, 4 on New 3DS.
+- [Game Boy Advance](compatibility/game-boy-advance.md): 298 games listed; 14 with a result from a console on Old 3DS, 8 on New 3DS.
+- [Game Boy and Game Boy Color](compatibility/game-boy.md): 11 games listed; 9 with a result from a console on Old 3DS, 11 on New 3DS.
+- [NES](compatibility/nes.md): 2 games listed; 0 with a result from a console on Old 3DS, 2 on New 3DS.
+
+**Ratings** (the same five as the [Game report form](https://github.com/BreadChaser/BreadBox/issues/new/choose)):
+Perfect (plays like the real thing), Great (small issues, fully playable),
+Playable (noticeable problems, but you can finish it), Not playable (too slow or too broken),
+Doesn't start. **Starts** means the game was only checked to start; it says nothing about how it plays.
+
+- A star (\*) marks a result seen in an emulator on a PC, not on a console (a test build made a few days before 0.9.0).
+- **Reported** is a player report with no rating; the note says what was reported.
+- – means nobody has tried this game on that console. It is not a bad sign.
+- Old 3DS and New 3DS are always separate. A result on one never counts for the other.
+- A player report counts only for the console, version and region it names.
+- Speed is given only where it was measured on a console; the Notes say with which version. 100% is full speed.
+  It was measured in the scene named, not over the whole game. "A build before 0.9.6" is a test build made while preparing 0.9.6.
+- **Not tested** in the feature tables means it is in the program but nobody has tried it on a console yet.
+  **—** means it does not apply.
+
+## All games together
+
+| | Old 3DS | New 3DS |
+|---|---:|---:|
+| Perfect | 0 | 0 |
+| Great | 0 | 0 |
+| Playable | 1 | 2 |
+| Not playable | 3 | 1 |
+| Doesn't start | 3 | 0 |
+| Starts | 34 | 22 |
+| Starts (emulator only) | 277 | 0 |
+| Reported, no rating | 1 | 1 |
+| Not tested | 61 | 354 |
+| **Games listed** | 380 | 380 |
+
+51 of these were checked only on a PC. They have no result for either console.
+
+## Known problems
+
+- Demanding PlayStation games run below full speed on an Old 3DS. See [Performance](performance.md).
+- Real 3D (New 3DS) and some PlayStation picture effects have drawing problems.
+- European PlayStation discs with LibCrypt protection need a matching `.sbi` file next to the disc image.
+- Game Boy Advance: see the [list of known problems and unsupported hardware](compatibility/game-boy-advance.md#not-supported).
 
 ## Tell us what you find
 
 Open an issue with your console, the system, the game, its region and `Logs/log.txt`
 (see [CONTRIBUTING](../CONTRIBUTING.md)). The **Game report** form is the quickest way.
+A report counts for the console, version and region it names.

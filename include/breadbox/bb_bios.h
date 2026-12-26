@@ -12,8 +12,11 @@ typedef enum { BB_BIOS_PS1, BB_BIOS_GBA, BB_BIOS_SYSTEMS } bb_bios_system;
 enum { BB_BIOS_AUTOMATIC = 0, BB_BIOS_BUILTIN = 1 };
 enum { BB_BIOS_REGION_US, BB_BIOS_REGION_JP, BB_BIOS_REGION_EU };   /* the PlayStation core's own order */
 #define BB_BIOS_NAME_LEN 44
+/* Besides the BIOS folder itself, each system has a folder one level down that holds only its files. */
+#define BB_BIOS_PS1_DIR "ps1/"
+#define BB_BIOS_GBA_DIR "gba/"
 typedef struct {
-	char file[64];             /* name in the BIOS folder */
+	char file[64];             /* path under the BIOS folder: a file name, or "ps1/<name>" (one level down, never "..") */
 	char name[BB_BIOS_NAME_LEN];   /* what the player reads: "SCPH-1001 (USA, 2.2)" */
 	uint32_t crc;
 	uint8_t region;            /* BB_BIOS_REGION_* (PlayStation) */
@@ -36,7 +39,11 @@ unsigned bb_bios_card_reads(void);   /* files opened for reading since start (te
 
 /* Rows: the label of a stored value ("Automatic", "Built-in", a file's name, "Missing file"), and the next value in
  * the row's list (Automatic, Built-in, then each file) in a direction. */
+const char *bb_bios_row_label(bb_bios_system system, int value);
 const char *bb_bios_label(bb_bios_system system, int value);
+#include "bb_settings.h"
+enum { BB_BIOS_LIST_MAX = 128 };
+void bb_bios_choices(bb_bios_system system, int value, bb_setting_list *list);
 int bb_bios_step(bb_bios_system system, int value, int direction);
 extern const char bb_bios_continue_hint[];
 /* Text form kept in the PlayStation's option files: "auto", "HLE" (the core's own word for built-in), 8 hex digits. */
@@ -60,6 +67,7 @@ void bb_bios_validate_gba(const char *name);   /* refresh the one launch filenam
 unsigned bb_ps1_bios_image_size(const char *name, uint32_t size);
 unsigned bb_gba_bios_image_size(const char *name, uint32_t size);
 int bb_ps1_bios_preference(const char *name);
+bool bb_gba_bios_retail(uint32_t crc);
 bool bb_bios_classify_gba(const uint8_t *head, size_t head_len, uint32_t crc, bb_bios_entry *out);
 
 /* Name PlayStation contents without card access. */

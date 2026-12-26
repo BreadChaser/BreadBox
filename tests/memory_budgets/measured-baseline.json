@@ -1,0 +1,435 @@
+{
+  "source": "trunk 051adae4b BB_MEM_MAP=1 headless Azahar (base-051 + C3D_FrameEnd/C2D_TextParse busy-screen tour)",
+  "models": {
+    "old_80mb": {
+      "home": {
+        "prog_rx": 3608576,
+        "prog_ro": 524288,
+        "prog_rw": 13979648,
+        "heap_total": 21037056,
+        "heap_used": 2082960,
+        "heap_largest": 17621760,
+        "linear_total": 31105024,
+        "linear_used": 18041088,
+        "linear_free": 13063936,
+        "vram_used": 5068800,
+        "c2d_vtx_peak": 112,
+        "c2d_idx_peak": 168,
+        "c2d_glyph_peak": 177,
+        "c2d_drops": 0
+      },
+      "ps1": {
+        "prog_rx": 3608576,
+        "prog_ro": 524288,
+        "prog_rw": 13979648,
+        "heap_total": 21037056,
+        "heap_used": 5656040,
+        "heap_largest": 14286784,
+        "linear_total": 31105024,
+        "linear_used": 18295424,
+        "linear_free": 12809600,
+        "vram_used": 6150144,
+        "c2d_vtx_peak": 1411,
+        "c2d_idx_peak": 2109,
+        "c2d_glyph_peak": 177,
+        "c2d_drops": 0
+      },
+      "gba": {
+        "prog_rx": 3608576,
+        "prog_ro": 524288,
+        "prog_rw": 13979648,
+        "heap_total": 21037056,
+        "heap_used": 7375808,
+        "heap_largest": 12562784,
+        "linear_total": 31105024,
+        "linear_used": 10356736,
+        "linear_free": 20748288,
+        "vram_used": 5068800,
+        "c2d_vtx_peak": 1411,
+        "c2d_idx_peak": 2109,
+        "c2d_glyph_peak": 177,
+        "c2d_drops": 0
+      }
+    },
+    "new_124mb": {
+      "home": {
+        "prog_rx": 3608576,
+        "prog_ro": 524288,
+        "prog_rw": 13979648,
+        "heap_total": 67108864,
+        "heap_used": 2147544,
+        "heap_largest": 63763232,
+        "linear_total": 25165824,
+        "linear_used": 18041088,
+        "linear_free": 7124736,
+        "vram_used": 5593088,
+        "c2d_vtx_peak": 112,
+        "c2d_idx_peak": 168,
+        "c2d_glyph_peak": 177,
+        "c2d_drops": 0
+      },
+      "ps1": {
+        "prog_rx": 3608576,
+        "prog_ro": 524288,
+        "prog_rw": 13979648,
+        "heap_total": 67108864,
+        "heap_used": 6548968,
+        "heap_largest": 59403456,
+        "linear_total": 25165824,
+        "linear_used": 18295424,
+        "linear_free": 6870400,
+        "vram_used": 6150144,
+        "c2d_vtx_peak": 1411,
+        "c2d_idx_peak": 2109,
+        "c2d_glyph_peak": 177,
+        "c2d_drops": 0
+      },
+      "gba": {
+        "prog_rx": 3608576,
+        "prog_ro": 524288,
+        "prog_rw": 13979648,
+        "heap_total": 67108864,
+        "heap_used": 9096632,
+        "heap_largest": 56869088,
+        "linear_total": 25165824,
+        "linear_used": 10356736,
+        "linear_free": 14809088,
+        "vram_used": 5068800,
+        "c2d_vtx_peak": 1411,
+        "c2d_idx_peak": 2109,
+        "c2d_glyph_peak": 177,
+        "c2d_drops": 0
+      }
+    }
+  },
+  "c2d_busy": {
+    "old": {
+      "psx3d_home": {
+        "vtx_peak": 10404,
+        "idx_peak": 15606,
+        "glyph_peak": 194,
+        "drops": 0
+      },
+      "psx3d_library_30": {
+        "vtx_peak": 10573,
+        "idx_peak": 15849,
+        "glyph_peak": 144,
+        "drops": 0
+      },
+      "psx3d_library_scroll": {
+        "vtx_peak": 10405,
+        "idx_peak": 15597,
+        "glyph_peak": 141,
+        "drops": 0
+      },
+      "psx3d_game_card": {
+        "vtx_peak": 10442,
+        "idx_peak": 15624,
+        "glyph_peak": 121,
+        "drops": 0
+      },
+      "psx3d_settings": {
+        "vtx_peak": 10138,
+        "idx_peak": 15198,
+        "glyph_peak": 133,
+        "drops": 0
+      },
+      "psx3d_whatsnew": {
+        "vtx_peak": 10516,
+        "idx_peak": 15774,
+        "glyph_peak": 185,
+        "drops": 0
+      },
+      "ps1_play_stats": {
+        "vtx_peak": 1436,
+        "idx_peak": 2154,
+        "glyph_peak": 352,
+        "drops": 0
+      },
+      "ps1_pause_stats": {
+        "vtx_peak": 893,
+        "idx_peak": 1293,
+        "glyph_peak": 132,
+        "drops": 0
+      },
+      "ps1_save_slots": {
+        "vtx_peak": 626,
+        "idx_peak": 936,
+        "glyph_peak": 59,
+        "drops": 0
+      },
+      "ps1_card_10_postcards": {
+        "vtx_peak": 64,
+        "idx_peak": 96,
+        "glyph_peak": 5,
+        "drops": 0
+      },
+      "home_shortcut_screen": {
+        "vtx_peak": 0,
+        "idx_peak": 0,
+        "glyph_peak": 348,
+        "drops": 0
+      },
+      "gba_play_stats": {
+        "vtx_peak": 4,
+        "idx_peak": 6,
+        "glyph_peak": 0,
+        "drops": 0
+      },
+      "gba_pause_stats": {
+        "vtx_peak": 889,
+        "idx_peak": 1287,
+        "glyph_peak": 131,
+        "drops": 0
+      },
+      "room_home": {
+        "vtx_peak": 1044,
+        "idx_peak": 1566,
+        "glyph_peak": 177,
+        "drops": 0
+      },
+      "room_library_30": {
+        "vtx_peak": 1072,
+        "idx_peak": 1608,
+        "glyph_peak": 123,
+        "drops": 0
+      },
+      "room_library_scroll": {
+        "vtx_peak": 1091,
+        "idx_peak": 1629,
+        "glyph_peak": 123,
+        "drops": 0
+      },
+      "room_game_card": {
+        "vtx_peak": 799,
+        "idx_peak": 1191,
+        "glyph_peak": 102,
+        "drops": 0
+      },
+      "room_settings": {
+        "vtx_peak": 1059,
+        "idx_peak": 1581,
+        "glyph_peak": 141,
+        "drops": 0
+      },
+      "room_whatsnew": {
+        "vtx_peak": 1044,
+        "idx_peak": 1566,
+        "glyph_peak": 177,
+        "drops": 0
+      },
+      "controls_settings": {
+        "vtx_peak": 1335,
+        "idx_peak": 1995,
+        "glyph_peak": 236,
+        "drops": 0
+      },
+      "controls_diagram": {
+        "vtx_peak": 1335,
+        "idx_peak": 1995,
+        "glyph_peak": 236,
+        "drops": 0
+      },
+      "simple_home": {
+        "vtx_peak": 840,
+        "idx_peak": 1260,
+        "glyph_peak": 194,
+        "drops": 0
+      },
+      "simple_library_30": {
+        "vtx_peak": 747,
+        "idx_peak": 1113,
+        "glyph_peak": 144,
+        "drops": 0
+      },
+      "simple_library_scroll": {
+        "vtx_peak": 735,
+        "idx_peak": 1095,
+        "glyph_peak": 141,
+        "drops": 0
+      },
+      "simple_game_card": {
+        "vtx_peak": 735,
+        "idx_peak": 1095,
+        "glyph_peak": 132,
+        "drops": 0
+      },
+      "simple_settings": {
+        "vtx_peak": 647,
+        "idx_peak": 963,
+        "glyph_peak": 133,
+        "drops": 0
+      },
+      "simple_whatsnew": {
+        "vtx_peak": 828,
+        "idx_peak": 1242,
+        "glyph_peak": 185,
+        "drops": 0
+      }
+    },
+    "new": {
+      "psx3d_home": {
+        "vtx_peak": 10532,
+        "idx_peak": 15798,
+        "glyph_peak": 194,
+        "drops": 0
+      },
+      "psx3d_library_30": {
+        "vtx_peak": 10429,
+        "idx_peak": 15633,
+        "glyph_peak": 144,
+        "drops": 0
+      },
+      "psx3d_library_scroll": {
+        "vtx_peak": 10477,
+        "idx_peak": 15705,
+        "glyph_peak": 141,
+        "drops": 0
+      },
+      "psx3d_game_card": {
+        "vtx_peak": 10438,
+        "idx_peak": 15618,
+        "glyph_peak": 132,
+        "drops": 0
+      },
+      "psx3d_settings": {
+        "vtx_peak": 10338,
+        "idx_peak": 15498,
+        "glyph_peak": 133,
+        "drops": 0
+      },
+      "psx3d_whatsnew": {
+        "vtx_peak": 10516,
+        "idx_peak": 15774,
+        "glyph_peak": 185,
+        "drops": 0
+      },
+      "ps1_play_stats": {
+        "vtx_peak": 1448,
+        "idx_peak": 2172,
+        "glyph_peak": 355,
+        "drops": 0
+      },
+      "ps1_pause_stats": {
+        "vtx_peak": 893,
+        "idx_peak": 1293,
+        "glyph_peak": 132,
+        "drops": 0
+      },
+      "ps1_save_slots": {
+        "vtx_peak": 626,
+        "idx_peak": 936,
+        "glyph_peak": 59,
+        "drops": 0
+      },
+      "ps1_card_10_postcards": {
+        "vtx_peak": 64,
+        "idx_peak": 96,
+        "glyph_peak": 5,
+        "drops": 0
+      },
+      "home_shortcut_screen": {
+        "vtx_peak": 0,
+        "idx_peak": 0,
+        "glyph_peak": 351,
+        "drops": 0
+      },
+      "gba_play_stats": {
+        "vtx_peak": 4,
+        "idx_peak": 6,
+        "glyph_peak": 0,
+        "drops": 0
+      },
+      "gba_pause_stats": {
+        "vtx_peak": 889,
+        "idx_peak": 1287,
+        "glyph_peak": 131,
+        "drops": 0
+      },
+      "room_home": {
+        "vtx_peak": 1152,
+        "idx_peak": 1728,
+        "glyph_peak": 202,
+        "drops": 0
+      },
+      "room_library_30": {
+        "vtx_peak": 1419,
+        "idx_peak": 2121,
+        "glyph_peak": 148,
+        "drops": 0
+      },
+      "room_library_scroll": {
+        "vtx_peak": 1419,
+        "idx_peak": 2121,
+        "glyph_peak": 148,
+        "drops": 0
+      },
+      "room_game_card": {
+        "vtx_peak": 963,
+        "idx_peak": 1437,
+        "glyph_peak": 140,
+        "drops": 0
+      },
+      "room_settings": {
+        "vtx_peak": 1395,
+        "idx_peak": 2085,
+        "glyph_peak": 221,
+        "drops": 0
+      },
+      "room_whatsnew": {
+        "vtx_peak": 1152,
+        "idx_peak": 1728,
+        "glyph_peak": 202,
+        "drops": 0
+      },
+      "controls_settings": {
+        "vtx_peak": 1695,
+        "idx_peak": 2535,
+        "glyph_peak": 322,
+        "drops": 0
+      },
+      "controls_diagram": {
+        "vtx_peak": 1679,
+        "idx_peak": 2511,
+        "glyph_peak": 318,
+        "drops": 0
+      },
+      "simple_home": {
+        "vtx_peak": 840,
+        "idx_peak": 1260,
+        "glyph_peak": 194,
+        "drops": 0
+      },
+      "simple_library_30": {
+        "vtx_peak": 747,
+        "idx_peak": 1113,
+        "glyph_peak": 144,
+        "drops": 0
+      },
+      "simple_library_scroll": {
+        "vtx_peak": 735,
+        "idx_peak": 1095,
+        "glyph_peak": 141,
+        "drops": 0
+      },
+      "simple_game_card": {
+        "vtx_peak": 735,
+        "idx_peak": 1095,
+        "glyph_peak": 132,
+        "drops": 0
+      },
+      "simple_settings": {
+        "vtx_peak": 647,
+        "idx_peak": 963,
+        "glyph_peak": 133,
+        "drops": 0
+      },
+      "simple_whatsnew": {
+        "vtx_peak": 828,
+        "idx_peak": 1242,
+        "glyph_peak": 185,
+        "drops": 0
+      }
+    }
+  }
+}

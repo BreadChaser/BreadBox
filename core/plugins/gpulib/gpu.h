@@ -190,6 +190,9 @@ static inline void do_vram_line(uint16_t *vram_, int x, int y,
     do_vram_line(psx3d_vram2, x, y, mem, l, 0, r6);
 }
 
+void do_vram_line_wrap(uint16_t *vram, int x, int y, uint16_t *mem, int l,
+    int is_read, uint32_t r6);
+
 /* listing these here for correct linkage if rasterizer uses c++ */
 struct GPUFreeze;
 

@@ -7,10 +7,14 @@ ctr_clear_cache_kernel:
   @ this less than what B2.7.3 of DDI0100I_ARM_ARM recommends, but so is Linux
   mrs r3, cpsr
   cpsid aif
-  mov r0, #0
-  mcr p15, 0, r0, c7, c10, 0    @ Clean entire data cache
-  mcr p15, 0, r0, c7, c10, 4    @ Data Sync Barrier
-  mcr p15, 0, r0, c7, c5, 0     @ Invalidate entire instruction cache / Flush BTB
+  mov r2, #0
+  mcr p15, 0, r2, c7, c10, 0    @ Clean entire data cache
+  mcr p15, 0, r2, c7, c10, 4    @ Data Sync Barrier
+  mcr p15, 0, r2, c7, c5, 0     @ Invalidate entire instruction cache / Flush BTB
+  @ r2 = 0, r3 = the caller's cpsr
+clear_done:
+  mcr p15, 0, r2, c7, c10, 4    @ Data Sync Barrier: the invalidation is complete
+  mcr p15, 0, r2, c7, c5, 4     @ Flush Prefetch Buffer
   msr cpsr, r3
   bx lr
   .endfunc
@@ -35,9 +39,7 @@ ctr_clear_cache_range_kernel:
   cmp r0, r1
   blo 0b
   mcr p15, 0, r2, c7, c5, 6     @ Flush Entire Branch Target Cache
-
-  msr cpsr, r3
-  bx lr
+  b clear_done
   .endfunc
 
   @@ Clear the entire data cache / invalidate the instruction cache. Uses
@@ -65,11 +67,10 @@ ctr_clear_cache_range:
 ctr_invalidate_icache_kernel:
   mrs r3, cpsr
   cpsid aif
-  mov r0, #0
-  mcr p15, 0, r0, c7, c10, 4    @ Data Sync Barrier
-  mcr p15, 0, r0, c7, c5, 0     @ Invalidate entire instruction cache / Flush BTB
-  msr cpsr, r3
-  bx lr
+  mov r2, #0
+  mcr p15, 0, r2, c7, c10, 4    @ Data Sync Barrier
+  mcr p15, 0, r2, c7, c5, 0     @ Invalidate entire instruction cache / Flush BTB
+  b clear_done
   .endfunc
 
   .global ctr_invalidate_icache

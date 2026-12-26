@@ -13,7 +13,22 @@ typedef enum { BB_RESET_NORMAL, BB_RESET_BLOCKED, BB_RESET_RECOVER } bb_settings
 typedef struct {
  const char *path,*key,*title;
  bool game, running;
+ bool (**scope_switch)(bool system); /* supplied by the shell while the model is open */
 } bb_settings_context;
+/* Dynamic choices are collected on A. The menu frees the array after applying one value or cancelling. */
+typedef struct { const char *label; int value; } bb_setting_option;
+typedef struct {
+ int stop; /* zero initially, set atomically by the waiting menu */
+ bb_setting_option *items;
+ int count,current;
+ const char *notice;
+ void (*apply)(int value);
+} bb_setting_list;
+static inline bool bb_settings_read_stop(bb_setting_list *list,bool active,bool cancel)
+{
+ if(!active || cancel)__atomic_store_n(&list->stop,1,__ATOMIC_RELEASE);
+ return !active;
+}
 typedef struct {
  int id;
  const char *section,*label,*value,*notice;
@@ -26,6 +41,7 @@ typedef struct {
  const char *desc_key;    /* key of the setting's description in the text table (bb_text.h); the value's own line is found by the value */
  const char *tag_note;    /* optional line under the tag's rule; for describe_long_value, reserves the line */
  bool advanced; /* the system's Advanced page (speed, compatibility, troubleshooting), not its main list */
+ void (*choices)(bb_setting_list *list);
  uint8_t option_count; /* a value row with 4 or more choices: A opens the shared value picker (settings_ui.c); 0: not stated, it changes in place */
 } bb_settings_row;
 typedef struct bb_settings_ops {
@@ -66,5 +82,8 @@ void bb_settings_hotkey_default(int slot);
 void bb_settings_room_run(const ui_destination *scene, void (*look_changed)(void));
 
 /* Borrow the current Settings scene for a child card; false outside Settings. */
+bool bb_scope_draw(void);
+uint32_t bb_scope_diagram_keys(uint32_t keys,bool top);
+bool bb_scope_diagram_active(void);
 bool bb_settings_child_top(void);
 bool bb_settings_child_tag_visible(void);

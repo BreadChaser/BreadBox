@@ -27,6 +27,37 @@ if "$out/snes-probe" "$out/supafaust.so" "$out/unsupported-chip.sfc" 1 >"$out/un
 fi
 grep -q 'unsupported SNES enhancement chip' "$out/unsupported-chip.log"
 
+python3 scenes.py "$out/scenes"
+for chip in obc1 srtc; do
+    chip_res=$(SNES_SAVE_REPLAY=1 SNES_CAPTURE="$out/chip-$chip" "$out/snes-probe" "$out/supafaust.so" "$out/scenes/chip-$chip.sfc" 65)
+    printf 'chip-%s: %s\n' "$chip" "$chip_res"
+    [[ $chip_res == *"state replay passed"* ]]
+    [[ $chip_res == *"corrupt same-size states refused with live state intact"* ]]
+    [[ $chip_res == *"sealed state with a bad canary refused"* ]]
+    python3 -c '
+import sys
+p = open(sys.argv[1], "rb").read()
+hdr_end = p.index(b"\n255\n") + 5
+r, g, b = p[hdr_end], p[hdr_end + 1], p[hdr_end + 2]
+assert r == 0 and g >= 240 and b == 0, f"{sys.argv[1]}: expected green pass pixel, got RGB=({r},{g},{b})"
+' "$out/chip-$chip.ppm"
+done
+printf '%s\n' 'SNES Batch 1 chips (OBC1, S-RTC) self-tests and save-state replay passed'
+
+"$out/snes-equality" "$out/supafaust.so" 60 "$out/scenes"/*.sfc 2>/dev/null | grep '\.sfc video=' > "$out/equality.actual"
+diff -u golden.txt "$out/equality.actual"
+# Skipped-frame observable check on host: audio + 60-frame WRAM/register save state must match unskipped.
+s0=$("$out/snes-equality" "$out/supafaust.so" 60 "$out/scenes/ppu-skip-obs.sfc" 2>/dev/null | grep '\.sfc video=' | awk '{print $3, $4, $5, $6}')
+s2=$(SNES_SKIP_EVERY=2 "$out/snes-equality" "$out/supafaust.so" 60 "$out/scenes/ppu-skip-obs.sfc" 2>/dev/null | grep '\.sfc video=' | awk '{print $3, $4, $5, $6}')
+[[ "$s0" == "$s2" ]]
+printf '%s\n' 'SNES 37-scene/chip bit-for-bit equality and skip-observable check passed'
+
+arm_rc=0
+SNES_ARM_OUT="$out/arm" bash run_arm_check.sh "$out/scenes" || arm_rc=$?
+if [[ $arm_rc -ne 0 && $arm_rc -ne 77 ]]; then
+    exit "$arm_rc"
+fi
+
 # The real registry only stats files for adapters that request a header.
 root=$(realpath ../..)
 gen="$out/headers"

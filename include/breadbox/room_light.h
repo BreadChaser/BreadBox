@@ -13,7 +13,7 @@ typedef struct {
 	// a slot's texture from RGB8 texels in the PICA's layout; false leaves the slot without one
 	bool (*tex_make)(int slot, const void *texels, unsigned w, unsigned h, size_t bytes);
 	void (*tex_delete)(int slot);          // frees it and forgets its storage
-	void (*uv_ready)(void *uv, size_t bytes, int nstyles);   // the uv stream is filled: flush it, build the styles' buffers
+	void (*uv_ready)(void *uv, size_t bytes, int style);    // the uv stream is filled: flush it, build the active style's buffer
 	// the draw: texture unit 1, the two-stage combiner (lit) or the one stage every other draw uses, the four-attribute
 	// layout of a style (>= 0) or the three-attribute one (-1), the room's triangles
 	void (*bind)(int slot);
@@ -38,8 +38,10 @@ enum { ROOM_LIGHT_ATTRS = 4, ROOM_LIGHT_STREAMS = 3, ROOM_LIGHT_STREAM_VERTEX = 
 extern const room_light_attr room_light_attrs[ROOM_LIGHT_ATTRS];
 extern const room_light_stream room_light_streams[ROOM_LIGHT_STREAMS];
 
-// Everything a room file's light needs. On any failure nothing of this load is left behind (the idle texel may stay).
-bool room_light_load(room_light *l, const room_light_ops *o, const room_file *f, const void *file, int nstyles);
+// Everything the active room style's light needs. On any failure nothing of this load is left behind (the idle texel may stay).
+bool room_light_load(room_light *l, const room_light_ops *o, const room_file *f, const void *file, int style);
+// Switch to another style's lightmap while keeping the previous style intact if allocation fails.
+bool room_light_switch(room_light *l, const room_light_ops *o, const room_file *f, const void *file, int style);
 // The room goes away (a game starts, a load failed): the uv stream and the styles' lightmaps. The idle texel stays:
 // texture unit 1 keeps pointing at it, so nothing the GPU state names is ever freed. Safe to call again.
 void room_light_release(room_light *l, const room_light_ops *o);

@@ -13,7 +13,7 @@
  * An 8 MiB reserve made the LUT mapping fall back to calloc, taking 8 MiB from the save-state heap. */
 #define BB_SPLIT_RESERVE (12u * BB_SPLIT_MIB)
 /* Linear heap: floor (GPU atlas/staging/UI take ~13.5 MiB before the core starts, ~3 MiB core VRAM/vout, ~1.4 MiB
- * thumbnails), the cap in the standard layouts, and the cap when an Old 3DS runs in an extended memory mode. */
+ * thumbnails), the standard Old 3DS cap, and the 32 MiB ceiling shared by Old 3DS extended modes and New 3DS. */
 #define BB_SPLIT_LINEAR_MIN (19u * BB_SPLIT_MIB)
 #define BB_SPLIT_LINEAR_MAX (24u * BB_SPLIT_MIB)
 #define BB_SPLIT_LINEAR_MAX_EXTENDED (32u * BB_SPLIT_MIB)
@@ -22,8 +22,9 @@
 
 typedef struct { uint32_t heap, linear; } bb_heap_split_t;
 
-/* Any grant above this is a New 3DS layout (124 MiB or 178 MiB): it keeps the standard split and caps. The Old 3DS
- * modes give 64, 72, 80 or 96 MiB. A New 3DS asked for an Old-sized grant (the Old-mode test package) counts as Old. */
+/* Any grant above this is a New 3DS layout (124 MiB or 178 MiB): it uses the 32 MiB linear ceiling while keeping the
+ * 12 MiB reserve intact. The Old 3DS modes give 64, 72, 80 or 96 MiB. A New 3DS asked for an Old-sized grant (the
+ * Old-mode test package) counts as Old. */
 #define BB_SPLIT_OLD_LAYOUT_MAX (100u * BB_SPLIT_MIB)
 
 /* The memory beyond the normal 64 MiB that an Old-sized layout was granted (an extended memory mode): 0 in the normal
@@ -34,10 +35,11 @@ static inline uint32_t bb_split_surplus(uint32_t commit_limit)
 }
 
 /* remaining: commit limit minus what is already committed (code, data, stacks), page aligned.
- * With no surplus the result is exactly the split the app has always used. In an Old 3DS extended mode the memory beyond
- * the normal 64 MiB is shared out on top of that split: two thirds to the linear heap (images, covers, boxes, the page
- * turn and the Room live there; the PlayStation 4 MiB block too), the rest to the heap, the linear heap capped at 32 MiB
- * (citro3d flushes the whole linear heap in menu frames, so it is not grown without limit). If the two pools
+ * Old 3DS standard keeps the original 24 MiB linear cap (giving 19 MiB on 64 MiB). New 3DS raises the linear cap to
+ * 32 MiB (leaving ~60-62 MiB C heap and the full 12 MiB reserve intact). In an Old 3DS extended mode the memory beyond
+ * the normal 64 MiB is shared out on top of the standard split: two thirds to the linear heap (images, covers, boxes,
+ * the page turn and the Room live there; the PlayStation 4 MiB block too), the rest to the heap, the linear heap capped
+ * at 32 MiB (citro3d flushes the whole linear heap in menu frames, so it is not grown without limit). If the two pools
  * and the reserve cannot all fit, fall back to the standard split. */
 static inline bb_heap_split_t bb_heap_split(uint32_t remaining, uint32_t commit_limit)
 {
@@ -45,8 +47,9 @@ static inline bb_heap_split_t bb_heap_split(uint32_t remaining, uint32_t commit_
 	if (remaining < BB_SPLIT_LINEAR_MIN + BB_SPLIT_HEAP_MIN + BB_SPLIT_RESERVE)
 		surplus = 0;
 	uint32_t base = remaining - surplus;
+	uint32_t linear_max = commit_limit > BB_SPLIT_OLD_LAYOUT_MAX ? BB_SPLIT_LINEAR_MAX_EXTENDED : BB_SPLIT_LINEAR_MAX;
 	uint32_t linear = base / 3;
-	if (linear > BB_SPLIT_LINEAR_MAX) linear = BB_SPLIT_LINEAR_MAX;
+	if (linear > linear_max) linear = linear_max;
 	if (linear < BB_SPLIT_LINEAR_MIN) linear = BB_SPLIT_LINEAR_MIN;
 	if (linear > remaining) linear = remaining;
 	uint32_t need = linear + BB_SPLIT_HEAP_MIN + BB_SPLIT_RESERVE;

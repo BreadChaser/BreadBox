@@ -193,6 +193,8 @@ static void carried_copy_restores(void)
 	cards_end();
 }
 
+#include "card_queue.h"
+
 /* A Save Slots playthrough without its own copy of a shared card (a mode changed to Shared after the slot was made):
  * the card every game shares is never opened, read or written, Try again and "play with an empty card" never open it,
  * and the start ends at the question; the other port plays its own copy. */
@@ -218,8 +220,17 @@ static void shared_card_without_copy(void)
 	cards_accept();
 	CHECK(cards_trouble(label, sizeof label) == CARD_TROUBLE_SLOT);
 	memset(Mcd1Data, 0x33, CARD);                                 /* the game would save */
-	memset(Mcd2Data, 0x44, CARD);
+	hold_card = true;
+	unsigned char first[CARD], last[CARD];
+	pattern(first, 29);
+	pattern(last, 31);
+	memcpy(Mcd2Data, first, CARD);
+	CHECK(!cards_check() && queued_card);
+	memcpy(Mcd2Data, last, CARD);
 	(void)cards_save_now();
+	CHECK(!queued_card && file_is(FOLDER "/Slot 1/Memory card 2.mcr", last));
+	CHECK(file_is(FOLDER "/Slot 1/Memory card 2.mcr.bak", first));
+	hold_card = false;
 	CHECK(file_is(BBP_SAVES_DIR "/pcsx-card1.mcd", shared));       /* the shared card is never written */
 	char bak[] = BBP_SAVES_DIR "/pcsx-card1.mcd.bak";
 	CHECK(access(bak, F_OK) != 0);

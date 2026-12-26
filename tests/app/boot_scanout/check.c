@@ -12,6 +12,10 @@ typedef enum { GFX_TOP, GFX_BOTTOM } gfxScreen_t;
 typedef enum { GFX_LEFT, GFX_RIGHT } gfx3dSide_t;
 #define BB_MENU_SECTION(kind) __unused__
 #define BB_LATE_BSS
+#define BB_MENU_DATA
+enum { GSP_SCREEN_TOP, GSP_SCREEN_BOTTOM };   // libctru's numbers: the same as GFX_TOP, GFX_BOTTOM
+static uint64_t clock_now;
+static uint64_t svcGetSystemTick(void) { return clock_now; }
 
 enum { STRIDE = 240 * 3, TOP_SIZE = STRIDE * 400, BOTTOM_SIZE = STRIDE * 320 };
 static u8 top[2][2 * TOP_SIZE], bottom[2][BOTTOM_SIZE];
@@ -83,6 +87,10 @@ bool __real_gspPresentBuffer(unsigned screen, unsigned swap,
 static void present(gfxScreen_t screen)
 {
 	unsigned slot = front[screen];
+#ifndef TEST_WITHOUT_FIX
+	u32 swaps = video_top_swaps, tick = video_top_swap_tick;
+	clock_now += 4481136;
+#endif
 	const u8 *left = screen == GFX_TOP ? top[slot] : bottom[slot];
 	const u8 *right = screen == GFX_TOP && stereo ? left + TOP_SIZE : left;
 #ifdef TEST_WITHOUT_FIX
@@ -90,6 +98,9 @@ static void present(gfxScreen_t screen)
 	__real_gspPresentBuffer(screen, slot, left, right, STRIDE, 0);
 #else
 	__wrap_gspPresentBuffer(screen, slot, left, right, STRIDE, 0);
+	/* The refresh pacer counts the top screen's pictures and when the last one was handed over; the bottom's change neither. */
+	assert(video_top_swaps == swaps + (screen == GFX_TOP));
+	assert(video_top_swap_tick == (screen == GFX_TOP ? (u32)clock_now : tick));
 #endif
 }
 

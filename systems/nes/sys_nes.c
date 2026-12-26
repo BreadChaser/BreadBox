@@ -31,6 +31,7 @@
 #include "bb_move.h"
 #include "bb_progress_owner.h"
 #include "bb_pause.h"
+#include "boxart.h"
 #include "retro_speed.h"
 #include "ui.h"
 #include "../../build/systems/nes/loadable.h"
@@ -201,17 +202,18 @@ static const bb_shell_ops shell={.continue_path=continue_path,
 static const char *const sizes[]={"Original","Fit","Stretch"};
 static const char *const regions[]={"Auto","NTSC","PAL"};
 static const bb_setting_desc settings[] BB_MENU_TEXT_CONST={
- {.key="screen_size",.label="Screen size",.values=sizes,.kind=BB_SET_CHOICE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE,.nvalues=3,.def={1,1}},
- {.key="filter",.label="Smoothing",.kind=BB_SET_TOGGLE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE},
+ {.key="screen_size",.label="Screen size",.values=sizes,.kind=BB_SET_CHOICE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE,.nvalues=3,.def={1,1},.desc_key="nes.screen_size"},
+ {.key="filter",.label="Smoothing",.kind=BB_SET_TOGGLE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE,.desc_key="nes.smoothing"},
  /* Read once at launch (the history's memory is made then). */
- {.key="rewind",.label="Rewind",.kind=BB_SET_TOGGLE,.category=BB_CAT_SAVES,.models=BB_MODEL_ALL,.def={0,1}},
+ {.key="rewind",.label="Rewind",.kind=BB_SET_TOGGLE,.category=BB_CAT_SAVES,.models=BB_MODEL_ALL,.def={0,1},.desc_key="nes.rewind"},
  {.key="region",.label="Region",.values=regions,.kind=BB_SET_CHOICE,.category=BB_CAT_ADVANCED,
-  .models=BB_MODEL_ALL,.flags=BB_SET_GAME_ONLY,.nvalues=3},
- {.key="show_fps",.label="FPS counter",.kind=BB_SET_TOGGLE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE},
- {.key="buttons",.label="Button mappings",.kind=BB_SET_ACTION,.category=BB_CAT_CONTROLS,.models=BB_MODEL_ALL},
- {.key="cheats",.label="Cheats",.kind=BB_SET_ACTION,.category=BB_CAT_CHEATS,.models=BB_MODEL_ALL}
+  .models=BB_MODEL_ALL,.flags=BB_SET_GAME_ONLY,.nvalues=3,.desc_key="nes.region"},
+ {.key="show_fps",.label="FPS counter",.kind=BB_SET_TOGGLE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE,.desc_key="nes.fps"},
+ {.key="buttons",.label="Button mappings",.kind=BB_SET_ACTION,.category=BB_CAT_CONTROLS,.models=BB_MODEL_ALL,.desc_key="nes.buttons"},
+ {.key="cheats",.label="Cheats",.kind=BB_SET_ACTION,.category=BB_CAT_CHEATS,.models=BB_MODEL_ALL,.desc_key="nes.cheats"},
+ BB_PROFILE_DIM_ROW
 };
-enum {SETTING_REWIND=2,SETTING_REGION,SETTING_FPS,SETTING_BUTTONS,SETTING_CHEATS,SETTING_COUNT};
+enum {SETTING_REWIND=2,SETTING_REGION,SETTING_FPS,SETTING_BUTTONS,SETTING_CHEATS,SETTING_DIM,SETTING_COUNT};
 /* The history's block: the two newest states, the compressing scratch and a ring of differences (retro_rewind.c). One
  * save state is about 23 KiB; a ring of differences holds roughly a minute in this size. Measured on hardware later. */
 enum {NES_REWIND_BYTES=1024*1024,NES_OLD_REWIND_BYTES=512*1024};
@@ -351,7 +353,7 @@ BB_MENU_CODE static nes_prepare_result launch_prepare(const bb_launch *l,char *e
  if(!loaded || cart.crc!=l->id.crc || strcmp(cart.key,l->id.key) ||
     !bb_nes_header_read(rom,*rom_size,*rom_size,header)) {
   free(rom);
-  snprintf(error,cap,"Could not load core or content");
+  snprintf(error,cap,UI_GAME_NOT_READ);
   return NES_PREP_FAILED;
  }
  bb_save_settle();
@@ -490,19 +492,43 @@ static const bb_pause_row pause_rows[]={
  {.label="Fast forward",.value=ff_value,.activate=ff_change,.icon=UI_ICON_FF,.tone=UI_TONE_BLUE},
  {.label="Rewind",.value=rewind_value,.activate=rewind_change,.icon=UI_ICON_REWIND,.tone=UI_TONE_BLUE}
 };
+#include "../common/cart_zip_art.h"
+BB_MENU_CODE static int file_candidates(const char *path,const char *code,char out[][BOXART_NAME],int max)
+{
+ (void)code;
+ if(!path || max<1)return 0;
+ const char *base=strrchr(path,'/');base=base?base+1:path;
+ const char *ext=strrchr(base,'.');
+ if(!ext || ext==base)return 0;
+ char stem[BOXART_NAME];
+ if((size_t)(ext-base)>=sizeof(stem))return 0;
+ memcpy(stem,base,(size_t)(ext-base));stem[ext-base]=0;
+ return boxart_candidates("romfs:/covers/nes-names.txt","",stem,NULL,out,max);
+}
+
+BB_MENU_CODE static int nes_boxart_candidates(const char *path,const char *code,char out[][BOXART_NAME],int max)
+{
+ return cart_zip_art(path,code,out,max,false,file_candidates);
+}
+
 static const bb_dev_ops dev={.state=bb_retro_ctr_state,.key=bb_retro_ctr_key};
 /* The cardboard box on the shelf (bb_packages.h). */
 static const bb_package package=BB_PACKAGE_NES_CARTON;
 static const bb_spine_art nes_spine_art BB_MENU_TEXT_CONST = {0};
 static const char nes_mark[] BB_MENU_TEXT_CONST =
  "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0d/NES_logo.svg/120px-NES_logo.svg.png";
+static BB_MENU_CODE bool settings_profile(bb_profile *held,bool system)
+{
+ return bb_profile_select(&profile,held,system);
+}
+static BB_MENU_CODE int dim_preference(int command){return bb_profile_dim(&profile,command);}
 const bb_system_t bb_system_nes={.controls=true,.cheats=&bb_retro_ctr_cheats,
  .fast_forward=true,.rewind=true,.pause_rows=pause_rows,.npause_rows=sizeof(pause_rows)/sizeof(pause_rows[0]),
- .settings=settings,.nsettings=SETTING_COUNT,.setting_value=setting_value,.setting_change=setting_change,.setting_clear=setting_clear,.setting_source=setting_source,.settings_open=settings_open,.abi=BB_SYSTEM_ABI,.id="nes",.name="Nintendo Entertainment System",.short_name="NES",.release_year=1983,.release_month=7,
+ .settings_profile=settings_profile,.dim_preference=dim_preference,.settings=settings,.nsettings=SETTING_COUNT-1,.setting_value=setting_value,.setting_change=setting_change,.setting_clear=setting_clear,.setting_source=setting_source,.settings_open=settings_open,.abi=BB_SYSTEM_ABI,.id="nes",.name="Nintendo Entertainment System",.short_name="NES",.release_year=1983,.release_month=7,
  .models=BB_MODEL_ALL,.link=BB_LINK_STATIC,.stereo=BB_STEREO_NONE,
  .extensions=extensions,.folder_hints=hints,.probe_bytes=BB_NES_HEADER_BYTES,.probe=bb_nes_probe,.identify=bb_nes_identify,.run=run,
  .arena_start=ndrc_bss,.arena_end=ndrc_bss + BB_NES_LOADABLE_CLAIM_KIB * 1024u,
- .cover_db="Nintendo - Nintendo Entertainment System",.dev=&dev,.save=&bb_retro_ctr_save_ops,.package=&package,.shell=&shell,
+ .cover_candidates=nes_boxart_candidates,.cover_db="Nintendo - Nintendo Entertainment System",.dev=&dev,.save=&bb_retro_ctr_save_ops,.package=&package,.shell=&shell,
  .spine_art=&nes_spine_art,.logo_url=nes_mark,
  /* Fixed launch requirements. The cart-sized arena is checked by the allocator
   * using the validated cartridge sizes. It stays off linear when only the runner fits. */

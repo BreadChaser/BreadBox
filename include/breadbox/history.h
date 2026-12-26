@@ -27,7 +27,7 @@ typedef enum {
 	HIST_EXIT,         // an older Continue auto-save taken on leaving (exit, HOME, sleep)
 	HIST_LOAD,         // the game before a state was loaded
 	HIST_SAVE,         // a slot's old save, before it was saved over
-	HIST_RESET,        // the game before Reset game
+	HIST_RESET,        // the game before Restart game
 	HIST_START,        // the Continue point when the player chose Start game
 	HIST_DELETE,       // a slot the player deleted
 	HIST_RESTORE,      // the game before an Undo / a restore from the ring

@@ -98,3 +98,5 @@ retro_host.c
 save_writer.c
 gb_stereo_ctr.c
 gb_stereo_cpu.c
+rewind_vram.c
+frame_pace.c

@@ -1,10 +1,10 @@
 extern void mod_bb_bios_bind(const bb_bios_io *);
-extern void mod_bb_bios_refresh(void);
+extern void mod_bb_bios_refresh(const int *stop);
 extern void mod_bb_bios_settings_begin(void);
 extern void mod_bb_bios_forget(void);
 extern void mod_bb_bios_recheck_file(uint32_t crc);
 extern const char *mod_bb_bios_label(bb_bios_system system, int value);
-extern int mod_bb_bios_step(bb_bios_system system, int value, int direction);
+extern const bb_bios_entry *mod_bb_bios_next(bb_bios_system system, unsigned *cursor, bool *incomplete);
 extern bool mod_bb_bios_from_text(const char *text, int *value);
 extern const char *mod_bb_bios_to_text(int value, char out[9]);
 extern const bb_bios_entry *mod_bb_bios_resolve_other(bb_bios_system system, int value, unsigned region,
@@ -20,7 +20,7 @@ static const bb_bios_catalog_api bios_catalog_api = {
  .forget = mod_bb_bios_forget,
  .recheck_file = mod_bb_bios_recheck_file,
  .label = mod_bb_bios_label,
- .step = mod_bb_bios_step,
+ .next = mod_bb_bios_next,
  .from_text = mod_bb_bios_from_text,
  .to_text = mod_bb_bios_to_text,
  .resolve_other = mod_bb_bios_resolve_other,

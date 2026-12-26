@@ -4,7 +4,7 @@
 # 3DS SDK; they do not run on the 3DS and cannot certify GPU, SOC or APT timing, or the
 # real worker threads. What each one executes is described in docs/building.md.
 #
-# Usage: HOST_TEST_JOBS=N [BB_HOST_PROFILE=loose] bash tools/build/host-tests.sh [name-filter]
+# Usage: HOST_TEST_JOBS=N bash tools/build/host-tests.sh [--list|--keep-going|--fail-fast|--suites-file FILE] [name-filter]
 # Needs: cc, python3, pkg-config, FreeType, libpng, libcurl, zlib, OpenSSL,
 # ImageMagick (`magick` or `convert`). Logs go to $HOST_TEST_OUT (default: a temp dir).
 # Each group gets its own empty TMPDIR and XDG_CACHE_HOME under it and keeps its
@@ -13,7 +13,37 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 list_only=false
-[[ ${1:-} == --list ]] && list_only=true
+keep_going=false
+suites_file=${HOST_TEST_SUITES_FILE:-}
+[[ ${HOST_TEST_KEEP_GOING:-0} == 1 ]] && keep_going=true
+while [[ $# -gt 0 ]]; do
+	case $1 in
+	--list) list_only=true; shift ;;
+	--keep-going) keep_going=true; shift ;;
+	--fail-fast) keep_going=false; shift ;;
+	--suites-file) suites_file=${2:?--suites-file requires a path}; shift 2 ;;
+	--) shift; break ;;
+	--*) echo "host-tests.sh: unknown option $1" >&2; exit 2 ;;
+	*) break ;;
+	esac
+done
+filter=${1:-}
+$list_only && filter=''
+declare -A allowed_suites=()
+use_allowlist=false
+if [[ -n $suites_file ]]; then
+	[[ -f $suites_file ]] || { echo "host-tests.sh: suites file not found: $suites_file" >&2; exit 2; }
+	use_allowlist=true
+	while IFS= read -r sname; do
+		[[ -z $sname || $sname == \#* ]] && continue
+		allowed_suites[$sname]=1
+	done < "$suites_file"
+fi
+unset HOST_TEST_SUITES_FILE
+if [[ -n ${BB_HOST_PROFILE:-} && $BB_HOST_PROFILE != folders_on ]]; then
+	echo "host-tests.sh: unsupported BB_HOST_PROFILE ${BB_HOST_PROFILE} (only folders_on is supported)" >&2; exit 2
+fi
+export BB_HOST_PROFILE=folders_on
 if $list_only; then out=/dev/null; else
 out=${HOST_TEST_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/psx3d-host-tests.XXXXXX")}
 mkdir -p "$out"
@@ -30,22 +60,14 @@ SH
 	chmod +x "$out/bin/magick"
 	export PATH="$out/bin:$PATH"
 fi
-# BB_HOST_PROFILE=folders_on: every suite in the folder layout's shipping profile (BB_NEW_GAME_FOLDERS=1), through the
-# cc of tools/build/host-profile-cc.sh first on PATH. ci.sh host-tests.
-export BB_HOST_PROFILE=${BB_HOST_PROFILE:-folders_on}
-if [[ $BB_HOST_PROFILE == folders_on ]]; then
-	# a host-tests.sh run inside a suite (build-contract) keeps the outer run's compiler: its cc is already this wrapper
-	BB_PROFILE_REAL_CC=${BB_PROFILE_REAL_CC:-$(command -v cc)} BB_PROFILE_ROOT=$PWD
-	export BB_PROFILE_REAL_CC BB_PROFILE_ROOT
-	mkdir -p "$out/profile-bin"
-	ln -sf "$PWD/tools/build/host-profile-cc.sh" "$out/profile-bin/cc"
-	export PATH="$out/profile-bin:$PATH"
-elif [[ $BB_HOST_PROFILE != loose ]]; then
-	echo "host-tests.sh: unknown BB_HOST_PROFILE ${BB_HOST_PROFILE}" >&2; exit 2
+# Unconditional shipping folder-layout profile (BB_NEW_GAME_FOLDERS=1), through tools/build/host-profile-cc.sh
+# first on PATH. A host-tests.sh run inside a suite (build-contract) keeps the outer run's compiler.
+BB_PROFILE_REAL_CC=${BB_PROFILE_REAL_CC:-$(command -v cc)} BB_PROFILE_ROOT=$PWD
+export BB_PROFILE_REAL_CC BB_PROFILE_ROOT
+mkdir -p "$out/profile-bin"
+ln -sf "$PWD/tools/build/host-profile-cc.sh" "$out/profile-bin/cc"
+export PATH="$out/profile-bin:$PATH"
 fi
-fi
-filter=${1:-}
-$list_only && filter=''
 # HOST_TEST_SHARD=K/N: only every N-th suite from the K-th (1-based, in this file's order, after the name filter), so N
 # jobs on N machines run the whole set between them (ci.sh host-tests takes the same variable).
 shard_k=0 shard_n=0 shard_seen=0
@@ -68,10 +90,14 @@ default_jobs=$((cores / 2))
 jobs=${HOST_TEST_JOBS:-$default_jobs}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || { echo 'host-tests.sh: HOST_TEST_JOBS must be a positive integer' >&2; exit 2; }
 passed=0
+cancelled=0
+stopped_early=false
 failed=()
 skipped=()
 suite_names=()
 suite_args_files=()
+exec_order=()
+order_file=${HOST_TEST_ORDER_FILE:-tools/build/host-suite-order.tsv}
 
 # No suite currently needs serialization: test servers bind ephemeral ports, suites
 # use TMPDIR, and explicit build/output directories below are rewritten per suite.
@@ -100,33 +126,50 @@ profile_own_flag() {
 	unset BB_PROFILE_OWN_FLAG
 }
 
-run_serial() { # run <name> <command...> (legacy execution path)
-	local name=$1 start=$SECONDS
-	shift
-	[[ -z $filter || $name == *$filter* ]] || return 0
-	in_shard || return 0
-	# A crashing sanitizer handler can loop forever: cap the log (100 MB) instead of the disk.
-	local scratch="$out/scratch/$name"
-	rm -rf "$scratch"; mkdir -p "$scratch/tmp" "$scratch/cache"
-	local rc=0
-	(ulimit -f 204800; export TMPDIR="$scratch/tmp" XDG_CACHE_HOME="$scratch/cache"
-		profile_own_flag "$@"
-		"${norandom[@]}" "$@") > "$out/$name.log" 2>&1 || rc=$?
-	[[ $rc == 0 ]] || scratch_note "$scratch" "$out/$name.log"
-	rm -rf "$scratch"
-	if [[ $rc == 0 ]]; then
-		passed=$((passed + 1))
-		printf 'PASS %3ds  %s\n' $((SECONDS - start)) "$name"
+is_failure_rc() { # true when exit code fails this run (stops fail-fast pool)
+	local rc=$1
+	(( rc == 0 )) && return 1
+	[[ $rc == 77 && $filter == casefold ]] && return 1
+	return 0
+}
+
+kill_tree() { # kill_tree <signal> <pid>: signal a worker subshell and its descendants
+	local sig=$1 pid=$2 child
+	for child in $(ps -o pid= --ppid "$pid" 2>/dev/null || true); do
+		kill_tree "$sig" "$child"
+	done
+	kill -s "$sig" "$pid" 2>/dev/null || true
+}
+
+build_exec_order() {
+	local count=${#suite_names[@]} i
+	exec_order=()
+	(( count )) || return 0
+	if [[ -f $order_file ]]; then
+		local idx
+		while read -r idx; do
+			exec_order+=("$idx")
+		done < <(
+			for ((i=0; i<count; i++)); do printf '%d\t%s\n' "$i" "${suite_names[$i]}"; done |
+			awk -F '\t' '
+				NR == FNR {
+					if ($0 ~ /^#/ || NF < 3) next
+					freq[$1] = $2 + 0
+					dur[$1] = $3 + 0
+					seen[$1] = 1
+					next
+				}
+				{
+					idx = $1; name = $2
+					f = seen[name] ? freq[name] : 0
+					d = seen[name] ? dur[name] : 30.0
+					ord = (f > 0) ? d : (999999.9 - d)
+					printf "%06d\t%010.1f\t%06d\n", 999999 - f, ord, idx
+				}
+			' "$order_file" - | LC_ALL=C sort -k1,1n -k2,2n -k3,3n | awk -F '\t' '{ print $3 + 0 }'
+		)
 	else
-		if [[ $rc == 77 ]]; then
-			skipped+=("$name")
-			printf "SKIP %3ds  %s\n" $((SECONDS - start)) "$name"
-			cat "$out/$name.log"
-			return 0
-		fi
-		failed+=("$name")
-		printf 'FAIL %3ds  %s\n' $((SECONDS - start)) "$name"
-		tail -n 40 "$out/$name.log" | sed 's/^/     | /'
+		for ((i=0; i<count; i++)); do exec_order+=("$i"); done
 	fi
 }
 
@@ -140,6 +183,46 @@ register_suite() { # register_suite <name> <command...>
 	printf '%s\0' "$@" > "$args_file"
 	suite_names+=("$name")
 	suite_args_files+=("$args_file")
+}
+
+run_serial_index() { # run_serial_index <index>
+	local index=$1 name=${suite_names[$1]} args_file=${suite_args_files[$1]}
+	local scratch="$out/scratch/$name" start=$SECONDS rc=0
+	local -a command=()
+	rm -rf "$scratch"; mkdir -p "$scratch/tmp" "$scratch/cache"
+	mapfile -d '' -t command < "$args_file"
+	(ulimit -f 204800; export TMPDIR="$scratch/tmp" XDG_CACHE_HOME="$scratch/cache" PYTHONPYCACHEPREFIX="$scratch/cache/pycache"
+		profile_own_flag "${command[@]}"
+		"${norandom[@]}" "${command[@]}") > "$out/$name.log" 2>&1 || rc=$?
+	[[ $rc == 0 ]] || scratch_note "$scratch" "$out/$name.log"
+	rm -rf "$scratch"
+	if [[ $rc == 0 ]]; then
+		passed=$((passed + 1))
+		printf 'PASS %3ds  %s\n' $((SECONDS - start)) "$name"
+	elif [[ $rc == 77 ]]; then
+		skipped+=("$name")
+		printf 'SKIP %3ds  %s\n' $((SECONDS - start)) "$name"
+		cat "$out/$name.log"
+	else
+		failed+=("$name")
+		printf 'FAIL %3ds  %s\n' $((SECONDS - start)) "$name"
+		tail -n 40 "$out/$name.log" | sed 's/^/     | /'
+	fi
+	return "$rc"
+}
+
+finish_serial() {
+	local count=${#exec_order[@]} pos idx rc
+	for ((pos=0; pos<count; pos++)); do
+		idx=${exec_order[$pos]}
+		rc=0
+		run_serial_index "$idx" || rc=$?
+		if ! $keep_going && is_failure_rc "$rc"; then
+			stopped_early=true
+			cancelled=$((count - pos - 1))
+			break
+		fi
+	done
 }
 
 run_parallel_suite() { # run_parallel_suite <index>
@@ -161,6 +244,9 @@ run_parallel_suite() { # run_parallel_suite <index>
 	local elapsed=$((SECONDS - start))
 	printf '%s %s\n' "$rc" "$elapsed" > "$out/.parallel/$index.result.tmp"
 	mv "$out/.parallel/$index.result.tmp" "$out/.parallel/$index.result"
+	if is_failure_rc "$rc"; then
+		: > "$out/.parallel/.failed"
+	fi
 	case $rc in
 	0) printf 'PASS %3ds  %s\n' "$elapsed" "$name" ;;
 	77) printf 'SKIP %3ds  %s\n' "$elapsed" "$name" ;;
@@ -174,22 +260,89 @@ wait_for_pool() { # wait for one running suite, preserving the manager's status
 }
 
 finish_parallel() {
-	local count=${#suite_names[@]} active=0 i rc elapsed name
-	for ((i=0; i<count; i++)); do
-		name=${suite_names[$i]}
+	local count=${#suite_names[@]} active=0 pos idx i rc elapsed name pid
+	local -A pid_to_idx=()
+	rm -f "$out/.parallel/.failed"
+	reap_done() {
+		local p
+		for p in "${!pid_to_idx[@]}"; do
+			if ! kill -0 "$p" 2>/dev/null; then
+				wait "$p" 2>/dev/null || true
+				unset "pid_to_idx[$p]"
+			fi
+		done
+		active=${#pid_to_idx[@]}
+	}
+	abort_pool() {
+		local p sidx sname
+		stopped_early=true
+		for p in "${!pid_to_idx[@]}"; do
+			kill_tree TERM "$p"
+		done
+		if (( ${#pid_to_idx[@]} )); then
+			sleep 0.2
+			for p in "${!pid_to_idx[@]}"; do
+				kill_tree KILL "$p"
+				wait "$p" 2>/dev/null || true
+				sidx=${pid_to_idx[$p]}
+				sname=${suite_names[$sidx]}
+				rm -rf "$out/scratch/$sname" "$out/suites/$sname"
+				unset "pid_to_idx[$p]"
+			done
+		fi
+		active=0
+	}
+	for ((pos=0; pos<count; pos++)); do
+		if ! $keep_going && [[ -f "$out/.parallel/.failed" ]]; then
+			abort_pool
+			break
+		fi
+		idx=${exec_order[$pos]}
+		name=${suite_names[$idx]}
 		if [[ " ${serial_suites[*]} " == *" $name "* ]]; then
-			while (( active )); do wait_for_pool; active=$((active - 1)); done
-			run_parallel_suite "$i"
+			while (( active )); do
+				wait_for_pool
+				reap_done
+				if ! $keep_going && [[ -f "$out/.parallel/.failed" ]]; then
+					abort_pool
+					break 2
+				fi
+			done
+			run_parallel_suite "$idx"
+			if ! $keep_going && [[ -f "$out/.parallel/.failed" ]]; then
+				stopped_early=true
+				break
+			fi
 			continue
 		fi
-		while (( active >= jobs )); do wait_for_pool; active=$((active - 1)); done
-		run_parallel_suite "$i" &
-		active=$((active + 1))
+		while (( active >= jobs )); do
+			wait_for_pool
+			reap_done
+			if ! $keep_going && [[ -f "$out/.parallel/.failed" ]]; then
+				abort_pool
+				break 2
+			fi
+		done
+		run_parallel_suite "$idx" &
+		pid=$!
+		pid_to_idx[$pid]=$idx
+		active=${#pid_to_idx[@]}
 	done
-	while (( active )); do wait_for_pool; active=$((active - 1)); done
+	while (( active )); do
+		wait_for_pool
+		reap_done
+		if ! $keep_going && [[ -f "$out/.parallel/.failed" ]]; then
+			abort_pool
+			break
+		fi
+	done
 
 	for ((i=0; i<count; i++)); do
 		name=${suite_names[$i]}
+		if [[ ! -f "$out/.parallel/$i.result" ]]; then
+			cancelled=$((cancelled + 1))
+			continue
+		fi
 		read -r rc elapsed < "$out/.parallel/$i.result"
 		case $rc in
 		0) passed=$((passed + 1)) ;;
@@ -200,9 +353,10 @@ finish_parallel() {
 }
 
 run() { # run <name> <command...>
+ if $use_allowlist && [[ -z ${allowed_suites[$1]:-} ]]; then return 0; fi
  if $list_only; then in_shard && printf '%s\n' "$1"; return; fi
  [[ -z $filter || $1 == *$filter* ]] && all_names+=("$1")
-	if (( jobs == 1 )); then run_serial "$@"; else register_suite "$@"; fi
+ register_suite "$@"
 }
 
 # Frontend code against a fake SDK: menus, settings, input, config, presets, widescreen, clips.
@@ -214,6 +368,7 @@ if [[ $filter == casefold ]]; then
 	run casefold bash tests/sd_paths/run_casefold.sh bash tests/sd_paths/run.sh
 fi
 run ps1-save-move bash tests/sd_paths/ps1_move.sh
+run ps1-disc-serial bash tests/ps1_disc_serial/run.sh
 run gen-tx bash tests/gen_tx/run.sh --quick   # the second-cut pass: tests/gen_tx/run.sh with no argument
 run owner-state bash tests/owner_state/check.sh   # the low-level owner readers are used only by the owner-state module
 run first-start bash tests/first_start/run.sh   # NES and Game Boy make a first Play's folder behind the loading card
@@ -261,6 +416,7 @@ run play-panel       bash tests/play_panel/run.sh
 run ps1-pad          bash tests/ps1_pad/run.sh
 run disc-timing      python3 tests/disc_timing/check.py
 run disc-thread      python3 tests/disc_timing/thread.py
+run ps1-frame-pace  bash tests/ps1_frame_pace/run.sh
 run chd-read         bash tests/chd_read/run.sh
 run cdrom-seek       sh tests/cdrom_seek/run.sh
 run ps1-messages     python3 tests/ps1_messages/check.py
@@ -282,6 +438,8 @@ run loose-header-guard python3 tools/architecture/loose-header-guard.py --self-t
 run ownership-guard  python3 tools/architecture/ownership-guard.py --strict
 run include-graph    python3 tests/include_graph/check.py
 run ownership-guard-controls python3 tests/ownership/check.py
+run system-ui-guard    python3 tools/architecture/system-ui-guard.py
+run menu-conformance   python3 tools/architecture/menu-conformance.py
 run arch-gates       python3 tests/arch_gates/check.py
 run trunk-gate       bash tests/trunk_gate/run.sh
 run main-lifecycle python3 tests/main_lifecycle/check.py
@@ -338,24 +496,36 @@ run gba-alternation bash -c 'cc -O2 -std=c11 -Wall -Wextra -Werror -fsanitize=ad
 run gba-upload       bash tests/gba_upload/run.sh
 run gba-upload-arm   bash tests/gba_upload/arm.sh
 run gba-emit-calls   python3 tests/gba_emit/call_relocations.py
+run gba-block        python3 tests/gba_block/run.py
 run gba-indexed      bash tests/gba_indexed/run.sh
 run gba-journal      bash tests/gba_journal/run.sh
 run gba-layers       bash -c 'cc -O2 -std=c11 -Wall -Wextra -Werror tests/gba_layers/check.c -o "$0/gba-layers" && "$0/gba-layers"' "$out"
 run gba-bitmap       bash tests/gba_bitmap/run.sh
 run gba-bitmap-effects bash tests/gba_bitmap_effects/run.sh
+run gba-bitmap-arm  bash tests/gba_bitmap_effects/arm.sh
 run gba-brightness   bash tests/gba_brightness/run.sh
 run gba-blend        python3 tests/gba_blend/check.py
+run gba-sound        bash tests/gba_sound/run.sh
+run gba-video-arm    bash tests/gba_video_arm/run.sh
 run gba-jit          python3 tests/gba/jit.py
 run gba-prefetch     python3 tests/gba/prefetch.py
 run gba-vram-smc     python3 tests/gba/vram-smc.py
 run gba-ram-stores   python3 tests/gba_dispatch/ram-stores.py
 run gba-ctr-jit      python3 tests/gba_dispatch/ctr-arena.py
+run gba-ctr-sync     python3 tests/gba_dispatch/ctr-cache-sync.py
 run gba-cache-replay python3 tests/gba_dispatch/cache-replay.py
+run gba-stable-jit python3 tests/gba_dispatch/stable-jit.py --arm --retain
 run gba-dispatch-guard python3 tests/gba_dispatch/dispatch-guard.py
 run gba-exit-failure python3 tests/gba_dispatch/exit-failure.py
 run gba-range        python3 tests/gba_dispatch/range.py
+run gba-range-growth python3 tests/gba_dispatch/range.py --ram-growth
 run gba-burst        python3 tests/gba_dispatch/burst.py
 run gba-state-timing python3 tests/gba_dispatch/state-timing.py
+run gba-scheduler    python3 tests/gba_dispatch/scheduler.py
+run gba-self-branch  python3 tests/gba_dispatch/self-branch.py
+run gba-imm-split    python3 tests/gba_emit/imm_split.py
+run gba-mixer-arm    bash tests/gba_native_mixer/oracle.sh
+run gba-mixer-sites  bash -c 'cc -O2 -no-pie -fsanitize=address,undefined -DBB_GBA_MIXER_ARM_HOST -Isystems/gba tests/gba_native_mixer/discovery.c systems/gba/gba_native_mixer.c systems/gba/gba_mixer_switch.c -o "$TMPDIR/gba-mixer-sites" && "$TMPDIR/gba-mixer-sites"'
 run gba-sram-timing  python3 tests/gba_dispatch/sram-timing.py
 run gba-state-bios python3 tests/gba_state_bios/run.py
 run gba-state-exact python3 tests/gba_state_exact/run.py
@@ -408,6 +578,7 @@ run gb-layer3d-off   bash tests/gb_layer3d_off/run.sh
 run gb-stat-oam-edge bash tests/gb_stat_oam_edge/run.sh
 run gb-cgb-pcm       bash tests/gb_pcm/run.sh
 run credits          python3 tests/bb_credits/check.py
+run gb-covers        python3 tests/gb_covers/run.py
 run gba-covers       bash tests/gba_covers/run.sh
 run gba-library      python3 tests/gba_library/run.py
 run frontend-ui      env PSX3D_MOCKUPS="$out/mockups" bash tests/app/host/run.sh
@@ -428,7 +599,7 @@ run room-walls       bash -c '
   cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/room/walls.c app/ui/room_board.c app/ui/room_bbr.c -lm -o "$0/room-walls" && "$0/room-walls"
   python3 - "$0/room_board_scan.inc" <<'\''PY'\''
 from pathlib import Path; import sys
-s = Path("app/ui/room_walls.c").read_text()
+s = Path("app/ui/room_walls_scan.c").read_text()
 start = s.index("typedef struct {\n#if BB_PS1_FOLDERS")
 Path(sys.argv[1]).write_text(s[start:])
 PY
@@ -448,14 +619,19 @@ run widescreen       bash tests/widescreen/run.sh
 run presets          bash tests/presets/run.sh
 run data-pack-runtime bash tests/app/datapack/run.sh
 run heap-split      bash -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Iinclude/breadbox tests/heap_split/check.c -o "$0/heap-split" && "$0/heap-split"' "$out"
+run memory-budgets  python3 tests/memory_budgets/check.py
 run statsview        bash -c 'cc -std=c99 -Wall -Wno-unused-parameter -Wno-unused-function -fsanitize=address,undefined -g -Itests/app/host/skip -Iinclude/breadbox tests/statsview/check.c -o "$0/statsview" && "$0/statsview" > /dev/null' "$out"
 run stereo-flat     bash -c 'cc -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/stereo/flat.c systems/ps1/gpustereo_core.c -lm -o "$0/stereo-flat" && "$0/stereo-flat"' "$out"
 run stereo-exact    bash -c 'cc -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -g -Iapp/ui -Iinclude/breadbox -Iplatform/3ds tests/stereo/exact.c systems/ps1/gpustereo_core.c -lm -o "$0/stereo-exact" && "$0/stereo-exact"' "$out"
 run audio-resampler  bash -c 'cc -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -g tests/audio_resample_test.c platform/3ds/audio_resample.c platform/3ds/audio_tsm.c -lm -o "$0/audio-resampler" && "$0/audio-resampler"' "$out"
 run audio-capture    bash -c 'cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Wno-format -Wno-pointer-to-int-cast -fsanitize=address,undefined -g -Itests/app/host/skip -Iinclude/breadbox -Iplatform/3ds tests/audio_capture/check.c platform/3ds/audio_resample.c platform/3ds/audio_tsm.c -lm -o "$0/audio-capture" && "$0/audio-capture"' "$out"
+run audio-reserve    bash -c 'cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Wno-format -Wno-pointer-to-int-cast -fsanitize=address,undefined -g -Itests/app/host/skip -Iinclude/breadbox -Iplatform/3ds tests/audio_reserve/check.c platform/3ds/audio_resample.c platform/3ds/audio_tsm.c -lm -o "$0/audio-reserve" && "$0/audio-reserve"' "$out"
 run oldmode-switch  bash -c 'cc -Wall -Wextra -Werror -Iinclude/breadbox tests/oldmode/check.c platform/3ds/bb_oldmode.c -o "$0/oldmode-switch" && "$0/oldmode-switch"' "$out"
-run gpu-movie-conversion-host python3 tests/mdec/check.py host
-run gpu-movie-conversion-arm  python3 tests/mdec/check.py arm
+run gpu-movie-conversion-host bash tests/mdec/run.sh host
+run gpu-movie-conversion-arm  bash tests/mdec/run.sh arm
+run vram-rows        bash tests/vram_rows/run.sh
+run gpu-movie-uploads bash -c 'cc -std=gnu11 -O1 -Wall -Wextra -fsanitize=address,undefined -fno-strict-aliasing -fno-pie -no-pie -g -DGPU_PICA -Iinclude/breadbox -Isystems/ps1 -Icore -Icore/include tests/movie/check.c -o "$0/gpu-movie-uploads" && "$0/gpu-movie-uploads"' "$out"
+run gpu-movie-session bash tests/movie/session.sh
 run gte-flagless     bash tests/gte_flagless/run.sh
 run gte-dpcs         bash tests/gte_dpcs/run.sh
 run input-replay     env BUILD_DIR="$out/clips" bash tools/input-replay/check.sh
@@ -464,6 +640,7 @@ run frameskip        bash tools/frameskip/check.sh
 run dev-server       bash tests/app/dev/run.sh
 run sd-throughput    bash tests/sd_bench/run.sh
 run covers           bash tests/app/covers/run.sh
+run covers-formats   bash tests/covers_formats/run.sh
 run nes-logo         bash tests/nes_logo/run.sh
 run boxart           bash tests/app/boxart/run.sh
 run library          bash tests/app/library/run.sh
@@ -491,14 +668,22 @@ run video-teardown   python3 tools/frontend-overhead/library_check.py
 run pica-atlas       bash tests/pica_atlas/run.sh
 run pica-decode      bash tests/pica_decode/run.sh
 run pica-pack        bash tests/pica_pack/run.sh
+run gpu-skipped-fill bash -c 'cc -O2 -std=gnu11 -DUSE_ASYNC_GPU -ffunction-sections -fdata-sections -Wl,--gc-sections -Icore/include -Icore/deps/libretro-common/include tests/core/skipped_fill.c -o "$0/skipped-fill" && "$0/skipped-fill"' "$out"
 run gpu-reference    env BUILD_DIR="$out/gpu" bash tools/gpu-compare/regress.sh
 run pica-layout      env PICA_LAYOUT_CHECK_OUT="$out/pica-layout" bash tools/pica-layout/check.sh
+run host-runner      python3 tests/host_runner/check.py
+run tier1-select     python3 tests/tier1_select/check.py
+run build-objdirs    python3 tests/build_objdirs/check.py
 
 $list_only && exit 0
 
-if (( jobs > 1 )); then
+build_exec_order
+if (( jobs == 1 )); then
+	finish_serial
+else
 	finish_parallel
 	for ((i=0; i<${#suite_names[@]}; i++)); do
+		[[ -f "$out/.parallel/$i.result" ]] || continue
 		name=${suite_names[$i]}
 		read -r rc _ < "$out/.parallel/$i.result"
 		if [[ $rc == 77 ]]; then
@@ -510,14 +695,19 @@ if (( jobs > 1 )); then
 fi
 
 echo
-# a shard is not a complete run either (its "filter" names the shard)
-python3 - "$out/summary.json" "$passed" "${#failed[@]}" "${#skipped[@]}" "$filter${HOST_TEST_SHARD:+ shard $HOST_TEST_SHARD}" "${all_names[@]}" <<'PYCODE'
+# a shard, custom suites-file, or fail-fast early stop is not a complete run either
+incomplete="$filter${HOST_TEST_SHARD:+ shard $HOST_TEST_SHARD}${suites_file:+ suites-file}$($stopped_early && echo ' fail-fast')"
+python3 - "$out/summary.json" "$passed" "${#failed[@]}" "${#skipped[@]}" "$incomplete" "${all_names[@]}" <<'PYCODE'
 import json, sys
 with open(sys.argv[1], 'w') as f:
  json.dump(dict(passed=int(sys.argv[2]), failed=int(sys.argv[3]), skipped=int(sys.argv[4]),
                 complete=not sys.argv[5], suites=sys.argv[6:]), f)
 PYCODE
-echo "$passed passed, ${#failed[@]} failed, ${#skipped[@]} skipped (logs: $out)"
+if $stopped_early; then
+	echo "$passed passed, ${#failed[@]} failed, ${#skipped[@]} skipped, $cancelled cancelled (stopped at first failure; rerun with --keep-going for the full list) (logs: $out)"
+else
+	echo "$passed passed, ${#failed[@]} failed, ${#skipped[@]} skipped (logs: $out)"
+fi
 (( passed + ${#failed[@]} + ${#skipped[@]} )) || { echo "no host test group matches '$filter'" >&2; exit 2; }
 if [[ ${#failed[@]} -ne 0 ]]; then
 	printf 'failed:'

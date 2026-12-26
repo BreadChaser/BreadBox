@@ -39,6 +39,12 @@ ifeq ($(HAVE_DYNAREC), 1)
     SOURCES_ASM += $(CORE_DIR)/x86/x86_stub.S
   else ifeq ($(CPU_ARCH), arm)
     SOURCES_ASM += $(CORE_DIR)/arm/arm_stub.S
+    ifeq ($(platform), ctr)
+      SOURCES_ASM += $(CORE_DIR)/arm/gba_video_arm.S
+    else ifeq ($(BB_GBA_RELAYOUT_TEST), 1)
+      CFLAGS += -DBB_GBA_RELAYOUT_TEST
+      SOURCES_ASM += $(CORE_DIR)/arm/gba_video_arm.S
+    endif
   else ifeq ($(CPU_ARCH), arm64)
     SOURCES_ASM += $(CORE_DIR)/arm/arm64_stub.S
   else ifeq ($(CPU_ARCH), mips)

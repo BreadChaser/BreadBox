@@ -53,3 +53,21 @@
   the C versions stay linked (`gte_colour_c_nf`). In the pinned hot section `.bb_hot.text.gte` / `.bb_hot.rodata.gte` (placed at their measured addresses by
   systems/gba/core-text.ld and tools/build/system-linker.py, pinned in tools/layout/data-pins.json "hot").
   Regression coverage: `tests/gte_dpcs/colour.c`, `tests/core/gte_sequences.c`.
+- `plugins/gpulib/gpu.c`: skipped lists execute GP0(02h) fills outside the
+  scanout and drawing rectangles immediately. Replacing these texture clears
+  with a later pending fill left old letters in Symphony of the Night.
+  Regression coverage: `tests/core/skipped_fill.c`.
+- `new_dynarec/assem_arm.c`, `new_dynarec.c`: three stubs reserved less room
+  (20 and 24 bytes) than their code takes, so a literal could end up out of
+  reach and its load became another instruction. Upstream has the same numbers.
+  The room now follows from the code, builds with asserts check it at every
+  `literal_pool()` call, and a block with a literal out of reach is compiled
+  again with its literals close to their loads. Regression coverage: `tests/core/block_edges.c`.
+- `libpcsxcore/mdec.c`, `libpcsxcore/mdec_arm.S`: on ARMv6 the movie decoder's
+  inverse transform and 24-bit colour output are ARM versions with the same
+  results; the C versions stay for other processors. They share the address
+  room the C versions had (`systems/ps1/core-text.ld`).
+  Regression coverage: `tests/mdec/`.
+- `plugins/gpu_pica/pica_drawn_state.h`: the renderer's variables that the
+  frontend reads, declared once and never const (they change); `gpu_pica.c`
+  includes it, so a declaration that no longer fits fails the build.

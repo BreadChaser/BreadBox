@@ -593,6 +593,15 @@ CFLAGS += -DBBGBA_TIMING
 endif
 CFLAGS += $(DEFINES) $(COMMON_DEFINES) $(EXTRA_CFLAGS)
 
+# The application and resident core must see the same trial switches. Track
+# them independently of the app's object directory for incremental builds.
+gba_trial_flags := $(filter -DBB_GBA_TRIAL_%,$(EXTRA_DEFS))
+ifeq ($(platform), ctr)
+include $(CORE_DIR)/../systems/gba/speed.mk
+gba_trial_flags += $(gba_speed_flags)
+endif
+CFLAGS += $(gba_trial_flags)
+
 ifeq ($(FRONTEND_SUPPORTS_RGB565), 1)
 	CFLAGS += -DFRONTEND_SUPPORTS_RGB565
 endif
@@ -625,6 +634,13 @@ ${LIBRARY_NAME}_FILES = $(SOURCES_C) $(SOURCES_ASM) $(SOURCES_CC)
 include $(THEOS_MAKE_PATH)/library.mk
 else
 all: $(TARGET)
+
+ifneq ($(filter -DBREADBOX_ARENA,$(EXTRA_CFLAGS)),)
+.PHONY: gba-trial-flags-force
+$(CURDIR)/.gba-trial-flags: gba-trial-flags-force
+	@printf '%s\n' '$(gba_trial_flags)' | cmp -s - $@ || printf '%s\n' '$(gba_trial_flags)' > $@
+$(filter %/cpu_threaded.o %/main.o %/serial.o %/video.o %/3ds_cache_utils.o %/arm_stub.o,$(OBJECTS)): $(CURDIR)/.gba-trial-flags
+endif
 
 # Linking with gcc on purpose, we do not use any libstdc++ dependencies at all, only libc is required.
 

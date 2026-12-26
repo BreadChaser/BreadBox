@@ -21,6 +21,17 @@
 #define LOOKUP_TRIES 3        /* AM lookups per session; after that the answer stays unknown */
 #define LOOKUP_SPACING 60     /* label draws between lookups (about a second of a screen showing it) */
 
+/* The title number of BB_VERSION. A hotfix's fourth part counts up from its patch release (0.9.6.1 = 0.9.6 + 1,
+ * tools/build/title-version.py), where test numbers also live: only this build's own number is its release. */
+static PSX3D_COLD unsigned own_release(void)
+{
+	unsigned major = 0, minor = 0, patch = 0, hotfix = 0;
+	if (sscanf(BB_VERSION, "%u.%u.%u.%u", &major, &minor, &patch, &hotfix) < 3)
+		return BB_TITLE_VERSION_INVALID;
+	unsigned value = bb_title_version_encode(major, minor, patch);
+	return value == BB_TITLE_VERSION_INVALID ? value : value + hotfix;
+}
+
 /* 1: *value is the installed title number; 0: the lookup failed; -1: no installed title (a .3dsx). */
 static PSX3D_COLD int installed_title(unsigned *value)
 {
@@ -43,13 +54,10 @@ static PSX3D_COLD int installed_title(unsigned *value)
 	 * "fail1:N" (the first fails, later ones find N). Unset: the release of BB_VERSION is installed. */
 	static unsigned calls;
 	const char *title = getenv("BB_TEST_TITLE_VERSION");
-	unsigned major = 0, minor = 0, patch = 0;
 	calls++;
 	if (!title) {
-		if (sscanf(BB_VERSION, "%u.%u.%u", &major, &minor, &patch) != 3)
-			return -1;
-		*value = bb_title_version_encode(major, minor, patch);
-		return 1;
+		*value = own_release();
+		return *value == BB_TITLE_VERSION_INVALID ? -1 : 1;
 	}
 	if (!strcmp(title, "none"))
 		return -1;
@@ -82,9 +90,9 @@ static PSX3D_COLD void look_up(bool force)
 			bb_title_version_text(label, sizeof(label), value);
 		else   /* the retired pre-0.9.0 test series: the bare number fits every place a version is shown */
 			snprintf(label, sizeof(label), "%u", value);
-		test_build = !known || test;
-		release_state = !test_build && sscanf(BB_VERSION, "%u.%u.%u", &major, &minor, &patch) == 3 &&
-			value == bb_title_version_encode(major, minor, patch);
+		bool own = known && value == own_release();
+		test_build = !known || (test && !own);
+		release_state = own;
 	} else {
 		tries++;   /* the label stays the test label; What's new decides nothing */
 	}
@@ -124,9 +132,8 @@ PSX3D_COLD bool bb_app_release_installed(void)
 
 BB_MENU_CODE unsigned bb_app_data_version(void)
 {
-	unsigned value = 0, major, minor, patch;
+	unsigned value = 0;
 	if (installed_title(&value) >= 0) return value;
-	if (sscanf(BB_VERSION, "%u.%u.%u", &major, &minor, &patch) != 3) return 0;
-	value = bb_title_version_encode(major, minor, patch);
+	value = own_release();
 	return value == BB_TITLE_VERSION_INVALID ? 0 : value;
 }

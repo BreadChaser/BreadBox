@@ -40,3 +40,11 @@ ifeq ($(BB_EXPERIMENTAL_SNES),1)
 SYSTEMS += snes
 export BB_SNES_EMULATOR_TEST
 endif
+
+# Experimental Nintendo DS (clean-room GPL-2.0-or-later engine, systems/nds/PROVENANCE.md);
+# excluded from default and shipping builds. Built as loadable core romfs:/cores/nds.bin.
+BB_EXPERIMENTAL_NDS ?= 0
+ifeq ($(BB_EXPERIMENTAL_NDS),1)
+SYSTEMS += nds
+export BB_NDS_EMULATOR_TEST
+endif

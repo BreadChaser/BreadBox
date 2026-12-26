@@ -6,6 +6,7 @@
 #include "covers.h"
 #include "covers_match.h"
 #include "shelf_color_cache.h"
+#include "shelf_workers.h"
 
 // Box colours by game identity (system + key). Learnt from the small covers a box a frame, they are kept across
 // rebuilds (a library publication makes the boxes again) and come back from the kept boxes after a game, also when
@@ -106,51 +107,63 @@ BB_MENU_CODE void shelf_colors_keep(const shelf_view *view, shelf_box *boxes, in
  kept.nboxes = nboxes;
  kept.generation = generation;
  kept.games = kept.saved ? boxes_games(view, boxes, nboxes, true) : 0;
+ bb_shelf_colors_kept_save(kept.saved, kept.nboxes, kept.nrows, kept.generation, kept.games);
  if (kept.saved) shelf_colors_covers_changed(boxes, nboxes);
  save_colors = shelf_color_cache_capture(boxes, kept.saved ? nboxes : 0) && capture_colors;
  capture_colors = false;
 }
 
-// Owned worker snapshot: only the main thread installs it into the shelf.
-static struct { int done, n; bool read, discard; unsigned failures; u64 retry_at; box_color *data; } restore BB_LATE_BSS;
-static BB_MENU_CODE void restore_read(void *unused)
+// Owned worker snapshot lives in app (shelf_home_stub.c); only the main thread installs it into the shelf.
+static struct { bool read, discard; unsigned failures; u64 retry_at; } restore BB_LATE_BSS;
+static int restore_done BB_LATE_BSS;
+static int restore_n BB_LATE_BSS;
+static box_color *restore_data BB_LATE_BSS;
+static BB_MENU_CODE void restore_poll(void)
 {
- (void)unused;
+ if (restore_done != 1) return;
+ void *data = NULL;
  int n = 0;
- box_color *data = bb_index_cancelled() ? NULL : shelf_color_cache_read(&n);
- if (bb_index_cancelled()) { free(data); data = NULL; n = 0; }
- restore.n = n;
- restore.data = data;
- __atomic_store_n(&restore.done, 2, __ATOMIC_RELEASE);
+ int st = bb_shelf_colors_restore_poll(&data, &n);
+ if (st == 2) {
+  restore_data = (box_color *)data;
+  restore_n = n;
+  restore_done = 2;
+ }
+}
+BB_MENU_CODE void shelf_colors_state_restore(void)
+{
+ bb_shelf_colors_kept_load(&kept.saved, &kept.nboxes, &kept.nrows, &kept.generation, &kept.games);
 }
 BB_MENU_CODE void shelf_restore_request(void)
 {
- if (!kept.saved || __atomic_load_n(&restore.done, __ATOMIC_ACQUIRE)) return;
- if (shelf_color_cache_take(&restore.data, &restore.n)) {
-  __atomic_store_n(&restore.done, 2, __ATOMIC_RELEASE);
+ restore_poll();
+ if (!kept.saved || restore_done) return;
+ if (shelf_color_cache_take(&restore_data, &restore_n)) {
+  restore_done = 2;
   return;
  }
  save_colors = false;
  if (restore.discard) { kept.saved = false; return; }
  u64 now = svcGetSystemTick();
  if (restore.retry_at && now < restore.retry_at) return;
- __atomic_store_n(&restore.done, 1, __ATOMIC_RELEASE);
- if (!bb_index_defer_visible(restore_read,NULL)) {
-  __atomic_store_n(&restore.done, 0, __ATOMIC_RELEASE);
+ restore_done = 1;
+ if (!bb_shelf_colors_defer_restore()) {
+  restore_done = 0;
   restore.retry_at = now + SYSCLOCK_ARM11 / 10;
   if (++restore.failures >= 3) kept.saved = false;
  } else { restore.failures = 0; restore.retry_at = 0; restore.read = false; }
 }
 BB_MENU_CODE bool shelf_colors_restore(const shelf_view *view, shelf_box *boxes, int nboxes, bool built, unsigned generation)
 {
- if (!kept.saved && !__atomic_load_n(&restore.done, __ATOMIC_ACQUIRE)) return false;
+ restore_poll();
+ if (!kept.saved && !restore_done) return false;
  shelf_restore_request();
- if(__atomic_load_n(&restore.done,__ATOMIC_ACQUIRE)!=2)return false;
- if(restore.discard){free(restore.data);restore.data=NULL;restore.discard=false;__atomic_store_n(&restore.done,0,__ATOMIC_RELEASE);return false;}
+ if(restore_done!=2)return false;
+ if(restore.discard){free(restore_data);restore_data=NULL;restore.discard=false;restore_done=0;return false;}
  // Their colours at once, by identity, also into a library published again meanwhile (build() keeps them);
  // the live catalog owns geometry, favorites, history and navigation.
- bool data=restore.data!=NULL;
- if(data){colors_join(restore.data,restore.n);free(restore.data);restore.data=NULL;}
+ bool data=restore_data!=NULL;
+ if(data){colors_join(restore_data,restore_n);free(restore_data);restore_data=NULL;}
  restore.read|=data;
  if(built && boxes)shelf_colors_apply(boxes,nboxes);
  bool match=kept.saved && kept.nrows==view->nrows && library_key()==kept.generation;
@@ -158,7 +171,7 @@ BB_MENU_CODE bool shelf_colors_restore(const shelf_view *view, shelf_box *boxes,
  if(match && restore.read && (!built || generation!=library_key()))return false;
  bool adopted=restore.read && match;
  restore.read=false;
- __atomic_store_n(&restore.done,0,__ATOMIC_RELEASE);
+ restore_done=0;
  kept.saved=false;
  if(adopted)log_printf("shelf: %d kept boxes published from worker (colors only, no relayout)\n",nboxes);
  return adopted;
@@ -168,13 +181,14 @@ BB_MENU_CODE void shelf_colors_forget(shelf_view *view, shelf_box *boxes, int nb
 {
  shelf_colors_release();
  for(int i=0;i<nboxes;i++){boxes[i].color=boxes[i].accent=0;boxes[i].nocover=boxes[i].logo=false;}
- save_colors=false;kept.saved=restore.read=false;restore.discard=__atomic_load_n(&restore.done,__ATOMIC_ACQUIRE)!=0;   // a kept-box read from before it is dropped
+ save_colors=false;kept.saved=restore.read=false;restore.discard=restore_done!=0;   // a kept-box read from before it is dropped
  view->layout++;
 }
 // Reveal the covered return once its kept colors are ready.
 BB_MENU_CODE bool shelf_colors_ready(bool built)
 {
- return !kept.saved || restore.read || (__atomic_load_n(&restore.done,__ATOMIC_ACQUIRE)==2 && !restore.data && built);
+ restore_poll();
+ return !kept.saved || restore.read || (restore_done==2 && !restore_data && built);
 }
 
 BB_MENU_CODE bool shelf_colors_catalog_matches(const shelf_view *view, const shelf_box *boxes, int nboxes, unsigned generation)
@@ -192,10 +206,11 @@ BB_MENU_CODE void shelf_colors_prepare_capture(bool capture, bool settled)
 BB_MENU_CODE void shelf_colors_cancel_restore(void)
 {
  // Index shutdown drains deferred jobs before the menu releases memory.
- free(restore.data);
- restore.data = NULL;
+ bb_shelf_colors_restore_cancel();
+ free(restore_data);
+ restore_data = NULL;
  restore.read = restore.discard = false;
- __atomic_store_n(&restore.done, 0, __ATOMIC_RELEASE);
+ restore_done = 0;
  restore.failures = 0;
  restore.retry_at = 0;
 }
@@ -211,5 +226,6 @@ BB_MENU_CODE void shelf_colors_queue_save(void)
 {
  if (!save_colors) return;
  save_colors = false;
- shelf_color_cache_queue(colors.v, colors.n, settled_colors);
+ // The v1 disk cache is optional. Keep all colours live and write a compatible subset.
+ shelf_color_cache_queue(colors.v, colors.n < SHELF_CACHE_MAX ? colors.n : SHELF_CACHE_MAX, settled_colors);
 }

@@ -21,12 +21,14 @@ from datetime import date
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tools/cheats'))
+sys.path.insert(0, str(REPO / 'tools/presets'))
 import nes_catalog
+import cover_presets
 
 MANIFEST_MAX = 4096
 SECTIONS_MAX = 8
 SECTION_CAP = {'cheats-ps1': 4 << 20, 'cheats-gba': 4 << 20, 'cheats-gb': 4 << 20,
-               'cheats-nes': 1 << 20, 'game-settings': 512 << 10}
+               'cheats-nes': 1 << 20, 'game-settings': 512 << 10, 'cover-presets': 1 << 20}
 OTHER_CAP = 1 << 20
 PACK_TOTAL_MAX = 8 << 20
 CHEAT_FORMAT = 3                      # BBCH version, app/ui/bb_cheatdb.c
@@ -36,6 +38,7 @@ CHEAT_BLOCK_MAX = 64 << 10            # BB_CHEATDB_MAX_BLOCK
 CHEAT_BLOCKS_MAX = 4096               # BB_CHEATDB_MAX_BLOCKS
 CHEAT_DESC_MAX = 255
 SETTINGS_FORMAT = 1                   # "PSX3D-PRESETS 1" archive, app/services/datapack_files.c
+COVER_PRESETS_FORMAT = 1              # "BBCP" box-art presets, tools/presets/cover_presets.py
 SETTINGS_FILES_MAX = 256
 SETTINGS_FILE_MAX = 512 * 255
 SETTINGS_VERSION_FILE = 'VERSION'
@@ -204,6 +207,8 @@ def parse_manifest(raw):
             raise Bad('manifest: file name %r not allowed (lower case letters, digits . _ - only, no path)' % (file,))
         if name == 'cheats-nes' and file != 'cheats-nes.bbc':
             raise Bad('cheats-nes: file name must be cheats-nes.bbc')
+        if name == 'cover-presets' and file != 'cover-presets.bbcp':
+            raise Bad('cover-presets: file name must be cover-presets.bbcp')
         if file in files:
             raise Bad('manifest: file %s used twice' % file)
         files.add(file)
@@ -389,6 +394,19 @@ def check_settings(data, section):
             raise Bad("game-settings: the app's preset parser refused the archive" + (': ' + why if why else ''))
 
 
+# ---------------------------------------------------------------- cover presets (BBCP 1)
+def check_cover_presets(data):
+    """cover_presets.parse_bbcp's rules (tools/presets/cover_presets.py): header, CRC-32, sorted unique keys, valid
+    normalized crop/cutout coordinates 0..1000, x0 < x1, y0 < y1, reserved flag bits clear, and the 1 MiB cap."""
+    try:
+        records = cover_presets.parse_bbcp(data)
+    except cover_presets.BadPack as e:
+        raise Bad('cover-presets: ' + str(e))
+    for i, rec in enumerate(records):
+        for p in cover_presets.check_record(rec):
+            raise Bad('cover-presets: record %d: %s' % (i, p))
+
+
 @lru_cache(maxsize=1)
 def preset_checker():
     folder = TemporaryDirectory(prefix='breadbox-preset-check-')
@@ -456,6 +474,10 @@ def validate(folder, newer_than=None):
                 if s['format'] != SETTINGS_FORMAT:
                     raise Bad('game-settings: format %d is not %d' % (s['format'], SETTINGS_FORMAT))
                 check_settings(data, s)
+            elif s['name'] == 'cover-presets':
+                if s['format'] != COVER_PRESETS_FORMAT:
+                    raise Bad('cover-presets: format %d is not %d' % (s['format'], COVER_PRESETS_FORMAT))
+                check_cover_presets(data)
         except Bad as e:
             problems.append(str(e))
     for f in sorted(os.listdir(folder)):

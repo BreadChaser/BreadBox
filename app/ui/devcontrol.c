@@ -8,6 +8,7 @@
 #include "ht_trace.h"
 #include "room.h"
 #include "devnet.h"
+#include "devtools.h"
 #include <3ds.h>
 #include <string.h>
 #include <strings.h>
@@ -69,6 +70,38 @@ static bool exiting, load_pending, change, running, state_failed, command_loadin
 static bool remote_game;
 static bool batch_active, batch_shot;
 static int ui_request;
+#include "cold_code.h"
+static char search_text[193] BB_LATE_BSS;
+static bool search_pending BB_LATE_BSS;
+BB_MENU_CODE const char *dev_search_text(void)
+{
+ if (!search_pending) return NULL;
+ search_pending = false;
+ return search_text;
+}
+
+// Test the Collection hold without changing game input or the system keyboard.
+static u64 rescan_until BB_LATE_BSS;
+BB_MENU_CODE bool dev_collection_rescan_held(void)
+{
+ return rescan_until && osGetTime()<rescan_until;
+}
+
+static BB_MENU_CODE bool search_command(const char *command, const char *args, bool playing)
+{
+ static const char name[] BB_MENU_CONST = "search-text";
+ static const char hold[] BB_MENU_CONST = "collection-hold-y";
+ if (!playing && !strcmp(command, hold)) {
+  rescan_until=osGetTime()+2000;
+  dev_reply("{\"ok\":true}");
+  return true;
+ }
+ if (playing || strcmp(command, name) || !*args || strlen(args) >= sizeof(search_text)) return false;
+ strcpy(search_text, args);
+ search_pending = true;
+ dev_reply("{\"ok\":true}");
+ return true;
+}
 int dev_ui_slot;
 int dev_ui_pending(void) { return ui_request; }
 int dev_ui_take(void) { int request = ui_request; ui_request = DEV_UI_NONE; return request; }
@@ -215,6 +248,33 @@ static bool clip_command(const char *command, const char *args, bool playing)
     } else error_reply("record on|off (library) or record start (game)");
     return true;
 }
+#ifndef BB_BUILD_REV_PATH
+#define BB_BUILD_REV_PATH "romfs:/build-rev.txt"
+#endif
+static void dev_build_id_from(const char *path, char *out, size_t cap)
+{
+	FILE *f = path ? fopen(path, "rb") : NULL;
+	if (f) {
+		char rev[48];
+		size_t n = fread(rev, 1, sizeof(rev) - 1, f);
+		fclose(f);
+		rev[n] = '\0';
+		while (n > 0 && (rev[n - 1] == '\n' || rev[n - 1] == '\r' || rev[n - 1] == ' ' || rev[n - 1] == '\t'))
+			rev[--n] = '\0';
+		if (n > 0) {
+			snprintf(out, cap, "breadbox-%s-%s", BB_VERSION, rev);
+			return;
+		}
+	}
+	snprintf(out, cap, "%s", BB_BUILD);
+}
+static const char *dev_build_id(void)
+{
+	static char cached[80];
+	if (!cached[0])
+		dev_build_id_from(BB_BUILD_REV_PATH, cached, sizeof(cached));
+	return cached;
+}
 static void publish_status(void)
 {
 	if (!dev_remote)
@@ -238,7 +298,7 @@ static void publish_status(void)
 	        running && !strcmp(opt("pcsx_rearmed_gpu_thread_rendering"), "enabled") ? "true" : "false",
 	        sw_nosputhread ? "true" : "false");
 	p += strlen(p);
-	p += sprintf(p, ",\"build\":\"%s\",\"rtfs\":false,\"ff\":%s,\"frontend\":true,\"floataudio\":false", BB_BUILD, sw_ff ? "true" : "false");
+	p += sprintf(p, ",\"build\":\"%s\",\"rtfs\":false,\"ff\":%s,\"frontend\":true,\"floataudio\":false", dev_build_id(), sw_ff ? "true" : "false");
 	p += sprintf(p, ",\"auto_floor\":%d,\"defaults\":%d", game_auto_floor(), defaults_version());
 #ifdef BB_OLDMODE
 	p += bb_oldmode_status(p, sizeof(settings) - (size_t)(p - settings));
@@ -264,7 +324,7 @@ static void publish_status(void)
 	sprintf(p, ",\"rtt\":\"%s\",\"free_heap\":%u,\"free_heap_available\":%u,\"free_linear\":%u",
 	        sw_gldbg & PICA_DEBUG_RTT_OLD ? "old" : sw_gldbg & PICA_DEBUG_RTT_NEW ? "new" : "auto", heap_free(), heap_capacity(), linear_free());
 	snprintf(json, sizeof(json),
-	         "{\"ok\":true,\"session\":\"%s\",\"console\":\"%s\",\"uptime_s\":%.1f,\"mode\":\"%s\","
+	         "{\"ok\":true,\"pull_game\":1,\"session\":\"%s\",\"console\":\"%s\",\"uptime_s\":%.1f,\"mode\":\"%s\","
 	         "\"game\":\"%s\",\"state\":%d,\"renderer\":\"%s\",\"settings\":{%s},\"error\":\"%s\","
 	         "\"command_id\":%u,\"command_result\":\"%s\",\"bench\":{\"active\":%s,\"id\":\"%s\",\"run\":%d,"
 	         "\"runs\":%d,\"samples\":%u}}",
@@ -452,6 +512,29 @@ static void bench_file(void)
 	fclose(f);
 }
 
+/* SD paths keep underscores. Decode only the wire escape for spaces, in place if needed. */
+static void load_sd_path(char *dst, const char *src)
+{
+	for (; *src; src++) {
+		if (!strncmp(src, "%20", 3)) {
+			*dst++ = ' ';
+			src += 2;
+		} else
+			*dst++ = *src;
+	}
+	*dst = 0;
+}
+
+static void load_system_name(char *name)
+{
+	if (!strncmp(name, "sdmc:/", 6)) {
+		load_sd_path(name, name);
+		return;
+	}
+	for (char *p = name; *p; p++)
+		if (*p == '_') *p = ' ';
+}
+
 // Convert load's title/path prefix (spaces accepted) into the bench game= token.
 // The first key=value starts settings; underscores are the wire escape for spaces.
 static bool load_request(const char *args)
@@ -551,7 +634,7 @@ bool dev_tick(bool playing)
 			error_reply("only ui-key and shot on this screen");
 		} else if (clip_active && strcmp(command,"quit") && strcmp(command,"exit") && strcmp(command,"shot")) {
 			error_reply("clip active; quit to cancel before changing settings/UI");
-		} else if (ui_fixture_question(command,args) || ui_fixture_command(command,args)) { } else if (!strcmp(command, "ui-key")) {
+		} else if (search_command(command,args,playing) || ui_fixture_question(command,args) || ui_fixture_command(command,args)) { } else if (!strcmp(command, "ui-key")) {
 			if (batch_active || !(
                 (running && bb_session_system() && bb_session_system()->dev && bb_session_system()->dev->key && dev_ui_pending()==DEV_UI_NONE && bb_session_system()->dev->key(args,1)) ||
                 settings_ui_debug_key(args) || input_remote_key(args)))
@@ -643,7 +726,7 @@ bool dev_tick(bool playing)
                 else if(!requested_system->dev || !requested_system->dev->option || !requested_system->dev->option(word))valid=false;
                 p+=n;
             }
-            if(strncmp(title,"sdmc:/",6))for(char *p=title;*p;p++)if(*p=='_')*p=' ';
+            load_system_name(title);
             bool found=false;
             if(valid) {
                 if(!strncmp(title,"sdmc:/",6) && bb_system_for_path(title)==requested_system) {
@@ -898,16 +981,7 @@ bool dev_next_game(char *path, char *save, char *title)
 		snprintf(save, PATH_LEN, "%s", picked->cover_key);
 		snprintf(title, PATH_LEN, "%s", picked->title);
 	} else if (!strncmp(game, "sdmc:/", 6) && strlen(game) < PATH_LEN) {
-		// Literal paths keep underscores. Titles use underscore-for-space matching.
-		char *dst = path;
-		for (char *src = game; *src; src++) {
-			if (!strncmp(src, "%20", 3)) {
-				*dst++ = ' ';
-				src += 2;
-			} else
-				*dst++ = *src;
-		}
-		*dst = 0;
+		load_sd_path(path, game);
 		save[0] = 0;
 		snprintf(title, PATH_LEN, "%s", game + 6);
 	} else {

@@ -4,7 +4,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "statsview.h"
-#include "r15_chrome.h"
+#include "play_panel.h"
 #include "cold_code.h"
 #include <3ds.h>
 #include <citro2d.h>
@@ -146,25 +146,9 @@ void statsview_update(const statsview_sample *s)
 BB_MENU_CODE bool statsview_draw_corner(void)
 {
 	if (*fps_mode != 1) return false;
-	/* The cached brief starts with digits only after the first full sample.
-	 * Align to the screen edge opposite Pause, even with no mapped pads. */
+	/* The cached brief starts with digits only after the first full sample. */
 	if (brief[0] == ' ') return true;
-	/* Join the two cached prefixes on repaint, without formatting numbers.
-	 * Leave the same inset at the centre seam as at the outer pad edge. */
-	char number[32];
-	unsigned n = 0;
-	while (n < sizeof(number) - 3 && brief[n] >= '0' && brief[n] <= '9') {
-		number[n] = brief[n];
-		n++;
-	}
-	number[n++] = ' ';
-	number[n++] = ' ';
-	for (unsigned i = 0; n < sizeof(number) - 1 && speed_label[i] && speed_label[i] != ' '; i++)
-		number[n++] = speed_label[i];
-	number[n] = 0;
-	enum { width = (R15_PP_PAD_X1 - R15_PP_PAD_X0) / 2 - 2 * (R15_PP_FPS_INSET - R15_PP_EDGE) };
-	ui_text_pixels(theme_assets_body_font(), mirrored ? R15_PP_FPS_INSET : R15_SCREEN_W - R15_PP_FPS_INSET,
-		R15_PP_FPS_BASELINE, 15, 0, -width, g_game_palette.stripe[1], mirrored ? 0 : C2D_AlignRight, number);
+	play_panel_counter(brief, speed_label, mirrored);
 	return true;
 }
 

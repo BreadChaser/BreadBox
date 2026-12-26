@@ -39,8 +39,47 @@
 #pragma GCC diagnostic ignored "-Wunused-but-set-variable"
 #endif
 
+static u_int gte_norm NDRC_LATE_BSS;
+static void gte_norm_after_op(const void *handler);
+static int gte_ignores_opcode(const void *handler);
+static void emit_divide(int i, const struct regstat *i_regs);
+#ifdef PSX3D_SIM
+static int fuse_on(int bit);
+
+#else
+#define fuse_on(bit) 1
+#endif
+enum { FUSE_OVERFLOW, FUSE_SLT, FUSE_SMC, FUSE_GTE_ARG, FUSE_GTE_READ, FUSE_DIV, FUSE_CC, FUSE_PROBE, FUSE_RO, FUSE_GROUP, FUSE_XLAT, FUSE_COND, FUSE_SCHED, FUSE_HEAD, FUSE_STORE, FUSE_FLAGS, FUSE_HOIST, FUSE_UNALIGNED };
+
+/* The guest base whose host address HOST_TEMPREG still holds (group_arm.c). */
+static signed char xlat_held NDRC_LATE_BSS; // that register + 1
+static signed char xlat_spad NDRC_LATE_BSS;
+static u_int *xlat_seen NDRC_LATE_BSS; // code checked for writes to either so far
+
+static void xlat_forget(void)
+{
+  xlat_held = 0;
+}
+
+/* Code between two calls runs under a condition instead of always (fuse_arm.c,
+ * group_arm.c). */
+enum { COND_CS = 2, COND_CC = 3, COND_VS = 6, COND_AL = 14 };
+static u_int emit_cond_now NDRC_LATE_BSS; // condition + 1 (EQ is 0), 0: none
+static u_int *emit_cond_from NDRC_LATE_BSS;
+static void set_emit_cond(u_int cond);
+
 static u_int literals[1024][2];
 static int literalcount;
+#define LITERAL_REACH 4096 // of a load, from two instructions behind it
+static u_char literal_lost NDRC_LATE_BSS; // one is farther away: the block can't be used
+static u_char literals_early NDRC_LATE_BSS; // each call of literal_pool() writes them out
+#ifdef PSX3D_SIM // for tests/core/block_edges.c
+int ndrc_test_late_pool; // literals are written that many bytes too late
+u_int ndrc_test_lost;    // blocks that were compiled again for it
+static int literal_late;
+#else
+#define literal_late 0
+#endif
 
 void indirect_jump_indexed();
 void indirect_jump();
@@ -92,6 +131,8 @@ static void set_jump_target(void *addr, void *target_)
 {
   const u_int target = (u_int)target_;
   const u_char *ptr = addr;
+  if (target_ == out)
+    xlat_forget(); // another path joins here
   u_int *ptr2 = (u_int *)ptr;
   if(ptr[3]==0xe2) {
     assert((target-(u_int)ptr2-8)<1024);
@@ -275,12 +316,6 @@ static void emit_adds(int rs1,int rs2,int rt)
 }
 #define emit_adds_ptr emit_adds
 
-static void emit_adcs(int rs1,int rs2,int rt)
-{
-  assem_debug("adcs %s,%s,%s\n",regname[rt],regname[rs1],regname[rs2]);
-  output_w32(0xe0b00000|rd_rn_rm(rt,rs1,rs2));
-}
-
 static void emit_neg(int rs, int rt)
 {
   assem_debug("rsb %s,%s,#0\n",regname[rt],regname[rs]);
@@ -379,7 +414,15 @@ static void emit_loadreg(int r, int hr)
     //case LOREG: addr = &lo; break;
     case CCREG: addr = &cycle_count; break;
     case INVCP: addr = &invc_ptr; break;
-    case ROREG: addr = &ram_offset; break;
+    case ROREG: {
+      u_int armval;
+      if (genimm(ram_offset, &armval) && fuse_on(FUSE_RO)) {
+        emit_movimm(ram_offset, hr); // no load to wait for
+        return;
+      }
+      addr = &ram_offset;
+      break;
+    }
     case LDTMP: addr = (u_char *)&dynarec_local + LO_ldtmp; break;
     default:
       assert(r < 34);
@@ -1288,20 +1331,6 @@ static void emit_clz(int rs,int rt)
   output_w32(0xe16f0f10|rd_rn_rm(rt,0,rs));
 }
 
-static void emit_subcs(int rs1,int rs2,int rt)
-{
-  assem_debug("subcs %s,%s,%s\n",regname[rt],regname[rs1],regname[rs2]);
-  output_w32(0x20400000|rd_rn_rm(rt,rs1,rs2));
-}
-
-static void emit_shrcc_imm(int rs,u_int imm,int rt)
-{
-  assert(imm>0);
-  assert(imm<32);
-  assem_debug("lsrcc %s,%s,#%d\n",regname[rt],regname[rs],imm);
-  output_w32(0x31a00000|rd_rn_rm(rt,0,rs)|0x20|(imm<<7));
-}
-
 static void emit_shrne_imm(int rs,u_int imm,int rt)
 {
   assert(imm>0);
@@ -1316,12 +1345,6 @@ static void emit_negmi(int rs, int rt)
   output_w32(0x42600000|rd_rn_rm(rt,rs,0));
 }
 
-static void emit_negsmi(int rs, int rt)
-{
-  assem_debug("rsbsmi %s,%s,#0\n",regname[rt],regname[rs]);
-  output_w32(0x42700000|rd_rn_rm(rt,rs,0));
-}
-
 static void emit_bic_lsl(u_int rs1,u_int rs2,u_int shift,u_int rt)
 {
   assem_debug("bic %s,%s,%s lsl %s\n",regname[rt],regname[rs1],regname[rs2],regname[shift]);
@@ -1334,10 +1357,12 @@ static void emit_bic_lsr(u_int rs1,u_int rs2,u_int shift,u_int rt)
   output_w32(0xe1C00000|rd_rn_rm(rt,rs1,rs2)|0x30|(shift<<8));
 }
 
-static void emit_teq(int rs, int rt)
+static void emit_rsbsimm(int rs, int imm, int rt)
 {
-  assem_debug("teq %s,%s\n",regname[rs],regname[rt]);
-  output_w32(0xe1300000|rd_rn_rm(0,rs,rt));
+  u_int armval;
+  genimm_checked(imm,&armval);
+  assem_debug("rsbs %s,%s,#%d\n",regname[rt],regname[rs],imm);
+  output_w32(0xe2700000|rd_rn_rm(rt,rs,0)|armval);
 }
 
 static attr_unused void emit_rsbimm(int rs, int imm, int rt)
@@ -1390,12 +1415,12 @@ static void emit_ldrb_indexedsr12_reg(int base, int r, int rt)
   output_w32(0xe7d00000|rd_rn_rm(rt,base,r)|0x620);
 }
 
-static void emit_callne(const void *a_)
+static void emit_calleq(const void *a_)
 {
   int a = (int)a_;
-  assem_debug("blne %p\n", log_addr(a_));
+  assem_debug("bleq %p\n", log_addr(a_));
   u_int offset=genjmp(a);
-  output_w32(0x1b000000|offset);
+  output_w32(0x0b000000|offset);
 }
 
 // Used to preload hash table entries
@@ -1469,14 +1494,32 @@ static void restore_regs(u_int reglist)
 
 /* Stubs/epilogue */
 
+#ifndef NDEBUG
+static u_char *literal_room_from;
+static int literal_room_size;
+
+// What was emitted since the last call has to fit into the room it asked for.
+static void literal_room(int n)
+{
+  assert(!literalcount || !literal_room_size || out - literal_room_from <= literal_room_size);
+  literal_room_from = out;
+  literal_room_size = n;
+}
+#else
+#define literal_room(n) ((void)0)
+#endif
+
+// n: no less than the code that is emitted until the next call, 0: write them out
 static void literal_pool(int n)
 {
+  literal_room(n);
   if(!literalcount) return;
-  if(n) {
-    if((int)out-literals[0][0]<4096-n) return;
+  if(n && !literals_early) {
+    if((int)out-literals[0][0]<LITERAL_REACH-n+literal_late) return;
   }
   u_int *ptr;
   int i;
+  u_int *start = (u_int *)out;
   for(i=0;i<literalcount;i++)
   {
     u_int l_addr=(u_int)out;
@@ -1490,8 +1533,11 @@ static void literal_pool(int n)
     }
     ptr=(u_int *)literals[i][0];
     u_int offset=l_addr-(u_int)ptr-8;
-    assert(offset<4096);
     assert(!(offset&3));
+    if (unlikely(offset >= LITERAL_REACH)) {
+      literal_lost = 1;
+      offset = 0;
+    }
     *ptr|=offset;
     if(l_addr==(u_int)out) {
       literals[i][0]=l_addr; // remember for dupes
@@ -1499,18 +1545,36 @@ static void literal_pool(int n)
     }
   }
   literalcount=0;
+  if (cur_st) { // not the self test
+    if (cur_st->pool_count < ARRAY_SIZE(cur_st->pools)) {
+      cur_st->pools[cur_st->pool_count].start = start;
+      cur_st->pools[cur_st->pool_count].end = (u_int *)out;
+    }
+    cur_st->pool_count++;
+  }
+  literal_room(n); // from here
 }
 
 static void literal_pool_jumpover(int n)
 {
+  literal_room(n);
   if(!literalcount) return;
-  if(n) {
-    if((int)out-literals[0][0]<4096-n) return;
+  if(n && !literals_early) {
+    if((int)out-literals[0][0]<LITERAL_REACH-n+literal_late) return;
   }
   void *jaddr = out;
   emit_jmp(0);
   literal_pool(0);
   set_jump_target(jaddr, out);
+  literal_room(n);
+}
+
+// Is a literal out of reach, or will it be at the next call?
+static NDRC_HELPER int literals_lost(void)
+{
+  if (literalcount && (u_int)out - literals[0][0] >= LITERAL_REACH + 8)
+    literal_lost = 1;
+  return literal_lost;
 }
 
 // parsed by find_extjump_insn, check_extjump2
@@ -1831,7 +1895,7 @@ static void do_write_slow(struct compile_state *st, int i, const struct regstat 
       case STOREW_STUB: emit_str_dualindexed(temp2, rs, rt); break;
       default:          assert(0);
     }
-    do_store_smc_check(st, i, i_regs, reglist, rs);
+    do_store_smc_check(st, i, i_regs, reglist, rs, 0);
   }
   else {
     jmp2_cond = 1;
@@ -2135,8 +2199,11 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
           emit_far_call(shift ? gteMVMVA_part_sf1_arm : gteMVMVA_part_sf0_arm);
 #endif
         }
-        if (need_flags || need_ir)
+        if (need_flags || need_ir) {
           c2op_call_MACtoIR(lm, need_flags, fm_preset_r1); // r1 from gteMVMVA_part_*
+          handler = NULL;
+          gte_norm |= 0xe00;
+        }
         break;
       }
 #endif // HAVE_ARMV5
@@ -2208,7 +2275,8 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
 #endif
       default:
         c2op_prologue(st,c2op,i,i_regs,reglist);
-        emit_movimm(st->source[i],1); // opcode
+        if (!gte_ignores_opcode(handler) || !fuse_on(FUSE_GTE_ARG))
+          emit_movimm(st->source[i],1); // opcode
         //emit_writeword(1,&psxRegs.code);
         emit_far_call(handler);
         // PSX3D: the asm projections don't record depths for stereo; do it
@@ -2224,6 +2292,8 @@ static void c2op_assemble(struct compile_state *st, int i, const struct regstat 
 #endif
         break;
     }
+    if (handler)
+      gte_norm_after_op(handler);
     c2op_epilogue(c2op, reglist);
   }
 }
@@ -2274,7 +2344,9 @@ static void multdiv_assemble_arm(int i, const struct regstat *i_regs)
   //  case 0x19: MULTU
   //  case 0x1A: DIV
   //  case 0x1B: DIVU
-  if(dops[i].rs1&&dops[i].rs2)
+  if(dops[i].rs1&&dops[i].rs2&&(dops[i].opcode2&0x3e)==0x1a)
+    emit_divide(i, i_regs);
+  else if(dops[i].rs1&&dops[i].rs2)
   {
     switch (dops[i].opcode2)
     {
@@ -2302,84 +2374,6 @@ static void multdiv_assemble_arm(int i, const struct regstat *i_regs)
         assert(hi>=0);
         assert(lo>=0);
         emit_umull(m1,m2,hi,lo);
-      }
-      break;
-    case 0x1A: // DIV
-      {
-        signed char d1=get_reg(i_regs->regmap,dops[i].rs1);
-        signed char d2=get_reg(i_regs->regmap,dops[i].rs2);
-        signed char quotient=get_reg(i_regs->regmap,LOREG);
-        signed char remainder=get_reg(i_regs->regmap,HIREG);
-        void *jaddr_div0;
-        assert(d1>=0);
-        assert(d2>=0);
-        assert(quotient>=0);
-        assert(remainder>=0);
-        emit_movs(d1,remainder);
-        emit_movimm(0xffffffff,quotient);
-        emit_negmi(quotient,quotient); // .. quotient and ..
-        emit_negmi(remainder,remainder); // .. remainder for div0 case (will be negated back after jump)
-        emit_movs(d2,HOST_TEMPREG);
-        jaddr_div0 = out;
-        emit_jeq(0); // Division by zero
-        emit_negsmi(HOST_TEMPREG,HOST_TEMPREG);
-#ifdef HAVE_ARMV5
-        emit_clz(HOST_TEMPREG,quotient);
-        emit_shl(HOST_TEMPREG,quotient,HOST_TEMPREG);  // shifted divisor
-#else
-        emit_movimm(0,quotient);
-        emit_addpl_imm(quotient,1,quotient);
-        emit_lslpls_imm(HOST_TEMPREG,1,HOST_TEMPREG);
-        emit_jns(out-2*4);
-#endif
-        emit_orimm(quotient,1<<31,quotient);
-        emit_shr(quotient,quotient,quotient);
-        emit_cmp(remainder,HOST_TEMPREG);
-        emit_subcs(remainder,HOST_TEMPREG,remainder);
-        emit_adcs(quotient,quotient,quotient);
-        emit_shrimm(HOST_TEMPREG,1,HOST_TEMPREG);
-        emit_jcc(out-16); // -4
-        emit_teq(d1,d2);
-        emit_negmi(quotient,quotient);
-        set_jump_target(jaddr_div0, out);
-        emit_test(d1,d1);
-        emit_negmi(remainder,remainder);
-      }
-      break;
-    case 0x1B: // DIVU
-      {
-        signed char d1=get_reg(i_regs->regmap,dops[i].rs1); // dividend
-        signed char d2=get_reg(i_regs->regmap,dops[i].rs2); // divisor
-        signed char quotient=get_reg(i_regs->regmap,LOREG);
-        signed char remainder=get_reg(i_regs->regmap,HIREG);
-        void *jaddr_div0;
-        assert(d1>=0);
-        assert(d2>=0);
-        assert(quotient>=0);
-        assert(remainder>=0);
-        emit_mov(d1,remainder);
-        emit_movimm(0xffffffff,quotient); // div0 case
-        emit_test(d2,d2);
-        jaddr_div0 = out;
-        emit_jeq(0); // Division by zero
-#ifdef HAVE_ARMV5
-        emit_clz(d2,HOST_TEMPREG);
-        emit_movimm(1<<31,quotient);
-        emit_shl(d2,HOST_TEMPREG,d2);
-#else
-        emit_movimm(0,HOST_TEMPREG);
-        emit_addpl_imm(HOST_TEMPREG,1,HOST_TEMPREG);
-        emit_lslpls_imm(d2,1,d2);
-        emit_jns(out-2*4);
-        emit_movimm(1<<31,quotient);
-#endif
-        emit_shr(quotient,HOST_TEMPREG,quotient);
-        emit_cmp(remainder,d2);
-        emit_subcs(remainder,d2,remainder);
-        emit_adcs(quotient,quotient,quotient);
-        emit_shrcc_imm(d2,1,d2);
-        emit_jcc(out-16); // -4
-        set_jump_target(jaddr_div0, out);
       }
       break;
     }
@@ -2505,6 +2499,7 @@ static void arch_begin_block(void)
 {
   assert(literalcount == 0);
   literalcount = 0;
+  cur_st->pool_count = 0;
 }
 
 // vim:shiftwidth=2:expandtab

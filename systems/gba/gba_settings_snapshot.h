@@ -7,6 +7,7 @@ typedef struct {
  GbaSettings picture;
  gba_touch_config touch;
  unsigned picture_mask, touch_mask;
+ int dim;
 } gba_settings_values;
 typedef struct {
  gba_settings_values system, game;

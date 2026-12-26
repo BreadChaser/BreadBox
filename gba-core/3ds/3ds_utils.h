@@ -9,6 +9,7 @@ extern __attribute((weak)) unsigned int __ctr_svchax;
 
 void check_rosalina();
 void ctr_clear_cache(void);
+void ctr_invalidate_code_cache(void);
 
 void wait_for_input();
 #define DEBUG_HOLD() do{printf("%s@%s:%d.\n",__FUNCTION__, __FILE__, __LINE__);fflush(stdout);wait_for_input();}while(0)

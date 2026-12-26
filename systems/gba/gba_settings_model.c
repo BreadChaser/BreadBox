@@ -112,27 +112,27 @@ static __attribute__((noinline,optimize("Os"),section(".bb_menu.text.gba_may_cha
 static __attribute__((noinline,optimize("Os"),section(".bb_menu.text.gba_model_controls"))) bb_controls *model_controls(void)
 {
  if(context.running)return &bb_active_controls;
- return prelaunch() && pending?&pending->controls:&bindings;
+ return pending && adopted?&pending->controls:&bindings;
 }
 static __attribute__((noinline,optimize("Os"),section(".bb_menu.text.gba_rebuild_model"))) void rebuild_model(void)
 {
  count=0;
  for(int r=0;r<gba_setting_rows();r++)if(gba_setting_field(r)<=GBA_SET_BLEND)fields[count++]=gba_setting_field(r);
  control_descriptor_t d;if(control_describe("gba",5,g_new3ds,&d) && d.visible)fields[count++]=105;
- if(GBA_TOUCH_BUTTONS)   /* the on-screen buttons' rows: off in 1.0 (gba_touch.h) */
-  for(unsigned i=0;i<4;i++)if(control_describe("gba",i,g_new3ds,&d) && d.visible)fields[count++]=100+(int)i;
  if(!context.running)fields[count++]=200;
  if(g_new3ds)fields[count++]=GBA_SET_REWIND;
- if(gba_settings_solar_game)fields[count++]=GBA_SET_SOLAR;
+ if(context.game && gba_settings_solar_game)fields[count++]=GBA_SET_SOLAR;
  if(context.game && !context.running)fields[count++]=201;
  fields[count++]=300;   /* BIOS, last: its own Compatibility heading */
 }
+static bool gba_switch_scope(bool system);
 static __attribute__((noinline,section(".bb_menu.text.gba_settings_adopt"))) void adopt_settings(void)
 {
  adopted=true;
  if(pending->snapshot_read && bb_scope_can_write(pending->settings.system_read))
   gba_settings_snapshot_apply(&pending->settings,pending->ok);
  if(pending->ok){
+  if(context.scope_switch)*context.scope_switch=gba_switch_scope;
   gba_bios_choice_open(pending->identity);
   gba_settings_solar_game=pending->solar;
  }
@@ -145,9 +145,29 @@ static __attribute__((noinline,section(".bb_menu.text.gba_poll_model"))) bool po
  return true;
 }
 
+typedef struct {gba_settings_snapshot picture;bb_profile bios,controls;} gba_held;
+static gba_held *held BB_LATE_BSS;
+static BB_MENU_CODE bool gba_switch_scope(bool system)
+{
+ extern void gba_bios_scope(bb_profile *,bool);
+ extern void gba_scope_swap(gba_settings_snapshot *,bool);
+ if(system){
+  if(!may_change())return false;
+  held=calloc(1,sizeof(*held));
+  if(!held)return false;
+ }
+ gba_scope_swap(&held->picture,system);
+ gba_bios_scope(&held->bios,system);
+ bb_profile_scope(&model_controls()->profile,&held->controls,system);
+ context.game=!system;
+ if(!system){free(held);held=NULL;}
+ rebuild_model();
+ return true;
+}
 static bool open_model(const bb_settings_context *c)
 {
  context=*c;
+ if(!prelaunch() && c->scope_switch)*c->scope_switch=gba_switch_scope;
  if(prelaunch()){
   gba_bios_choice_open(NULL);
   gba_settings_solar_game=false;
@@ -263,7 +283,7 @@ static __attribute__((noinline)) void reset_model(bb_settings_reset scope)
  }
  bb_controls *c=model_controls();
  for(unsigned i=0;i<c->profile.count;i++)bb_profile_clear(&c->profile,i);
- for(unsigned i=0;i<4;i++)gba_touch_setting_clear(i);
+
  if(scope==BB_RESET_SCOPE)gba_touch_setting_clear(5);
 }
 static __attribute__((noinline, section(".bb_menu.text.gba_close_shelf_settings")))
@@ -287,6 +307,7 @@ static BB_MENU_CODE bool read_row_with_bios(unsigned index,bb_settings_row *out)
  if(index>=count || fields[index]!=300)return read_row(index,out);
  *out=(bb_settings_row){.id=300,.kind=BB_ROW_VALUE,.can_clear=may_change(),.source=BB_SOURCE_SYSTEM};
  gba_bios_choice_row(context.game,out);
+ if(!may_change())out->read_only=true;
  return true;
 }
 static BB_MENU_CODE void reset_model_with_bios(bb_settings_reset scope)

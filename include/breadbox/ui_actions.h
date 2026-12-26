@@ -34,9 +34,10 @@ static const ui_action_icon_t ui_action_icons[] UI_ACTION_ICONS_SECTION = {
 	{ "Start over", UI_ICON_START },      /* the Continue question, a damaged game clock: one icon for start over */
 	{ "Update", UI_ICON_LOAD },           /* download and install */
 	{ "Restore", UI_ICON_RESET },
-	{ "Reset", UI_ICON_RESET },           /* also "Reset game", "Reset to defaults", ... (a prefix) */
+	{ "Reset", UI_ICON_RESET },           /* also "Reset settings", "Reset to defaults", ... (a prefix) */
 	{ "Put it back", UI_ICON_BACK },
 	{ "Restart", UI_ICON_RESET },
+	{ "Restart game", UI_ICON_RESET },
 	{ "Continue", UI_ICON_PLAY },
 	{ "Erase", UI_ICON_TRASH },
 	{ "Erase all", UI_ICON_TRASH },

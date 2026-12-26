@@ -1,5 +1,8 @@
 #ifndef UI_WORDS_H
 #define UI_WORDS_H
+#define UI_TOUCH_NAMES {"","A","B","L","R","Start","Select","Up","Down","Left","Right", \
+ "Turbo A","Turbo B","Turbo L","Turbo R","Turbo Start","Turbo Select","Turbo Up","Turbo Down", \
+ "Turbo Left","Turbo Right","Quick save","Quick load","Pause","FF","FF","Rewind","X","Y","Turbo X","Turbo Y"}
 /* The words every system says the same way. Defines only (no includes, no code): the PS1 frame file
  * (systems/ps1/emu.c) includes it without changing a byte of its pinned code. */
 #define UI_SETTINGS_UNAVAILABLE "Settings unavailable"
@@ -58,4 +61,39 @@
 #define UI_CONTINUE_BIOS_NOTE "Start over to use your BIOS choice."
 #define UI_CONTINUE_BIOS_MISSING "Chosen BIOS unavailable. Start over uses Built-in."
 #define UI_CONTINUE_LOAD_FAILED "Could not load Continue. Your Continue point and saves are kept."
+/* A save made after a rewind or postcard that is kept apart from the game save, and save-file failures (same words on every system that has them) */
+#define UI_RWSAVE_POSTCARD_NOT_LOADED "Could not save rewind progress; postcard not loaded"
+#define UI_RWSAVE_REWIND_CANCELLED "Could not save rewind progress; rewind cancelled"
+#define UI_RWSAVE_STILL_IN_MEMORY "Could not save rewind progress; still in memory"
+#define UI_RWSAVE_BOTH_KEPT "Could not update save; both copies kept"
+#define UI_RWSAVE_LOW_MEMORY "Low memory: rewind save not held; newer save kept"
+#define UI_RWSAVE_APART "Newer save kept; rewind save stored separately"
+#define UI_RWSAVE_APART_FAILED "Newer save kept; could not write rewind save"
+#define UI_RWSAVE_KEPT_IN_MEMORY "Could not update rewind save; kept in memory"
+#define UI_RWSAVE_APART_AGAIN "Rewind save stored separately"
+#define UI_RWSAVE_ASK_TITLE "Keep rewind save?"
+#define UI_RWSAVE_ASK_BODY "Progress saved after a rewind or postcard was kept separately. Switch to it now? The other copy stays in Save History."
+#define UI_RWSAVE_ASK_ACCEPT "Use rewind save"
+#define UI_SAVE_DAMAGED_KEEP "The game save is damaged. Keep the file and check the SD card."
+#define UI_SAVE_RETRY_FROM_COLLECTION "Could not save the game. Retry from your collection."
+#define UI_POSTCARD_LOAD_RESTART "Postcard load failed. Restart the game to continue."
+/* Pause restarts the game, Settings clears choices: two different words, so neither sounds like the other */
+#define UI_RESTART_GAME "Restart game"
+#define UI_RESTART_GAME_ASK UI_RESTART_GAME "?"
+#define UI_RESTART_GAME_ANSWER "A  " UI_RESTART_GAME
+#define UI_RESTART "Restart"   /* the pause popup's button: "Restart game" is cut there */
+#define UI_RESET_SETTINGS_ASK "Reset settings?"
+/* Cartridge failures */
+#define UI_GAME_NOT_STARTED "Could not start this game. The file may be damaged."
+#define UI_GAME_NOT_READ "Could not read this game. The file may be damaged."
+#define UI_NES_NOT_LOADED "Could not start NES games. Restart BreadBox."
+#define UI_DS_NO_MEMORY_VIDEO "Not enough memory for Nintendo DS video"
+#define UI_DS_OPEN_FAILED "Could not open Nintendo DS cartridge"
+#define UI_DS_READ_FAILED "Could not read Nintendo DS cartridge"
+#define UI_DS_NO_MEMORY "Not enough memory for Nintendo DS"
+#define UI_DS_NOT_VALID "Not a valid Nintendo DS cartridge"
+#define UI_DS_NO_MEMORY_SAVE "Not enough memory for Nintendo DS save"
+#define UI_DS_NOT_A_CARTRIDGE "Not a Nintendo DS cartridge"
+#define UI_DS_NEEDS_LUMA "Could not start the game\nThis system needs Luma3DS."
+#define UI_DS_CORE_NOT_LOADED "Could not start the game\nThis system could not be loaded."
 #endif

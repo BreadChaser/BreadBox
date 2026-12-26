@@ -378,6 +378,8 @@ int main(void)
  ui_active=true;
  command("ui-key down",false); assert(strstr(response,"true"));
  command("ui-key home",false); assert(strstr(response,"false"));
+ command("collection-hold-y",false);assert(dev_collection_rescan_held());
+ mock_ms+=2001;assert(!dev_collection_rescan_held());mock_ms-=2001;
  ui_active=false;
  command("ui pause", false);
 	assert(strstr(response, "false") && !dev_ui_pending());
@@ -487,6 +489,21 @@ int main(void)
 #ifndef DEV_CHECK_OWN_REGISTRY   /* the registry whose session hands keys out (tests/gba/remote.py brings its own) */
  if(running)dev_game_ended(true);
  assert(!running && !batch_active);
+ /* The token after "load" is split before decoding. Spaces cannot consume the options
+  * and literal underscores must survive the same SD path decoder as an ordinary load. */
+ command("load sdmc:/roms/(2004)%20Nintendo%20DS/Mario/Test%20Title%20(USA,%20Australia)_1.cue system=ps1 state=2", false);
+ assert(dev_next_game(path, save, title));
+ assert(!strcmp(path, "sdmc:/roms/(2004) Nintendo DS/Mario/Test Title (USA, Australia)_1.cue"));
+ assert(bb_remote_slot == 2);
+ dev_game_started(title, true);
+ assert(strstr(response, "true"));
+ dev_game_ended(true);
+ command("load sdmc:/roms/unchanged_name.cue system=ps1", false);
+ assert(dev_next_game(path, save, title));
+ assert(!strcmp(path, "sdmc:/roms/unchanged_name.cue"));
+ dev_game_started(title, true);
+ dev_game_ended(true);
+ puts("dev remote: explicit-system loads decode SD spaces and preserve underscores PASS");
  /* The session's own key handler takes a key only once its game runs. While a question card (the GBA Continue question)
   * is up the session has started but no frame, so it used to claim the key, answer ok and never act: the press was lost. */
  session_takes_keys=true;session_keys=0;remote_keys=0;
@@ -498,5 +515,30 @@ int main(void)
  session_takes_keys=false;
 #endif
 	dev_shutdown();
+	/* B0-3 regression: dev build ID reads romfs:/build-rev.txt instead of compiling -DBB_SOURCE_REV into the ELF. */
+	{
+		const char *td = getenv("TMPDIR");
+		char rev_path[256];
+		snprintf(rev_path, sizeof(rev_path), "%s/bb-rev-test-XXXXXX", (td && td[0]) ? td : ".");
+		int fd = mkstemp(rev_path);
+		assert(fd >= 0);
+		FILE *rf = fdopen(fd, "wb");
+		assert(rf);
+		fputs("deadbeef1234-dirty\n", rf);
+		fclose(rf);
+		char out[80];
+		dev_build_id_from(rev_path, out, sizeof(out));
+		assert(strcmp(out, "breadbox-" BB_VERSION "-deadbeef1234-dirty") == 0);
+		/* Empty file falls back to BB_BUILD. */
+		rf = fopen(rev_path, "wb");
+		assert(rf);
+		fclose(rf);
+		dev_build_id_from(rev_path, out, sizeof(out));
+		assert(strcmp(out, BB_BUILD) == 0);
+		remove(rev_path);
+		/* Missing file falls back to BB_BUILD. */
+		dev_build_id_from(rev_path, out, sizeof(out));
+		assert(strcmp(out, BB_BUILD) == 0);
+	}
 	puts("developer lifecycle, batch averaging, state validation and safe failures: PASS");
 }

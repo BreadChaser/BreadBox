@@ -29,7 +29,10 @@ float audio_resample_step(audio_resampler *rs, float err, float now, int percent
 	// to its target (pitch no longer depends on it, so no need to hold back).
 	// The supply estimate lags by about a second, so a queue above its
 	// target right now cuts the stretch harder than one below raises it.
-	if (percent && (err < -0.5f || rs->slow > 0) && rs->deficit > 0.02f) {
+	// Cut below zero it is paused, not ended (slow != 0): ended, it would wait
+	// for a half-empty queue again while sound is still missing, and only the
+	// rule for a nearly empty queue would bring it back.
+	if (percent && (err < -0.5f || rs->slow != 0) && rs->deficit > 0.02f) {
 		float e = now - 1 > err ? now - 1 : err;
 		want = rs->deficit - e * (e > 0 ? 0.5f : 0.2f);
 	}

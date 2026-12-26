@@ -20,6 +20,57 @@
 */
 
 
+#ifndef BB_SNES_PPU_OPT
+#define BB_SNES_PPU_OPT 1
+#endif
+
+#if defined(__arm__) && !defined(__thumb__) && BB_SNES_PPU_OPT && !defined(BB_SNES_PPU_ARM_OFF)
+#define BB_SNES_PPU_ARM 1
+struct bb_snes_bg_params {
+ uint32* target;
+ const uint16* vram;
+ const uint16* cgram;
+ const uint16* sprite_tile_tab;
+ void* tile4_cache;
+ uint32 prio_or;
+ uint32 tmbase;
+ uint32 chrbase;
+ uint32 tmoffs;
+ uint32 tm_w_mask;
+ uint32 tile_y_offs;
+ uint32 tile_num_offs;
+ uint32 pal_extra;
+ uint32 count;
+ uint32 flags;
+};
+extern "C" {
+unsigned bb_snes_fetch_sprite_scan_arm(const uint8* oam, unsigned start_idx,
+                                       unsigned line_y, unsigned max_h, uint8* out_indices);
+void bb_snes_draw_bg2_line_arm(const bb_snes_bg_params* p);
+void bb_snes_draw_bg4_line_arm(const bb_snes_bg_params* p);
+void bb_snes_draw_tile8_row_arm(uint32* subtarg, int subtarg_inc_bytes,
+                                const uint16* vchr, const uint16* cgr, uint32 eff_prio_or);
+void bb_snes_draw_mode7_arm(uint32* dst, const uint16* vram, const uint16* cgram,
+                            const uint32* params);
+void bb_snes_win_mask_arm(uint32* dst, unsigned count, uint32 mask);
+void bb_snes_mix_main_only_arm(uint32* dst_main, const uint32* const* layers,
+                               unsigned nl, uint32 main_back);
+void bb_snes_mix_main_sub_arm(uint32* dst_main, uint32* dst_sub,
+                              const uint32* const* layers, unsigned nl,
+                              uint32 main_back, uint32 sub_back);
+void bb_snes_mix_hires_arm(uint32* dst_main, uint32* dst_sub,
+                           const uint32* const* layers, unsigned nl,
+                           uint32 main_back, uint32 sub_back);
+void bb_snes_mix_nocm_rgb565_arm(uint16* dst, const uint32* main_buf, const uint32* lut);
+void bb_snes_mix_hires_nocm_rgb565_arm(uint16* dst, const uint32* main_buf,
+                                       const uint32* sub_buf, const uint32* lut);
+void bb_snes_mix_cm_rgb565_arm(uint16* dst, const uint32* main_buf, const uint32* sub_buf,
+                               const uint32* lut, unsigned cmath_mode);
+}
+#else
+#define BB_SNES_PPU_ARM 0
+#endif
+
 static INLINE void FetchSpriteData(signed line_y)
 {
  unsigned SpriteIndex = 0;
@@ -50,6 +101,51 @@ static INLINE void FetchSpriteData(signed line_y)
   }
  }
 
+#if BB_SNES_PPU_ARM
+ {
+  const unsigned max_h = (whtab[0][1] > whtab[1][1]) ? whtab[0][1] : whtab[1][1];
+  uint8 cand[128];
+  const unsigned ncand = bb_snes_fetch_sprite_scan_arm(OAM, SpriteIndex, (unsigned)line_y, max_h, cand);
+  for(unsigned c = 0; c < ncand; c++)
+  {
+   const unsigned si = cand[c];
+   const uint8* const oa = &OAM[si << 2];
+   const uint8 hob = OAMHI[si >> 2] >> ((si & 0x3) << 1);
+   const bool sizebit = hob & 0x2;
+   const signed x = sign_x_to_s32(9, oa[0] | ((hob & 1) << 8));
+   uint8 y_offset = line_y - oa[1];
+   uint8 w = whtab[sizebit][0];
+   uint8 h = whtab[sizebit][1];
+
+   if(y_offset >= h)
+    continue;
+
+   if(w <= sign_x_to_s32(9, -x))
+    continue;
+
+   if(SpriteCount == 32)
+   {
+    Status[0] |= 0x40;
+    break;
+   }
+
+   auto* l = &PPU.SpriteList[SpriteCount];
+   if(oa[3] & 0x80)
+    y_offset ^= (h - 1) & ~w;
+
+   l->x = x;
+   l->y_offset = y_offset;
+   l->tilebase = oa[2];
+   l->paloffs = 0x80 + ((oa[3] & 0xE) << 3);
+   l->prio = (oa[3] >> 4) & 0x3;
+   l->w = w;
+   l->h = h;
+   l->hfxor = (oa[3] & 0x40) ? (w - 1) : 0;
+   l->n = oa[3] & 0x01;
+   SpriteCount++;
+  }
+ }
+#else
  for(unsigned i = 0; i < 128; i++, SpriteIndex = (SpriteIndex + 1) & 0x7F)
  {
   const uint8* const oa = &OAM[SpriteIndex << 2];
@@ -93,6 +189,7 @@ static INLINE void FetchSpriteData(signed line_y)
   l->n = oa[3] & 0x01;	
   SpriteCount++;
  }
+#endif
 
  uint16* chrbase[2];
 
@@ -363,6 +460,17 @@ static INLINE unsigned DirColCvt(unsigned inpix, unsigned palbase = 0)
  return ret;
 }
 
+
+
+#if BB_SNES_PPU_OPT
+struct TileRow4CacheEntry
+{
+ uint32 planes;
+ uint32 hm;
+};
+static TileRow4CacheEntry tile4_cache[512];
+#endif
+
 template<bool size16, unsigned bpp, bool palbase_n = false, bool opt = false, bool hires = false, bool dircolor = false>
 static MDFN_HOT MDFN_FASTCALL void DrawBG(const unsigned n, const unsigned y, uint32 prio_or)
 {
@@ -373,7 +481,7 @@ static MDFN_HOT MDFN_FASTCALL void DrawBG(const unsigned n, const unsigned y, ui
  unsigned tm_w_mask = ((BGSC[n] & 0x1) << 10);
  unsigned tm_h_shift = ((BGSC[n] & 0x2) ? ((BGSC[n] & 0x1) ? 3 : 2) : 24);
 
- if(bpp == 4 || bpp == 2)
+ if((bpp == 4 || bpp == 2) && (opt || !BB_SNES_PPU_ARM))
  {
   memcpy(tab, PPU.SpriteTileTab, sizeof(tab));
  }
@@ -432,6 +540,33 @@ static MDFN_HOT MDFN_FASTCALL void DrawBG(const unsigned n, const unsigned y, ui
  tmoffs += (HOFS << 2) & tm_w_mask;
  tmoffs += ((VOFS << 2) & 0x3E0) | ((VOFS & 0x100) << tm_h_shift);
 
+#if BB_SNES_PPU_ARM
+ if(!opt && !dircolor && (bpp == 2 || bpp == 4))
+ {
+  bb_snes_bg_params bp;
+  bp.target = target;
+  bp.vram = VRAM;
+  bp.cgram = CGRAM;
+  bp.sprite_tile_tab = PPU.SpriteTileTab;
+  bp.tile4_cache = tile4_cache;
+  bp.prio_or = prio_or;
+  bp.tmbase = tmbase;
+  bp.chrbase = chrbase;
+  bp.tmoffs = tmoffs;
+  bp.tm_w_mask = tm_w_mask;
+  bp.tile_y_offs = tile_y_offs;
+  bp.tile_num_offs = tile_num_offs;
+  bp.pal_extra = palbase_n ? (n << 5) : 0;
+  bp.count = (hires ? 64 : 32) + 1;
+  bp.flags = (size16 ? 1U : 0U) | (hires ? 2U : 0U);
+  if(bpp == 2)
+   bb_snes_draw_bg2_line_arm(&bp);
+  else
+   bb_snes_draw_bg4_line_arm(&bp);
+  return;
+ }
+#endif
+
  for(unsigned i = 0; i < ((hires ? 64 : 32) + 1); i++)
  {
   const uint32 nte = VRAM[(tmbase + tmoffs) & 0x7FFF];
@@ -461,38 +596,24 @@ static MDFN_HOT MDFN_FASTCALL void DrawBG(const unsigned n, const unsigned y, ui
 
   if(bpp == 2)
   {
+   uint32 bp = vchr[0];
+#if BB_SNES_PPU_OPT
+   if(!bp)
+   {
+    const uint32 bg0 = (uint32)cgr[0] << 16;
+    target[0] = bg0; target[1] = bg0; target[2] = bg0; target[3] = bg0;
+    target[4] = bg0; target[5] = bg0; target[6] = bg0; target[7] = bg0;
+   }
+   else
+#endif
+   {
    uint32 tmp[4] =
 	{ (uint32)cgr[0] << 16,
 	 ((uint32)cgr[1] << 16) | eff_prio_or,
 	 ((uint32)cgr[2] << 16) | eff_prio_or,
 	 ((uint32)cgr[3] << 16) | eff_prio_or };
-   uint32 bp = vchr[0];
    uint32 hm = (tab[bp & 0xF] << 0) + (tab[(bp >> 4) & 0xF] << 16) + (tab[(bp >> 8) & 0xF] << 1) + (tab[(bp >> 12) & 0xF] << 17);
 
-#if 0
-   if(h_flip)
-   {
-    target[0] = tmp[((bp     ) & 0x01) | ((bp >>  7) & 0x02)];
-    target[1] = tmp[((bp >> 1) & 0x01) | ((bp >>  8) & 0x02)];
-    target[2] = tmp[((bp >> 2) & 0x01) | ((bp >>  9) & 0x02)];
-    target[3] = tmp[((bp >> 3) & 0x01) | ((bp >> 10) & 0x02)];
-    target[4] = tmp[((bp >> 4) & 0x01) | ((bp >> 11) & 0x02)];
-    target[5] = tmp[((bp >> 5) & 0x01) | ((bp >> 12) & 0x02)];
-    target[6] = tmp[((bp >> 6) & 0x01) | ((bp >> 13) & 0x02)];
-    target[7] = tmp[((bp >> 7) & 0x01) | ((bp >> 14) & 0x02)];
-   }
-   else
-   {
-    target[0] = tmp[((bp >> 7) & 0x01) | ((bp >> 14) & 0x02)];
-    target[1] = tmp[((bp >> 6) & 0x01) | ((bp >> 13) & 0x02)];
-    target[2] = tmp[((bp >> 5) & 0x01) | ((bp >> 12) & 0x02)];
-    target[3] = tmp[((bp >> 4) & 0x01) | ((bp >> 11) & 0x02)];
-    target[4] = tmp[((bp >> 3) & 0x01) | ((bp >> 10) & 0x02)];
-    target[5] = tmp[((bp >> 2) & 0x01) | ((bp >>  9) & 0x02)];
-    target[6] = tmp[((bp >> 1) & 0x01) | ((bp >>  8) & 0x02)];
-    target[7] = tmp[((bp     ) & 0x01) | ((bp >>  7) & 0x02)];
-   }
-#else
    if(h_flip)
    {
     target[0] = tmp[(hm >> 0) & 0x3];
@@ -515,12 +636,50 @@ static MDFN_HOT MDFN_FASTCALL void DrawBG(const unsigned n, const unsigned y, ui
     target[6] = tmp[(hm >>  4) & 0x3];
     target[7] = tmp[(hm >>  0) & 0x3];
    }
-#endif
+   }
   }
   else if(bpp == 4)
   {
    uint32 bpa = vchr[0];
    uint32 bpb = vchr[8];
+#if BB_SNES_PPU_OPT
+   const uint32 planes = bpa | (bpb << 16);
+   if(!planes)
+   {
+    const uint32 bg0 = (uint32)cgr[0] << 16;
+    target[0] = bg0; target[1] = bg0; target[2] = bg0; target[3] = bg0;
+    target[4] = bg0; target[5] = bg0; target[6] = bg0; target[7] = bg0;
+   }
+   else
+   {
+    const unsigned slot_idx = (unsigned)(vchr - VRAM) & 511U;
+    TileRow4CacheEntry& ce = tile4_cache[slot_idx];
+    uint32 hm;
+    if(MDFN_LIKELY(ce.planes == planes))
+    {
+     hm = ce.hm;
+    }
+    else
+    {
+     hm = (tab[bpa & 0xF] << 0) + (tab[(bpa >> 4) & 0xF] << 16) + (tab[(bpa >> 8) & 0xF] << 1) + (tab[(bpa >> 12) & 0xF] << 17) + (tab[bpb & 0xF] << 2) + (tab[(bpb >> 4) & 0xF] << 18) + (tab[(bpb >> 8) & 0xF] << 3) + (tab[(bpb >> 12) & 0xF] << 19);
+     ce.planes = planes;
+     ce.hm = hm;
+    }
+    size_t pix;
+    pix = (hm >> 0) & 0xF; subtarg[0]           = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
+    pix = (hm >> 4) & 0xF; subtarg[subtarg_inc] = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
+    subtarg += subtarg_inc << 1;
+    pix = (hm >>  8) & 0xF; subtarg[0]           = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
+    pix = (hm >> 12) & 0xF; subtarg[subtarg_inc] = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
+    subtarg += subtarg_inc << 1;
+    pix = (hm >> 16) & 0xF; subtarg[0]           = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
+    pix = (hm >> 20) & 0xF; subtarg[subtarg_inc] = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
+    subtarg += subtarg_inc << 1;
+    pix = (hm >> 24) & 0xF; subtarg[0]           = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
+    pix = (hm >> 28) & 0xF; subtarg[subtarg_inc] = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
+    subtarg += subtarg_inc << 1;
+   }
+#else
    uint32 hm = (tab[bpa & 0xF] << 0) + (tab[(bpa >> 4) & 0xF] << 16) + (tab[(bpa >> 8) & 0xF] << 1) + (tab[(bpa >> 12) & 0xF] << 17) + (tab[bpb & 0xF] << 2) + (tab[(bpb >> 4) & 0xF] << 18) + (tab[(bpb >> 8) & 0xF] << 3) + (tab[(bpb >> 12) & 0xF] << 19);
    size_t pix;
 
@@ -536,19 +695,38 @@ static MDFN_HOT MDFN_FASTCALL void DrawBG(const unsigned n, const unsigned y, ui
    pix = (hm >> 24) & 0xF; subtarg[0]           = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
    pix = (hm >> 28) & 0xF; subtarg[subtarg_inc] = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
    subtarg += subtarg_inc << 1;
-#if 0
-   uint32 bp = vchr[0] | ((uint32)vchr[8] << 16);
-   uint32 bp2;
-   size_t pix;
-   for(; MDFN_LIKELY(subtarg != subtarg_bound); subtarg += subtarg_inc << 1, bp >>= 2)
-   {
-    bp2 = bp & 0x01010101; pix = (uint8)((bp2     ) | (bp2 >> 7) | (bp2 >> 14) | (bp2 >> 21)); subtarg[0]           = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
-    bp2 = bp & 0x02020202; pix = (uint8)((bp2 >> 1) | (bp2 >> 8) | (bp2 >> 15) | (bp2 >> 22)); subtarg[subtarg_inc] = (cgr[pix] << 16) | (pix ? eff_prio_or : 0);
-   }
 #endif
   }
   else if(bpp == 8)
   {
+#if BB_SNES_PPU_OPT
+   const uint64 planes = (uint64)vchr[0] | ((uint64)vchr[8] << 16) | ((uint64)vchr[16] << 32) | ((uint64)vchr[24] << 48);
+   if(!planes)
+   {
+    const uint32 bg0 = (uint32)(dircolor ? DirColCvt(0, pal_base) : cgr[0]) << 16;
+    target[0] = bg0; target[1] = bg0; target[2] = bg0; target[3] = bg0;
+    target[4] = bg0; target[5] = bg0; target[6] = bg0; target[7] = bg0;
+   }
+   else
+   {
+#if BB_SNES_PPU_ARM
+    if(!dircolor)
+    {
+     bb_snes_draw_tile8_row_arm(subtarg, h_flip ? 4 : -4, vchr, cgr, eff_prio_or);
+    }
+    else
+#endif
+    {
+     uint64 bp = planes;
+     for(; MDFN_LIKELY(subtarg != subtarg_bound); subtarg += subtarg_inc, bp >>= 1)
+     {
+      const uint64 bp2 = bp & 0x0101010101010101ULL;
+      const size_t pix = (uint8)(bp2 | (bp2 >> 7) | (bp2 >> 14) | (bp2 >> 21) | (bp2 >> 28) | (bp2 >> 35) | (bp2 >> 42) | (bp2 >> 49));
+      *subtarg = ((dircolor ? DirColCvt(pix, pal_base) : cgr[pix]) << 16) | (pix ? eff_prio_or : 0);
+     }
+    }
+   }
+#else
    uint64 bp = vchr[0] | ((uint32)vchr[8] << 16) | ((uint64)vchr[16] << 32) | ((uint64)vchr[24] << 48);
    for(; MDFN_LIKELY(subtarg != subtarg_bound); subtarg += subtarg_inc, bp >>= 1)
    {
@@ -556,6 +734,7 @@ static MDFN_HOT MDFN_FASTCALL void DrawBG(const unsigned n, const unsigned y, ui
     const size_t pix = (uint8)(bp2 | (bp2 >> 7) | (bp2 >> 14) | (bp2 >> 21) | (bp2 >> 28) | (bp2 >> 35) | (bp2 >> 42) | (bp2 >> 49));
     *subtarg = ((dircolor ? DirColCvt(pix, pal_base) : cgr[pix]) << 16) | (pix ? eff_prio_or : 0);
    }
+#endif
   }
 
   if(!(size16 || hires) || (tile_num_offs & 1))
@@ -666,6 +845,15 @@ static MDFN_HOT MDFN_FASTCALL void DrawMODE7(unsigned line_y, uint16 prio_or, ui
   xinc = -xinc;
   yinc = -yinc;
  }
+
+#if BB_SNES_PPU_ARM
+ if(!extbg && !dircolor)
+ {
+  const uint32 params[6] = { x, y, xinc, yinc, (uint32)prio_or, (size ? 1U : 0U) | (empty_fill ? 2U : 0U) };
+  bb_snes_draw_mode7_arm(linebuf.bg[0] + 8, VRAM, CGRAM, params);
+  return;
+ }
+#endif
 
  for(unsigned i = 0; i < 256; i++)
  {
@@ -904,7 +1092,22 @@ static MDFN_HOT MDFN_FASTCALL void DoWindow(unsigned layernum, uint32* MDFN_REST
    // printf(" Apply mask 0x%08x to %u ... %u --- wir[0]=%u, wir[1]=%u, w=%u\n", masker[w], i, WindowPieces[piece], wir[0], wir[1], w);
    //}
 
-   for(uint32 eff_mask = masker[w]; MDFN_LIKELY(i < WindowPieces[piece]); i++)
+   const uint32 eff_mask = masker[w];
+   const unsigned end_i = WindowPieces[piece];
+   if(eff_mask == ~0U || i >= end_i)
+   {
+    i = end_i;
+    continue;
+   }
+#if BB_SNES_PPU_ARM
+   if(!hires)
+   {
+    bb_snes_win_mask_arm(buf + i, end_i - i, eff_mask);
+    i = end_i;
+    continue;
+   }
+#endif
+   for(; MDFN_LIKELY(i < end_i); i++)
    {
     if(hires)
     {
@@ -922,6 +1125,10 @@ static MDFN_HOT MDFN_FASTCALL void DoWindow(unsigned layernum, uint32* MDFN_REST
 template<unsigned bpp, bool palbase_n = false, bool opt = false, bool hires = false>
 static INLINE void DoBGLayer(unsigned n, uint32 bgprio)
 {
+#if BB_SNES_PPU_OPT
+ if(!((MSEnable | SSEnable) & (1U << n)))
+  return;
+#endif
  if(bpp == 8 && (CGWSEL & 0x01))
  {
   if(BGMode & (0x10 << n))
@@ -937,6 +1144,24 @@ static INLINE void DoBGLayer(unsigned n, uint32 bgprio)
    DrawBG<false, bpp, palbase_n, opt, hires, false>(n, scanline, bgprio);
  }
 
+#if BB_SNES_PPU_OPT
+ const bool need_mosaic = (Mosaic & (1U << n)) && (Mosaic >> 4);
+ const bool need_win = ((WMMainEnable | WMSubEnable) & (1U << n)) != 0;
+ if(hires)
+ {
+  if(MDFN_UNLIKELY(need_mosaic))
+   DoXMosaic<true>(n, &linebuf.bghr[n][8]);
+  if(MDFN_UNLIKELY(need_win))
+   DoWindow<false, true>(n, &linebuf.bghr[n][8]);
+ }
+ else
+ {
+  if(MDFN_UNLIKELY(need_mosaic))
+   DoXMosaic(n, &linebuf.bg[n][8]);
+  if(MDFN_UNLIKELY(need_win))
+   DoWindow(n, &linebuf.bg[n][8]);
+ }
+#else
  if(hires)
  {
   DoXMosaic<true>(n, &linebuf.bghr[n][8]);
@@ -947,6 +1172,7 @@ static INLINE void DoBGLayer(unsigned n, uint32 bgprio)
   DoXMosaic(n, &linebuf.bg[n][8]);
   DoWindow(n, &linebuf.bg[n][8]);
  }
+#endif
 }
 
 template<bool half, bool subtract>
@@ -1219,9 +1445,61 @@ static INLINE void ApplyBrightness(T* MDFN_RESTRICT target, uint32 bright)
   }
 }
 
+#if BB_SNES_PPU_OPT
+template<typename T>
+static MDFN_HOT NO_INLINE void MixMainSubNoCM(T* MDFN_RESTRICT target)
+{
+ if(!((MSEnable | SSEnable) & 0x1F))
+ {
+  const T px = ConvertRGB555(CGRAM[0]);
+  for(unsigned i = 0; i < 256; i++)
+   target[i] = px;
+ }
+ else
+ {
+#if BB_SNES_PPU_ARM
+  if(sizeof(T) == 2)
+  {
+   bb_snes_mix_nocm_rgb565_arm((uint16*)target, linebuf.main, linebuf.OutputLUT);
+   return;
+  }
+#endif
+  for(unsigned i = 0; i < 256; i++)
+   target[i] = ConvertRGB555(linebuf.main[i] >> 16);
+ }
+}
+#endif
+
 template<bool any_hires, bool rgb565, typename T>
 static INLINE void MixMainSub(T* MDFN_RESTRICT target)
 {
+#if BB_SNES_PPU_OPT
+ if(!any_hires && !(CGADSUB & 0x3F) && !(CGWSEL & 0xC0))
+ {
+  MixMainSubNoCM(target);
+  if((INIDisp & 0xF) != 0xF)
+   ApplyBrightness<any_hires, rgb565>(target, INIDisp & 0xF);
+  return;
+ }
+#if BB_SNES_PPU_ARM
+ if(!any_hires && sizeof(T) == 2)
+ {
+  bb_snes_mix_cm_rgb565_arm((uint16*)target, linebuf.main, linebuf.sub, linebuf.OutputLUT, (CGADSUB >> 6) & 0x3);
+  if((INIDisp & 0xF) != 0xF)
+   ApplyBrightness<any_hires, rgb565>(target, INIDisp & 0xF);
+  return;
+ }
+#endif
+#endif
+#if BB_SNES_PPU_ARM
+ if(any_hires && !(CGADSUB & 0x3F) && !(CGWSEL & 0xC0) && sizeof(T) == 2)
+ {
+  bb_snes_mix_hires_nocm_rgb565_arm((uint16*)target, linebuf.main, linebuf.sub, linebuf.OutputLUT);
+  if((INIDisp & 0xF) != 0xF)
+   ApplyBrightness<any_hires, rgb565>(target, INIDisp & 0xF);
+  return;
+ }
+#endif
  if(any_hires && MDFN_UNLIKELY(CGWSEL & 0x2))
  {
   switch((CGADSUB >> 6) & 0x3)
@@ -1290,10 +1568,206 @@ static INLINE void PrioHelper(uint32& main, uint32& sub, uint32 np, uint32 nps =
 }
 #endif
 
+#if BB_SNES_PPU_OPT
+static MDFN_HOT NO_INLINE void MixLayersFlat(uint8 mode_mask, bool has_obj = true)
+{
+ const uint32 main_back = (CGRAM[0] << 16) | ((CGADSUB >> 5) & 1) | 2 | 0x808;
+ const bool use_sub = (CGWSEL & 0x2) != 0;
+ const bool need_cm = ((CGADSUB & 0x3F) | (CGWSEL & 0xC0)) != 0 || ((BGMode & 0x7) == 6);
+ const uint32 sub_back = (FixedColor << 16) | (use_sub ? 0x0808U : 0xF80AU);
+ const uint8 active = (MSEnable | SSEnable) & mode_mask;
+
+ const uint32* layers[5];
+ unsigned nl = 0;
+ if(has_obj && (active & 0x10)) layers[nl++] = PPU.objbuf + 8;
+ if(active & 0x01) layers[nl++] = linebuf.bg[0] + 8;
+ if(active & 0x02) layers[nl++] = linebuf.bg[1] + 8;
+ if(active & 0x04) layers[nl++] = linebuf.bg[2] + 8;
+ if(active & 0x08) layers[nl++] = linebuf.bg[3] + 8;
+
+ if(!nl)
+ {
+  if(!need_cm && !((MSEnable | SSEnable) & 0x1F))
+   return;
+  for(unsigned i = 0; i < 256; i++)
+   linebuf.main[i] = main_back;
+  if(need_cm)
+  {
+   for(unsigned i = 0; i < 256; i++)
+    linebuf.sub[i] = sub_back;
+  }
+  return;
+ }
+
+ if(!use_sub)
+ {
+#if BB_SNES_PPU_ARM
+  bb_snes_mix_main_only_arm(linebuf.main, layers, nl, main_back);
+#else
+  const uint32* const l0 = layers[0];
+  switch(nl)
+  {
+   case 1:
+    for(unsigned i = 0; i < 256; i++)
+    {
+     uint32 m = main_back, np = l0[i];
+     if((uint8)np > (uint8)m) m = np;
+     linebuf.main[i] = m;
+    }
+    break;
+   case 2:
+   {
+    const uint32* const l1 = layers[1];
+    for(unsigned i = 0; i < 256; i++)
+    {
+     uint32 m = main_back, np;
+     np = l0[i]; if((uint8)np > (uint8)m) m = np;
+     np = l1[i]; if((uint8)np > (uint8)m) m = np;
+     linebuf.main[i] = m;
+    }
+    break;
+   }
+   case 3:
+   {
+    const uint32* const l1 = layers[1];
+    const uint32* const l2 = layers[2];
+    for(unsigned i = 0; i < 256; i++)
+    {
+     uint32 m = main_back, np;
+     np = l0[i]; if((uint8)np > (uint8)m) m = np;
+     np = l1[i]; if((uint8)np > (uint8)m) m = np;
+     np = l2[i]; if((uint8)np > (uint8)m) m = np;
+     linebuf.main[i] = m;
+    }
+    break;
+   }
+   case 4:
+   {
+    const uint32* const l1 = layers[1];
+    const uint32* const l2 = layers[2];
+    const uint32* const l3 = layers[3];
+    for(unsigned i = 0; i < 256; i++)
+    {
+     uint32 m = main_back, np;
+     np = l0[i]; if((uint8)np > (uint8)m) m = np;
+     np = l1[i]; if((uint8)np > (uint8)m) m = np;
+     np = l2[i]; if((uint8)np > (uint8)m) m = np;
+     np = l3[i]; if((uint8)np > (uint8)m) m = np;
+     linebuf.main[i] = m;
+    }
+    break;
+   }
+   default:
+   {
+    const uint32* const l1 = layers[1];
+    const uint32* const l2 = layers[2];
+    const uint32* const l3 = layers[3];
+    const uint32* const l4 = layers[4];
+    for(unsigned i = 0; i < 256; i++)
+    {
+     uint32 m = main_back, np;
+     np = l0[i]; if((uint8)np > (uint8)m) m = np;
+     np = l1[i]; if((uint8)np > (uint8)m) m = np;
+     np = l2[i]; if((uint8)np > (uint8)m) m = np;
+     np = l3[i]; if((uint8)np > (uint8)m) m = np;
+     np = l4[i]; if((uint8)np > (uint8)m) m = np;
+     linebuf.main[i] = m;
+    }
+    break;
+   }
+  }
+#endif
+  if(need_cm)
+  {
+   for(unsigned i = 0; i < 256; i++)
+    linebuf.sub[i] = sub_back;
+  }
+  return;
+ }
+
+#if BB_SNES_PPU_ARM
+ bb_snes_mix_main_sub_arm(linebuf.main, linebuf.sub, layers, nl, main_back, sub_back);
+#else
+ const uint32* const l0 = layers[0];
+ switch(nl)
+ {
+  case 1:
+   for(unsigned i = 0; i < 256; i++)
+   {
+    uint32 m = main_back, s = sub_back;
+    PrioHelper<0, false>(m, s, l0[i]);
+    linebuf.main[i] = m; linebuf.sub[i] = s;
+   }
+   break;
+  case 2:
+  {
+   const uint32* const l1 = layers[1];
+   for(unsigned i = 0; i < 256; i++)
+   {
+    uint32 m = main_back, s = sub_back;
+    PrioHelper<0, false>(m, s, l0[i]);
+    PrioHelper<1, false>(m, s, l1[i]);
+    linebuf.main[i] = m; linebuf.sub[i] = s;
+   }
+   break;
+  }
+  case 3:
+  {
+   const uint32* const l1 = layers[1];
+   const uint32* const l2 = layers[2];
+   for(unsigned i = 0; i < 256; i++)
+   {
+    uint32 m = main_back, s = sub_back;
+    PrioHelper<0, false>(m, s, l0[i]);
+    PrioHelper<1, false>(m, s, l1[i]);
+    PrioHelper<2, false>(m, s, l2[i]);
+    linebuf.main[i] = m; linebuf.sub[i] = s;
+   }
+   break;
+  }
+  case 4:
+  {
+   const uint32* const l1 = layers[1];
+   const uint32* const l2 = layers[2];
+   const uint32* const l3 = layers[3];
+   for(unsigned i = 0; i < 256; i++)
+   {
+    uint32 m = main_back, s = sub_back;
+    PrioHelper<0, false>(m, s, l0[i]);
+    PrioHelper<1, false>(m, s, l1[i]);
+    PrioHelper<2, false>(m, s, l2[i]);
+    PrioHelper<3, false>(m, s, l3[i]);
+    linebuf.main[i] = m; linebuf.sub[i] = s;
+   }
+   break;
+  }
+  default:
+  {
+   const uint32* const l1 = layers[1];
+   const uint32* const l2 = layers[2];
+   const uint32* const l3 = layers[3];
+   const uint32* const l4 = layers[4];
+   for(unsigned i = 0; i < 256; i++)
+   {
+    uint32 m = main_back, s = sub_back;
+    PrioHelper<0, false>(m, s, l0[i]);
+    PrioHelper<1, false>(m, s, l1[i]);
+    PrioHelper<2, false>(m, s, l2[i]);
+    PrioHelper<3, false>(m, s, l3[i]);
+    PrioHelper<4, false>(m, s, l4[i]);
+    linebuf.main[i] = m; linebuf.sub[i] = s;
+   }
+   break;
+  }
+ }
+#endif
+}
+#endif
+
 // hrop =  1 for modes 5 and 6 hires
 // hrop = -1 for pseudo-hires
 template<bool mix_bg0, bool mix_bg1, bool mix_bg2, bool mix_bg3, int hrop>
-static MDFN_HOT void MixLayersSub(void)
+static MDFN_HOT void MixLayersSub(bool has_obj = true)
 {
  uint32 main_back, sub_back;
 
@@ -1316,6 +1790,60 @@ static MDFN_HOT void MixLayersSub(void)
 
  sub_back |= 0x808;
 
+#if BB_SNES_PPU_OPT
+ const uint8 active = (MSEnable | SSEnable) & 0x1F;
+ const bool do_obj = has_obj && ((active & 0x10) != 0);
+ const bool do_bg0 = mix_bg0 && ((active & 0x01) != 0);
+ const bool do_bg1 = mix_bg1 && ((active & 0x02) != 0);
+ const bool do_bg2 = mix_bg2 && ((active & 0x04) != 0);
+ const bool do_bg3 = mix_bg3 && ((active & 0x08) != 0);
+
+#if BB_SNES_PPU_ARM
+ if(hrop == 1 && !mix_bg2 && !mix_bg3)
+ {
+  const uint32* layers[3] = {
+   do_obj ? (PPU.objbuf + 8) : NULL,
+   do_bg0 ? (linebuf.bghr[0] + 8) : NULL,
+   do_bg1 ? (linebuf.bghr[1] + 8) : NULL
+  };
+  bb_snes_mix_hires_arm(linebuf.main, linebuf.sub, layers, 3, main_back, sub_back);
+  return;
+ }
+#endif
+
+ for(unsigned i = 0; i < 256; i++)
+ {
+  uint32 main = main_back, sub = sub_back;
+
+  if(do_obj)
+   PrioHelper<0, false>(main, sub, (PPU.objbuf + 8)[i]);
+
+  if(do_bg0)
+  {
+   if(hrop == 1)
+    PrioHelper<1, true>(main, sub, (linebuf.bghr[0] + 8 + 1)[i * 2], (linebuf.bghr[0] + 8 + 0)[i * 2]);
+   else
+    PrioHelper<1, false>(main, sub, (linebuf.bg[0] + 8)[i]);
+  }
+ 
+  if(do_bg1)
+  {
+   if(hrop == 1)
+    PrioHelper<2, true>(main, sub, (linebuf.bghr[1] + 8 + 1)[i * 2], (linebuf.bghr[1] + 8 + 0)[i * 2]);
+   else
+    PrioHelper<2, false>(main, sub, (linebuf.bg[1] + 8)[i]);
+  }
+
+  if(do_bg2)
+   PrioHelper<3, false>(main, sub, (linebuf.bg[2] + 8)[i]);
+
+  if(do_bg3)
+   PrioHelper<4, false>(main, sub, (linebuf.bg[3] + 8)[i]);
+
+  linebuf.main[i] = main;
+  linebuf.sub[i] = sub;
+ }
+#else
  for(unsigned i = 0; i < 256; i++)
  {
   uint32 main = main_back, sub = sub_back;
@@ -1347,17 +1875,22 @@ static MDFN_HOT void MixLayersSub(void)
   linebuf.main[i] = main;
   linebuf.sub[i] = sub;
  }
+#endif
 }
 
 template<bool mix_bg0, bool mix_bg1, bool mix_bg2, bool mix_bg3, bool hires = false>
-static INLINE void MixLayers(void)
+static INLINE void MixLayers(bool has_obj = true)
 {
  if(MDFN_UNLIKELY(hires))
-  MixLayersSub<mix_bg0, mix_bg1, mix_bg2, mix_bg3,  hires>();
+  MixLayersSub<mix_bg0, mix_bg1, mix_bg2, mix_bg3,  hires>(has_obj);
  else if(MDFN_UNLIKELY(ScreenMode & 0x08))
-  MixLayersSub<mix_bg0, mix_bg1, mix_bg2, mix_bg3, -1>();
+  MixLayersSub<mix_bg0, mix_bg1, mix_bg2, mix_bg3, -1>(has_obj);
  else
-  MixLayersSub<mix_bg0, mix_bg1, mix_bg2, mix_bg3, 0>();
+#if BB_SNES_PPU_OPT
+  MixLayersFlat((uint8)(0x10U | (mix_bg0 ? 1U : 0U) | (mix_bg1 ? 2U : 0U) | (mix_bg2 ? 4U : 0U) | (mix_bg3 ? 8U : 0U)), has_obj);
+#else
+  MixLayersSub<mix_bg0, mix_bg1, mix_bg2, mix_bg3, 0>(has_obj);
+#endif
 }
 
 static INLINE void GetBGPrioWCMBits(uint32* bgprio, unsigned count)
@@ -1374,7 +1907,7 @@ static INLINE void GetBGPrioWCMBits(uint32* bgprio, unsigned count)
  }
 }
 
-static INLINE void DrawBGAndMixToMS(void)
+static INLINE void DrawBGAndMixToMS(bool has_obj = true)
 {
  if((BGMode & 0x7) == 1)
  {
@@ -1386,7 +1919,7 @@ static INLINE void DrawBGAndMixToMS(void)
   DoBGLayer<4>(1, bgprio[1]);
   DoBGLayer<2>(2, bgprio[2]);
 
-  MixLayers<true, true, true, false>();
+  MixLayers<true, true, true, false>(has_obj);
  }
  else if((BGMode & 0x7) == 0)
  {
@@ -1397,7 +1930,7 @@ static INLINE void DrawBGAndMixToMS(void)
   for(unsigned i = 0; i < 4; i++)
    DoBGLayer<2, true>(i, bgprio[i]);
 
-  MixLayers<true, true, true, true>();
+  MixLayers<true, true, true, true>(has_obj);
  }
  else if((BGMode & 0x3) == 2)
  {
@@ -1413,7 +1946,7 @@ static INLINE void DrawBGAndMixToMS(void)
   DoBGLayer<4, false, true>(0, bgprio[0]);
   DoBGLayer<4, false, true>(1, bgprio[1]);
 
-  MixLayers<true, true, false, false>();
+  MixLayers<true, true, false, false>(has_obj);
  }
  else if((BGMode & 0x7) == 3)
  {
@@ -1424,7 +1957,7 @@ static INLINE void DrawBGAndMixToMS(void)
   DoBGLayer<8>(0, bgprio[0]);
   DoBGLayer<4>(1, bgprio[1]);
 
-  MixLayers<true, true, false, false>();
+  MixLayers<true, true, false, false>(has_obj);
  }
  else if((BGMode & 0x7) == 4)
  {
@@ -1440,7 +1973,7 @@ static INLINE void DrawBGAndMixToMS(void)
   DoBGLayer<8, false, true>(0, bgprio[0]);
   DoBGLayer<2, false, true>(1, bgprio[1]);
 
-  MixLayers<true, true, false, false>();
+  MixLayers<true, true, false, false>(has_obj);
  }
 
  else if((BGMode & 0x7) == 5)
@@ -1452,7 +1985,7 @@ static INLINE void DrawBGAndMixToMS(void)
   DoBGLayer<4, false, false, true>(0, bgprio[0]);
   DoBGLayer<2, false, false, true>(1, bgprio[1]);
 
-  MixLayers<true, true, false, false, true>();
+  MixLayers<true, true, false, false, true>(has_obj);
  }
  else if((BGMode & 0x7) == 7)
  {
@@ -1462,6 +1995,19 @@ static INLINE void DrawBGAndMixToMS(void)
 
    GetBGPrioWCMBits(bgprio, sizeof(bgprio) / sizeof(bgprio[0]));
 
+#if BB_SNES_PPU_OPT
+   if((MSEnable | SSEnable) & 0x03)
+   {
+    if(CGWSEL & 1)
+     DrawMODE7<true, true>(scanline, bgprio[0], bgprio[1]);
+    else
+     DrawMODE7<true, false>(scanline, bgprio[0], bgprio[1]);
+    if(MDFN_UNLIKELY((Mosaic & 1) && (Mosaic >> 4))) DoXMosaic(0, &linebuf.bg[0][8]);
+    if(MDFN_UNLIKELY((WMMainEnable | WMSubEnable) & 1)) DoWindow(0, &linebuf.bg[0][8]);
+    if(MDFN_UNLIKELY((Mosaic & 2) && (Mosaic >> 4))) DoXMosaic(1, &linebuf.bg[1][8]);
+    if(MDFN_UNLIKELY((WMMainEnable | WMSubEnable) & 2)) DoWindow(1, &linebuf.bg[1][8]);
+   }
+#else
    if(CGWSEL & 1)
     DrawMODE7<true, true>(scanline, bgprio[0], bgprio[1]);
    else
@@ -1470,7 +2016,8 @@ static INLINE void DrawBGAndMixToMS(void)
    DoWindow(0, &linebuf.bg[0][8]);
    DoXMosaic(1, &linebuf.bg[1][8]);
    DoWindow(1, &linebuf.bg[1][8]);
-   MixLayers<true, true, false, false>();
+#endif
+   MixLayers<true, true, false, false>(has_obj);
   }
   else
   {
@@ -1478,13 +2025,25 @@ static INLINE void DrawBGAndMixToMS(void)
 
    GetBGPrioWCMBits(bgprio, sizeof(bgprio) / sizeof(bgprio[0]));
 
+#if BB_SNES_PPU_OPT
+   if((MSEnable | SSEnable) & 0x01)
+   {
+    if(CGWSEL & 1)
+     DrawMODE7<false, true>(scanline, bgprio[0]);
+    else
+     DrawMODE7<false, false>(scanline, bgprio[0]);
+    if(MDFN_UNLIKELY((Mosaic & 1) && (Mosaic >> 4))) DoXMosaic(0, &linebuf.bg[0][8]);
+    if(MDFN_UNLIKELY((WMMainEnable | WMSubEnable) & 1)) DoWindow(0, &linebuf.bg[0][8]);
+   }
+#else
    if(CGWSEL & 1)
     DrawMODE7<false, true>(scanline, bgprio[0]);
    else
     DrawMODE7<false, false>(scanline, bgprio[0]);
    DoXMosaic(0, &linebuf.bg[0][8]);
    DoWindow(0, &linebuf.bg[0][8]);
-   MixLayers<true, false, false, false>();
+#endif
+   MixLayers<true, false, false, false>(has_obj);
   }
  }
 }
@@ -1615,11 +2174,29 @@ static NO_INLINE MDFN_HOT void RenderLine(void)
   //
   //
   //
+#if BB_SNES_PPU_OPT
+  const bool has_obj = ((MSEnable | SSEnable) & 0x10) && (PPU.SpriteTileCount != 0);
+  if(has_obj)
+  {
+   DrawSprites();
+   if(MDFN_UNLIKELY((WMMainEnable | WMSubEnable) & 0x10))
+    DoWindow(4, &PPU.objbuf[8]);
+  }
+  else
+  {
+   PPU.SpriteTileCount = 0;
+  }
+
+  DrawBGAndMixToMS(has_obj);
+  if(MDFN_UNLIKELY(CGWSEL & 0xF0))
+   DoWindow<true>(5, linebuf.main);
+#else
   DrawSprites();
   DoWindow(4, &PPU.objbuf[8]);
 
   DrawBGAndMixToMS();
   DoWindow<true>(5, linebuf.main);
+#endif
 
   if(MDFN_UNLIKELY(w == 512))
   {
@@ -1727,6 +2304,12 @@ static INLINE void RenderCommon_ResetLineTarget(const bool pal, const bool ilace
 
 static INLINE void RenderCommon_RenderLine(void)
 {
+#ifdef __3DS__
+ if(es->surface->format.Gprec == 6)
+  RenderLine<true, uint16>();
+ else
+  RenderLine<false, uint16>();
+#else
  if(es->surface->format.opp == 2)
  {
   if(es->surface->format.Gprec == 6)
@@ -1736,6 +2319,7 @@ static INLINE void RenderCommon_RenderLine(void)
  }
  else
   RenderLine<false, uint32>();
+#endif
 }
 
 

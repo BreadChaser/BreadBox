@@ -45,6 +45,10 @@ static flist_t update_list;static int update_selected;
 static void update_bottom(void *unused);
 #include "page_turn.h"
 static void update_top(void *unused){(void)unused;}   /* the description tag is drawn by the production page; the controller test needs only its call */
+/* A release without published notes: the plain question is the one driven here. */
+static struct {unsigned count;} *update_notes;
+static bool update_notes_prompt(void){return false;}
+static void update_notes_clear(void){}
 #include "update-controller.inc"
 static void update_bottom(void *unused){(void)unused;ui_card_t c={.title="Updates"};ui_card_draw(&update_list,BB_UPDATE_ROWS,update_selected,update_row,NULL,&c);ui_button_t b[2];ui_bar_draw(b,update_bar(b));}
 static void outcome(void){printf("%u %s preference=%d stops=%u checks=%u\n",step++,scenario,update_preference,net_stops,checks);}

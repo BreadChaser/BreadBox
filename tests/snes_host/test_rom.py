@@ -71,7 +71,7 @@ def cpu_program(sound_size):
     return code
 
 
-def rom_image(chip_type=0, ram_size=0):
+def rom_image(chip_type=0, ram_size=0, subchip=0):
     sound = sound_program()
     assert 0 < len(sound) < 256
     cpu = cpu_program(len(sound))
@@ -79,6 +79,7 @@ def rom_image(chip_type=0, ram_size=0):
     rom[:len(cpu)] = cpu
     index = SPC_SOURCE - 0x8000
     rom[index:index + len(sound)] = sound
+    rom[0x7FBF] = subchip
     rom[0x7FC0:0x7FD5] = b"SNES PICTURE AND TONE"
     rom[0x7FD5:0x7FDC] = bytes((0x20, chip_type, 5, ram_size, 1, 0x33, 0))
     rom[0x7FFC:0x7FFE] = (0x8000).to_bytes(2, "little")
@@ -89,5 +90,9 @@ def rom_image(chip_type=0, ram_size=0):
 
 if __name__ == "__main__":
     variant = sys.argv[2] if len(sys.argv) > 2 else "tone"
-    chip_type, ram_size = {"tone": (0, 0), "unsupported-chip": (0x25, 0), "battery": (2, 1)}[variant]
-    Path(sys.argv[1]).write_bytes(rom_image(chip_type, ram_size))
+    chip_type, ram_size, subchip = {
+        "tone": (0, 0, 0),
+        "unsupported-chip": (0xF3, 0, 0xFF),
+        "battery": (2, 1, 0),
+    }[variant]
+    Path(sys.argv[1]).write_bytes(rom_image(chip_type, ram_size, subchip))

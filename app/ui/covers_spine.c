@@ -1,5 +1,6 @@
 #include "covers_internal.h"
 #include "cold_code.h"
+#include "box_rows.h"
 #ifdef __3DS__
 BB_MENU_OBJECT_TEXT_CONST;
 #endif
@@ -191,7 +192,7 @@ void covers_spine_offer(int game, const char *path, unsigned layout, unsigned fr
 		covers_core->spine_slots = calloc((size_t)SPINE_SLOT_COUNT, sizeof(*covers_core->spine_slots));
 	cover_record record;
 	bool matched = covers_core->spine_slots && cover_game(game, &record) && !strcmp(path, record.path) &&
-	               record.system && record.system->spine_art &&
+	               record.system && (record.system->spine_art || box_library_rows(record.system)) &&
 	               strlen(record.key) < sizeof(((spine_slot_t *)0)->key) &&
 	               strlen(record.group) < sizeof(((spine_slot_t *)0)->code);
 	spine_slot_t *entry = matched ? same_release(game, &record) : NULL;

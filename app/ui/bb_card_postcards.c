@@ -23,6 +23,9 @@
 #include "ui_pause.h"
 #include "ui_words.h"
 #include "ui_motion.h"
+#ifdef __3DS__
+#include "ingame_image.h"
+#endif
 #include <errno.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -116,7 +119,14 @@ static inline const bb_postcard_inventory_api *inventory_api(void)
 static void dispose_board(void)
 {
  if(!deferred_close || !aptMainLoop() || !gspHasGpuRight())return;
+#ifdef __3DS__
+ if(bb_ingame_image_acquire()) {
+  pc_close(deferred_close);
+  bb_ingame_image_release_ref();
+ }
+#else
  pc_close(deferred_close);
+#endif
  free(deferred_close);
  deferred_close=NULL;
 }
@@ -221,8 +231,15 @@ static const bb_postcard_picker_imports picker_io={
 
 static bool run_picker(bb_postcard_picker_args *args,unsigned *result)
 {
+#ifdef __3DS__
+ if(!bb_ingame_image_acquire())return false;
+#endif
  const bb_overlay_imports imports={BB_POSTCARD_PICKER_ABI,sizeof(picker_io),&picker_io};
- return bb_menu_overlay_call("postcard_picker",BB_POSTCARD_PICKER_TAG,&imports,args,result)==BB_OVERLAY_OK;
+ bool ok=bb_menu_overlay_call("postcard_picker",BB_POSTCARD_PICKER_TAG,&imports,args,result)==BB_OVERLAY_OK;
+#ifdef __3DS__
+ bb_ingame_image_release_ref();
+#endif
+ return ok;
 }
 
 /* No core or writer depends on the optional picker image. A missing or
@@ -293,7 +310,13 @@ backup_result backup_open(const backup_request *request)
  };
  const bb_overlay_imports imports={BACKUP_ABI,sizeof(io),&io};
  unsigned result=BACKUP_UNAVAILABLE;
+#ifdef __3DS__
+ if(!bb_ingame_image_acquire())return BACKUP_UNAVAILABLE;
+#endif
  if(bb_menu_overlay_call("backups",BACKUP_TAG,&imports,(void *)request,&result)!=BB_OVERLAY_OK)
-  return BACKUP_UNAVAILABLE;
+  result=BACKUP_UNAVAILABLE;
+#ifdef __3DS__
+ bb_ingame_image_release_ref();
+#endif
  return result;
 }

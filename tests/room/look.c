@@ -9,8 +9,8 @@
 
 psx3d_config g_cfg;
 bool ui_wants_3d;
-static bool closing, gpu = true, in_game, available, loaded, shelf_available = true;
-static unsigned opens, releases, cubbies, prepared, notices;
+static bool closing, gpu = true, in_game, available, loaded, shelf_available = true, style_ok = true;
+static unsigned opens, releases, cubbies, prepared, notices, style_calls;
 
 bool aptShouldClose(void) { return closing; }
 bool aptMainLoop(void) { return !closing; }
@@ -21,7 +21,7 @@ void video_gpu_idle(void) { assert(gpu && !closing); }
 bool room_scene_open(void) { assert(gpu && !closing && !in_game); opens++; return loaded = available; }
 const room_file *room_scene_file(void) { static const room_file file = {0}; return loaded ? &file : NULL; }
 void room_scene_release(void) { assert(loaded && gpu && !closing); loaded = false; releases++; }
-void room_scene_style(const char *id) { assert(loaded && theme()->id == id); }
+bool room_scene_style(const char *id) { assert(loaded && theme()->id == id); style_calls++; return style_ok; }
 void room_scene_library_follow(bool now) { assert(loaded && now); cubbies++; }
 bool shelf_scene_prepare(void) { assert(loaded); prepared++; return shelf_available; }
 void shelf_scene_release(void) { assert(gpu && !closing); }
@@ -55,6 +55,21 @@ int main(void)
  assert(menu_look_apply(psx3d, MENU_LOOK_RESUME));
  assert(releases == 1 && !loaded && !ui_wants_3d && theme_saved_index() == psx3d);
  assert(menu_look_apply(day, MENU_LOOK_SELECT) && theme_saved_index() == day && opens == 4);
+
+ // Switching styles while the Room is open: PREVIEW skips reload, RESUME/SELECT reloads,
+ // and a failed style switch rolls back the theme and leaves the previous Room live.
+ int night = theme_from_saved_id("night");
+ assert(night != day);
+ unsigned before_style = style_calls;
+ assert(menu_look_apply(night, MENU_LOOK_PREVIEW) && loaded && style_calls == before_style);
+ assert(g_cfg.theme == night && theme_saved_index() == day);
+ style_ok = false;
+ assert(!menu_look_apply(night, MENU_LOOK_SELECT) && loaded && style_calls == before_style + 1);
+ assert(theme_saved_index() == day);
+ menu_look_room_notice();
+ assert(notices == 2);
+ style_ok = true;
+ assert(menu_look_apply(day, MENU_LOOK_RESUME) && loaded && g_cfg.theme == day);
 
  // The picker can go back even if the file disappears while the Room is hidden.
  assert(menu_look_apply(simple, MENU_LOOK_PREVIEW) && loaded && releases == 1 && !ui_wants_3d);

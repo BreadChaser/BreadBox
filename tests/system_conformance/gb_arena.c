@@ -1108,7 +1108,55 @@ int main(int argc, char **argv)
   gbc[look_id] = look(&desc, &game[1 % count], look_id);
  }
  assert(dmg[0] != dmg[1] && dmg[0] != dmg[2] && dmg[1] != dmg[2]);
+ for(unsigned a = 0; a < BB_GB_PALETTES; ++a)
+  for(unsigned b = a + 1; b < BB_GB_PALETTES; ++b)
+   assert(dmg[a] != dmg[b]);
  assert(count < 2 || (gbc[0] == gbc[1] && gbc[1] == gbc[2]));
+ for(unsigned look_id = 1; look_id < BB_GB_PALETTES; ++look_id)
+  assert(count < 2 || gbc[look_id] == gbc[0]);
+ /* Out-of-range palette indices must clamp to Gray (index 0). */
+ {
+  const struct retro_variable *prev = NULL;
+  bb_gb_retro_palette(&desc, 0);
+  prev = desc.variables;
+  char expected[4][2][64];
+  unsigned nvars = 0;
+  for(unsigned i = 0; prev[i].key && i < 4; ++i) {
+   snprintf(expected[i][0], sizeof(expected[i][0]), "%s", prev[i].key);
+   snprintf(expected[i][1], sizeof(expected[i][1]), "%s", prev[i].value);
+   nvars++;
+  }
+  bb_gb_retro_palette(&desc, BB_GB_PALETTES);
+  for(unsigned i = 0; i < nvars; ++i)
+   assert(desc.variables[i].key && !strcmp(desc.variables[i].key, expected[i][0]) &&
+          desc.variables[i].value && !strcmp(desc.variables[i].value, expected[i][1]));
+  assert(!desc.variables[nvars].key);
+  bb_gb_retro_palette(&desc, 999u);
+  for(unsigned i = 0; i < nvars; ++i)
+   assert(desc.variables[i].key && !strcmp(desc.variables[i].key, expected[i][0]) &&
+          desc.variables[i].value && !strcmp(desc.variables[i].value, expected[i][1]));
+  assert(!desc.variables[nvars].key);
+ }
+ /* Verify indices 0..2 retain exact backward-compatible option keys/values. */
+ {
+  const char *const expected_colorization[3] = {"custom", "internal", "internal"};
+  const char *const expected_internal[3] = {NULL, "GB - DMG", "GB - Pocket"};
+  for(unsigned look_id = 0; look_id < 3; ++look_id) {
+   const char *col = NULL, *pal = NULL;
+   bb_gb_retro_palette(&desc, look_id);
+   for(const struct retro_variable *v = desc.variables; v->key; ++v) {
+    if(!strcmp(v->key, "gambatte_gb_colorization"))
+     col = v->value;
+    else if(!strcmp(v->key, "gambatte_gb_internal_palette"))
+     pal = v->value;
+   }
+   assert(col && !strcmp(col, expected_colorization[look_id]));
+   if(expected_internal[look_id])
+    assert(pal && !strcmp(pal, expected_internal[look_id]));
+   else
+    assert(!pal);
+  }
+ }
  support_checks(&desc);
  /* The bound leaves out frame blending (its buffers are not in the accounting): no option table BreadBox passes sets it. */
  for(unsigned look_id = 0; look_id < BB_GB_PALETTES; ++look_id) {

@@ -44,5 +44,6 @@ static inline int cd_pick_id(const cd_model *m,int id)
 }
 
 void cd_open(cd_model *,const control_view_t *);
+bool cd_top_edge(const cd_model *);
 cd_out cd_step(cd_model *,const cd_input *);
 bool cd_reset(cd_model *);

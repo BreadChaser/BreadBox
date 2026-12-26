@@ -19,6 +19,7 @@
 #include "bb_wait.h"
 #include "cold_code.h"
 #include "covers_png.h"
+#include "box_picker.h"
 #include "csnd_out.h"
 #include "devtools.h"
 #include "libui.h"
@@ -359,8 +360,7 @@ static bool progress_cancel_pressed(void)
 
 static bool http_stop_cb(void *ud)
 {
-	(void)ud;
-	return progress_cancel_pressed();
+	return ud ? __atomic_load_n((int *)ud, __ATOMIC_ACQUIRE) != 0 : progress_cancel_pressed();
 }
 
 static int http_xfer_cb(void *ud, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_off_t un)
@@ -369,7 +369,7 @@ static int http_xfer_cb(void *ud, curl_off_t dt, curl_off_t dn, curl_off_t ut, c
 	return http_stop_cb(ud) ? 1 : 0;
 }
 
-static uint8_t *http_get(const char *url, size_t max_bytes, size_t *out_len)
+static uint8_t *picture_get(const char *url, size_t max_bytes, size_t *out_len, int *stop)
 {
 	if (!url || !out_len || !max_bytes || max_bytes > BB_FW_QR_IMG_MAX_BYTES)
 		return NULL;
@@ -378,7 +378,7 @@ static uint8_t *http_get(const char *url, size_t max_bytes, size_t *out_len)
 	if (!c) return NULL;
 	struct curl_slist *resolve = NULL;
 	bb_dns_result dres = BB_DNS_FAILED;
-	if (!bb_dns_curl(c, url, NULL, 0, http_stop_cb, NULL, &resolve, &dres)) {
+	if (!bb_dns_curl(c, url, NULL, 0, http_stop_cb, stop, &resolve, &dres)) {
 		curl_easy_cleanup(c);
 		return NULL;
 	}
@@ -396,6 +396,7 @@ static uint8_t *http_get(const char *url, size_t max_bytes, size_t *out_len)
 		curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, http_write_cb) == CURLE_OK &&
 		curl_easy_setopt(c, CURLOPT_WRITEDATA, &hb) == CURLE_OK &&
 		curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L) == CURLE_OK &&
+		curl_easy_setopt(c, CURLOPT_XFERINFODATA, stop) == CURLE_OK &&
 		curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, http_xfer_cb) == CURLE_OK;
 
 	CURLcode rc = set_ok ? curl_easy_perform(c) : CURLE_FAILED_INIT;
@@ -411,6 +412,16 @@ static uint8_t *http_get(const char *url, size_t max_bytes, size_t *out_len)
 	}
 	*out_len = hb.len;
 	return hb.buf;
+}
+
+static uint8_t *http_get(const char *url, size_t max_bytes, size_t *out_len)
+{
+	return picture_get(url, max_bytes, out_len, NULL);
+}
+
+uint8_t *box_fetch_picture(const char *url, size_t *length, int *stop)
+{
+	return picture_get(url, BB_FW_QR_IMG_MAX_BYTES, length, stop);
 }
 
 // --- Short PCM16 clip preview playback (NDSP channel 5 / CSND channel 6) ---

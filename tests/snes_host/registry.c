@@ -43,6 +43,7 @@ void bb_profile_open(bb_profile *p, const char *system, const char *section, con
 }
 bool bb_profile_change(bb_profile *p, unsigned i, int direction) { (void)p; (void)i; (void)direction; return false; }
 bool bb_profile_clear(bb_profile *p, unsigned i) { (void)p; (void)i; return false; }
+bool bb_profile_set(bb_profile *p, unsigned i, int value) { (void)p; (void)i; (void)value; return false; }
 const char *bb_profile_source(const bb_profile *p, unsigned i) { (void)p; (void)i; return ""; }
 
 bb_run_result bb_retro_ctr_run(const bb_launch *launch, const bb_retro_desc *desc, char *error, size_t cap)
@@ -62,11 +63,14 @@ int main(int argc, char **argv)
     assert(!strcmp(entry.title, "tone"));
     assert(!bb_system_probe_path(argv[2], NULL));
     assert(bb_system_snes.cheats && bb_system_snes.npause_rows == 2);
-    assert(bb_system_snes.models == BB_MODEL_NEW && !bb_system_snes.budget[BB_OLD].heap_kib);
+    assert(bb_system_snes.models == BB_MODEL_ALL);
+    assert(bb_system_snes.budget[BB_OLD].heap_kib && bb_system_snes.budget[BB_OLD].linear_kib);
+    assert(bb_system_snes.budget[BB_OLD].exec_kib);
     assert(bb_system_snes.budget[BB_NEW].heap_kib && bb_system_snes.budget[BB_NEW].linear_kib);
     assert(bb_system_snes.budget[BB_NEW].exec_kib && bb_system_snes.nsettings == 1);
     const bb_setting_desc *rewind = bb_system_snes.settings;
-    assert(rewind->models == BB_MODEL_NEW && rewind->kind == BB_SET_TOGGLE && rewind->def[BB_NEW] == 1);
+    assert(rewind->models == BB_MODEL_ALL && rewind->kind == BB_SET_TOGGLE);
+    assert(rewind->def[BB_OLD] == 1 && rewind->def[BB_NEW] == 1);
     assert(bb_system_snes.setting_value(0) == 1);
     bb_system_snes.settings_open("snes:SNES-test");
     assert(bb_system_snes.setting_value(0) == 0);

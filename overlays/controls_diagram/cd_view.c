@@ -47,7 +47,7 @@ void cd_hotkeys(const control_view_t *v,cv_hotkey_t out[CV_HK_COUNT])
 bool cd_hotkey_step(const control_view_t *v,cv_hotkey_id id,int dir)
 {
  /* The five rows follow the profile and shared rows in the same order. */
- return (unsigned)id<CV_HK_COUNT && bb_controls_cycle(v->ctx,BB_CONTROL_PAUSE+(unsigned)id,dir,bb_cd_svc->map_get,0,
+ return (unsigned)id<CV_HK_COUNT && bb_controls_cycle(v->ctx,bb_hotkey_row(id),dir,bb_cd_svc->map_get,0,
   bb_cd_svc->controls_warning,cd_store_row);
 }
 
@@ -58,9 +58,9 @@ bool cd_hotkey_step(const control_view_t *v,cv_hotkey_id id,int dir)
 #define GAME(name,sym) {name,"Turbo " name,CV_SYM_##sym}
 typedef struct { const char *plain,*turbo; cv_symbol_t symbol; } game_action;
 static const game_action game[2][16]={
- {GAME("B",WORD),{0},GAME("Select",WORD),GAME("Start",WORD),
+ {GAME("B",WORD),GAME("Y",WORD),GAME("Select",WORD),GAME("Start",WORD),
   GAME("Up",WORD),GAME("Down",WORD),GAME("Left",WORD),GAME("Right",WORD),
-  GAME("A",WORD),{0},GAME("L",WORD),GAME("R",WORD)},
+  GAME("A",WORD),GAME("X",WORD),GAME("L",WORD),GAME("R",WORD)},
  {GAME("Cross",CROSS),GAME("Square",SQUARE),GAME("Select",SELECT),GAME("Start",START),
   GAME("Up",WORD),GAME("Down",WORD),GAME("Left",WORD),GAME("Right",WORD),
   GAME("Circle",CIRCLE),GAME("Triangle",TRIANGLE),GAME("L1",WORD),GAME("R1",WORD),
@@ -74,11 +74,13 @@ _Static_assert(RETRO_DEVICE_ID_JOYPAD_A==8 && RETRO_DEVICE_ID_JOYPAD_START==3,"j
 int cd_expand(int n)
 {
  if(n>=1 && n<=20)return stored_ids[n>10?n-10:n]+(n>10?CV_TURBO:0);
+ if(n>=CV_RETRO_X && n<=CV_RETRO_TURBO_Y)
+  return ((n-CV_RETRO_X)&1?RETRO_DEVICE_ID_JOYPAD_Y:RETRO_DEVICE_ID_JOYPAD_X)+(n>=CV_RETRO_TURBO_X?CV_TURBO:0);
  return n>=21 && n<=CV_RETRO_REWIND?extras[n-21]:CV_NONE;
 }
 int cd_compact(int id)
 {
- for(int n=0;n<=CV_RETRO_REWIND;n++)if(cd_expand(n)==id)return n;
+ for(int n=0;n<=CV_RETRO_TURBO_Y;n++)if(cd_expand(n)==id)return n;
  return -1;
 }
 
@@ -101,7 +103,7 @@ int cd_single(const control_view_t *v,cv_button_t b)
 {
  const bb_controls *c=v->ctx;
  if(c && (b==CV_X || b==CV_Y))
-  for(int row=BB_CONTROL_PAUSE;row<BB_CONTROL_ROWS;row++)
+  for(int row=BB_CONTROL_PAUSE;row<BB_CONTROL_TOUCH;row++)
    if(c->profile.value[row]==(int)b-1)return row;
  return -1;
 }
@@ -110,7 +112,7 @@ enum { CD_MAX_CHOICES=sizeof ordered+sizeof extras+2 }; /* None and Back to defa
 unsigned cd_catalogue(const control_view_t *v,cv_button_t b,cv_action_t *out,unsigned max,unsigned offset)
 {
  const bb_controls *c=v->ctx;
- if(!c || (unsigned)b>CV_SELECT || !(control_view_family_mask(v->new_model)&(1u<<b)))return 0;
+ if(!c || ((!CV_IS_TOUCH(b) || bb_cd_svc->map_get) && ((unsigned)b>CV_SELECT || !(control_view_family_mask(v->new_model)&(1u<<b)))))return 0;
  bool ps=bb_cd_svc->map_get!=NULL;
  int ids[CD_MAX_CHOICES];
  unsigned n=0;
@@ -125,7 +127,10 @@ unsigned cd_catalogue(const control_view_t *v,cv_button_t b,cv_action_t *out,uns
  if(!max)return n;
  if(!out || offset>=n)return 0;
  if(max>n-offset)max=n-offset;
- for(unsigned i=0;i<max;i++)out[i]=cd_action(ids[offset+i]);
+ for(unsigned i=0;i<max;i++){
+  out[i]=cd_action(ids[offset+i]);
+  if(CV_IS_TOUCH(b) && out[i].id==CV_NONE)out[i].label="Hide";
+ }
  return max;
 }
 

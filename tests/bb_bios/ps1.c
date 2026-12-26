@@ -266,6 +266,65 @@ int main(void)
 	bounded_listing = false;
 	puts("PASS: PlayStation capped refresh keeps alternate paths, falls back to US after both EU paths disappear, and preserves the disk index");
 
+	/* A modified BIOS in bios/ps1/ is picked by its file name and reaches the core by its path under the BIOS folder. */
+	char sub[800];
+	snprintf(sub, sizeof(sub), "%s/ps1", folder);
+	assert(!mkdir(sub, 0777));
+	ps1_file("ps1/Silent Hill.bin", "  ", 40);   /* a space in the name goes through the cache and the core's path alike */
+	ps1_file("ps1/scph1001.bin", "  ", 1);   /* the same bytes as the flat file: one choice */
+	bb_bios_forget();
+	bb_bios_settings_begin();
+	bb_bios_refresh();
+	const bb_bios_entry *silent = NULL;
+	for (unsigned i = 0; i < bb_bios_count(BB_BIOS_PS1); i++) {
+		const bb_bios_entry *e = bb_bios_at(BB_BIOS_PS1, i);
+		assert(strcmp(e->file, "ps1/scph1001.bin"));
+		if (!strcmp(e->file, "ps1/Silent Hill.bin")) silent = e;
+	}
+	assert(silent && !strcmp(silent->name, "Silent Hill.bin (USA)") && !strcmp(bb_bios_label(BB_BIOS_PS1, (int)silent->crc), silent->name));
+	in_game = true;
+	ps1_bios_store(true, (int)silent->crc);
+	launch(BB_BIOS_REGION_EU);
+	assert(!Config.HLE && !strcmp(real.names[0], "ps1/Silent Hill.bin") && !strcmp(real.dir, folder) && !alert[0]);
+	assert(strlen(Config.Bios[0]) < sizeof(Config.Bios[0]));
+	/* a reset in the same session reuses it, a file gone from its folder falls back to Automatic and says so */
+	bb_session_undo = undo_quick_load;
+	__wrap_psxMemReset();
+	assert(!Config.HLE && !strcmp(real.names[0], "ps1/Silent Hill.bin"));
+	char silent_path[1000];
+	snprintf(silent_path, sizeof(silent_path), "%s/ps1/Silent Hill.bin", folder);
+	assert(!unlink(silent_path));
+	launch(BB_BIOS_REGION_US);
+	assert(strstr(alert, "not on the SD card") && real.names[0][0] && strncmp(real.names[0], "ps1/Silent Hill", 14));
+	assert(!unlink((snprintf(silent_path, sizeof(silent_path), "%s/ps1/scph1001.bin", folder), silent_path)) && !rmdir(sub));
+	in_game = false;
+
+	/* Equal version text and equal leaf names must not decide which bytes are loaded. */
+	assert(!mkdir(sub, 0777));
+	ps1_file("日本語.bin", " J", 72);
+	ps1_file("ps1/日本語.bin", " J", 73);
+	bb_setting_list choices = {0};
+	bb_bios_choices(BB_BIOS_PS1, BB_BIOS_BUILTIN, &choices);
+	assert(choices.current == 1);
+	int flat = 0, nested = 0;
+	for (int i = 2; i < choices.count; i++) {
+		if (!strcmp(choices.items[i].label, "日本語.bin")) flat = choices.items[i].value;
+		if (!strcmp(choices.items[i].label, "ps1/日本語.bin")) nested = choices.items[i].value;
+	}
+	free(choices.items);
+	assert(flat && nested && flat != nested);
+	ps1_bios_store(false, flat);
+	ps1_bios_store(true, nested);
+	launch(BB_BIOS_REGION_US);
+	assert(!alert[0] && !strcmp(real.names[0], "日本語.bin") && loaded_bios[0] == (72 >> 2));
+	in_game = true;
+	launch(BB_BIOS_REGION_US);
+	assert(!alert[0] && !strcmp(real.names[0], "ps1/日本語.bin") && loaded_bios[5] == ((5 * 7 + 73) >> 2));
+	bb_bios_choices(BB_BIOS_PS1, ps1_bios_choice(true), &choices);
+	assert(choices.current >= 2 && !strcmp(choices.items[choices.current].label, "ps1/日本語.bin"));
+	free(choices.items);
+	ps1_bios_store(false, BB_BIOS_BUILTIN);
+
 	/* a damaged stored value is Automatic */
 	snprintf(game_value, sizeof(game_value), "garbage");
 	assert(ps1_bios_choice(true) == BB_BIOS_BUILTIN);   /* an unreadable override falls back to the system */

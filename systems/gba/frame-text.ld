@@ -1,153 +1,104 @@
-/* Save-service extraction: retain every surviving adapter entry's page offset.
- * Removed persistence/menu functions now live in the shell. Core/compositor and
- * shared-host sections retain the established block offsets. */
-        __bb_gba_host_frame_start = .;
-        . = . + ((0x02c - .) & 0xfff);
+/* GBA callbacks, presentation and libretro bindings in frame order. */
         gba.o(.text.gba_cost_median)
-        . = . + ((0x0e4 - .) & 0xfff);
         gba.o(.text.environment)
-        . = . + ((0x45c - .) & 0xfff);
         gba.o(.text.frame_guard)
-        . = . + ((0x758 - .) & 0xfff);
         gba.o(.text.draw_prepare)
-        . = . + ((0xb34 - .) & 0xfff);
         gba.o(.text.prepare_progress)
-        . = . + ((0xba4 - .) & 0xfff);
         gba.o(.text.draw_top.part.0)
-        . = . + ((0xd38 - .) & 0xfff);
         gba.o(.text.draw_settings_help)
-        . = . + ((0xe8c - .) & 0xfff);
         gba.o(.text.draw_gba_settings)
-        . = . + ((0x124 - .) & 0xfff);
         gba.o(.text.video_callback)
-        . = . + ((0xc90 - .) & 0xfff);
         gba.o(.text.apt_event)
-        . = . + ((0x1a0 - .) & 0xfff);
         gba.o(.text.userAppExit)
-        . = . + ((0x1a4 - .) & 0xfff);
         gba.o(.text.gba_error)
-        . = . + ((0x1c8 - .) & 0xfff);
         gba.o(.text.gba_debug_key)
-        . = . + ((0x264 - .) & 0xfff);
         gba.o(.text.gba_debug_state)
-        . = . + ((0x344 - .) & 0xfff);
         sys_gba.o(.text.gba_continue_available)
-        . = . + ((0x5c0 - .) & 0xfff);
         gba.o(.text.gba_run)
-        . = . + ((0xaf4 - .) & 0xfff);
         gba.o(.text.gba_session_state_size)
-        . = . + ((0xb44 - .) & 0xfff);
         gba.o(.text.gba_session_state_save)
-        . = . + ((0xbe8 - .) & 0xfff);
         gba.o(.text.gba_session_state_load)
-        . = . + ((0xd58 - .) & 0xfff);
         gba.o(.text.gba_session_battery)
-        . = . + ((0xe1c - .) & 0xfff);
         gba.o(.text.gba_session_generation)
-        . = . + ((0xe50 - .) & 0xfff);
         gba.o(.text.gba_switch)
-        . = . + ((0xf10 - .) & 0xfff);
         gba.o(.text.gba_autostart)
-        . = . + ((0xf2c - .) & 0xfff);
         gba.o(.text.host_rtc_size)
-        . = . + ((0xf34 - .) & 0xfff);
         gba.o(.text.host_log)
-        . = . + ((0xf44 - .) & 0xfff);
         gba.o(.text.host_ticks)
-        . = . + ((0xf48 - .) & 0xfff);
         gba.o(.text.audio_sink)
-        . = . + ((0xf60 - .) & 0xfff);
         gba.o(.text.host_generation)
-        . = . + ((0xf94 - .) & 0xfff);
         gba.o(.text.host_rtc_set)
-        . = . + ((0x004 - .) & 0xfff);
         gba.o(.text.host_rtc_get)
         /* Mono VBlank latch wait: uses padding before draw_bottom. */
         gba.o(.text.wait_top_latch)
         gba.o(.text.gba_track_alternation)
         gba_phase.o(.text .text.*)
-        . = . + ((0xa24 - .) & 0xfff);
         gba.o(.text.draw_bottom)
-        . = . + ((0x234 - .) & 0xfff);
         gba.o(.text.draw_top)
         gba.o(.text .text.*)
-        . = . + ((0x0b0 - .) & 0xfff);
         index_gpu.o(.text .text.*)
-        . = . + ((0xe90 - .) & 0xfff);
-        __bb_gba_core_frame_start = .;
-        /* Preserve surviving core cache sets when a hot function is slimmed. */
-        sys_gba.o(.sys.gba.text .sys.gba.text.*)
-        INCLUDE ../../../systems/gba/core-text.ld
-        /* Keep unchanged shared callbacks in their established cache sets. */
-        . = . + ((0x4d4 - .) & 0xfff);
         retro_host.o(.text.rh_video)
-        . = . + ((0x5e8 - .) & 0xfff);
         retro_host.o(.text.rh_audio_batch)
-        . = . + ((0x6b4 - .) & 0xfff);
         retro_host.o(.text.rh_input_poll)
-        . = . + ((0x6b8 - .) & 0xfff);
         retro_host.o(.text.rh_input_state)
-        . = . + ((0x748 - .) & 0xfff);
         retro_host.o(.text.rh_environment)
-        . = . + ((0x93c - .) & 0xfff);
         retro_host.o(.text.rh_core_log)
-        . = . + ((0x9a0 - .) & 0xfff);
         retro_host.o(.text.rh_audio_sample)
-        . = . + ((0xa70 - .) & 0xfff);
         retro_host.o(.text.bb_retro_rebase)
-        . = . + ((0xb5c - .) & 0xfff);
         retro_host.o(.text.bb_retro_bind)
-        . = . + ((0xcec - .) & 0xfff);
         retro_host.o(.text.bb_retro_unbind)
-        . = . + ((0xd40 - .) & 0xfff);
         retro_host.o(.text.bb_retro_run_frame)
-        . = . + ((0xdac - .) & 0xfff);
         retro_host.o(.text.bb_retro_battery)
-        . = . + ((0xe60 - .) & 0xfff);
         retro_host.o(.text.bb_retro_state_save)
-        . = . + ((0xf28 - .) & 0xfff);
         retro_host.o(.text.bb_retro_state_load)
         retro_host.o(.text .text.*)
-        . = . + ((0x0b8 - .) & 0xfff);
         retro_bindings_gba.o(.text.activate)
-        . = . + ((0x134 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_unload_game)
-        . = . + ((0x160 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_reset)
-        . = . + ((0x18c - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_run)
-        . = . + ((0x1b8 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_deinit)
-        . = . + ((0x1e4 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_init)
-        . = . + ((0x210 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_serialize_size)
-        . = . + ((0x244 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_get_system_av_info)
-        . = . + ((0x278 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_set_input_state)
-        . = . + ((0x2ac - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_set_input_poll)
-        . = . + ((0x2e0 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_set_audio_sample_batch)
-        . = . + ((0x314 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_set_audio_sample)
-        . = . + ((0x348 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_set_video_refresh)
-        . = . + ((0x37c - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_set_environment)
-        . = . + ((0x3b0 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_get_memory_size)
-        . = . + ((0x3ec - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_get_memory_data)
-        . = . + ((0x428 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_load_game)
-        . = . + ((0x464 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_unserialize)
-        . = . + ((0x4a8 - .) & 0xfff);
         retro_bindings_gba.o(.text.guarded_serialize)
-        . = . + ((0x4ec - .) & 0xfff);
         retro_bindings_gba.o(.text.deactivate)
         retro_bindings_gba.o(.text .text.*)
-        __bb_gba_frame_end = .;
-        . = . + ((0xdcc - .) & 0xfff);
+        __bb_hot_gba_flush_start = ABSOLUTE(.);
+        *(.gba_flush.text .gba_unpublish.text)
+        __bb_hot_gba_flush_end = ABSOLUTE(.);
+        *(.gba_fire.text .gba_range.hooks .gba_range.text .gba_smc.text .gba_sram_timing.text)
+        __bb_hot_gba_reuse_start = ABSOLUTE(.);
+        *(.gba_reuse.text)
+        *(.gba_reuse.entry.arm)
+        *(.gba_reuse.entry.thumb)
+        __bb_hot_gba_reuse_end = ABSOLUTE(.);
+        __bb_hot_gba_picture_start = ABSOLUTE(.);
+        gba_picture.o(.text .text.* .psx3d_cold.text .psx3d_cold.text.*)
+        __bb_hot_gba_picture_end = ABSOLUTE(.);
+        __bb_hot_gba_color_start = ABSOLUTE(.);
+        gba_color.o(.text .text.*)
+        __bb_hot_gba_color_end = ABSOLUTE(.);
+        /* Keep the reviewed touch controls' instruction-cache sets. */
+        . = ALIGN(ABSOLUTE(.) - 0xdf4, 0x1000) + 0xdf4;
+        gba_touch.o(.text .text.*)
+        *gba_core_blob.o(.gba_hole.text.frame_start .gba_hole.text.row .gba_hole.text.text_pixels)
+        gba_frame_upload.o(.gba_upload.text)
+        *(.gba_upload.text)
+        *gba_core_blob.o(.sys.gba.text._ZL21bb_bitmap_effect_spanjjPtj .gba_bitmap.const)
+        gba_smc.o(.gba_smc_trial.text)
+        /* Keep cache publication and the mixer at their measured offsets
+           whether or not a fixture build recognizes additional cartridges. */
+        . = ALIGN(ABSOLUTE(.) - 0xbf0, 0x1000) + 0xbf0;
+        *gba_core_blob.o(.gba_sync_trial.text)
+        *gba_core_blob.o(.gba_imm_trial.text)
+        *(.gba_mixer_switch.text)

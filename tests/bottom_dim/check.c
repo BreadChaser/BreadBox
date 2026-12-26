@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "bottom_dim.h"
+#include "bb_system.h"
 #include "statsview.h"
 #include "ui_play_controls.h"
 
@@ -16,9 +17,18 @@ void __wrap_ui_play_poll(ui_play_controls *panel, input_contact_t contact);
 void __wrap_ui_game_notice(const char *text, bool alert);
 
 /* The originals, and what the linker does not give the test. */
-static bool setting = true, stats_changed;
+static int setting = 1;
+static bool stats_changed;
+static const bb_system_t *active_sys;
 static unsigned begins, notices, drawn, veils;
+const bb_system_t *bb_session_system(void) { return active_sys; }
 int config_auto_dim(void) { return setting; }
+bool config_auto_dim_for(const bb_system_t *sys)
+{
+	if (setting == 0) return false;
+	if (setting == 1) return true;
+	return !(sys && sys->auto_dim_off);
+}
 void __real_statsview_begin(const char *title) { (void)title; begins++; }
 bool __real_statsview_redraw(int osd) { (void)osd; bool d = stats_changed; stats_changed = false; return d; }
 bool statsview_draw_corner(void) { return false; }
@@ -29,7 +39,7 @@ bool play_panel_poll(ui_play_controls *panel, input_contact_t contact) { (void)p
 void bottom_dim_veil(void) { veils++; bottom_dim_paint(); }   /* bottom_dim_draw.c minus the shade */
 
 static void at(uint64_t ms) { bottom_dim_test_clock(ms); }
-static void start(bool on) { setting = on; __wrap_statsview_begin("game"); }
+static void start(bool on) { setting = on ? 1 : 0; __wrap_statsview_begin("game"); }
 /* One pass of a frame loop over the bottom screen: statsview_redraw says whether to draw it, the draw ends with
  * statsview_draw (the veil). Returns true when it drew. */
 static bool frame(void)
@@ -129,9 +139,9 @@ static void rule1_wake_touch(void)
 	dim_at(700000);
 	assert(bottom_dim_hide_touch(true, &woke)); start(true);
 	assert(!bottom_dim_hide_touch(true, &woke));
-	setting = false; start(false);
+	setting = 0; start(false);
 	assert(!bottom_dim_hide_touch(true, &woke));                                  /* setting off: nothing hidden (the callers do not even ask) */
-	setting = true;
+	setting = 1;
 }
 
 /* Rule 2: the timer restarts for a bottom touch, a notice, a game starting and a return from HOME, the lid or the pause card;
@@ -335,8 +345,37 @@ static void power(void)
  assert(opens==n);
 }
 
+static void auto_dim_defaults_by_system(void)
+{
+	static const bb_system_t sys_ps1 = { .id = "ps1", .auto_dim_off = true };
+	static const bb_system_t sys_gba = { .id = "gba", .auto_dim_off = false };
+	static const bb_system_t sys_gb  = { .id = "gb",  .auto_dim_off = false };
+	static const bb_system_t sys_nes = { .id = "nes", .auto_dim_off = false };
+
+	/* Auto (-1): Off on PS1, On on GBA/GB/NES. */
+	setting = -1;
+	active_sys = &sys_ps1; __wrap_statsview_begin("ps1"); assert(!g_bottom_dim.enabled);
+	active_sys = &sys_gba; __wrap_statsview_begin("gba"); assert(g_bottom_dim.enabled);
+	active_sys = &sys_gb;  __wrap_statsview_begin("gb");  assert(g_bottom_dim.enabled);
+	active_sys = &sys_nes; __wrap_statsview_begin("nes"); assert(g_bottom_dim.enabled);
+
+	/* Explicit Off (0): Off everywhere. */
+	setting = 0;
+	active_sys = &sys_ps1; __wrap_statsview_begin("ps1"); assert(!g_bottom_dim.enabled);
+	active_sys = &sys_gba; __wrap_statsview_begin("gba"); assert(!g_bottom_dim.enabled);
+
+	/* Explicit On (1): On everywhere (including PS1). */
+	setting = 1;
+	active_sys = &sys_ps1; __wrap_statsview_begin("ps1"); assert(g_bottom_dim.enabled);
+	active_sys = &sys_gba; __wrap_statsview_begin("gba"); assert(g_bottom_dim.enabled);
+
+	active_sys = NULL;
+	setting = 1;
+}
+
 int main(void)
 {
+ auto_dim_defaults_by_system();
  power();
 #if BD_LOG_SWITCHES
  check_logs();

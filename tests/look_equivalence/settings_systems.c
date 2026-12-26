@@ -42,6 +42,8 @@ bool menu_look_apply(int index, menu_look_mode mode)
  return true;
 }
 void menu_look_room_notice(void){assert(0);}
+#include "room.h"
+const room_file *room_scene_file(void){return NULL;}   /* no room on the host: the Theme picker previews at once */
 #include "../../app/settings/settings_ui.c"
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
 void ui_menu_read_frame(const char *title, void (*top)(void *), void *ud){(void)title;(void)top;(void)ud;assert(0);}
@@ -58,41 +60,42 @@ u32 dev_ui_keys_take(void){return 0;}
 #define USE_ASYNC_CDROM
 #include "../../core/frontend/libretro_core_options.h"
 static unsigned step;
+static settings_state test_state;
 static void observe(const char *event)
 {
- draw_bottom(&state);
+ draw_bottom(state_ptr);
  printf("%u %s %s children=%u\n",step++,event,ui_trace_json(),children);
 }
 static void settle_selection(void)
 {
  /* the frames the app draws after a press (a quarter second at 60 a second): the real motion, nothing forced */
- for(int frame=0;frame<15;frame++){host_clock_skip+=SYSCLOCK_ARM11/60;ui_card_update(&state.list,level(&state)->selected,state.count);}
+ for(int frame=0;frame<15;frame++){host_clock_skip+=SYSCLOCK_ARM11/60;ui_card_update(&state_ptr->list,level(state_ptr)->selected,state_ptr->count);}
 }
 static void key(u32 k,const char *event)
 {
  fake_down=k;fake_held=host_menu_key=0;input_poll();bool resume=false;
- assert(settings_act(&state,settings_keys(&state),NULL,&resume));assert(!resume);
+ assert(settings_act(state_ptr,settings_keys(state_ptr),NULL,&resume));assert(!resume);
  settle_selection();observe(event);
 }
 /* A tap on the lit row of 4 or more choices opens its card (B is already held, so it closes on its first frame). */
 static void picker_tap(void)
 {
  fake_down=KEY_TOUCH;fake_held=host_menu_key=0;input_poll();bool resume=false;
- u32 k=settings_keys(&state);
- host_menu_key=KEY_B;assert(settings_act(&state,k,NULL,&resume));host_menu_key=0;assert(!resume);
+ u32 k=settings_keys(state_ptr);
+ host_menu_key=KEY_B;assert(settings_act(state_ptr,k,NULL,&resume));host_menu_key=0;assert(!resume);
  settle_selection();observe("touch-picker");
 }
 static void page(void)
 {
- for(int i=0;i<state.count;i++) {
-  if(state.rows[i].row.kind==BB_ROW_HEADING)continue;
-  level(&state)->selected=i;settle_selection();observe("focus");
-  if(state.rows[i].row.kind!=BB_ROW_ACTION) {
+ for(int i=0;i<state_ptr->count;i++) {
+  if(state_ptr->rows[i].row.kind==BB_ROW_HEADING)continue;
+  level(state_ptr)->selected=i;settle_selection();observe("focus");
+  if(state_ptr->rows[i].row.kind!=BB_ROW_ACTION) {
    key(KEY_RIGHT,"next-value");key(KEY_LEFT,"previous-value");
-   if(state.rows[i].row.can_clear)key(KEY_X,"default");
+   if(state_ptr->rows[i].row.can_clear)key(KEY_X,"default");
    int origin=theme_is_room()?UI_ROOM_CARD_ROWS_Y:UI_CARD_ROWS_Y;
-   fake_touch=(touchPosition){UI_CARD_X+20,origin+(int)lroundf((i+0.5f-state.list.scroll)*UI_CARD_ROW)};
-   if(row_picker(&state.rows[i].row))picker_tap();else key(KEY_TOUCH,"touch-value");
+   fake_touch=(touchPosition){UI_CARD_X+20,origin+(int)lroundf((i+0.5f-state_ptr->list.scroll)*UI_CARD_ROW)};
+   if(row_picker(&state_ptr->rows[i].row))picker_tap();else key(KEY_TOUCH,"touch-value");
   }
  }
  key(KEY_L,"previous-section");key(KEY_R,"next-section");
@@ -118,11 +121,11 @@ int main(int argc,char **argv)
   assert(selected<list.scroll_target+visible);
   printf("LIST selected=%d first=%d rows=%d\n",selected,(int)list.scroll_target,visible);
  }
- for(int model=0;model<2;model++)for(int scope=0;scope<3;scope++)for(unsigned system=0;system<bb_system_count;system++) {
-  g_new3ds=model;config_reset_defaults();g_cfg.theme=theme_from_saved_id(argv[1]);
-  state=(settings_state){.context={.game=scope!=0,.running=scope==2,.path="fixture.cue",.key="Fixture",.title="Fixture"}};state.rows=calloc(SETTINGS_ROWS,sizeof(*state.rows));assert(state.rows);active=true;
-  assert(push(&state,PAGE_SYSTEM,bb_systems[system]));observe("open");page();if(!system){assert(push(&state,PAGE_ADVANCED,&ps1));page();assert(pop(&state));}
-  system_open(&state,NULL);free(state.rows);state.rows=NULL;active=false;config_save();files(PSX3D_CONFIG);files(PSX3D_DIR "/games/Fixture.ini");files(PSX3D_DIR "/config/gba.ini");files(PSX3D_DIR "/config/gbs-U3IE-01.ini");
+ for(int console=0;console<2;console++)for(int scope=0;scope<3;scope++)for(unsigned system=0;system<bb_system_count;system++) {
+  g_new3ds=console;config_reset_defaults();g_cfg.theme=theme_from_saved_id(argv[1]);
+  test_state=(settings_state){.context={.game=scope!=0,.running=scope==2,.path="fixture.cue",.key="Fixture",.title="Fixture"}};test_state.rows=calloc(SETTINGS_ROWS,sizeof(*test_state.rows));assert(test_state.rows);state_ptr=&test_state;active=true;
+  assert(push(state_ptr,PAGE_SYSTEM,bb_systems[system]));observe("open");page();if(!system){assert(push(state_ptr,PAGE_ADVANCED,&ps1));page();assert(pop(state_ptr));}
+  system_open(state_ptr,NULL);free(test_state.rows);test_state.rows=NULL;state_ptr=NULL;active=false;config_save();files(PSX3D_CONFIG);files(PSX3D_DIR "/games/Fixture.ini");files(PSX3D_DIR "/config/gba.ini");files(PSX3D_DIR "/config/gbs-U3IE-01.ini");
  }
  return 0;
 }

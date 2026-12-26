@@ -38,6 +38,10 @@ unsigned psx3d_spu_worker_ticks, psx3d_spu_worker_items;
 struct psx_gpu gpu;
 int psx3d_skipgate = 1; // named diagnostic A/B: recompute at E3 boundaries
 
+// Edge cases (wrapped rows, CPU copies) live with the other cold code,
+// away from the frame code.
+#define GPU_RARE __attribute__((__cold__, __noinline__, __section__(".psx3d_cold.text")))
+
 static noinline int PICA_HOT(do_cmd_buffer) do_cmd_buffer(struct psx_gpu *gpu, uint32_t *data, int count,
     int *cycles_sum, int *cycles_last);
 static noinline void finish_vram_transfer(struct psx_gpu *gpu, int is_read, int is_async);
@@ -238,7 +242,7 @@ static noinline void frameskip_prepare_noskip(struct psx_gpu *gpu)
 // A skipped frame still clears with a rectangle larger than the screen, like
 // the large fill below: Resident Evil 2 blanks both 24-bit buffers that way
 // once before its movies, and without it the borders show stale VRAM.
-static noinline __attribute__((cold, section(".psx3d_cold.text")))
+static noinline __attribute__((cold, section(".bb_hot.text.ps1_frameskip_draw")))
 void frameskip_draw_clear(struct psx_gpu *gpu, uint32_t *list)
 {
   const int16_t *slist = (void *)list;
@@ -294,18 +298,18 @@ static noinline void decide_frameskip(struct psx_gpu *gpu, uint32_t flip_delay)
   else psx3d_skip.flips_drawn++;
 }
 
-static int check_screen_intersect(struct psx_gpu *gpu, int x, int y, int w, int h)
+// Both intervals have a positive length. A wrapped interval intersects iff
+// either start falls within the other interval on the VRAM ring.
+static inline int fill_overlap(unsigned a, unsigned w, unsigned b, unsigned n, unsigned mask)
 {
-  int32_t screen_r = gpu->screen.src_x + gpu->screen.w;
-  int32_t screen_b = gpu->screen.src_y + gpu->screen.h;
-  int32_t dst_r = x + w, dst_b = y + h;
-  int32_t no_intersect;
-  no_intersect  = screen_r - x - 1;
-  no_intersect |= screen_b - y - 1;
-  no_intersect |= dst_r - gpu->screen.src_x - 1;
-  no_intersect |= dst_b - gpu->screen.src_y - 1;
-  no_intersect >>= 31;
-  return !no_intersect;
+  return ((a - b) & mask) < n || ((b - a) & mask) < w;
+}
+
+// VRAM wraps at x 1024 and y 512: so do rectangles and the display area
+static noinline int check_screen_intersect(struct psx_gpu *gpu, int x, int y, int w, int h)
+{
+  return fill_overlap(x, w, gpu->screen.src_x, gpu->screen.w, 1023)
+      && fill_overlap(y, h, gpu->screen.src_y, gpu->screen.h, 511);
 }
 
 static noinline void check_draw_to_display(struct psx_gpu *gpu)
@@ -561,7 +565,35 @@ void cpy_mask(uint16_t *dst, const uint16_t *src, int l, uint32_t r6)
   }
 }
 
-static int do_vram_io(struct psx_gpu *gpu, uint32_t *data, int count, int is_read)
+// A span that crosses x 1024 continues at x 0 of the same row. Its own copy
+// of do_vram_line, so the transfer loop keeps that one inlined.
+GPU_RARE void do_vram_line_wrap(uint16_t *vram_, int x, int y,
+    uint16_t *mem, int l, int is_read, uint32_t r6)
+{
+  int x0 = x & 1023, l0 = l;
+  uint16_t *mem0 = mem;
+  x = x0;
+  while (l > 0) {
+    int part = x + l > 1024 ? 1024 - x : l;
+    uint16_t *vram = VRAM_MEM_XY(vram_, x, y);
+    if (is_read)
+      memcpy(mem, vram, part * 2);
+    else if (r6)
+      cpy_mask(vram, mem, part, r6);
+    else
+      memcpy(vram, mem, part * 2);
+    mem += part;
+    l -= part;
+    x = 0;
+  }
+  if (unlikely(psx3d_vram2 != NULL) && !is_read && vram_ != psx3d_vram2)
+    do_vram_line_wrap(psx3d_vram2, x0, y, mem0, l0, 0, r6);
+}
+
+// wraps (rows crossing x 1024 continue at x 0 of the same row) is a
+// constant in each caller: the usual transfer keeps its plain lines
+static inline __attribute__((always_inline)) int do_vram_io_lines(struct psx_gpu *gpu, uint32_t *data, int count,
+    int is_read, const int wraps)
 {
   int count_initial = count;
   uint32_t r6 = gpu->ex_regs[6] & 3;
@@ -589,7 +621,10 @@ static int do_vram_io(struct psx_gpu *gpu, uint32_t *data, int count, int is_rea
     if (count < l)
       l = count;
 
-    do_vram_line(vram, x + o, y, sdata, l, is_read, r6);
+    if (unlikely(wraps))
+      do_vram_line_wrap(vram, x + o, y, sdata, l, is_read, r6);
+    else
+      do_vram_line(vram, x + o, y, sdata, l, is_read, r6);
 
     if (o + l < w)
       o += l;
@@ -604,13 +639,19 @@ static int do_vram_io(struct psx_gpu *gpu, uint32_t *data, int count, int is_rea
 
   for (; h > 0 && count >= w; sdata += w, count -= w, y++, h--) {
     y &= 511;
-    do_vram_line(vram, x, y, sdata, w, is_read, r6);
+    if (unlikely(wraps))
+      do_vram_line_wrap(vram, x, y, sdata, w, is_read, r6);
+    else
+      do_vram_line(vram, x, y, sdata, w, is_read, r6);
   }
 
   if (h > 0) {
     if (count > 0) {
       y &= 511;
-      do_vram_line(vram, x, y, sdata, count, is_read, r6);
+      if (unlikely(wraps))
+        do_vram_line_wrap(vram, x, y, sdata, count, is_read, r6);
+      else
+        do_vram_line(vram, x, y, sdata, count, is_read, r6);
       o = count;
       count = 0;
     }
@@ -622,6 +663,38 @@ static int do_vram_io(struct psx_gpu *gpu, uint32_t *data, int count, int is_rea
   gpu->dma.offset = o;
 
   return count_initial - count / 2;
+}
+
+static GPU_RARE int do_vram_io_wrap(struct psx_gpu *gpu, uint32_t *data, int count, int is_read)
+{
+  return do_vram_io_lines(gpu, data, count, is_read, 1);
+}
+
+static int do_vram_io(struct psx_gpu *gpu, uint32_t *data, int count, int is_read)
+{
+  if (unlikely(gpu->dma.x + gpu->dma.w > 1024))
+    return do_vram_io_wrap(gpu, data, count, is_read);
+  return do_vram_io_lines(gpu, data, count, is_read, 0);
+}
+
+// The second pixel of the first GPUREAD word: the next row for width 1,
+// x 0 of the same row after x 1023
+static GPU_RARE uint32_t first_read_word_edge(const struct psx_gpu *gpu)
+{
+  int x1 = gpu->dma.w == 1 ? gpu->dma.x : (gpu->dma.x + 1) & 1023;
+  int y1 = gpu->dma.w == 1 ? (gpu->dma.y + 1) & 511 : gpu->dma.y;
+  return LE16TOH(*VRAM_MEM_XY(gpu->vram, gpu->dma.x, gpu->dma.y)) |
+    ((uint32_t)LE16TOH(*VRAM_MEM_XY(gpu->vram, x1, y1)) << 16);
+}
+
+// Pending renderer fills under a transfer that wraps at x 1024 or y 512
+static GPU_RARE void settle_rect_wrapped(int x, int y, int w, int h)
+{
+  int w1 = x + w > 1024 ? 1024 - x : w, h1 = y + h > 512 ? 512 - y : h;
+  pica_settle_rect(x, y, w1, h1);
+  if (w1 < w) pica_settle_rect(0, y, w - w1, h1);
+  if (h1 < h) pica_settle_rect(x, 0, w1, h - h1);
+  if (w1 < w && h1 < h) pica_settle_rect(0, 0, w - w1, h - h1);
 }
 
 static noinline void start_vram_transfer(struct psx_gpu *gpu, uint32_t pos_word,
@@ -637,8 +710,12 @@ static noinline void start_vram_transfer(struct psx_gpu *gpu, uint32_t pos_word,
   gpu->dma.offset = 0;
   gpu->dma.is_read = is_read;
   gpu->dma_start = gpu->dma;
-  pica_settle_rect(gpu->dma.x, gpu->dma.y, gpu->dma.w, gpu->dma.h);
-  if (is_read)
+  if (unlikely(gpu->dma.x + gpu->dma.w > 1024 || gpu->dma.y + gpu->dma.h > 512))
+    settle_rect_wrapped(gpu->dma.x, gpu->dma.y, gpu->dma.w, gpu->dma.h);
+  else
+    pica_settle_rect(gpu->dma.x, gpu->dma.y, gpu->dma.w, gpu->dma.h);
+  // E6 bit 1 uploads keep the mask bits of what the GPU drew there
+  if (is_read || (gpu->ex_regs[6] & 2))
     pica_readback_rect(gpu->dma.x, gpu->dma.y, gpu->dma.w, gpu->dma.h);
 
   // postponed until the actual transfer
@@ -647,8 +724,10 @@ static noinline void start_vram_transfer(struct psx_gpu *gpu, uint32_t pos_word,
   if (is_read) {
     const uint16_t *mem = VRAM_MEM_XY(gpu->vram, gpu->dma.x, gpu->dma.y);
     gpu->status |= PSX_GPU_STATUS_IMG;
-    // XXX: wrong for width 1
-    gpu->gp0 = LE16TOH(mem[0]) | ((uint32_t)LE16TOH(mem[1]) << 16);
+    if (unlikely(gpu->dma.w == 1 || gpu->dma.x == 1023))
+      gpu->gp0 = first_read_word_edge(gpu);
+    else
+      gpu->gp0 = LE16TOH(mem[0]) | ((uint32_t)LE16TOH(mem[1]) << 16);
     gpu->state.last_vram_read_frame = *gpu->state.frame_count;
   }
 
@@ -693,7 +772,8 @@ int do_vram_copy_pre(struct psx_gpu *gpu, const uint32_t *params, int *cpu_cycle
   int intersect;
 
   *cpu_cycles = gput_copy(w, h);
-  if (sx == dx && sy == dy && !(gpu->ex_regs[6] & 0x8000))
+  // E6 bit 0 (force mask) makes a self-copy set every mask bit
+  if (sx == dx && sy == dy && !(gpu->ex_regs[6] & 1))
     return 0;
 
   intersect = check_screen_intersect(gpu, dx, dy, w, h);
@@ -711,12 +791,13 @@ int do_vram_copy(uint16_t *vram, const uint32_t *ex_regs, const uint32_t *params
   uint32_t w =  ((LE32TOH(params[3]) - 1) & 0x3FF) + 1;
   uint32_t h = (((LE32TOH(params[3]) >> 16) - 1) & 0x1FF) + 1;
   uint16_t msb = ex_regs[6] << 15;
+  uint16_t keep = (ex_regs[6] & 2) << 14; // E6 bit 1: masked pixels stay
   uint16_t lbuf[128];
   uint32_t x, y;
 
   renderer_flush_queues();
 
-  if (unlikely((sx < dx && dx < sx + w) || sx + w > 1024 || dx + w > 1024 || msb))
+  if (unlikely((sx < dx && dx < sx + w) || sx + w > 1024 || dx + w > 1024 || (ex_regs[6] & 3)))
   {
     for (y = 0; y < h; y++)
     {
@@ -729,8 +810,11 @@ int do_vram_copy(uint16_t *vram, const uint32_t *ex_regs, const uint32_t *params
           w1 = ARRAY_SIZE(lbuf);
         for (x1 = 0; x1 < w1; x1++)
           lbuf[x1] = src[(sx + x + x1) & 0x3ff];
-        for (x1 = 0; x1 < w1; x1++)
-          dst[(dx + x + x1) & 0x3ff] = lbuf[x1] | msb;
+        for (x1 = 0; x1 < w1; x1++) {
+          uint16_t *d = &dst[(dx + x + x1) & 0x3ff];
+          if (!(*d & keep))
+            *d = lbuf[x1] | msb;
+        }
       }
     }
   }
@@ -747,6 +831,46 @@ int do_vram_copy(uint16_t *vram, const uint32_t *ex_regs, const uint32_t *params
   if (unlikely(psx3d_vram2 != NULL) && vram != psx3d_vram2)
     do_vram_copy(psx3d_vram2, ex_regs, params);
   return 4;
+}
+
+// The CPU copy: GPU drawing in the source, and in the destination when
+// E6 bit 1 must see its mask bits, comes back to software VRAM first.
+static GPU_RARE void vram_copy_cpu(struct psx_gpu *gpu, const uint32_t *params)
+{
+  int w = ((LE32TOH(params[3]) - 1) & 0x3ff) + 1, h = (((LE32TOH(params[3]) >> 16) - 1) & 0x1ff) + 1;
+  pica_settle_vram();
+  pica_readback_rect(LE32TOH(params[1]) & 0x3ff, (LE32TOH(params[1]) >> 16) & 0x1ff, w, h);
+  if (gpu->ex_regs[6] & 2)
+    pica_readback_rect(LE32TOH(params[2]) & 0x3ff, (LE32TOH(params[2]) >> 16) & 0x1ff, w, h);
+  do_vram_copy(gpu->vram, gpu->ex_regs, params);
+}
+
+// A small clear outside both framebuffers can initialize a texture for
+// subsequent frames. Never put it in the replaceable pending screen clear.
+static noinline __attribute__((section(".bb_hot.text.ps1_frameskip_fill")))
+void frameskip_small_fill(struct psx_gpu *gpu, uint32_t *list)
+{
+  unsigned xy = LE32TOH(list[1]), wh = LE32TOH(list[2]);
+  unsigned x = xy & 0x3f0, y = (xy >> 16) & 511;
+  unsigned w = ((wh & 1023) + 15) & ~15u, h = (wh >> 16) & 511;
+  unsigned left = gpu->ex_regs[3] & 1023, top = (gpu->ex_regs[3] >> 10) & 511;
+  unsigned right = gpu->ex_regs[4] & 1023, bottom = (gpu->ex_regs[4] >> 10) & 511;
+  unsigned sw = gpu->screen.w, sh = gpu->screen.h; // update_height already doubles 480-line modes
+  if (gpu->status & PSX_GPU_STATUS_RGB24)
+    sw = (sw * 3 + 1) / 2;
+
+  if (!w || !h || (sw && sh && fill_overlap(x, w, gpu->screen.src_x, sw, 1023)
+      && fill_overlap(y, h, gpu->screen.src_y, sh, 511))
+      || (left <= right && top <= bottom && fill_overlap(x, w, left, right - left + 1, 1023)
+      && fill_overlap(y, h, top, bottom - top + 1, 511))) {
+    memcpy(gpu->frameskip.pending_fill, list, 3 * 4);
+    return;
+  }
+  int dummy = 0;
+  if (gpu_async_enabled(gpu))
+    (void)gpu_async_do_cmd_list(gpu, list, 3, &dummy, &dummy, &dummy, &dummy);
+  else
+    renderer_do_cmd_list(list, 3, gpu->ex_regs, &dummy, &dummy, &dummy);
 }
 
 static noinline int do_cmd_list_skip(struct psx_gpu *gpu, uint32_t *data, int list_len,
@@ -784,7 +908,13 @@ static noinline int do_cmd_list_skip(struct psx_gpu *gpu, uint32_t *data, int li
             renderer_do_cmd_list(list, 3, gpu->ex_regs, &dummy, &dummy, &dummy);
         }
         else
-          memcpy(gpu->frameskip.pending_fill, list, 3 * 4);
+        {
+          frameskip_small_fill(gpu, list);
+#ifdef _3DS
+          // Keep the 3DS list walker at its pinned 1044 bytes.
+          __asm__ volatile(".rept 5\n nop\n .endr");
+#endif
+        }
         gput_sum(cyc_sum, cyc, gput_fill(w, h));
         break;
       case 0x1f: // irq?
@@ -964,11 +1094,7 @@ static noinline int PICA_HOT(do_cmd_buffer_) do_cmd_buffer_(struct psx_gpu *gpu,
           continue;
         }
 #endif
-        pica_settle_vram();
-        // the source may hold GPU drawing (copies of drawn content)
-        pica_readback_rect(LE32TOH(data[pos + 1]) & 0x3ff, (LE32TOH(data[pos + 1]) >> 16) & 0x1ff,
-          ((LE32TOH(data[pos + 3]) - 1) & 0x3ff) + 1, (((LE32TOH(data[pos + 3]) >> 16) - 1) & 0x1ff) + 1);
-        do_vram_copy(gpu->vram, gpu->ex_regs, data + pos);
+        vram_copy_cpu(gpu, data + pos);
       }
       pos += 4;
       continue;
@@ -1080,6 +1206,7 @@ static void batch_flush(uint32_t *batch, int *batch_len, int *cycles_sum, int *c
   }
 }
 
+#include "chain_copy.h"
 int psx3d_chain_batch = 1;   // test switch
 
 long GPUdmaChain(uint32_t *rambase, uint32_t start_addr,
@@ -1099,6 +1226,8 @@ long GPUdmaChain(uint32_t *rambase, uint32_t start_addr,
     flush_cmd_buffer(&gpu);
 
   log_io(&gpu, "gpu_dma_chain\n");
+  // The host switch and renderer are fixed for the duration of a chain.
+  const int batch_enabled = psx3d_renderer_is_pica() && !progress_addr && psx3d_chain_batch;
   addr = ld_addr = start_addr & 0xffffff;
   for (count = 0; (addr & 0x800000) == 0; count++)
   {
@@ -1108,6 +1237,10 @@ long GPUdmaChain(uint32_t *rambase, uint32_t start_addr,
     preload(rambase + (addr & 0x1fffff) / 4);
 
     cpu_cycles_sum += 10;
+    // Empty links still consume ten cycles and participate in loop
+    // detection. A split command or progress callback needs the full path.
+    if (!len && !progress_addr && !gpu.cmd_len)
+      goto check_link;
     if (len > 0)
       cpu_cycles_sum += 5 + len;
 
@@ -1128,11 +1261,11 @@ long GPUdmaChain(uint32_t *rambase, uint32_t start_addr,
     // gathered and drawn in one call: the per-call cost was most of the work
     // Software must preserve main's command boundaries (notably GT2's
     // half-height polygon path); chain coalescing belongs to PICA only.
-    if (psx3d_renderer_is_pica() && len && !progress_addr && psx3d_chain_batch) {
+    if (len && batch_enabled) {
       if (batch_len + len > ARRAY_SIZE(batch))
         batch_flush(batch, &batch_len, &cpu_cycles_sum, &cpu_cycles_last);
       if (gpu.cmd_len == 0) {
-        memcpy(batch + batch_len, list + 1, len * 4);
+        chain_copy(batch + batch_len, list + 1, len);
         batch_len += len;
         len = 0;
       }
@@ -1159,6 +1292,7 @@ long GPUdmaChain(uint32_t *rambase, uint32_t start_addr,
       if (cpu_cycles_sum > 512)
         break;
     }
+check_link:
     if (addr == ld_addr) {
       log_anomaly(&gpu, "GPUdmaChain: loop @ %08x, cnt=%u\n", addr, count);
       break;

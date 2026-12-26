@@ -6,6 +6,10 @@
 #include <stdio.h>
 #include <string.h>
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64; typedef int32_t s32; typedef int16_t s16;
+#ifdef BB_REWIND_VRAM_TEST
+bool aptShouldClose(void);
+bool gspHasGpuRight(void);
+#endif
 static inline void *linearAlloc(size_t n) { return calloc(1, n); }
 static inline void linearFree(void *p) { free(p); }
 static inline u32 linearSpaceFree(void) { return 32u << 20; }

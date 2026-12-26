@@ -10,6 +10,7 @@
  *   ui_game_notice     a notice is being shown (every system draws its notices here) */
 #include "bottom_dim.h"
 #include "app_config.h"
+#include "bb_system.h"
 #include "cold_code.h"
 #include "statsview.h"
 #include "ui_play_controls.h"
@@ -17,8 +18,12 @@
 
 BB_MENU_OBJECT;
 #ifdef __3DS__
+#include <citro2d.h>
+#include "../../psx3d/vendor/citro2d/internal.h"
 #include "app_input.h"
+#include "app_log.h"
 #include "bb_loading.h"
+#include "ui.h"
 #endif
 
 void __real_statsview_begin(const char *title);
@@ -36,7 +41,7 @@ void __wrap_statsview_begin(const char *title)
  input_buttons_begin();
 #endif
 	__real_statsview_begin(title);
-	bottom_dim_begin(config_auto_dim());
+	bottom_dim_begin(config_auto_dim_for(bb_session_system()));
 }
 
 bool __wrap_statsview_redraw(int osd_frames)
@@ -56,7 +61,33 @@ void __wrap_statsview_draw(void)
 {
 	if (!statsview_draw_corner()) __real_statsview_draw();
 	if (g_bottom_dim.enabled) bottom_dim_veil();
+#ifdef __3DS__
+	ui_c2d_check_full(NULL, 0);
+#endif
 }
+
+#ifdef __3DS__
+void ui_c2d_drop_log(unsigned vp, unsigned vc, unsigned ip, unsigned ic, unsigned gp, unsigned gc)
+{
+	static u64 next_tick;
+	u64 now = svcGetSystemTick();
+	if (now < next_tick) return;
+	next_tick = now + SYSCLOCK_ARM11 * 5ULL;
+	log_printf("c2d: full vtx=%u/%u idx=%u/%u g=%u/%u\n", vp, vc, ip, ic, gp, gc);
+}
+
+void ui_c2d_check_full(C2D_TextBuf tb, unsigned glyph_cap)
+{
+	C2Di_Context *ctx = C2Di_GetContext();
+	unsigned gp = tb ? (unsigned)C2D_TextBufGetNumGlyphs(tb) : 0;
+	bool geom = ctx && (ctx->flags & C2DiF_Active) &&
+		(ctx->vtxBufPos + 4 > ctx->vtxBufSize || ctx->idxBufPos + 6 > ctx->idxBufSize);
+	bool text = tb && glyph_cap && gp >= glyph_cap;
+	if (geom || text)
+		ui_c2d_drop_log(ctx ? ctx->vtxBufPos : 0, ctx ? ctx->vtxBufSize : 0,
+			ctx ? ctx->idxBufPos : 0, ctx ? ctx->idxBufSize : 0, gp, glyph_cap);
+}
+#endif
 
 void __wrap_ui_play_poll(ui_play_controls *p, input_contact_t t)
 {

@@ -98,6 +98,16 @@ void bbg_stage_note(const char *path, uint64_t size, uint32_t crc, uint64_t fnv)
 bool bbg_boot(const char *saves_root);
 bool bbg_fence(void);
 uint32_t bbg_changes(void);   /* changes when a transaction renames anything: cached listings of game folders are stale */
+/* Single-entry read-only game.id cache for read-only bbp_route_game_folder(create=false) and read-only
+ * bbp_earlier_saves lookups. The cached entry outlives the scope until invalidated, dropped or replaced; serving
+ * still requires the caller's thread to be inside a peek scope. Any new writer of game.id must go through bbfs_*
+ * or safe_* (or call bbg_owner_id_invalidate_path / bbg_owner_id_drop). */
+enum { BBG_OWNER_ID_OK = 0, BBG_OWNER_ID_ABSENT = -1, BBG_OWNER_ID_BAD = -2, BBG_OWNER_ID_ERR = -3 };
+void bbg_owner_id_drop(void);
+void bbg_owner_id_invalidate_path(const char *path);
+bool bbg_owner_id_peek_enter(void);
+void bbg_owner_id_peek_leave(bool entered);
+int bbg_owner_id_read(const char *path, unsigned char out[BBG_STRONG_MAX], size_t *len_out);
 
 /* One owner per game: a reservation is a token, taken before any file call and passed down with the job (the game's
  * bbg_game.lease); a call with another caller's token is refused. 0 = busy. */

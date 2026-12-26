@@ -34,7 +34,10 @@ platform = '''else ifeq ($(platform), ctrsim)
 f.write_text(parts[0] + compiler + marker + parts[1] + platform + marker + parts[2])
 f = dst / 'core/libpcsxcore/psxmem.c'
 s = f.read_text().replace('ptr = psxMap(0x80000000, 0x00210000, 1, MAP_TAG_RAM);', 'ptr = MAP_FAILED; /* Exercise 3DS relocated RAM. */')
-s = s.replace('psxMap(0x77000000,', 'psxMap(0x13000000,').replace('psxMap(0x1f800000, 0x10000,', 'psxMap(0x13400000, 0x10000,')
+# RAM_AT=address, SPAD_AT=address: as if the console had not got its round addresses, so
+# that the distance to the guest's addresses is no ARM immediate.
+s = s.replace('#include <stdio.h>', '#include <stdio.h>\n#include <stdlib.h>', 1)
+s = s.replace('psxMap(0x77000000,', 'psxMap(getenv("RAM_AT") ? strtoul(getenv("RAM_AT"), 0, 0) : 0x13000000,').replace('psxMap(0x1f800000, 0x10000,', 'psxMap(getenv("SPAD_AT") ? strtoul(getenv("SPAD_AT"), 0, 0) : 0x13400000, 0x10000,')
 f.write_text(s)
 # Synthetic PS-X EXE: increment r8, store the counter, loop. No ROM/BIOS data.
 import struct

@@ -2,7 +2,7 @@
 """systems-table.py OUT.c ID... : write the const system registry for one app.
 The app makefile owns the list (apps/<app>.mk SYSTEMS := ps1 gba ...); shared
 code only iterates bb_systems[]. Adding a system never edits shared files."""
-import re, sys
+import os, re, sys
 out, ids = sys.argv[1], sys.argv[2:]
 if not ids or len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-z][a-z0-9]{1,7}', i) for i in ids):
     sys.exit('systems-table.py: need unique lower-case ids, got %r' % ids)
@@ -51,4 +51,6 @@ if 'ps1' in ids:
 else:
     lines += ['\t(void)system; return false;']
 lines += ['}', '#endif']
-open(out, 'w').write('\n'.join(lines) + '\n')
+content = '\n'.join(lines) + '\n'
+if not os.path.exists(out) or open(out).read() != content:
+    open(out, 'w').write(content)

@@ -940,7 +940,7 @@ void r15_confirm_popup_layout(r15_confirm_popup_geo *out)
 {
 	if (!out) return;
 	float cw = 236.0f;
-	float ch = 122.0f;
+	float ch = 136.0f;
 	float cx = ((float)R15_SCREEN_W - cw) * 0.5f;
 	float cy = ((float)R15_SCREEN_H - ch) * 0.5f;
 	float pad = 14.0f;

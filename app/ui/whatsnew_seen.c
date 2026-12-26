@@ -18,6 +18,28 @@ static bool pending, had_data, undecided, deferred;
  * scan ran): once the writer has ended, a write that failed puts the value back, so the notice comes again. */
 static bool confirming BB_LATE_BSS;
 static char confirm_before[BB_SEEN_VERSION_CAP] BB_LATE_BSS;
+#ifdef BB_HOME_IMAGE_BUILD
+void bb_whatsnew_state_save(bool *p_pending, bool *p_had, bool *p_undecided, bool *p_deferred,
+                            bool *p_confirming, char p_before[BB_SEEN_VERSION_CAP])
+{
+ *p_pending = pending;
+ *p_had = had_data;
+ *p_undecided = undecided;
+ *p_deferred = deferred;
+ *p_confirming = confirming;
+ memcpy(p_before, confirm_before, BB_SEEN_VERSION_CAP);
+}
+void bb_whatsnew_state_restore(bool p_pending, bool p_had, bool p_undecided, bool p_deferred,
+                               bool p_confirming, const char p_before[BB_SEEN_VERSION_CAP])
+{
+ pending = p_pending;
+ had_data = p_had;
+ undecided = p_undecided;
+ deferred = p_deferred;
+ confirming = p_confirming;
+ memcpy(confirm_before, p_before, BB_SEEN_VERSION_CAP);
+}
+#endif
 static BB_MENU_CODE void confirm(void)   /* menu gaps: the late cold window is full */
 {
  if(!confirming || !bb_save_settle_timeout(0))return;

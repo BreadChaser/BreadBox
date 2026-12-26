@@ -86,6 +86,7 @@ u32 ui_moved(u32 k) { return k & ~KEY_A; }
 typedef struct { void *tex; const Tex3DS_SubTexture *sub; } C2D_Image;
 int osGetWifiStrength(void){return 0;}
 int bb_system_total(void){return 0;}
+int bb_system_total_shown(void){return 0;}
 u32 playlog_seconds(const char *key){(void)key;return 0;}
 static char drawn_title[128], drawn_sub[128];
 static int drawn_rows;
@@ -132,6 +133,7 @@ static ui_button_t room_at_tv[] = { { KEY_B, NULL, UI_ICON_BACK, false }, { KEY_
 static ui_button_t room_at_cushions[] = { { KEY_B, NULL, UI_ICON_BACK, false }, { KEY_DLEFT, "Host", UI_ICON_PADS, false },
  { KEY_DRIGHT, "Join", UI_ICON_PADS, false }, { KEY_A, "Start", UI_ICON_OPEN, false } };
 static ui_button_t room_at_wall[] = { { KEY_B, NULL, UI_ICON_BACK, false } };
+const char *bb_app_version_tag(void) { return "v0.9.6"; }
 ''' + extracted + r'''
 
 int main(void)

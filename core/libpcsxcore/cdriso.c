@@ -147,8 +147,14 @@ FILE *track_file(unsigned int track) {
 	if (track_handle_of != track) {
 		track_file_close();
 		track_handle = fopen(path, "rb");
-		if (track_handle)
+		if (track_handle) {
+#ifndef fopen
+			// Let stdio allocate read-ahead space for this track. The
+			// data track may need its own buffer during audio playback.
+			(void)setvbuf(track_handle, NULL, _IOFBF, 16 * 1024);
+#endif
 			track_handle_of = track;
+		}
 		else
 			*path = '\0';
 	}

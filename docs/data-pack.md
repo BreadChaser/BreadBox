@@ -10,6 +10,7 @@ keeps working with the lists that came with it.
 manifest.json
 cheats-ps1.bbc  cheats-gba.bbc  cheats-gb.bbc  cheats-nes.bbc (optional)
 game-settings.pack
+cover-presets.bbcp (optional)
 ```
 
 The manifest names every other file. A file the manifest does not name, or a named file that is missing, makes the pack
@@ -50,12 +51,19 @@ any other section, 8 MiB for the whole pack.
   `<name> <size>` and the bytes for `VERSION` and each `*.ini` file, then `END`). `version` is the number in `VERSION`,
   `schema` the setting vocabulary the files are written in, `defaults` the app defaults they were tuned against. An app
   whose schema or defaults differ from these takes no game settings from the pack.
+- `cover-presets`, format 1, optional: the offline box-art presets, one 32-byte little-endian record per game sorted
+  by the FNV-1a 64 of the cover key, in a `BBCP` file (`tools/presets/cover_presets.py` writes and checks them). Its
+  16-byte header (`BBCP`, format, record count, reserved) is followed by a CRC-32 of the header and every record, then
+  the records. Each record carries the front aspect crop, the spine-logo ink bounds and the spine
+  background/foreground/edge colours, so the 3DS skips those per-cover passes. It has the generic 1 MiB cap. A 0.9.6
+  app does not know the section name and ignores it, as for every other unknown section.
 
 ## Build and check
 
 ```bash
 python3 -I tools/datapack/build.py --out OUT --pack 7 --date 2026-12-12      # from assets/romfs/cheats and presets
 python3 -I tools/datapack/build.py --out OUT --pack 8 --date 2026-12-13 --builtin   # the off switch
+python3 -I tools/datapack/build.py --out OUT --pack 9 --date 2026-12-20 --cover-presets cover-presets.bbcp
 python3 -I tools/datapack/validate.py OUT [--newer-than 7]
 ```
 

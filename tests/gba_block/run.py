@@ -27,9 +27,15 @@ for m in macros:
  pre+=s[a:b]+'\n'
 for name,end in [('u32 arm_prepare_store_reg(u32 scratch_reg','u32 thumb_prepare_store_reg'),('u32 arm_prepare_load_reg(u8 **tptr','u32 arm_prepare_load_reg_pc')]:
  a=s.index(name,s.index('u32 arm_register_allocation[]'));b=s.index(end,a+1);pre+=s[a:b]+'\n'
-a=s.index('static u8 *arm_block_ram(');b=s.index('#define arm_block_sbit_no',a);pre+=s[a:b]
+a=s.index('static u8 *arm_block_ram(');b=s.index('#define arm_block_sbit_no',a)
+pre+='#define BB_GBA_TRIAL_SPARSE 0\n'+s[a:b].replace('arm_block_ram(', 'arm_block_ram_reference(')
+pre+='#undef BB_GBA_TRIAL_SPARSE\n#define BB_GBA_TRIAL_SPARSE 1\n'+s[a:b]
 pre+='''
 static unsigned tests;
+static unsigned journal_offset, journal_last, journal_calls;
+void gba_journal_vram_range(unsigned offset, unsigned last) {
+ journal_offset=offset; journal_last=last; journal_calls++;
+}
 static void check(unsigned region,unsigned off,u32 list,unsigned rn,bool load,int delta,bool tagged,u32 flags) {
  unsigned count=__builtin_popcount(list);size_t limit=region==3||region>=8?0x8000:region==6?0x18000:0x40000;
  u8 *mem=calloc(1,0xC0000);u32 *regs=(u32*)(mem+0xB0000);
@@ -51,7 +57,15 @@ static void check(unsigned region,unsigned off,u32 list,unsigned rn,bool load,in
  for(unsigned i=0;i<15;i++)if(arm_register_allocation[i]!=mem_reg) {ARM_LDR_IMM(0,arm_register_allocation[i],11,i*4);}
  ARM_MOV_REG_IMM(0,0,flags>>28,4); /* rotate4 -> bits31:28 */
  ARM_MSR_REG(0,ARM_PSR_F,0,ARM_CPSR);
+ _Alignas(4) u8 reference[512];
+ u8 *ref_end = reference;
+ unsigned emitted_offset = translation_ptr-code;
+ u8 *ref_jump = arm_block_ram_reference(&ref_end,list,rn,load,delta,0x08001240);
  u8 *end=arm_block_ram(&translation_ptr,list,rn,load,delta,0x08001240);
+ assert((end!=NULL)==(ref_jump!=NULL));
+ if(end)assert(end-code-emitted_offset==ref_jump-reference);
+ assert((translation_ptr-code-emitted_offset)==ref_end-reference);
+ assert(!memcmp(code+emitted_offset, reference, ref_end-reference));
  if(count<3 || rn==15 || (!load && (list&(1u<<rn)))) {assert(!end);tests++;munmap(code,4096);free(mem);return;}
  assert(end);
  ARM_MOV_REG_IMM(0,10,0,0);u8 *finish;generate_branch_filler(ARMCOND_AL,finish);
@@ -62,8 +76,11 @@ static void check(unsigned region,unsigned off,u32 list,unsigned rn,bool load,in
  for(unsigned i=0;i<15;i++)if(arm_register_allocation[i]!=mem_reg) {ARM_STR_IMM(0,arm_register_allocation[i],11,i*4);}
  write32(0xe8bd8ff0); /* pop r4-r11,pc */
  __builtin___clear_cache((char*)code,(char*)translation_ptr);
+ journal_calls=0;
  ((void(*)(void*))code)(regs);
  bool fast=offset+count*4<=limit && (((region==2||region==3)&&(load||!tagged)) || (region==6&&!load) || (region>=8&&region<=12&&load&&!tagged));
+ assert(journal_calls == (unsigned)(fast && region==6 && !load));
+ if(journal_calls)assert(journal_offset==offset && journal_last==count*4-1);
  if(regs[32]!=fast || (regs[33]&0xF0000000)!=flags) {fprintf(stderr,"path/flags region=%u off=%x load=%u tag=%u got=%u flags=%x expected=%x\\n",region,off,load,tagged,regs[32],regs[33],flags);abort();}
  if(fast) {
   unsigned j=0;for(unsigned i=0;i<16;i++)if(list&(1u<<i)) {

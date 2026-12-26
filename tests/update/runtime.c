@@ -7,6 +7,7 @@
 #include "dev_switches.h"
 #include "app_input.h"
 #include "ui_list.h"
+#include "ui_card_scroll.h"
 #include "ui_pause.h"
 #include "ui.h"
 #include "covers.h"
@@ -205,6 +206,8 @@ int dev_ui_pending(void){return 0;}
 static u32 held;u32 input_keys_held(void){return held;}
 void input_poll(void){}
 u32 input_keys_down(void){assert(key_index<8);return keys[key_index++];}
+input_contact_t input_contact(void){return (input_contact_t){0};}
+u32 ui_card_scroll_input(ui_card_scroll_t *s,flist_t *list,int rows,u32 k,input_contact_t touch){(void)touch;if(k&KEY_DOWN){if(s->top+1<rows)s->top++;}if(k&KEY_UP){if(s->top>0)s->top--;}list->scroll=s->top;return k;}
 void ui_swap_enter(void){}
 static int sfx_errors;
 void sfx_play(int e){if(e==SFX_ERROR)sfx_errors++;}
@@ -218,7 +221,7 @@ void ui_menu_top(void *ud){(void)ud;}
 void ui_desc_box(const ui_desc_t *d){(void)d;}
 void ui_top_raise(float px){(void)px;}
 float ui_desc_height(int lines,int extra){(void)lines;(void)extra;return 0;}
-void ui_destination_draw_top(const ui_destination *scene,void (*overlay)(void *),void *userdata){(void)scene;(void)userdata;if(overlay)overlay(NULL);}
+void ui_destination_draw_top(const ui_destination *scene,void (*overlay)(void *),void *userdata){(void)scene;if(overlay)overlay(userdata);}
 void ui_card_notice_calm(void){}
 void ui_card_draw(const flist_t *f,int n,int sel,void (*row)(int,void *,ui_card_row_t *),void *ud,const ui_card_t *card){(void)f;(void)n;(void)sel;(void)row;(void)ud;(void)card;}
 void ui_bar_draw(const ui_button_t *b,int n){(void)b;(void)n;}
@@ -292,7 +295,7 @@ static void test_curl_option(CURLoption option,uintptr_t value)
 CURLMcode __real_curl_multi_add_handle(CURLM *multi,CURL *easy);
 CURLMcode __wrap_curl_multi_add_handle(CURLM *multi,CURL *easy)
 {
- assert(transport_options==4095 && transport_connect_s==10 && transport_total_s==45);
+ assert(transport_options==4095 && ((transport_connect_s==10 && transport_total_s==45) || (transport_connect_s==5 && transport_total_s==8)));
  transport_options=0;transport_connect_s=0;transport_total_s=0;release_requests++;
  assert((curl_easy_setopt)(easy,CURLOPT_WRITEFUNCTION,test_receive)==CURLE_OK);
  if(fixture_connect_ms)assert(curl_easy_setopt(easy,CURLOPT_CONNECTTIMEOUT_MS,fixture_connect_ms)==CURLE_OK);
@@ -432,6 +435,8 @@ int main(int argc,char **argv)
  snprintf(connect,sizeof(connect),"127.0.0.1:80:127.0.0.1:%s",port+1);
  discovery_connect=curl_slist_append(NULL,connect);assert(discovery_connect);
  update_discover_job(NULL);assert(update_status==2 && update_machine.state==BB_UPDATE_DOWNLOAD && update_manifest.version==16401);
+ assert(update_notes && update_notes->count==2 && !strcmp(update_notes->lines[0],"Faster saves") && !strcmp(update_notes->lines[1],"Pre-update notes"));
+ update_notes_clear();
  for(unsigned i=0;i<3;i++){
   update_machine.state=BB_UPDATE_IDLE;update_discover_job(NULL);
   assert(update_status==4 && update_machine.state==BB_UPDATE_IDLE && !starts);
@@ -730,7 +735,24 @@ int main(int argc,char **argv)
   update_machine.state=BB_UPDATE_DOWNLOAD;update_explicit_pending=true;update_explicit_check=true;confirm_answer=true;confirm_saw_progress=false;
   __atomic_store_n(&update_dl_bytes,0,__ATOMIC_RELAXED);
   assert(update_poll(false)==UPDATE_POLL_WAIT && confirms==2 && !confirm_saw_progress && update_approved);
-  assert(queued==before+1 && queued_fn==update_stage_job && update_view.staging);
+  /* Pre-update notes notebook screen: takes precedence over fallback confirm when notes exist, scrolls, frees after prompt. */
+  {
+   update_job_busy=0;
+   update_notes_buf_t *nb=calloc(1,sizeof(*nb));assert(nb);
+   nb->count=2;strcpy(nb->lines[0],"Faster saves");strcpy(nb->lines[1],"Pre-update notes");
+   update_notes=nb;
+   update_machine.state=BB_UPDATE_DOWNLOAD;update_explicit_pending=true;update_explicit_check=true;update_approved=false;update_view.staging=false;
+   unsigned before_confirms=confirms;
+   keys[0]=KEY_DOWN;keys[1]=KEY_B;key_index=0;
+   assert(update_poll(false)==UPDATE_POLL_WAIT && confirms==before_confirms && !update_approved && !update_notes && update_machine.state==BB_UPDATE_IDLE);
+   nb=calloc(1,sizeof(*nb));assert(nb);
+   nb->count=2;strcpy(nb->lines[0],"Faster saves");strcpy(nb->lines[1],"Pre-update notes");
+   update_notes=nb;
+   update_machine.state=BB_UPDATE_DOWNLOAD;update_explicit_pending=true;update_explicit_check=true;update_approved=false;update_view.staging=false;
+   keys[0]=0;keys[1]=KEY_A;key_index=0;
+   assert(update_poll(false)==UPDATE_POLL_WAIT && confirms==before_confirms && update_approved && !update_notes && update_view.staging);
+  }
+  assert(queued==before+2 && queued_fn==update_stage_job && update_view.staging);
   __atomic_store_n(&update_dl_bytes,500,__ATOMIC_RELAXED);assert(update_progress_text(t,sizeof(t)) && !strcmp(t,"Downloading update 50%"));
   bb_update_draw_notice();assert(!strcmp(notice_seen,"Downloading update 50%"));
   assert(!strcmp(update_settings_status(),"Downloading update 50%"));

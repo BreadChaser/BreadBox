@@ -7,7 +7,7 @@
 # which must fail with the packer's message. The as-is build's free room is checked against the
 # recorded budget (tools/layout/gap-budget.json, gap_budget.py).
 # tools/layout/compare.py then checks every core symbol and core code word.
-# Usage: source the host tooling environment; make; bash tools/layout/check.sh [keep-dir]
+# Usage: source the host tooling environment; make; bash tools/layout/check.sh [--pins FILE] [keep-dir]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 copy_inputs() {
@@ -15,10 +15,10 @@ copy_inputs() {
 	mkdir -p "$dest"
 	# Copy the complete build-tool and app directories so recursive Makefiles
 	# and script imports get the same inputs as the shipping tree.
-	tar -C "$ROOT" --exclude=build/3ds/build-breadbox --exclude='build/3ds/BreadBox.*' \
+	tar -C "$ROOT" --exclude='build/3ds/build-breadbox*' --exclude=build/3ds/.active-cfg --exclude='build/3ds/BreadBox.*' \
 		--exclude=assets/romfs/gfx --exclude=assets/romfs/modules \
 		--exclude=assets/romfs/overlays -cf - Makefile app platform include assets build/3ds \
-		psx3d/vendor apps systems modules overlays tools \
+		psx3d/vendor apps systems modules overlays images tools \
 		tests/forwarder/stub_acl.py | tar -C "$dest" -xf -
 }
 if [[ ${1:-} == --copy-inputs ]]; then
@@ -26,6 +26,11 @@ if [[ ${1:-} == --copy-inputs ]]; then
 	exit
 fi
 
+pins=()
+if [[ ${1:-} == --pins ]]; then
+  pins=(--pins "$(realpath "${2:?candidate data pins required}")")
+  shift 2
+fi
 [ -f "$ROOT/core/pcsx_rearmed_libretro_ctr.a" ] || { echo "build the core first (make)"; exit 2; }
 name=BreadBox
 objdir=build-breadbox
@@ -93,7 +98,10 @@ grow_source() { # grow_source PIECES CONSTS DATA LATE STRINGS [extra statement]
 	# The ARM compiler ignores the C retain attribute. Use the assembler
 	# section flag so ld keeps the full unused payload under --gc-sections.
 	for ((i=0; i<pieces; i++)); do
-		printf '__asm__(".pushsection .bb_menu.text.%d,\\"axR\\",%%progbits\\n.balign 4\\n"' "$((i+100))"
+		# Never a bare number: BB_MENU_CODE names its section ".bb_menu.text.<__COUNTER__>", and with 116 constants and
+		# data before it the constructor below was ".bb_menu.text.116", the name of piece 16 (one section counted once by
+		# the packer, linked twice).
+		printf '__asm__(".pushsection .bb_menu.text.grow_%d,\\"axR\\",%%progbits\\n.balign 4\\n"' "$i"
 		printf '".global layout_text_%d\\n.type layout_text_%d,%%function\\nlayout_text_%d:\\n"' "$i" "$i" "$i"
 		printf '".fill 63,4,0xe1a00000\\n.word 0xe12fff1e\\n.size layout_text_%d, . - layout_text_%d\\n.popsection");\n' "$i" "$i"
 	done
@@ -142,20 +150,20 @@ if "$NM" --defined-only "$base" | awk '$NF == "copysignf" {found=1} END {exit !f
 	echo 'FAIL growth fixture must link a new library routine' >&2
 	status=1
 fi
-python3 "$ROOT/tools/layout/check-data-pins.py" "$base" "$grown" "$libm" || status=1
-python3 "$ROOT/tools/layout/check-menu-overlays.py" --reference "$base" "$grown" || status=1
+python3 "$ROOT/tools/layout/check-data-pins.py" "${pins[@]}" "$base" "$grown" "$libm" || status=1
+python3 "$ROOT/tools/layout/check-menu-overlays.py" "${pins[@]}" --reference "$base" "$grown" || status=1
 echo "== frontend grown (code, constants, data, bss)"
-python3 "$ROOT/tools/layout/compare.py" --exact-core-data "$base" "$grown" || status=1
+python3 "$ROOT/tools/layout/compare.py" --exact-core-data --frontend-objects "$WORK/base/build/3ds/$objdir" "$base" "$grown" || status=1
 python3 "$ROOT/tools/layout/check-pinned.py" "$base" "$grown" "$WORK/grown/build/3ds/$objdir" || status=1
 echo "== frontend grown and a new libm function linked (libraries may move, the core may not)"
-python3 "$ROOT/tools/layout/compare.py" --allow-lib-moves --exact-core-data "$base" "$libm" || status=1
+python3 "$ROOT/tools/layout/compare.py" --allow-lib-moves --exact-core-data --frontend-objects "$WORK/base/build/3ds/$objdir" "$base" "$libm" || status=1
 python3 "$ROOT/tools/layout/check-pinned.py" "$base" "$libm" "$WORK/libm/build/3ds/$objdir" || status=1
 python3 "$ROOT/tools/layout/check-system-pinned.py" "$base" "$grown" "$WORK/grown/build/3ds/$objdir" || status=1
 python3 "$ROOT/tools/layout/check-system-pinned.py" "$base" "$libm" "$WORK/libm/build/3ds/$objdir" || status=1
 echo "== frontend zeroed state 12 KiB smaller (the window pads before the TLS block: nothing after it moves)"
 shrunk=$(build shrunk "" shrink)
-python3 "$ROOT/tools/layout/check-data-pins.py" "$shrunk" || status=1
-python3 "$ROOT/tools/layout/compare.py" --exact-core-data "$base" "$shrunk" || status=1
+python3 "$ROOT/tools/layout/check-data-pins.py" "${pins[@]}" "$shrunk" || status=1
+python3 "$ROOT/tools/layout/compare.py" --exact-core-data --frontend-objects "$WORK/base/build/3ds/$objdir" "$base" "$shrunk" || status=1
 python3 "$ROOT/tools/layout/check-pinned.py" "$base" "$shrunk" "$WORK/shrunk/build/3ds/$objdir" || status=1
 python3 "$ROOT/tools/layout/shrink_fixture.py" --check "$base" "$shrunk" || status=1
 # Over-filled: more code than the gaps hold must stop the link with the packer's message (never move a pin).

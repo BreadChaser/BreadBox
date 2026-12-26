@@ -110,9 +110,8 @@ PSX3D_COLD static bool publish_slot(uint32_t base, size_t code_bytes, bool allow
   if(!span_ok(base, code_bytes, true))
    return false;
   set_publish_perm(MEMPERM_READWRITE);
-#if defined(BB_MENU_OVERLAY_TEST) || defined(BB_UI_FIXTURES)
-  clear_icache();   /* the emulator keeps translated code per address: a second image at the slot must not run the first */
-#endif
+  /* The emulator caches translated code per address: clear I-cache so a reloaded image never runs stale code. */
+  clear_icache();
   return true;
  }
  if(!__ctr_svchax)
@@ -149,13 +148,27 @@ PSX3D_COLD bool bb_fixed_slot_publish(uint32_t base, size_t code_bytes)
 #endif
 }
 
+PSX3D_COLD static void poison_span(uint32_t base, size_t span)
+{
+ volatile uint32_t *words = (volatile uint32_t *)(uintptr_t)base;
+ const size_t count = span / sizeof(uint32_t);
+ for(size_t i = 0; i < count; i++)
+  words[i] = 0xe7f000f0u; /* ARM permanently-undefined trap (udf #0) */
+}
+
 /* Reprotect every non-free sub-block back to RW before MEMOP_FREE so split
- * pages coalesce cleanly back into one contiguous block before free. */
-PSX3D_COLD bool bb_fixed_slot_release(uint32_t base, size_t span)
+ * pages coalesce cleanly back into one contiguous block before free.
+ * When poison is true (debug builds), overwrite the pages with ARM udf #0 and
+ * flush caches before unmapping so any stale pointer or cached JIT block faults at once. */
+PSX3D_COLD bool bb_fixed_slot_release_poison(uint32_t base, size_t span, bool poison)
 {
  bool ok = true;
  if(bb_fixed_loader_in_emulator()) {
-  memset((void *)(uintptr_t)base, 0, span);
+  if(poison)
+   poison_span(base, span);
+  else
+   memset((void *)(uintptr_t)base, 0, span);
+  clear_icache();
  } else {
   Handle process = 0;
   if(R_FAILED(svcDuplicateHandle(&process, CUR_PROCESS_HANDLE))) {
@@ -181,12 +194,22 @@ PSX3D_COLD bool bb_fixed_slot_release(uint32_t base, size_t span)
      ok = false;
     addr += step;
    }
+   if(poison && ok) {
+    poison_span(base, span);
+    svcFlushProcessDataCache(process, base, (u32)span);
+    clear_icache();
+   }
    svcCloseHandle(process);
   }
  }
  u32 out = 0;
  Result rc = svcControlMemory(&out, base, 0, (u32)span, MEMOP_FREE, 0);
  return ok && R_SUCCEEDED(rc) && span_ok(base, span, false);
+}
+
+PSX3D_COLD bool bb_fixed_slot_release(uint32_t base, size_t span)
+{
+ return bb_fixed_slot_release_poison(base, span, false);
 }
 
 PSX3D_COLD static size_t read_fd(void *ctx, void *dst, size_t bytes)
@@ -227,19 +250,21 @@ PSX3D_COLD bb_overlay_status bb_fixed_image_load_path(const char *path,
 {
  if(!path || !spec || !out)
   return BB_OVERLAY_UNAVAILABLE;
- bool is_resident = spec->tag == BB_OVERLAY_TAG_RESIDENT;
- if(!is_resident && bb_fixed_loader_quarantined())
+ bool is_required = spec->tag == BB_OVERLAY_TAG_RESIDENT ||
+                    spec->tag == BB_OVERLAY_TAG_HOME ||
+                    spec->tag == BB_OVERLAY_TAG_INGAME;
+ if(!is_required && bb_fixed_loader_quarantined())
   return BB_OVERLAY_QUARANTINED;
  bool in_emu = bb_fixed_loader_in_emulator();
  if(!in_emu) {
   if(!__ctr_svchax) {
-   if(!is_resident)
+   if(!is_required)
     bb_fixed_loader_quarantine();
    return BB_OVERLAY_UNAVAILABLE;
   }
  }
 #if !defined(BB_MENU_OVERLAY_TEST) && !defined(BB_UI_FIXTURES)
- else if(!is_resident) {
+ else if(!is_required) {
   bb_fixed_loader_quarantine();
   return BB_OVERLAY_UNAVAILABLE;
  }
@@ -247,7 +272,7 @@ PSX3D_COLD bb_overlay_status bb_fixed_image_load_path(const char *path,
 
  int fd = open(path, O_RDONLY);
  if(fd < 0) {
-  if(!is_resident)
+  if(!is_required)
    bb_fixed_loader_quarantine();
   return BB_OVERLAY_IO;
  }
@@ -259,12 +284,12 @@ PSX3D_COLD bb_overlay_status bb_fixed_image_load_path(const char *path,
 #if defined(BB_MENU_OVERLAY_TEST) || defined(BB_UI_FIXTURES)
   bool allow_emu_rw = true;
 #else
-  bool allow_emu_rw = is_resident;
+  bool allow_emu_rw = is_required;
 #endif
   status = bb_fixed_load_image(&ops, &allow_emu_rw, read_fd, &fd, (size_t)raw_bytes, spec, out);
  }
  close(fd);
- if(status != BB_OVERLAY_OK && !is_resident)
+ if(status != BB_OVERLAY_OK && !is_required)
   bb_fixed_loader_quarantine();
  return status;
 }

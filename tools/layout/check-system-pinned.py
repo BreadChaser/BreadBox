@@ -10,21 +10,29 @@ accepted baseline (--record, only from the accepted ELF). Deleting a frame-pins.
 an object or a function cannot hide a change to a frozen pin. Intended changes need an
 entry in accepted-changes.json (gate "system"): reason, evidence and the exact before/after fingerprints."""
 from pathlib import Path
-import collections,json,os,subprocess,sys
+import argparse,collections,json,os,subprocess,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-import accepted,baseline_guard,hotcode
+import accepted,baseline_guard,candidate_output,hotcode
 from system_literals import SystemLiterals
 NM='/opt/devkitpro/devkitARM/bin/arm-none-eabi-nm'
 OBJDUMP='/opt/devkitpro/devkitARM/bin/arm-none-eabi-objdump'
-record='--record' in sys.argv
-args=[a for a in sys.argv[1:] if not a.startswith('--')]
-base,new,build=map(Path,args[:3]);root=Path(os.environ.get('LAYOUT_ROOT') or Path(__file__).resolve().parents[2])   # LAYOUT_ROOT: test fixtures only
-if record:baseline_guard.require_accepted(base)
+parser=argparse.ArgumentParser(description=__doc__)
+mode=parser.add_mutually_exclusive_group()
+mode.add_argument('--record',action='store_true')
+mode.add_argument('--write-candidate',type=Path)
+for name in ('base','new','build'):parser.add_argument(name,type=Path)
+args=parser.parse_args()
+base,new,build=args.base,args.new,args.build
+root=Path(os.environ.get('LAYOUT_ROOT') or Path(__file__).resolve().parents[2])   # LAYOUT_ROOT: test fixtures only
+if args.record:baseline_guard.require_accepted(base)
+if args.write_candidate and base.resolve()!=new.resolve():
+ parser.error('--write-candidate compares the clean candidate ELF with itself')
+record=args.record or args.write_candidate
 errors=[];accept=accepted.load('system',errors)
 bad=0
 for e in errors:print('FAIL',e);bad+=1
 frozen_file=Path(os.environ.get('SYSTEM_PINNED_NAMES') or Path(__file__).with_name('system-pinned-names.json'))
-frozen={} if record else json.loads(frozen_file.read_text())['systems']
+frozen={} if args.record else json.loads(frozen_file.read_text())['systems']
 if not record and not frozen:print('FAIL system-pinned-names.json has no systems');bad+=1
 def syms(path):
  out=collections.defaultdict(set)
@@ -66,7 +74,9 @@ for system in sorted(set(rows)|set(frozen)):
   gap=gap_functions(obj) if names else set()
   if record:
    if not names:raise SystemExit('no functions in '+str(obj))
-   recorded.setdefault(system,{})[oname]=sorted(x for x in names if x in b and x not in gap);continue
+   recorded.setdefault(system,{})[oname]=sorted({x for x in names if x in b and x not in gap} |
+                                                set(frozen.get(system,{}).get(oname,())))
+   continue
   if oname in rows.get(system,()) and not names:raise SystemExit('no functions in '+str(obj))
   checked=0
   for name in sorted((set(names)-gap)|set(frozen.get(system,{}).get(oname,()))):
@@ -107,7 +117,11 @@ for system in sorted(set(rows)|set(frozen)):
      print('CHANGED',oname,name,size,'bytes,',len(changed),'changed words, first at +%#x'%changed[0]);bad+=1
   print(oname,checked,'functions')
 if record:
- frozen_file.write_text(json.dumps({'comment':'System frame functions of the accepted baseline, per system and object (check-system-pinned.py --record, accepted ELF only). Required even when a candidate drops the frame-pins.txt row, the object or the function.','systems':recorded},indent=1)+'\n')
+ if args.write_candidate:
+  candidate_output.write(args.write_candidate,{'systems':recorded})
+  frozen_file=args.write_candidate
+ else:
+  frozen_file.write_text(json.dumps({'comment':'System frame functions of the accepted baseline, per system and object (check-system-pinned.py --record, accepted ELF only). Required even when a candidate drops the frame-pins.txt row, the object or the function.','systems':recorded},indent=1)+'\n')
  print('recorded',sum(len(v) for s in recorded.values() for v in s.values()),'names in',frozen_file);sys.exit(0)
 if not count:raise SystemExit('no system pins checked')
 for name in sorted(set(accept)-used):

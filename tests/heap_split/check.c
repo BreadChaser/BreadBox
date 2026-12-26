@@ -31,15 +31,38 @@ static void same_as_legacy(uint32_t remaining, uint32_t limit)
 
 int main(void)
 {
-	/* An Old 3DS in its normal mode (64 MB, ~45 MB left after the image) and a New 3DS (124 MB): unchanged, over a sweep */
+	/* An Old 3DS in its normal mode (64 MB, ~45 MB left after the image) and smaller grants: unchanged, over a sweep */
 	for (uint32_t remaining = 19 * MB; remaining <= 128 * MB; remaining += 0x35000) {
 		same_as_legacy(remaining, 64 * MB);
-		same_as_legacy(remaining, 124 * MB);
-		same_as_legacy(remaining, 178 * MB);
 		same_as_legacy(remaining, 32 * MB);    /* less than normal: no surplus */
 	}
 	bb_heap_split_t n = bb_heap_split(45 * MB, 64 * MB);
 	assert(n.heap == 14 * MB && n.linear == 19 * MB);
+
+	/* New 3DS (124 MB / 178 MB): linear cap rises to 32 MB while keeping the 12 MB reserve intact. */
+	for (uint32_t remaining = 19 * MB; remaining <= 160 * MB; remaining += 0x35000) {
+		for (int k = 0; k < 2; k++) {
+			uint32_t limit = k ? 178 * MB : 124 * MB;
+			bb_heap_split_t r = bb_heap_split(remaining, limit);
+			assert(!(r.heap & 0xFFF) && !(r.linear & 0xFFF));
+			assert(r.heap + r.linear <= remaining);
+			assert(r.linear >= 19 * MB && r.linear <= 32 * MB);
+			assert(r.heap <= 64 * MB);
+			if (remaining >= 39 * MB)
+				assert(r.heap + r.linear + 12 * MB <= remaining);
+		}
+	}
+	bb_heap_split_t new_105 = bb_heap_split(105 * MB, 124 * MB);
+	assert(new_105.linear == 32 * MB);
+	assert(new_105.heap == 61 * MB && new_105.heap >= 58 * MB);
+	assert(new_105.heap + new_105.linear + 12 * MB == 105 * MB);
+	assert(new_105.heap >= 30 * MB + 28 * MB); /* SNES 30 MiB launch heap headroom */
+	bb_heap_split_t new_106 = bb_heap_split(106 * MB, 124 * MB);
+	assert(new_106.linear == 32 * MB && new_106.heap == 62 * MB);
+	assert(new_106.heap + new_106.linear + 12 * MB == 106 * MB);
+	bb_heap_split_t new_178 = bb_heap_split(160 * MB, 178 * MB);
+	assert(new_178.linear == 32 * MB && new_178.heap == 64 * MB);
+	assert(new_178.heap + new_178.linear + 12 * MB <= 160 * MB);
 
 	/* Old 3DS, 80 MB: 16 MB more, two thirds of it (10 2/3 MB) to the linear heap */
 	bb_heap_split_t e = bb_heap_split(61 * MB, 80 * MB);
@@ -134,7 +157,7 @@ int main(void)
 	uint32_t free_normal = 5449, free_extended = 5449 + (e.linear - n.linear) / 1024;
 	assert(bb_mem_spare_kib(free_extended, 4096, 512) > bb_mem_spare_kib(free_normal, 4096, 512) + 10000);
 
-	/* Art preload budgets: Old Standard keeps exact legacy caps; New and Old Extended scale safely inside linear_pool_kib. */
+	/* Art preload budgets: Old Standard keeps exact legacy caps; Old Extended and New 3DS scale safely inside linear_pool_kib. */
 	bb_art_preload_budget b_std = bb_art_preload_budget_of(BB_MEM_OLD_STANDARD);
 	bb_art_preload_budget b_ext = bb_art_preload_budget_of(BB_MEM_OLD_EXTENDED);
 	bb_art_preload_budget b_new = bb_art_preload_budget_of(BB_MEM_NEW);
@@ -142,14 +165,19 @@ int main(void)
 	       b_std.spine_slots == 34 && b_std.shelf_preload_reach == 2 && b_std.list_preload_reach == 0 &&
 	       b_std.stale_clock == 40);
 	assert(bb_art_preload_linear_kib(&b_std) == 5248u);
-	assert(b_new.cover_slots == 40 && b_new.thumb_slots == 96 && b_new.pool_buffers == 8 &&
-	       b_new.spine_slots == 48 && b_new.shelf_preload_reach == 5 && b_new.list_preload_reach == 4 &&
-	       b_new.stale_clock == 88);
-	assert(bb_art_preload_linear_kib(&b_new) == 8448u);
-	assert(b_ext.cover_slots == 64 && b_ext.thumb_slots == 160 && b_ext.pool_buffers == 12 &&
-	       b_ext.spine_slots == 68 && b_ext.shelf_preload_reach == 8 && b_ext.list_preload_reach == 6 &&
-	       b_ext.stale_clock == 136);
-	assert(bb_art_preload_linear_kib(&b_ext) == 13184u);
+	assert(bb_art_preload_budget_med.cover_slots == 40 && bb_art_preload_budget_med.thumb_slots == 96 &&
+	       bb_art_preload_budget_med.pool_buffers == 8 && bb_art_preload_budget_med.spine_slots == 48 &&
+	       bb_art_preload_budget_med.shelf_preload_reach == 5 && bb_art_preload_budget_med.list_preload_reach == 4 &&
+	       bb_art_preload_budget_med.stale_clock == 88);
+	assert(bb_art_preload_linear_kib(&bb_art_preload_budget_med) == 8448u);
+	assert(b_ext.cover_slots == 72 && b_ext.thumb_slots == 160 && b_ext.pool_buffers == 12 &&
+	       b_ext.spine_slots == 68 && b_ext.shelf_preload_reach == 10 && b_ext.list_preload_reach == 6 &&
+	       b_ext.stale_clock == 168);
+	assert(bb_art_preload_linear_kib(&b_ext) == 14208u);
+	assert(b_new.cover_slots == 80 && b_new.thumb_slots == 160 && b_new.pool_buffers == 12 &&
+	       b_new.spine_slots == 68 && b_new.shelf_preload_reach == 10 && b_new.list_preload_reach == 8 &&
+	       b_new.stale_clock == 168);
+	assert(bb_art_preload_linear_kib(&b_new) == 15232u);
 
 	/* Per-tier structural invariants: active preload window fits comfortably inside cover_slots, and staleness = 8 full shelf frames. */
 	for (int t = 0; t < BB_MEM_TIERS; t++) {
@@ -159,6 +187,10 @@ int main(void)
 		assert(bt.spine_slots <= BB_ART_SPINE_SLOTS_MAX);
 		assert(bt.stale_clock == 8u * (1u + 2u * bt.shelf_preload_reach));
 	}
+	assert(1u + 2u * bb_art_preload_budget_med.shelf_preload_reach <= bb_art_preload_budget_med.cover_slots);
+	assert(1u + 2u * bb_art_preload_budget_med.list_preload_reach <= bb_art_preload_budget_med.cover_slots);
+	assert(bb_art_preload_budget_med.spine_slots <= BB_ART_SPINE_SLOTS_MAX);
+	assert(bb_art_preload_budget_med.stale_clock == 8u * (1u + 2u * bb_art_preload_budget_med.shelf_preload_reach));
 	/* Out-of-range tier and NULL limits fall back to Old Standard. */
 	bb_art_preload_budget b_oob = bb_art_preload_budget_of(BB_MEM_TIERS);
 	bb_art_preload_budget b_null = bb_art_preload_budget_for(NULL);
@@ -172,7 +204,9 @@ int main(void)
 	bb_mem_limits lim_old80 = bb_mem_limits_make(3, 80 * MB, e.heap, e.linear, 2112, 4096);
 	bb_mem_limits lim_old96 = bb_mem_limits_make(4, 96 * MB, b.heap, b.linear, 2112, 4096);
 	bb_heap_split_t new_split = bb_heap_split(105 * MB, 124 * MB);
-	bb_mem_limits lim_new = bb_mem_limits_make(6, 124 * MB, new_split.heap, new_split.linear, 2112, 4096);
+	bb_mem_limits lim_new = bb_mem_limits_make(6, 124 * MB, new_split.heap, new_split.linear, 30 * 1024, 4096);
+	bb_mem_limits lim_new_24 = bb_mem_limits_make(6, 124 * MB, 64 * MB, 24 * MB, 30 * 1024, 4096);
+	bb_mem_limits lim_new_29 = bb_mem_limits_make(6, 124 * MB, 60 * MB, 29 * MB, 30 * 1024, 4096);
 	bb_mem_limits lim_3dsx_ext = bb_mem_limits_make(3, 80 * MB, tiny.heap, tiny.linear, 2112, 4096);
 
 	bb_art_preload_budget g64 = bb_art_preload_budget_for(&lim_old64);
@@ -180,19 +214,25 @@ int main(void)
 	bb_art_preload_budget g80 = bb_art_preload_budget_for(&lim_old80);
 	bb_art_preload_budget g96 = bb_art_preload_budget_for(&lim_old96);
 	bb_art_preload_budget gnew = bb_art_preload_budget_for(&lim_new);
+	bb_art_preload_budget gnew24 = bb_art_preload_budget_for(&lim_new_24);
+	bb_art_preload_budget gnew29 = bb_art_preload_budget_for(&lim_new_29);
 	bb_art_preload_budget gtiny = bb_art_preload_budget_for(&lim_3dsx_ext);
 
 	assert(g64.cover_slots == 24 && g64.shelf_preload_reach == 2);
-	assert(g72.cover_slots == 40 && g72.shelf_preload_reach == 5);   /* 72 MiB (~24.3 MiB linear) steps down to medium tier */
-	assert(g80.cover_slots == 64 && g80.shelf_preload_reach == 8);   /* 80 MiB (~29.7 MiB linear) gets full extended tier */
-	assert(g96.cover_slots == 64 && g96.shelf_preload_reach == 8);   /* 96 MiB (32 MiB linear) gets full extended tier */
-	assert(gnew.cover_slots == 40 && gnew.shelf_preload_reach == 5); /* New 3DS (24 MiB linear) gets medium tier */
+	assert(g72.cover_slots == 40 && g72.shelf_preload_reach == 5);    /* 72 MiB (~24.3 MiB linear) steps down to medium tier */
+	assert(g80.cover_slots == 72 && g80.shelf_preload_reach == 10 && g80.list_preload_reach == 6);  /* 80 MiB (~29.7 MiB linear) gets extended tier */
+	assert(g96.cover_slots == 72 && g96.shelf_preload_reach == 10 && g96.list_preload_reach == 6);  /* 96 MiB (32 MiB linear) gets extended tier */
+	assert(gnew.cover_slots == 80 && gnew.shelf_preload_reach == 10 && gnew.list_preload_reach == 8); /* New 3DS (32 MiB linear) gets full New tier */
+	assert(gnew24.cover_slots == 40 && gnew24.shelf_preload_reach == 5); /* degraded 24 MiB New 3DS steps down to medium tier */
+	assert(gnew29.cover_slots == 72 && gnew29.shelf_preload_reach == 10 && gnew29.list_preload_reach == 6); /* degraded 29 MiB New 3DS steps down to extended tier */
 	assert(gtiny.cover_slots == 24 && gtiny.shelf_preload_reach == 2); /* degraded linear pool falls back to Old Standard */
 
 	assert(lim_old72.linear_pool_kib - bb_art_preload_linear_kib(&g72) >= std_non_art_kib);
 	assert(lim_old80.linear_pool_kib - bb_art_preload_linear_kib(&g80) >= std_non_art_kib);
 	assert(lim_old96.linear_pool_kib - bb_art_preload_linear_kib(&g96) >= std_non_art_kib);
 	assert(lim_new.linear_pool_kib - bb_art_preload_linear_kib(&gnew) >= std_non_art_kib);
+	assert(lim_new_24.linear_pool_kib - bb_art_preload_linear_kib(&gnew24) >= std_non_art_kib);
+	assert(lim_new_29.linear_pool_kib - bb_art_preload_linear_kib(&gnew29) >= std_non_art_kib);
 	puts("heap split: PASS");
 	return 0;
 }

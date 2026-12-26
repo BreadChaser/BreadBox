@@ -34,23 +34,47 @@ unsigned invoke(void *, unsigned, unsigned, unsigned);
 int main(void) {
     unsigned char header[192] = {0};
     memcpy(header+0xac, "AS8E", 4);
-    gba_smc_config(23, header, 0x09d0fab3);
+    gba_smc_config_for_launch(23, header, 0x09d0fab3);
     assert(gba_smc_unchanged && selected_cpu_options==23);
-    gba_smc_config(17, header, 0x8b02b2b1);
+    gba_smc_config_for_launch(17, header, 0x8b02b2b1);
     assert(gba_smc_unchanged && selected_cpu_options==17);
-    gba_smc_config(23, header, 0);
+    gba_smc_config_for_launch(23, header, 0);
     assert(!gba_smc_unchanged);
     header[0xac] = 'B';
-    gba_smc_config(23, header, 0x8b02b2b1);
+    gba_smc_config_for_launch(23, header, 0x8b02b2b1);
     assert(!gba_smc_unchanged);
+
+    memcpy(header+0xac, "BMGE", 4);
+    gba_smc_config_for_launch(23, header, 0xd5ed861a);
+    assert(selected_cpu_options==23 && gpsp_gba_ram_cache_capacity == RAM_TRANSLATION_CACHE_SMALL_SIZE);
+#if BB_GBA_TRIAL_GOLF
+    assert(gba_smc_unchanged);
+    gba_smc_config_for_launch(17, header, 0xd56c2e54);
+    assert(gba_smc_unchanged && selected_cpu_options==17);
+    gba_smc_config_for_launch(23, header, 0);
+    assert(!gba_smc_unchanged);
+    gba_smc_config_for_launch(23, header, 0x8b02b2b1);
+    assert(!gba_smc_unchanged);
+    memcpy(header+0xac, "AS8E", 4);
+    gba_smc_config_for_launch(23, header, 0xd56c2e54);
+    assert(!gba_smc_unchanged);
+    const char *wrong_golf[] = { "CMGE", "BAGE", "BMXE", "BMGJ" };
+    for (unsigned i = 0; i < 4; ++i) {
+        memcpy(header+0xac, wrong_golf[i], 4);
+        gba_smc_config_for_launch(23, header, 0xd56c2e54);
+        assert(!gba_smc_unchanged);
+    }
+#else
+    assert(!gba_smc_unchanged);
+#endif
 
     assert(gpsp_gba_ram_cache_capacity == RAM_TRANSLATION_CACHE_SMALL_SIZE);
     memcpy(header+0xac, "ADUE", 4);
-    gba_smc_config(23, header, 0x386f7a56);
+    gba_smc_config_for_launch(23, header, 0x386f7a56);
     assert(!gba_smc_unchanged && gpsp_gba_ram_cache_capacity == RAM_TRANSLATION_CACHE_LARGE_SIZE);
-    gba_smc_config(23, header, 0xbbe2a163);
+    gba_smc_config_for_launch(23, header, 0xbbe2a163);
     assert(gpsp_gba_ram_cache_capacity == RAM_TRANSLATION_CACHE_LARGE_SIZE);
-    gba_smc_config(23, header, 0);
+    gba_smc_config_for_launch(23, header, 0);
     assert(gpsp_gba_ram_cache_capacity == RAM_TRANSLATION_CACHE_SMALL_SIZE);
 
     unsigned char *buffer = calloc(1, 0xb0100);

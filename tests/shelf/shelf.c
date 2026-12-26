@@ -41,12 +41,19 @@ static u64 svcGetSystemTick(void) { return clock_ticks; }
 // ---- two systems with catalogs (titles out of order on purpose)
 static const char *const ps_titles[] = { "Tekken 3", "Ace Combat 2", "Silent Hill", "Crash Bandicoot" };
 static const char *const gb_titles[] = { "Metroid Fusion", "Advance Wars" };
+static int large_sizes[5], allocation_limit;
 static int gb_count=2,gb_prepend,ps_count=4;
 static bool gb_renamed;   // Metroid Fusion renamed on the card (its path changes)
 static int ps_fail;   // the next launches fail
 static bool ps_catalog(int row, bb_catalog_item *o)
 {
-	if (row < 0 || row >= ps_count) return false;
+	if (large_sizes[0]) {
+  snprintf(o->title,sizeof(o->title),"Sample %04d",row);
+  snprintf(o->key,sizeof(o->key),"sample-%04d",row);
+  snprintf(o->path,sizeof(o->path),"game/%04d.gba",row);
+  return true;
+ }
+ if (row < 0 || row >= ps_count) return false;
 	snprintf(o->title, sizeof(o->title), "%s", ps_titles[row]);
 	snprintf(o->key, sizeof(o->key), "%s", ps_titles[row]);
 	snprintf(o->path, sizeof(o->path), "ps/%s.cue", ps_titles[row]);
@@ -58,7 +65,8 @@ static int ps_launched = -1;
 static bool ps_launch(int row, char *p, size_t n) { if (ps_fail) { ps_fail--; return false; } ps_launched = row; snprintf(p, n, "ps-launch/%d", row); return true; }
 static bool gb_catalog(int row, bb_catalog_item *o)
 {
-	if (row < 0 || row >= gb_count) return false;
+	if (large_sizes[0]) return ps_catalog(row,o);
+ if (row < 0 || row >= gb_count) return false;
  int original=row-gb_prepend;
  const char *title=original>=0 && original<2 ? gb_titles[original] : "A new game";
  if(gb_renamed && original==0)title="Metroid Fusion (Rev 1)";
@@ -77,15 +85,17 @@ static const bb_package jewel = { .width = 142, .height = 125, .depth = 10.5f, .
 static bb_system_t sys_ps = { .id = "ps1", .name = "PlayStation", .short_name = "PS1", .release_year = 2002, .release_month = 1, .shell = &ps_ops, .package = &jewel },
 	sys_gb = { .id = "gba", .name = "Game Boy Advance", .short_name = "GBA", .release_year = 2001, .release_month = 3, .shell = &gb_ops };   // no package: a plain carton
 // (fake dates: the PlayStation stand-in is the newer system here, so its shelf is row 1; real order is in order.c)
-const bb_system_t *const bb_systems[] = { &sys_ps, &sys_gb };
-const unsigned bb_system_count = 2;
+static bb_system_t extra[3];
+const bb_system_t *const bb_systems[] = { &sys_ps, &sys_gb, extra, extra+1, extra+2 };
+const unsigned bb_system_count = 5;
 static int reload_at;   // the Game Boy Advance library may still be loading after a game
 static int reload_count = 2, reload2_at, reload2_count, reload2_prepend;   // what it publishes; a second step
 static int ps_reload_at;   // the PlayStation library read in again: back at that frame
 static bool index_scanning;   // a scan under way: its publications so far are partial
 static unsigned index_gen = 1;
 static bool real_order;   // PlayStation older than Game Boy Advance, as on the real registry
-int bb_system_library_count(const bb_system_t *s) { return s == &sys_ps ? ps_count : gb_count; }
+int bb_system_library_count(const bb_system_t *s) { if(large_sizes[0])for(int i=0;i<5;i++)if(bb_systems[i]==s)return large_sizes[i];
+ return s == &sys_ps ? ps_count : s == &sys_gb ? gb_count : 0; }
 int bb_system_cover_id(const bb_system_t *s, int i) { (void)s; return i; }
 bool bb_index_get(const bb_system_t *s, int i, char *p, size_t n, bb_entry *e) { (void)s; (void)i; (void)p; (void)n; (void)e; return false; }
 unsigned bb_index_generation(void) { return index_gen; }
@@ -95,9 +105,10 @@ static bool closing, close_in_settings, close_in_load, close_in_system, close_lo
 static int system_settings;
 static void system_settings_run(const bb_system_t *s) { (void)s; system_settings++; if(close_in_system)closing=true; }
 // ---- play log and favorites (keys as the shelf builds them: "<system>:<key>")
-static char favs[8][64];
+static char favs[320][64];
 static int nfavs;
 static bool publish_mid_build;   // the index publishes GBA while the shelf is being built (same games: no new generation)
+int playlog_favourite_count(void) {return nfavs;}
 bool playlog_favourite(const char *k) { if (publish_mid_build) { publish_mid_build = false; gb_count = 2; } for (int i = 0; i < nfavs; i++) if (!strcmp(favs[i], k)) return true; return false; }
 bool playlog_toggle_favourite(const char *k)
 {
@@ -228,6 +239,9 @@ void covers_spine_return(const struct bb_system *sys) { (void)sys; }
 static const struct bb_system *kept_shelf_sys;   // the shelf kept at the last launch (spine_kept.c)
 bool covers_spine_kept_for(const struct bb_system *sys) { return sys && sys == kept_shelf_sys; }
 bool shelf_scene_launch, shelf_scene_launch_settled;
+void bb_shelf_set_launch_settled(bool settled) { shelf_scene_launch_settled = settled; }
+void bb_shelf_apt_hook_ensure(void) {}
+bool bb_shelf_apt_suspended_take(void) { return false; }
 void covers_spine_note_shelf(void) {}
 #include "../../app/ui/theme.c"
 #include "../../app/ui/look_theme.c"
@@ -272,7 +286,7 @@ bool bb_session_active(void) { return false; }
 void video_gpu_idle(void) { assert(!closing); }
 bool room_scene_open(void) { return in_room = room_available; }
 const room_file *room_scene_file(void) { static const room_file file={0}; return in_room ? &file : NULL; }
-void room_scene_style(const char *id) { assert(in_room && !strcmp(id, theme()->id)); }
+bool room_scene_style(const char *id) { assert(in_room && !strcmp(id, theme()->id)); return true; }
 void room_scene_release(void) { in_room = false; }
 void room_scene_library_follow(bool now) { room_cases += now; }
 #include "../../app/ui/menu_look.c"
@@ -387,6 +401,71 @@ void video_present_vsync(bool g, void (*t)(void *), void (*b)(void *), void *u)
 #include "../../app/ui/library_model.c"
 #include "../../app/ui/shelf_geometry.c"
 #include "../../app/ui/shelf_color_cache.c"
+static int sc_restore_done, sc_restore_n;
+static box_color *sc_restore_data;
+static void sc_restore_work(void *unused)
+{
+	(void)unused;
+	int n = 0;
+	box_color *data = bb_index_cancelled() ? NULL : shelf_color_cache_read(&n);
+	if (bb_index_cancelled()) { free(data); data = NULL; n = 0; }
+	sc_restore_n = n;
+	sc_restore_data = data;
+	__atomic_store_n(&sc_restore_done, 2, __ATOMIC_RELEASE);
+}
+bool bb_shelf_colors_defer_restore(void)
+{
+	if (__atomic_load_n(&sc_restore_done, __ATOMIC_ACQUIRE) != 0) return false;
+	__atomic_store_n(&sc_restore_done, 1, __ATOMIC_RELEASE);
+	if (!bb_index_defer_visible(sc_restore_work, NULL)) {
+		__atomic_store_n(&sc_restore_done, 0, __ATOMIC_RELEASE);
+		return false;
+	}
+	return true;
+}
+int bb_shelf_colors_restore_poll(void **out_data, int *out_n)
+{
+	int st = __atomic_load_n(&sc_restore_done, __ATOMIC_ACQUIRE);
+	if (st == 2) {
+		if (out_data) *out_data = sc_restore_data;
+		if (out_n) *out_n = sc_restore_n;
+		sc_restore_data = NULL;
+		sc_restore_n = 0;
+		__atomic_store_n(&sc_restore_done, 0, __ATOMIC_RELEASE);
+	}
+	return st;
+}
+void bb_shelf_colors_restore_cancel(void)
+{
+	free(sc_restore_data);
+	sc_restore_data = NULL;
+	sc_restore_n = 0;
+	__atomic_store_n(&sc_restore_done, 0, __ATOMIC_RELEASE);
+}
+static bool sc_kept_valid, sc_kept_saved;
+static int sc_kept_nboxes, sc_kept_nrows;
+static unsigned sc_kept_generation;
+static uint64_t sc_kept_games;
+void bb_shelf_colors_kept_save(bool saved, int nboxes, int nrows, unsigned generation, uint64_t games)
+{
+	sc_kept_valid = true;
+	sc_kept_saved = saved;
+	sc_kept_nboxes = nboxes;
+	sc_kept_nrows = nrows;
+	sc_kept_generation = generation;
+	sc_kept_games = games;
+}
+bool bb_shelf_colors_kept_load(bool *saved, int *nboxes, int *nrows, unsigned *generation, uint64_t *games)
+{
+	if (!sc_kept_valid) return false;
+	sc_kept_valid = false;
+	if (saved) *saved = sc_kept_saved;
+	if (nboxes) *nboxes = sc_kept_nboxes;
+	if (nrows) *nrows = sc_kept_nrows;
+	if (generation) *generation = sc_kept_generation;
+	if (games) *games = sc_kept_games;
+	return true;
+}
 /* Every heap block shelf.c makes: none may outlive shelf_release, the menu's release before a game. A block kept
  * through the game sits wherever the menu's big temporary blocks left room and splits the Old 3DS's largest free
  * block (the pending return's path did, 2026-11-30). */
@@ -406,7 +485,7 @@ static void shelf_untrack(void *p)
 static void shelf_alive_report(void) { for (int i = 0; i < shelf_nblocks; i++) fprintf(stderr, "shelf.c:%d block alive\n", shelf_lines[i]); }
 static void shelf_size(size_t n) { if (in_deferred && n > deferred_peak) deferred_peak = n; }
 static void *shelf_malloc(size_t n, int line) { shelf_size(n); return shelf_track(malloc(n), line); }
-static void *shelf_calloc(size_t a, size_t b, int line) { shelf_size(a * b); return shelf_track(calloc(a, b), line); }
+static void *shelf_calloc(size_t a, size_t b, int line) { shelf_size(a * b); if(allocation_limit && a*b>(size_t)allocation_limit)return NULL; return shelf_track(calloc(a, b), line); }
 static void *shelf_realloc(void *p, size_t n, int line)
 {
 	uintptr_t was = (uintptr_t)p;
@@ -426,6 +505,8 @@ void covers_collection_start(void){}
 #include "../../app/ui/shelf_colors.c"
 #include "bb_after_game.h"
 #define bb_after_game_reveal() assert(music_queued)
+#include "../../app/ui/search_match.c"
+#include "../../app/ui/collection_search.c"
 #include "../../app/ui/shelf.c"
 #undef bb_after_game_reveal
 #undef malloc
@@ -606,9 +687,9 @@ static void return_keeps_colors(char *path)
  check_cache_files(colors.v, colors.n);
 	for (int i = 0; i < nboxes; i++) assert(boxes[i].logo == !strcmp(boxes[i].key, logo_key));
 	// the read finished but shelf_colors_restore() has not taken it yet: the colours are not on the shelf.
-	kept.saved = true; __atomic_store_n(&restore.done, 2, __ATOMIC_RELEASE); restore.data = calloc(1, sizeof(shelf_box));
+	kept.saved = true; restore_done = 2; restore_data = calloc(1, sizeof(shelf_box));
 	assert(!shelf_colors_ready(built));
-	free(restore.data); restore.data = NULL; __atomic_store_n(&restore.done, 0, __ATOMIC_RELEASE); kept.saved = false;
+	free(restore_data); restore_data = NULL; restore_done = 0; kept.saved = false;
 	// A held-Y rescan forgets the learnt colours: a changed cover or a removed game is not painted from memory.
 	view.level = SHELF_ALL; view.zoom = view.zfrom = view.zto = 0; view.pull = view.pto = 0;
 	// The same games (no rebuild follows): the boxes on screen lose them at once and their cells are made again.
@@ -716,7 +797,7 @@ static void return_takes_kept_shelf(char *path)
 		shelf_played(&sys_gb, "gb/Metroid Fusion.gba");
 		covers_stop();
 		kept_shelf_sys = kept_for == 0 || kept_for == 3 ? &sys_gb : kept_for == 1 ? &sys_ps : NULL;
-		kept.saved = true; __atomic_store_n(&restore.done, 0, __ATOMIC_RELEASE);   // kept boxes, their read held
+		kept.saved = true; restore_done = 0; bb_shelf_colors_restore_cancel();   // kept boxes, their read held
 		defer_held = true;
 		prime_frames = kept_for == 3 ? 200 : 6;   // 3: a kept shelf whose spines never get final
 		nscript = 0; press(0, 10); assert(run(path) == 0);
@@ -725,7 +806,7 @@ static void return_takes_kept_shelf(char *path)
 		else if (kept_for == 3) assert(prime_frames >= 200 - 66 && prime_frames <= 200 - 55);   // primed, then the cap showed it
 		else assert(prime_frames == 6);   // never primed: the one-second cap showed it
 		defer_held = false; kept_shelf_sys = NULL; prime_frames = 0;
-		kept.saved = false; __atomic_store_n(&restore.done, 0, __ATOMIC_RELEASE);
+		kept.saved = false; restore_done = 0; bb_shelf_colors_restore_cancel();
 	}
 }
 
@@ -1270,8 +1351,144 @@ static void collection_look_change(char *path, int original, bool success)
  theme_select(original);
  in_room = false;
 }
+static const char *const tag_test_files[] = {
+	"nes/\xe4\xb8\x89\xe7\x9b\xae\xe7\xab\xa5\xe5\xad\x90.nes",
+	"nes/\xe4\xb8\x89\xe7\x9b\xae\xe7\xab\xa5\xe5\xad\x90[\xe6\x97\xa0\xe9\x99\x90HP].nes",
+	"nes/Super Mario Bros (USA) [!].nes",
+	"sfc/Super Mario World.sfc",
+	"sfc/Super Mario World [Kaizo].sfc",
+	"nes/Game (USA) (v1.0).nes",
+	"nes/Game (USA) (v1.1).nes",
+};
+static const char *const tag_test_exts[] = { ".nes", ".sfc", NULL };
+static bool tag_test_catalog(int row, bb_catalog_item *o)
+{
+	if (row < 0 || row >= (int)(sizeof(tag_test_files) / sizeof(tag_test_files[0]))) return false;
+	memset(o, 0, sizeof(*o));
+	const char *base = strrchr(tag_test_files[row], '/') + 1;
+	snprintf(o->path, sizeof(o->path), "%s", tag_test_files[row]);
+	snprintf(o->title, sizeof(o->title), "%s", base);
+	snprintf(o->key, sizeof(o->key), "tag:%d", row);
+	return true;
+}
+static bool valid_utf8(const char *s)
+{
+	const unsigned char *p = (const unsigned char *)s;
+	while (*p) {
+		if (*p < 0x80) { p++; continue; }
+		int need = (*p & 0xe0) == 0xc0 ? 1 : (*p & 0xf0) == 0xe0 ? 2 : (*p & 0xf8) == 0xf0 ? 3 : -1;
+		if (need < 0) return false;
+		p++;
+		for (int i = 0; i < need; i++) {
+			if ((*p & 0xc0) != 0x80) return false;
+			p++;
+		}
+	}
+	return true;
+}
+static void test_title_disambiguation(void)
+{
+	static const bb_shell_ops tag_ops = { .catalog = tag_test_catalog };
+	static const bb_system_t tag_sys = { .id = "nes", .name = "NES", .extensions = tag_test_exts, .shell = &tag_ops };
+	enum { N = (int)(sizeof(tag_test_files) / sizeof(tag_test_files[0])) };
+	bb_library_game games[N];
+	bb_library_row row = { .system = &tag_sys, .box = games, .n = N };
+	for (int i = 0; i < N; i++) {
+		bb_catalog_item item;
+		assert(tag_test_catalog(i, &item));
+		bb_library_fill(&games[i], &tag_sys, i, &item);
+		shelf_frame_title(games[i].title, sizeof(games[i].title), tag_test_exts);
+	}
+	disambiguate_row_titles(&row, &tag_sys);
+	// CJK bracket tag collision (GitHub issue #24)
+	assert(!strcmp(games[0].title, "\xe4\xb8\x89\xe7\x9b\xae\xe7\xab\xa5\xe5\xad\x90"));
+	assert(!strcmp(games[1].title, "\xe4\xb8\x89\xe7\x9b\xae\xe7\xab\xa5\xe5\xad\x90 [\xe6\x97\xa0\xe9\x99\x90HP]"));
+	assert(valid_utf8(games[0].title) && valid_utf8(games[1].title));
+	// Unique single ROM keeps clean title without [!] or (USA)
+	assert(!strcmp(games[2].title, "Super Mario Bros"));
+	// ASCII hack collision
+	assert(!strcmp(games[3].title, "Super Mario World"));
+	assert(!strcmp(games[4].title, "Super Mario World [Kaizo]"));
+	// Shared (USA) tag omitted; distinguishing (v1.0)/(v1.1) kept
+	assert(!strcmp(games[5].title, "Game (v1.0)"));
+	assert(!strcmp(games[6].title, "Game (v1.1)"));
+	// UTF-8 boundary safety when appending tag suffix near capacity
+	for (size_t cap = 4; cap <= 32; cap++) {
+		char buf[32];
+		snprintf(buf, sizeof(buf), "\xe4\xb8\x89\xe7\x9b\xae\xe7\xab\xa5\xe5\xad\x90\xe4\xb8\x89\xe7\x9b\xae");
+		append_tag_suffix(buf, cap, "[\xe6\x97\xa0\xe9\x99\x90HP]");
+		assert(strlen(buf) < cap && valid_utf8(buf));
+	}
+	puts("PASS: title collision disambiguation preserves CJK UTF-8 [...] tags while keeping unique titles clean");
+}
+
+#include "search.inc"
+static void star_every_game(int n)
+{
+ // Stars from a removed card must not count against the live allocation.
+ nfavs=7;
+ for(int i=0;i<nfavs;i++)snprintf(favs[i],sizeof(favs[i]),"removed:%d",i);
+ memset(large_sizes,0,sizeof(large_sizes));
+ large_sizes[0]=n;
+ build();
+ assert(view.total==n && rows[0].n==0);
+ view.level=SHELF_ONE;view.row=1;view.pto=view.pull=0;
+ unsigned layout=view.layout;
+ shelf_box *base=boxes;
+ for(int i=0;i<n;i++) {
+  boxes[i].spine=i%32;boxes[i].logo=true;boxes[i].color=0xff000000u+i;
+ }
+ shelf_box *saved=malloc(n*sizeof(*saved));assert(saved);
+ memcpy(saved,boxes,n*sizeof(*saved));
+ for(int pass=0;pass<2;pass++)for(int i=0;i<n;i++) {
+  view.sel[1]=i;
+  favorite();
+  assert(base==boxes && view.layout==layout && rows[1].box==base);
+  assert(rows[0].n==(pass?n-1-i:i+1));
+  saved[i].fav=!pass;
+  assert(!memcmp(saved,boxes,n*sizeof(*saved)));
+  for(int j=0;j<rows[0].n;j++) {
+   const shelf_box *b=&rows[0].box[j],*original=&saved[pass?i+1+j:j];
+   assert(b->row==original->row && b->cover==original->cover && b->color==original->color);
+  }
+ }
+ free(saved);nfavs=0;view.level=SHELF_ALL;
+}
+
+static void large_shelves(void)
+{
+ shelf_release();
+ nfavs=0;sys_ps.release_year=2002;view.sort=SHELF_SORT_AZ;
+ star_every_game(6);star_every_game(300);
+ const int counts[]={1023,1024,1025,5000};
+ for(int j=0;j<4;j++) {
+  int n=counts[j];
+  for(int i=0;i<5;i++)large_sizes[i]=n/5+(i<n%5);
+  build();
+  assert(view.total==n && view.nrows==6 && box_capacity==2*n);
+  for(int r=1;r<6;r++)assert(rows[r].n==bb_system_library_count(rows[r].system));
+  collection_search found={0};
+  assert(search_collect(&found,&view,"sample",false) && found.count==n);
+  shelf_free(found.hit);
+ }
+ view.level=SHELF_ONE;view.row=1;view.sel[1]=800;
+ large_sizes[0]=1025;build();assert(view.sel[1]==800 && rows[1].n==1025);
+ large_sizes[0]=700;build();assert(view.sel[1]==699);
+ large_sizes[4]++; // Force a new allocation. Reusing the existing block needs no memory.
+ allocation_limit=3400*sizeof(*boxes);
+ build();
+ assert(view.total==1700 && view.nrows==3 && view.notice);
+ for(int r=1;r<view.nrows;r++)assert(rows[r].n==bb_system_library_count(rows[r].system));
+ allocation_limit=0;shelf_release();
+ puts("Five shelves, live insert/remove, low memory and Search through 5000 games PASS");
+}
 int main(int argc,char **argv)
 {
+ for(int i=0;i<3;i++)extra[i]=sys_gb;
+ extra[0].id="a";extra[1].id="b";extra[2].id="c";
+	test_title_disambiguation();
+ test_search();
+ test_search_scale();
  assert(argc==2);g_cfg.theme=theme_from_saved_id(argv[1]);
  for(int available=0;available<2;available++) {
   int count=bb_home_count(available);
@@ -1585,7 +1802,8 @@ int main(int argc,char **argv)
 	nscript = 0;
 	assert(run(path) == 0 && view.rows[1].system == &sys_gb);   // the real order, every shelf loaded
 	view.sel[1] = 1;   // the player's box on the Game Boy Advance shelf
-	const char *gb_chosen = view.rows[1].box[1].title;
+	char gb_chosen[SHELF_TITLE];
+	strcpy(gb_chosen, view.rows[1].box[1].title);
 	gb_count = 0; reload_at = 20;
 	view.level = SHELF_ALL; view.row = view.hsel = 1; view.zoom = view.zfrom = view.zto = 0;
 	view.pull = view.pfrom = view.pto = 0;
@@ -1763,6 +1981,7 @@ int main(int argc,char **argv)
 		return_keeps_colors(path);
 		puts("PASS: a return waits for the spines' final look (capped at 1 s) and keeps the colours across a game and a rebuild");
 	}
-	printf("shelf controller: rows, layout, sort, favorites, settle-and-take-out, put back, launch, leave at once, preset install: PASS\n");
+	large_shelves();
+ printf("shelf controller: rows, layout, sort, favorites, settle-and-take-out, put back, launch, leave at once, preset install: PASS\n");
 	return 0;
 }

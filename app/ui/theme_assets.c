@@ -131,7 +131,8 @@ BB_COLD_SIZE static void *ta_io_font_reseat(void *font)
  }
  /* Use the first skipped block for scratch. A temporary heap copy can
   * strand a small SDK allocation above it and shrink the core's heap. */
- void *skip[9];
+ /* A half megabyte font: 64 skipped fits cover the whole 32 MiB pool of a New 3DS, however it is split. */
+ void *skip[64];
  unsigned count = 0;
  C2D_Font next = NULL;
  for (;;) {

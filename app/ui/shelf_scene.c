@@ -8,6 +8,10 @@
  * here is released before a game starts (shelf_scene_release). */
 #include "shelf_scene_internal.h"
 #include "look_theme.h"
+#include "shelf_workers.h"
+#include "covers_pack.h"
+#include "library_model.h"
+#include "box_faces.h"
 
 shelf_scene_res shelf_scene_state;
 bool shelf_scene_in_room(void) { return in_room(); }
@@ -70,7 +74,6 @@ float shelf_scene_launch_seconds(const shelf_view *v)
 
 // ---------------------------------------------------------------- the held case's back
 static C3D_Mtx back_view, back_text_view;
-static unsigned back_who(const shelf_box *b) { return hashc(b->title) * 31u + (unsigned)(uintptr_t)b->system; }
 // text along a line from (x, y) at angle a (0 across, -PI/2 up), at most `len` long: smaller to
 // 70 %, then squeezed
 static void back_text(const char *s, float x, float y, float len, float px, u32 ink, float a)
@@ -92,6 +95,86 @@ static void back_text(const char *s, float x, float y, float len, float px, u32 
 	C2D_DrawText(&t, C2D_WithColor, 0, 0, Z, sc * sx, sc, ink);
 	C2D_ViewRestore(&back_text_view);
 }
+// At frame start the previous batch is finished. Upload only into linear
+// memory and draw the fitted result into the existing VRAM render target.
+static C3D_Tex preview_tex;
+static int preview_face = -1;
+int shelf_auto_face = -1;
+void shelf_scene_art_changed(void)
+{
+	bb_shelf_back_poll(NULL, NULL, NULL, NULL);
+	shelf_scene_case_back.looked = false;
+	shelf_scene_case_back.tier = 0;
+	shelf_scene_state.cell_row = -1;
+}
+
+void shelf_scene_preview(int face, const uint8_t *pixels, bool automatic)
+{
+	if (preview_tex.data) {
+		video_gpu_idle();
+		C3D_TexDelete(&preview_tex);
+		memset(&preview_tex, 0, sizeof(preview_tex));
+	}
+	preview_face = face;
+	int next = automatic ? face : -1;
+	if (shelf_auto_face != next) {
+		shelf_auto_face = next;
+		shelf_scene_art_changed();
+	}
+	if (!pixels) return;
+	int width = face == BOX_SPINE ? 32 : COVER_TEX;
+	if (!C3D_TexInit(&preview_tex, width, COVER_TEX, GPU_RGB565)) return;
+	memcpy(preview_tex.data, pixels, width * COVER_TEX * 2);
+	C3D_TexFlush(&preview_tex);
+	C3D_TexSetFilter(&preview_tex, GPU_LINEAR, GPU_LINEAR);
+	C3D_TexSetWrap(&preview_tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+}
+
+static void back_lookup(const shelf_box *b, unsigned who)
+{
+	shelf_scene_back *back = &shelf_scene_case_back;
+	unsigned generation = bb_index_generation();
+	if (back->looked && back->checked == who && generation == back->generation) return;
+	if (back->looked) back->tier = 0;
+	if (back->scan.data) {
+		C3D_TexDelete(&back->scan);
+		memset(&back->scan, 0, sizeof(back->scan));
+	}
+	back->looked = false;
+	bb_catalog_item item;
+	if (shelf_auto_face == BOX_BACK) return;
+	if (!bb_library_item(b->system, b->row, &item) || item.cover_id != b->cover) return;
+	bb_library_key(b->system, &item);
+	if (strcmp(item.key,b->key) || generation != bb_index_generation()) return;
+	u8 *packed = NULL;
+	if (!bb_shelf_back_poll(item.path, &packed, &back->width, &back->height)) return;
+	if (generation != bb_index_generation()) { free(packed); return; }
+	back->generation = generation;
+	back->checked = who;
+	back->looked = true;
+	if (!packed) return;
+	if (C3D_TexInit(&back->scan, COVER_TEX, COVER_TEX, GPU_RGB565)) {
+		memcpy(back->scan.data, packed, COVER_PACK_BYTES);
+		C3D_TexFlush(&back->scan);
+		C3D_TexSetFilter(&back->scan, GPU_LINEAR, GPU_LINEAR);
+		C3D_TexSetWrap(&back->scan, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+		back->tier = 0;
+	}
+	free(packed);
+}
+
+static void back_picture(const shelf_box *b)
+{
+	shelf_scene_back *back = &shelf_scene_case_back;
+	float scale = fminf(b->w / back->width, b->h / back->height);
+	float dx = 128 * scale * back->width / b->w, dy = 128 * scale * back->height / b->h;
+	const float p[4][2] = {{128-dx,128-dy}, {128+dx,128-dy}, {128+dx,128+dy}, {128-dx,128+dy}};
+	float u = (float)back->width / COVER_TEX, v = 1 - (float)back->height / COVER_TEX;
+	const float uv[4][2] = {{0,1}, {u,1}, {u,v}, {0,v}};
+	const u32 white[4] = { 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff };
+	shelf_scene_tquad(&back->scan, p, uv, white);
+}
+
 // Made in 256 x 256 units (scaled to the target); the case layout's back half shows all of it
 static bool back_bake(const shelf_box *b)
 {
@@ -99,6 +182,7 @@ static bool back_bake(const shelf_box *b)
 	Tex3DS_SubTexture cs;
 	C3D_Tex *cover = covers_get(b->cover, &cs);
 	unsigned who = back_who(b), tier = cover ? covers_full(b->cover) ? 3u : 2u : 1u;
+	back_lookup(b, who);
 	if (who == shelf_scene_case_back.who && tier == shelf_scene_case_back.tier) return true;
 	const bb_package *pk = b->system->package;
 	bool gba = !(pk && pk->style == BB_PACKAGE_CASE);
@@ -110,6 +194,7 @@ static bool back_bake(const shelf_box *b)
 	C2D_ViewSave(&back_view);
 	C2D_ViewScale(shelf_scene_case_back.size / 256.0f, shelf_scene_case_back.size / 256.0f);
 	rect(0, 0, 256, 256, bg);
+	if (shelf_scene_case_back.scan.data) { back_picture(b); goto finish_back; }
 	vgrad(0, 0, 256, 256, with_alpha(white, gba ? 0 : .08f), with_alpha(0xff000000, .25f));
 	float x0 = 10, x1 = 246;
 	const bb_package *row = box_package(b);
@@ -155,6 +240,7 @@ static bool back_bake(const shelf_box *b)
 	rect(band ? 30 : gba ? 0 : 16, 230, 256 - (band ? 30 : gba ? 0 : 32), 26, with_alpha(0xff000000, .35f));
 	rect(x0, 234, 14, 18, paper);
 	for (int i = 0; i < 3; i++) rect(x0 + 24, 236 + i * 6, (x1 - x0) * .5f, 2, with_alpha(white, .5f));
+finish_back:
 	C2D_ViewRestore(&back_view);
 	C2D_Flush();
 	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
@@ -193,6 +279,13 @@ static void pre_draw(void)
 		room_pace_add(ROOM_PACE_SPINES, svcGetSystemTick() - t0);
 	}
 }
+void shelf_scene_clear_pre_draw(void)
+{
+	if (video_pre_draw == pre_draw) {
+		video_pre_draw = chained;
+		chained = NULL;
+	}
+}
 static void room_step(void);
 // the hands' clip changes blend (hands.h hands_track): fed once a frame, on the shelf's clock
 static hands_track hands_tr;
@@ -204,6 +297,8 @@ static void hands_track_frame(void)
 	float slot[3];
 	bool on = shelf_scene_pulled(shelf_scene_view) && room_hands_file() && hands_now(&hc, &hb, slot);
 	hands_track_set(&hands_tr, on ? hc.clip : NULL, on ? hc.t : 0, shelf_scene_view->t);
+	// Options pauses the shelf clock. A blend there would never leave the old grip.
+	if (preview_face >= 0) hands_tr.from = NULL;
 	room_hands_use_track(&hands_tr, shelf_scene_view->t);
 }
 
@@ -254,6 +349,8 @@ BB_MENU_CODE bool shelf_scene_live(void) { return shelf_scene_view && shelf_scen
 // Released (shelf_scene_release): no view, no launch, no shelf's cells, the camera seeded again by the next Room frame.
 BB_MENU_CODE void shelf_scene_forget(void)
 {
+	free(shelf_scene_flowed.lx);
+	shelf_scene_flowed = (shelf_scene_flow){ .row = -1 };
 	shelf_scene_view = NULL;
 	shelf_scene_launch = false;
 	shelf_scene_state.cell_row = -1;
@@ -288,13 +385,22 @@ static bool flow(int r)
 	const shelf_row *row = &shelf_scene_view->rows[r];
 	if (shelf_scene_flowed.row == r && shelf_scene_flowed.layout == shelf_scene_view->layout && shelf_scene_flowed.base == row->box && shelf_scene_flowed.n == row->n && shelf_scene_flowed.k == p->count[r] && shelf_scene_flowed.first == p->first[r])
 		return true;
+	if (row->n > shelf_scene_flowed.capacity) {
+		// One allocation, aligned floats followed by one cubby number per game.
+		float *next = malloc((size_t)row->n * (sizeof(float) + 1));
+		if (!next) return false;
+		free(shelf_scene_flowed.lx);
+		shelf_scene_flowed.lx = next;
+		shelf_scene_flowed.cub = (unsigned char *)(next + row->n);
+		shelf_scene_flowed.capacity = row->n;
+	}
 	shelf_scene_flowed.row = r; shelf_scene_flowed.layout = shelf_scene_view->layout; shelf_scene_flowed.base = row->box; shelf_scene_flowed.n = row->n; shelf_scene_flowed.k = p->count[r]; shelf_scene_flowed.first = p->first[r];
 	room_case_geo g;
 	room_case_section(room_scene_file(), shelf_scene_flowed.first, &g);
 	float cap = fmaxf(g.inner - 2, row_total(row) / shelf_scene_flowed.k), x = 0;
 	int j = 0;
 	memset(shelf_scene_flowed.cw, 0, sizeof(shelf_scene_flowed.cw));
-	for (int i = 0; i < row->n && i < FLOW_MAX; i++) {
+	for (int i = 0; i < row->n; i++) {
 		const shelf_box *b = &row->box[i];
 		float gap = i ? (b->x - b->t / 2) - (row->box[i - 1].x + row->box[i - 1].t / 2) : b->x - b->t / 2 - X0;
 		gap = clampf(gap, .5f, 6);
@@ -317,7 +423,7 @@ static bool row_place(int r, float cur, int *cubby, room_case_geo *g, float *off
 	*off = 0;
 	*cubby = shelf_scene_flowed.first;
 	if (!row->n) return room_case_section(room_scene_file(), *cubby, g);
-	int n = row->n < FLOW_MAX ? row->n : FLOW_MAX;
+	int n = row->n;
 	int i = (int)clampf(roundf(cur), 0, n - 1), i0 = (int)clampf(floorf(cur), 0, n - 1), i1 = i0 + 1 < n ? i0 + 1 : i0;
 	int j = shelf_scene_flowed.cub[i];
 	float lc = shelf_scene_flowed.cub[i0] == shelf_scene_flowed.cub[i1] && shelf_scene_flowed.cub[i0] == j ? lerpf(shelf_scene_flowed.lx[i0], shelf_scene_flowed.lx[i1], clampf(cur - i0, 0, 1)) : shelf_scene_flowed.lx[i];
@@ -348,7 +454,7 @@ static bool cam_target(int r, float *x, float *base)
 	*x = g.cx;
 	const shelf_row *row = &shelf_scene_view->rows[r];
 	if (row->n) {
-		int i = (int)clampf(roundf(shelf_scene_view->cur), 0, (row->n < FLOW_MAX ? row->n : FLOW_MAX) - 1);
+		int i = (int)clampf(roundf(shelf_scene_view->cur), 0, (row->n) - 1);
 		*x = clampf(g.xin0 + shelf_scene_flowed.lx[i] - off, shelf_scene_flowed.cam_lo, shelf_scene_flowed.cam_hi);
 	}
 	return true;
@@ -425,7 +531,7 @@ static bool room_slot(const shelf_box *b, float slot[3])
 	room_case_geo g;
 	float off;
 	int i = (int)(b - shelf_scene_view->rows[shelf_scene_view->prow].box);
-	if (i < 0 || i >= FLOW_MAX || !row_place(shelf_scene_view->prow, shelf_scene_view->prow == shelf_scene_view->row ? shelf_scene_view->cur : shelf_scene_view->pidx, &c, &g, &off)) return false;
+	if (i < 0 || i >= shelf_scene_view->rows[shelf_scene_view->prow].n || !row_place(shelf_scene_view->prow, shelf_scene_view->prow == shelf_scene_view->row ? shelf_scene_view->cur : shelf_scene_view->pidx, &c, &g, &off)) return false;
 	slot[0] = g.xin0 + shelf_scene_flowed.lx[i] - off; slot[1] = g.base; slot[2] = UI_SHELF_SPINE_Z_MM + b->w / 2;
 	return true;
 }
@@ -610,7 +716,7 @@ static int room_collect_pose(int r,const room_pose *p,int *indices,int cap,int *
 {
  int cubby;room_case_geo g;float off;
  if(!row_place(r,row_cur(r),&cubby,&g,&off))return 0;
- const shelf_row *row=&shelf_scene_view->rows[r];int cnt=row->n<FLOW_MAX?row->n:FLOW_MAX;
+ const shelf_row *row=&shelf_scene_view->rows[r];int cnt=row->n;
  float matrices[2][16],xmin=g.xl,xmax=g.xr,eye_lo=1e9f,eye_hi=-1e9f;
  for(int eye=0;eye<2;eye++) {
   float e=(eye?1:-1)*(ui_parallax/1.5f)*p->eye*.5f;
@@ -658,7 +764,7 @@ static int room_collect_target(int r,int *indices,int cap,int *tested)
  int cubby;room_case_geo g;float off;
  if(!row_place(r,row_cur(r),&cubby,&g,&off))return 0;
  const shelf_row *row=&shelf_scene_view->rows[r];if(!row->n)return 0;
- int i=(int)clampf(roundf(row_cur(r)),0,(row->n<FLOW_MAX?row->n:FLOW_MAX)-1);
+ int i=(int)clampf(roundf(row_cur(r)),0,(row->n)-1);
  float x=clampf(g.xin0+shelf_scene_flowed.lx[i]-off,shelf_scene_flowed.cam_lo,shelf_scene_flowed.cam_hi);
  room_pose p=room_section_pose(room_scene_file(),x,g.base,row->hmax>0?row->hmax:130,0,0);
  return room_collect_pose(r,&p,indices,cap,tested);
@@ -712,9 +818,15 @@ static void case_of(const shelf_box *b, room_hands_case *box, Tex3DS_SubTexture 
 		box->cover_id += 1;
 		shelf_scene_state.cell[c].used = shelf_scene_state.frame;
 	}
-	if (shelf_scene_case_back.rt && shelf_scene_case_back.tier && shelf_scene_case_back.who == back_who(b)) {   // its back is made (maybe still with the small cover's screens)
+	if ((cover || shelf_scene_case_back.scan.data) && shelf_scene_case_back.rt && shelf_scene_case_back.tier && shelf_scene_case_back.who == back_who(b)) {   // its back is made (maybe still with the small cover's screens)
 		box->back = &shelf_scene_case_back.tex;
 		box->back_sub = (Tex3DS_SubTexture){ (u16)shelf_scene_case_back.size, (u16)shelf_scene_case_back.size, 0, 1, 1, 0 };
+	}
+	if (preview_tex.data && b == shelf_scene_pulled(shelf_scene_view)) {
+		Tex3DS_SubTexture sub = { preview_tex.width, preview_tex.height, 0, 1, 1, 0 };
+		if (preview_face == BOX_FRONT) { box->cover = &preview_tex; *cs = sub; box->wait = false; }
+		if (preview_face == BOX_BACK) { box->back = &preview_tex; box->back_sub = sub; }
+		if (preview_face == BOX_SPINE) { box->spine = &preview_tex; box->spine_sub = sub; }
 	}
 }
 // The chosen box's case is made ahead, ~1.5 ms a frame, while nothing is in the hands
@@ -800,7 +912,7 @@ static BB_MENU_CODE void room_top(void)
 		lib.cur = cubby;
 		lib.lamp = ui_motion_ease((shelf_scene_view->zoom - .6f) / .3f);   // the lamp over the cubby: on as the camera arrives (~0.2 s)
 		// Draw exactly the candidates the atlas scheduler considers visible.
-		int n = 0, cnt = row->n < FLOW_MAX ? row->n : FLOW_MAX, j = cubby - shelf_scene_flowed.first;
+		int n = 0, cnt = row->n, j = cubby - shelf_scene_flowed.first;
 		int indices[ROOM_BOXES], count=shelf_scene_visible_spines(cr,indices,ROOM_BOXES);
 		bool ready = count > 0;
 		for(int k=0;k<count;k++) {
@@ -858,6 +970,7 @@ void shelf_scene_top(const shelf_view *v)
 		if (ui_eye <= 0) {
 			C2D_TextBufClear(shelf_scene_state.text);
 		}
+		if (preview_face >= 0 && ui_eye <= 0 && video_pre_draw != pre_draw) shelf_scene_frame(v);
 		if (ui_eye <= 0) warm_case();   // after the frame's covers_focus: its cover is asked for in rank
 		u64 t0 = svcGetSystemTick();
 		room_top();
@@ -873,3 +986,28 @@ void shelf_scene_top(const shelf_view *v)
 	// No shelf to show yet: keep the page color.
 	C2D_DrawRectSolid(0, 0, Z, 400, 240, theme()->surface);
 }
+
+#ifdef __3DS__
+#include "box_picker.h"
+#include "bb_settings.h"
+static shelf_view *options_view;
+static int before_options;
+static void art_show(int face, const uint8_t *pixels, bool automatic)
+{
+	options_view->side = options_view->turn_from = face < 0 ? before_options : face;
+	options_view->turn_steps = 0;
+	shelf_scene_preview(face, pixels, automatic);
+}
+
+void shelf_art_options(shelf_view *v, const bb_system_t *sys, const bb_catalog_item *item, void (*draw)(void *))
+{
+	const bb_package *p = sys->package;
+	options_view = v;
+	before_options = v->side;
+	box_target art = {item->cover_id, p ? p->width : 125, p ? p->height : 125,
+	                  p ? p->depth : 16, art_show, shelf_scene_art_changed};
+	bb_settings_game(sys, item->path, item->key, item->title, draw, &art);
+	art_show(-1, NULL, false);
+	options_view = NULL;
+}
+#endif

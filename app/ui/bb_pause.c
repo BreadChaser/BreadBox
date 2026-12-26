@@ -36,21 +36,52 @@
 #include "postcards.h"
 #include "postcard_fill.h"
 #include "ui_motion.h"
+#ifdef BB_HOME_IMAGE_BUILD
+#include "bb_pause_host_state.h"
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef BB_HOME_IMAGE_BUILD
+#define config (bb_pause_host_state_get()->config)
+#define paused (bb_pause_host_state_get()->paused)
+#define menu_row (bb_pause_host_state_get()->menu_row)
+#define state_slot (bb_pause_host_state_get()->state_slot)
+#define pause_notice_buf (bb_pause_host_state_get()->notice)
+#define notice_until (bb_pause_host_state_get()->notice_until)
+#define pause_point (bb_pause_host_state_get()->pause_point)
+#define menu_list (bb_pause_host_state_get()->menu_list)
+#define undo_ready (bb_pause_host_state_get()->undo_ready)
+#define undo_delete (bb_pause_host_state_get()->undo_delete)
+#define undo_checked (bb_pause_host_state_get()->undo_checked)
+#define undo_card (bb_pause_host_state_get()->undo_card)
+#define closing_row (bb_pause_host_state_get()->closing_row)
+#define pressed_row (bb_pause_host_state_get()->pressed_row)
+#define open_card_row (bb_pause_host_state_get()->open_card_row)
+#define undo_time (bb_pause_host_state_get()->undo_time)
+#define went_back (bb_pause_host_state_get()->went_back)
+#define continue_older (bb_pause_host_state_get()->continue_older)
+#define session_continue_note (bb_pause_host_state_get()->session_continue_note)
+#define quit_chosen (bb_pause_host_state_get()->quit_chosen)
+#define paused_scene (bb_pause_host_state_get()->paused_scene)
+#define quit_px (bb_pause_host_state_get()->quit_px)
+#define quit_w (bb_pause_host_state_get()->quit_w)
+#define quit_h (bb_pause_host_state_get()->quit_h)
+#else
 static bb_pause_config config;
 static bool paused;
 static unsigned menu_row,state_slot;
 static char notice[192];
+#define pause_notice_buf notice
 static u64 notice_until;
 static bb_pause_point pause_point;
+#endif
 static const char *pause_notice(void)
 {
  if(svcGetSystemTick()>=notice_until)return NULL;
  /* a refused load's whole reason stays on the Load board; the card's strip has three lines: its one-line form */
  const char *why=bb_save_refusal(),*brief=bb_save_refusal_brief();
- return why && brief && !strcmp(notice,why)?brief:notice;
+ return why && brief && !strcmp(pause_notice_buf,why)?brief:pause_notice_buf;
 }
 #define menu_title config.title
 static void message(const char *s){bb_pause_notice(s);sfx_play(SFX_ERROR);}   /* the card says why a press could not be done */
@@ -65,14 +96,18 @@ static BB_MENU_CODE void postcard_failed_sync(unsigned slot,char *wording)
 /* a board card (0..11, then Continue) -> the save service's file index (bb_slots.h) */
 static unsigned file_of(int card){return card==PC_CONTINUE?BB_SLOT_CONTINUE:(unsigned)bb_slot_file(card);}
 
+#ifndef BB_HOME_IMAGE_BUILD
 const ui_button_t bb_pause_bar[3] = {
     {KEY_B,"Resume",UI_ICON_PLAY,false}, {KEY_X,"Save",UI_ICON_SAVE,false}, {KEY_A,"Select",UI_ICON_OPEN,false}
 };
+#endif
 #define pause_bar bb_pause_bar
 #define PAUSE_BAR 3
+#ifndef BB_HOME_IMAGE_BUILD
 static flist_t menu_list;
 static bool undo_ready,undo_delete,undo_checked;
 static struct { unsigned file_plus_one; uint32_t crc,saved; } undo_card BB_LATE_BSS;
+#endif
 static ui_guard_t confirm_guard BB_LATE_BSS;   /* the age of the replace or toss question from its first drawn frame: its second press waits (ui_guard.h) */
 /* Stable row IDs. rows_build sets their display order. */
 enum {K_RESUME=BB_PAUSE_RESUME,K_UNDO=BB_PAUSE_UNDO,K_SAVE=BB_PAUSE_SAVE,K_LOAD=BB_PAUSE_LOAD,K_SETTINGS=BB_PAUSE_SETTINGS,
@@ -81,11 +116,13 @@ typedef struct {unsigned char kind,index;} pause_item;
 #define PAUSE_ITEMS 24
 static pause_item items[PAUSE_ITEMS];
 static int nitems;
+#ifndef BB_HOME_IMAGE_BUILD
 /* "Quit game": it goes back to the game's shelf, not the room (deep UI test F08) */
-static const char *const kind_name[]={"Resume","Undo","Save postcard","Load postcard","Settings","Controls","Cheats","","Reset game","Quit game"};
+static const char *const kind_name[]={"Resume","Undo","Save postcard","Load postcard","Settings","Controls","Cheats","",UI_RESTART_GAME,"Quit game"};
 static const unsigned char kind_icon[]={UI_ICON_PLAY,UI_ICON_BACK,UI_ICON_SAVE,UI_ICON_LOAD,UI_ICON_SLIDERS,UI_ICON_PADS,UI_ICON_STAR,UI_ICON_NONE,UI_ICON_RESET,UI_ICON_EXIT};
 _Static_assert(sizeof(kind_name)/sizeof(*kind_name)==BB_PAUSE_KINDS && sizeof(kind_icon)==BB_PAUSE_KINDS,"one name and icon per shared row");
 static int closing_row=-1,pressed_row=-1;
+#endif
 static bool card_closing(void){return __atomic_load_n(&ui_resume_pending,__ATOMIC_ACQUIRE)>>24==UI_MOTION_PHASE_OUT;}
 /* A hand-over is still dimming out or in (ui_swap_keys would buffer what is pressed now). */
 static bool card_fading(void)
@@ -112,12 +149,16 @@ PSX3D_COLD u32 bb_pause_swap_keys(int row, u32 keys, u32 swaps)
  if(card_closing() && closing_row<0)closing_row=pressed_row>=0?pressed_row:row;
  return out;
 }
+#ifndef BB_HOME_IMAGE_BUILD
 PSX3D_COLD void bb_pause_rows_open(void){closing_row=pressed_row=-1;}
 static int *open_card_row;
 PSX3D_COLD void bb_pause_card_open(int *row){bb_pause_rows_open();open_card_row=row;}
+#endif
 PSX3D_COLD u32 bb_pause_card_swap_keys(u32 keys, u32 swaps){return bb_pause_swap_keys(*open_card_row,keys,swaps);}
+#ifndef BB_HOME_IMAGE_BUILD
 const char *bb_pause_row_name(int kind){return kind>=0 && kind<BB_PAUSE_KINDS?kind_name[kind]:"";}
 unsigned char bb_pause_row_icon(int kind){return kind>=0 && kind<BB_PAUSE_KINDS?kind_icon[kind]:UI_ICON_NONE;}
+#endif
 static bool system_row_shown(unsigned i)
 {
  const bb_pause_row *r=&config.system->pause_rows[i];
@@ -176,6 +217,7 @@ void bb_pause_row_value(int kind,const bb_pause_slots *sl,ui_card_row_t *out)
  default:break;
  }
 }
+#ifndef BB_HOME_IMAGE_BUILD
 /* "Select + R" for hotkey i (the input's own "SELECT+R"), "" when it is off. */
 const char *bb_pause_hotkey(int i)
 {
@@ -184,11 +226,13 @@ const char *bb_pause_hotkey(int i)
  if(!strcmp(name,"off"))return "";
  return ui_keys_text(name,out,sizeof(out));
 }
+#endif
 static const char *pause_label(int row,void *ud)
 {
  (void)ud;
- return items[row].kind==K_SYSTEM?system_row(row)->label:kind_name[items[row].kind];
+ return items[row].kind==K_SYSTEM?system_row(row)->label:bb_pause_row_name(items[row].kind);
 }
+#ifndef BB_HOME_IMAGE_BUILD
 static uint32_t undo_time BB_MENU_BSS;
 BB_MENU_CODE void bb_undo_mark(void){undo_time=history_now();}
 BB_MENU_CODE const char *bb_undo_age(void)
@@ -197,11 +241,12 @@ BB_MENU_CODE const char *bb_undo_age(void)
  history_age_text(age,sizeof age,undo_time);
  return age;
 }
+#endif
 static void card_row(int row,void *ud,ui_card_row_t *out)
 {
  (void)ud;
  pause_item it=items[row];
- out->label=pause_label(row,NULL);out->icon=kind_icon[it.kind];out->tone=UI_TONE_RED;
+ out->label=pause_label(row,NULL);out->icon=bb_pause_row_icon(it.kind);out->tone=UI_TONE_RED;
  bb_pause_row_value(it.kind,&slots_now,out);
  switch(it.kind) {
  case K_UNDO:if(!undo_delete)out->value=bb_undo_age();break;
@@ -246,7 +291,9 @@ bool bb_pause_confirm(const char *title,const char *text,const char *action) {
 }
 /* The Continue question, the same for every system (deep UI test Old F3): A plays on, X starts over after
  * one more question; B goes back to the shelf with nothing played (it used to start over). */
+#ifndef BB_HOME_IMAGE_BUILD
 const ui_button_t bb_continue_bar[4]={{KEY_B,"Back",UI_ICON_BACK,R15_BAR_ANSWERS},{KEY_X,"Start over",UI_ICON_START,false},{KEY_A,"Continue",UI_ICON_PLAY,false},{KEY_Y,"Older",UI_ICON_LOAD,false}};
+#endif
 int bb_continue_input(u32 keys,bool older)
 {
  /* B and Y: the gate's back / select. A and a confirmed start over hand over to the game: their sound now. */
@@ -259,19 +306,25 @@ int bb_continue_input(u32 keys,bool older)
  }
  return BB_CONTINUE_ASK;
 }
+#ifndef BB_HOME_IMAGE_BUILD
 static bool went_back;
 void bb_continue_went_back(void){went_back=true;}
 bool bb_continue_went_back_take(void){bool b=went_back;went_back=false;return b;}
+#endif
 static struct {pc_card card;u32 saved;} continue_view;
+#ifndef BB_HOME_IMAGE_BUILD
 static bool continue_older BB_LATE_BSS;
+#endif
 static void draw_continue_top(void *unused); /* rendered by the shared pause component */
 static void draw_continue(void *note); /* rendered by the shared pause component */
+#ifndef BB_HOME_IMAGE_BUILD
 static const char *session_continue_note BB_LATE_BSS;
 const char bb_continue_over_failed[] BB_MENU_CONST=UI_CONTINUE_OVER_FAILED;
 BB_MENU_CODE void bb_pause_continue_note_set(const char *note)
 {
     session_continue_note=note;
 }
+#endif
 static int prompt_loop(void) {
     /* the Continue point's own picture and time (the game has not drawn anything yet) */
     bb_slot_info in={0};
@@ -335,7 +388,6 @@ int bb_pause_prompt(void)
  * always does when it would save with no question (Save on a free card): a file the listing missed, or a
  * name the SD card cannot answer for, is then a used card, and the press asks first as it always has
  * (Replace? / Toss?). A Load press on a card that read used where it was drawn free only shows it. */
-static pc_view slots;
 static BB_MENU_CODE void slot_update(pc_view *v,bb_slot_token *tokens,int i,const bb_slot_info *in,const uint16_t *px)
 {
  pc_card *c=&v->card[i];
@@ -468,7 +520,9 @@ static int slot_bar(pc_view *v)
  return v->nbar=pc_bar_build(v->bar,v->saving,v->confirm_replace || v->confirm_delete,v->card[v->sel].used,v->sel<PC_SLOTS,v->can_backups);
 }
 enum { SLOTS_MENU=-3, SLOTS_QUIT=-2, SLOTS_BACK=-1 };
+#ifndef BB_HOME_IMAGE_BUILD
 const char saving_postcard[] BB_MENU_CONST="Saving...";
+#endif
 static const char tossing_postcard[] BB_MENU_CONST="Tossing...";
 static const char board_menu_label[] BB_MENU_CONST="Menu";
 static const ui_button_t board_menu BB_MENU_DATA={KEY_B,board_menu_label,UI_ICON_BACK,false};
@@ -524,7 +578,7 @@ static BB_MENU_CODE int board_load_card(pc_view *v,bb_slot_token *tokens,uint32_
 {
  unsigned slot=file_of(v->sel);
  bool stale=false,saved_undo=false;
- notice[0]=0;
+ pause_notice_buf[0]=0;
  bool loaded=bb_save_state_expected(slot,false,&tokens[v->sel],&stale,&saved_undo);
  if(saved_undo)bb_undo_mark();
  if(loaded) {
@@ -539,13 +593,13 @@ static BB_MENU_CODE int board_load_card(pc_view *v,bb_slot_token *tokens,uint32_
   return SLOTS_BACK;
  }
  if(saved_undo || !bb_save_refusal()){undo_card.file_plus_one=0;undo_delete=false;undo_ready=saved_undo;}
- pc_notice(v,notice);
+ pc_notice(v,pause_notice_buf);
  return SLOTS_BACK;
 }
 static BB_MENU_CODE bool board_toss_card(pc_view *v,bb_slot_token *tokens,const bb_slot_token *confirm_tok,uint32_t *shown,uint16_t *px)
 {
  bool stale=false;
- notice[0]=0;
+ pause_notice_buf[0]=0;
  if(bb_save_delete_expected(file_of(v->sel),confirm_tok,&stale)) {
   undo_ready=false;undo_delete=true;
   pc_animate(v,PC_ANIM_TOSS,v->sel);
@@ -554,9 +608,9 @@ static BB_MENU_CODE bool board_toss_card(pc_view *v,bb_slot_token *tokens,const 
  if(stale) {
   slot_read(v,tokens,v->sel,px,true);
   *shown|=1u<<v->sel;
- } else if(notice[0]) {
+ } else if(pause_notice_buf[0]) {
   ui_confirm_ok(UI_PC_DELETE_TITLE,UI_PC_CHECK_SD,true);
-  notice[0]=0;
+  pause_notice_buf[0]=0;
  }
  return false;
 }
@@ -596,11 +650,11 @@ static BB_MENU_CODE __attribute__((optimize("Os"), noinline)) void board_delete_
 static BB_MENU_CODE int board_save_sync(pc_view *v,bb_slot_token *tokens,const bb_slot_token *exp,uint32_t *shown,uint16_t *px,bool *unshown_failure)
 {
  bool stale=false;
- notice[0]=0;
+ pause_notice_buf[0]=0;
  if(bb_save_state_expected(file_of(v->sel),true,exp,&stale,NULL))return board_saved(v,tokens,NULL,px);
  v->notice=NULL;
  if(stale){slot_read(v,tokens,v->sel,px,true);*shown|=1u<<v->sel;return SLOTS_BACK;}
- postcard_failed_sync(file_of(v->sel),notice);
+ postcard_failed_sync(file_of(v->sel),pause_notice_buf);
  *unshown_failure=true;
  return SLOTS_BACK;
 }
@@ -629,7 +683,7 @@ static BB_MENU_CODE bool board_visit_backups(pc_view *v,bb_slot_token *tokens,bo
  if(action==BACKUP_BACK)return true;
  if(action==BACKUP_UNAVAILABLE)v->can_backups=false;
  if(action!=BACKUP_STATE && action!=BACKUP_GAME)return false;
- notice[0]=0;
+ pause_notice_buf[0]=0;
  if(bb_save_restore_backup(action==BACKUP_GAME,&choice)){
   undo_card.file_plus_one=0;
   undo_delete=undo_ready=false;
@@ -638,14 +692,15 @@ static BB_MENU_CODE bool board_visit_backups(pc_view *v,bb_slot_token *tokens,bo
   return true;
  }
  if(!gspHasGpuRight() || aptShouldClose()){*result=SLOTS_QUIT;return true;}
- if(notice[0])pc_notice(v,notice);
+ if(pause_notice_buf[0])pc_notice(v,pause_notice_buf);
  ui_page_navigate(PAGE_POSTCARDS_PREV);
  return false;
 }
 
 // Back returns to the same pause row.
 static int slots_run(bool saving) {
-    pc_view *v=&slots;
+    pc_view *v=calloc(1,sizeof(*v));
+    if(!v)return SLOTS_BACK;
     unsigned linear_before=(unsigned)(linearSpaceFree()/1024);
     pc_open(v,saving,true,config.title,config.system->short_name);
     v->can_backups=!saving && backup_open(NULL)==BACKUP_READY;
@@ -789,6 +844,7 @@ static int slots_run(bool saving) {
     pc_fill_unguard();
     if(px)linearFree(px);
     pc_close(v);
+    free(v);
     return result;
 }
 
@@ -817,13 +873,13 @@ static int save_now(void)
 #ifdef BB_PICTURE_LOSS_KEEP
  // The warning belongs to the Continue point (taken when the card opened), not to this postcard: a postcard that
  // got its picture must not clear it, and its own "Saved" line must not replace it.
- bool continue_warned=bb_pause_warning_up(notice,svcGetSystemTick(),notice_until);
+ bool continue_warned=bb_pause_warning_up(pause_notice_buf,svcGetSystemTick(),notice_until);
 #endif
- notice[0]=0;
+ pause_notice_buf[0]=0;
  if(save_state(file_of(free_slot))) {
   state_slot=(unsigned)free_slot;bb_pause_slots_saved(&slots_now,free_slot);ui_postcard_saved(file_of(free_slot));
 #ifdef BB_PICTURE_LOSS_KEEP
-  if(bb_pause_warning_stays(continue_warned,notice))bb_pause_notice(BB_NOTICE_NO_PICTURE);   // the one line that stays
+  if(bb_pause_warning_stays(continue_warned,pause_notice_buf))bb_pause_notice(BB_NOTICE_NO_PICTURE);   // the one line that stays
   else
 #endif
   notice_until=0;   // the value says "Saved" and the picture is stamped: no line of red handwriting as well
@@ -832,8 +888,10 @@ static int save_now(void)
  return 0;
 }
 /* The game's frame when the player quits from the card (the save service's picture, as a postcard takes it). */
+#ifndef BB_HOME_IMAGE_BUILD
 static uint16_t *quit_px;
 static unsigned quit_w,quit_h;
+#endif
 static void quit_picture_drop(void){if(quit_px)linearFree(quit_px);quit_px=NULL;}
 static void quit_picture_take(void)
 {
@@ -841,6 +899,7 @@ static void quit_picture_take(void)
  quit_px=linearAlloc(BB_THUMB_MAX_W*BB_THUMB_MAX_H*2);   /* not the game's heap */
  if(quit_px && !bb_save_picture(quit_px,&quit_w,&quit_h))quit_picture_drop();
 }
+#ifndef BB_HOME_IMAGE_BUILD
 bool bb_pause_last_picture(const char *game_path)
 {
  if(!quit_px)return false;
@@ -848,6 +907,7 @@ bool bb_pause_last_picture(const char *game_path)
  quit_picture_drop();
  return true;
 }
+#endif
 #ifdef __3DS__
 static BB_MENU_CODE u32 pause_r15_touch(u32 pending_keys, bool *rail_direct)
 {
@@ -909,7 +969,7 @@ static BB_MENU_CODE bool pause_saving_frame(void *arg)
     if(!aptMainLoop() || !gspHasGpuRight())return false;
     input_poll();
     if(notice_until!=UINT64_MAX){
-        snprintf(notice,sizeof(notice),"%s",saving_postcard);notice_until=UINT64_MAX;
+        snprintf(pause_notice_buf,sizeof(pause_notice_buf),"%s",saving_postcard);notice_until=UINT64_MAX;
     }
     pause_present();
     if(!wait->first_frame){
@@ -1060,9 +1120,9 @@ BB_MENU_CODE bool bb_pause_run(void)
             case K_RESUME: goto done;
             case K_UNDO:
                 if(undo_delete){
-                    notice[0]=0;
+                    pause_notice_buf[0]=0;
                     if(bb_save_deleted(true)){undo_delete=bb_save_deleted(false);rows_build();slots_scan();}
-                    else if(notice[0]){ui_confirm_ok(UI_PC_RESTORE_TITLE,UI_PC_CHECK_SD,true);notice[0]=0;}
+                    else if(pause_notice_buf[0]){ui_confirm_ok(UI_PC_RESTORE_TITLE,UI_PC_CHECK_SD,true);pause_notice_buf[0]=0;}
                     break;
                 }
                 if(undo_ready && undo_card.file_plus_one) {
@@ -1079,7 +1139,7 @@ BB_MENU_CODE bool bb_pause_run(void)
                 break;
             }
             case K_SETTINGS: if(settings_run()){quit=true;goto done;} break;
-            case K_RESET: if(bb_pause_confirm("Reset game?","Restart from the beginning? Undo in the menu can restore this moment.","Reset game")) {
+            case K_RESET: if(bb_pause_confirm(UI_RESTART_GAME_ASK,"Start again from the beginning? Undo in the menu can restore this moment.",UI_RESTART)) {
                 if(!pause_reset_game())break;
                 message(UI_GAME_RESET_DONE);goto done;
             } break;
@@ -1125,6 +1185,7 @@ done:
     return quit;
 }
 
+#ifndef BB_HOME_IMAGE_BUILD
 static bool quit_chosen BB_LATE_BSS;   /* the player chose Quit on this game's pause card */
 bool bb_pause_quit_chosen(void){return quit_chosen;}
 void bb_pause_quit_mark(void){quit_chosen=true;}
@@ -1137,6 +1198,7 @@ void bb_pause_begin(const bb_pause_config *c)
  config=*c;menu_row=state_slot=0;paused=undo_ready=false;undo_delete=undo_checked=false;menu_list.init=false;notice_until=0;
 }
 void bb_pause_notice(const char *s){snprintf(notice,sizeof(notice),"%s",s);notice_until=svcGetSystemTick()+3ULL*SYSCLOCK_ARM11;}
+#endif
 /* Present the game and a single notice before any synchronous Quick I/O.
  * The video backend draws its own game when show_game is set. */
 static BB_MENU_CODE void quick_notice(void *text){ui_game_notice(text,false);}
@@ -1167,12 +1229,14 @@ bool bb_pause_quick(bool save)
  else if(save || !bb_save_refusal()) bb_save_notice(quick_failed);   /* a refusal said why already */
  return ok;
 }
+#ifndef BB_HOME_IMAGE_BUILD
 bool bb_pause_active(void){return paused;}
 void bb_pause_reset(void){bb_save_pause_over();if(config.reset)config.reset();}
 bool bb_pause_suspend(bool make_continue)
 {config.pause(true);return bb_save_checkpoint(make_continue);}
 void bb_pause_restore(void)
 {if(config.rebase)config.rebase();if(!paused)config.pause(false);}
+#endif
 #ifdef __3DS__
 /* Name the existing callback for comparison without changing presenter order. */
 __asm__(".global bb_pause_shared_game\n.set bb_pause_shared_game, game_in_glass");

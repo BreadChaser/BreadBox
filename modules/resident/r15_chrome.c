@@ -181,18 +181,9 @@ void r15_rail_layout(const r15_frame_geo *frame,
 	for (int s = 0; s < slot_count; s++) {
 		r15_rail_slot *sl = &out->slots[s];
 		float y = start_y + (float)s * (btn_h + gap_y);
-		bool has_badge = false;
-		if (sl->occupied && actions && sl->action_index >= 0 && sl->action_index < action_count) {
-			const r15_rail_action *act = &actions[sl->action_index];
-			has_badge = act->badge && act->badge[0];
-		}
 		sl->rect = (r15_rect){ btn_x, y, btn_w, btn_h };
-		sl->badge_rect = (r15_rect){
-			btn_x + btn_w - R15_BADGE_W - R15_BADGE_INSET,
-			y + R15_BADGE_INSET,
-			R15_BADGE_W,
-			R15_BADGE_H
-		};
+		sl->icon_cx = btn_x + btn_w * 0.50f;
+		sl->label_cx = sl->icon_cx;
 		if (compact) {
 			sl->badge_rect = (r15_rect){
 				btn_x + btn_w - R15_BADGE_COMPACT_W - R15_BADGE_COMPACT_INSET,
@@ -200,20 +191,20 @@ void r15_rail_layout(const r15_frame_geo *frame,
 				R15_BADGE_COMPACT_W,
 				R15_BADGE_COMPACT_H
 			};
-			sl->icon_cx = btn_x + (has_badge ? floorf(btn_w * 0.40f) : btn_w * 0.50f);
-			sl->icon_cy = frame->show_labels ? (y + R15_BADGE_COMPACT_INSET + R15_ICON_COMPACT * 0.5f + 1.0f)
-			                                 : (y + btn_h * 0.50f);
+			sl->icon_cy = frame->show_labels ? (y + 12.5f) : (y + btn_h * 0.50f);
 			sl->label_x = btn_x + R15_BADGE_COMPACT_INSET;
 			sl->label_max_w = btn_w - 2.0f * R15_BADGE_COMPACT_INSET;
-			sl->label_cx = btn_x + btn_w * 0.50f;
 			sl->label_y = y + btn_h - 7.5f;
 		} else {
-			/* Shift icon left/down when top-right corner badge is shown so they never touch. */
-			sl->icon_cx = btn_x + (has_badge ? 22.0f : btn_w * 0.5f);
-			sl->icon_cy = frame->show_labels ? (y + (has_badge ? 22.0f : 20.0f)) : (y + btn_h * 0.50f);
+			sl->badge_rect = (r15_rect){
+				btn_x + btn_w - R15_BADGE_W - R15_BADGE_INSET,
+				y + R15_BADGE_INSET,
+				R15_BADGE_W,
+				R15_BADGE_H
+			};
+			sl->icon_cy = frame->show_labels ? (y + 21.0f) : (y + btn_h * 0.50f);
 			sl->label_x = btn_x + R15_BADGE_INSET;
 			sl->label_max_w = btn_w - 2.0f * R15_BADGE_INSET;
-			sl->label_cx = btn_x + btn_w * 0.5f;
 			sl->label_y = y + btn_h - 8.5f;
 		}
 	}

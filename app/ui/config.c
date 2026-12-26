@@ -15,6 +15,7 @@
 #include "safefile.h"
 #include "theme.h"
 #include "bb_settings.h"
+#include "bb_system.h"
 #include "app_paths.h"
 #include "app_log.h"
 #include "app_config.h"
@@ -34,9 +35,7 @@
 #include "app_main.h"
 #include "control_model.h"
 #include "control_record.h"
-#if defined(__3DS__) || defined(TEST_BUTTON_WRAPPERS)
-#include "bb_feature_ui.h"
-#endif
+#include "touch_buttons.h"
 #include "widescreen.h"
 #include "audio_resample.h"
 #include "system_3d.h"
@@ -54,7 +53,9 @@ static int rail_labels_pref BB_MENU_DATA = -1;
 static int button_style_pref BB_MENU_DATA = -1;
 static int paper_style_pref BB_MENU_DATA = -1;   /* Customize > Paper: -1 Theme, 0 Notebook, 1 Blue grid, 2 Black sketchbook, 3 Green ledger */
 static const char *const paper_style_names[] = { "notebook", "blue-grid", "black-sketchbook", "green-ledger" };
-static int auto_dim_pref BB_MENU_DATA = 1;
+static int system_dim BB_MENU_DATA = 0;
+static int auto_dim_pref BB_MENU_DATA = -1;
+static int audio_boost_pref BB_MENU_DATA = 0;
 
 static struct { char *key, *value; } ovr[MAX_OVERRIDES];
 static int novr;
@@ -191,7 +192,9 @@ static void set_defaults(void)
 	button_style_pref = -1;
 	config_customize_clear();
 	paper_style_pref = -1;
-	auto_dim_pref = 1;
+	system_dim = 0;
+	auto_dim_pref = -1;
+	audio_boost_pref = 0;
 	g_cfg.show_fps = factory("show_fps");
 	g_cfg.stereo = factory("stereo");
 	g_cfg.stereo_screen = factory("stereo_style");
@@ -342,9 +345,18 @@ static bool config_apply_entry(const char *k,const char *v,bool import)
 		for (int i = 0; i < 4; i++)
 			if (!strcmp(v, paper_style_names[i]) || (v[0] == '0' + i && !v[1])) paper_style_pref = i;
 	}
+	else if (!strcmp(k,"system_auto_dim_bottom")) system_dim=atoi(v)==1?1:atoi(v)==2?2:0;
 	else if (strcmp(k, "auto_dim_bottom") == 0) {
 		if (!strcmp(v, "0") || !strcmp(v, "off") || !strcmp(v, "false")) auto_dim_pref = 0;
-		else auto_dim_pref = 1;
+		else if (!strcmp(v, "1") || !strcmp(v, "on") || !strcmp(v, "true")) auto_dim_pref = 1;
+		else auto_dim_pref = -1;
+	}
+	else if (strcmp(k, "audio_boost") == 0) {
+		if (!strcmp(v, "1") || !strcmp(v, "3db") || !strcmp(v, "+3dB")) audio_boost_pref = 1;
+		else if (!strcmp(v, "2") || !strcmp(v, "6db") || !strcmp(v, "+6dB")) audio_boost_pref = 2;
+		else if (!strcmp(v, "3") || !strcmp(v, "9db") || !strcmp(v, "+9dB")) audio_boost_pref = 3;
+		else if (!strcmp(v, "4") || !strcmp(v, "12db") || !strcmp(v, "+12dB")) audio_boost_pref = 4;
+		else audio_boost_pref = 0;
 	}
 	return true;
 }
@@ -648,8 +660,11 @@ static BB_MENU_CODE char *config_text(void)
 		config_customize_write(f);
 		if (paper_style_pref >= 0 && paper_style_pref < 4)
 			fprintf(f, "paper_style=%s\n", paper_style_names[paper_style_pref]);
-		if (user_has("auto_dim_bottom") || auto_dim_pref != 1)
-			fprintf(f, "auto_dim_bottom=%d\n", auto_dim_pref ? 1 : 0);
+		if (system_dim) fprintf(f,"system_auto_dim_bottom=%d\n",system_dim);
+		if (auto_dim_pref == 0 || auto_dim_pref == 1)
+			fprintf(f, "auto_dim_bottom=%d\n", auto_dim_pref);
+		if (user_has("audio_boost") || audio_boost_pref != 0)
+			fprintf(f, "audio_boost=%d\n", audio_boost_pref);
 		SAVE_INT("stretch", screen == 1, factory("screen") == 1);
 		SAVE_INT("touch_stick", in_game ? default_touch_stick : pending_maps ? pending_maps[CONTROL_STICK] : g_cfg.touch_stick, -1);
 		SAVE_INT("controller", in_game ? default_controller : g_cfg.controller, factory("controller"));
@@ -811,6 +826,7 @@ BB_MENU_CODE bool config_save_sync(void)
 	return config_last_save_ok();
 }
 /* A write failed every try since the last call: the menu shows the save-failed notice */
+BB_MENU_CODE void config_save_failed(void){__atomic_store_n(&config_notice_due,true,__ATOMIC_RELEASE);}
 BB_MENU_CODE bool config_save_notice_take(void) {return __atomic_exchange_n(&config_notice_due, false, __ATOMIC_ACQ_REL);}
 
 const char *config_core_override(const char *key)
@@ -868,9 +884,10 @@ void config_reset_defaults(void)
 	config_customize_keep(old_font, old_icons);
 	int old_paper_style = paper_style_pref;
 	int old_auto_dim = auto_dim_pref;
+	int old_audio_boost = audio_boost_pref;
 	char app_intent[24][64];int nintent=0;
  for(int i=0;i<nuser && nintent<24;i++) {
-  const char *k=user_keys[i];bool keep=!strcmp(k,"theme") || !strcmp(k,"hand_skin") || !strcmp(k,"hand_glove") || !strcmp(k,"sounds") || !strcmp(k,"music") || !strcmp(k,"debug") || !strcmp(k,"action_rail_side") || !strcmp(k,"action_rail_labels") || !strcmp(k,"action_rail_style") || config_customize_key(k) || !strcmp(k,"paper_style") || !strcmp(k,"auto_dim_bottom");
+  const char *k=user_keys[i];bool keep=!strcmp(k,"theme") || !strcmp(k,"hand_skin") || !strcmp(k,"hand_glove") || !strcmp(k,"sounds") || !strcmp(k,"music") || !strcmp(k,"debug") || !strcmp(k,"action_rail_side") || !strcmp(k,"action_rail_labels") || !strcmp(k,"action_rail_style") || config_customize_key(k) || !strcmp(k,"paper_style") || !strcmp(k,"auto_dim_bottom") || !strcmp(k,"audio_boost");
   for(int h=0;h<INPUT_HOTKEY_N;h++)if(!strcmp(k,input_hotkey_key_name(h)))keep=true;
   if(keep)snprintf(app_intent[nintent++],64,"%s",k);
  }
@@ -904,6 +921,7 @@ void config_reset_defaults(void)
 	config_customize_restore(old_font, old_icons);
 	paper_style_pref = old_paper_style;
 	auto_dim_pref = old_auto_dim;
+	audio_boost_pref = old_audio_boost;
 	for (int i = 0; i < INPUT_HOTKEY_N; i++)
 		input_hotkey_set(i, hotkeys[i]);
 	theme_menu_refresh();
@@ -1026,7 +1044,7 @@ static bool legacy_screen_override;
 /* Remember the global settings before reading a game’s overrides. */
 static __attribute__((noinline, section(".bb_menu.text.game_scope_snapshot"))) void game_scope_snapshot(const char *game)
 {
-	snprintf(cur_game, sizeof(cur_game), "%s", game);
+	if(game!=cur_game)snprintf(cur_game, sizeof(cur_game), "%s", game);
 	default_screen = config_screen_mode();
 	for (int i = 0; i < INPUT_REMAP_N; i++) default_maps[i] = input_map_raw(i);
  control_bindings_snapshot();
@@ -1084,7 +1102,6 @@ __attribute__((noinline,section(".bb_menu.text.config_game_edit_begin"))) void c
 	game_scope_apply(game);
 }
 
-
 // the screen mode changed in the menu: remember it for this game
 void config_game_set_screen(int mode)
 {
@@ -1095,6 +1112,28 @@ void config_game_set_screen(int mode)
 	}
 }
 
+/* Keep the game file, preset and disc identity attached while editing defaults. */
+static void restore_system_controls(void) {
+ game_fields_restore();
+ for(int i=0;i<INPUT_REMAP_N;i++)input_map_set(i,default_maps[i]);
+ for(int i=0;i<INPUT_HOTKEY_N;i++)input_hotkey_set(i,default_hotkeys[i]);
+ g_cfg.touch_stick=default_touch_stick;
+ g_cfg.controller=default_controller;
+}
+BB_MENU_CODE bool config_edit_system(bool system) {
+ if(system){
+  if(!in_game || gamecfg_read_failed())return false;
+  in_game=false;
+  restore_system_controls();
+  config_set_screen_mode(default_screen);
+ }else{
+  game_scope_snapshot(cur_game);
+  game_scope_apply(cur_game);
+  config_ws_sync();
+ }
+ return true;
+}
+
 // back to the library: the default screen mode again
 void config_game_end(void)
 {
@@ -1103,12 +1142,8 @@ void config_game_end(void)
 	config_set_stereo_active(false);
 	in_game = false;
 	gamecfg_end();
-	game_fields_restore();
 	input_touch_begin();
-	for (int i = 0; i < INPUT_REMAP_N; i++) input_map_set(i, default_maps[i]);
-	for (int i = 0; i < INPUT_HOTKEY_N; i++) input_hotkey_set(i, default_hotkeys[i]);
-	g_cfg.touch_stick = default_touch_stick;
-	g_cfg.controller = default_controller;
+	restore_system_controls();
 	input_touch_reset();
 	ws_fix = false;
 	if (config_screen_mode() != default_screen)
@@ -1237,10 +1272,7 @@ BB_MENU_CODE void config_game_drop_inherited(const char *key)
 	else { gamecfg_unset(key); options_mark_updated(); }
 }
 
-bool config_game_overridden(const char *key)
-{
-	return in_game && (gamecfg_get(key) || (!strcmp(key, "screen") && legacy_screen_override));
-}
+bool config_game_overridden(const char *key) { return in_game && (gamecfg_get(key) || (!strcmp(key, "screen") && legacy_screen_override)); }
 // The Changed mark of a PlayStation row: the game keeps a choice that differs from what it would use without it. A
 // frontend field stored equal to the system's value (the system changed to match it) is no exception.
 BB_MENU_CODE bool config_game_differs(const char *key)
@@ -1268,10 +1300,7 @@ int config_controller(void)
 	return in_game ? default_controller : g_cfg.controller;
 }
 // Rewind (New 3DS, per game): off unless the player turned it on for this game.
-bool config_rewind_on(void)
-{
-	return g_new3ds && in_game && gamecfg_int("rewind", factory("rewind")) != 0;
-}
+bool config_rewind_on(void) { return g_new3ds && in_game && gamecfg_int("rewind", factory("rewind")) != 0; }
 // Technical overrides only: Display, Sound, Controls and Saves stay.
 void config_game_reset_advanced(const char *const *keys, int n)
 {
@@ -1281,62 +1310,53 @@ void config_game_reset_advanced(const char *const *keys, int n)
 	options_mark_updated();
 }
 
-
 int control_side(void) {return g_cfg.touch_click_left;}
 
+static BB_MENU_CODE void set_tri_pref(int *pref, const char *key, int v)
+{
+	if (v == 0 || v == 1) { *pref = v; config_user_changed(key); }
+	else { *pref = -1; user_forget(key); }
+	config_save();
+}
 BB_MENU_CODE int config_rail_side(void) { return rail_side_pref; }
-BB_MENU_CODE void config_rail_side_set(int side)
-{
-	if (side == 0 || side == 1) {
-		rail_side_pref = side;
-		config_user_changed("action_rail_side");
-	} else {
-		rail_side_pref = -1;
-		user_forget("action_rail_side");
-	}
-	config_save();
-}
+BB_MENU_CODE void config_rail_side_set(int side) { set_tri_pref(&rail_side_pref, "action_rail_side", side); }
 BB_MENU_CODE int config_rail_labels(void) { return rail_labels_pref; }
-BB_MENU_CODE void config_rail_labels_set(int on)
-{
-	if (on == 0 || on == 1) {
-		rail_labels_pref = on;
-		config_user_changed("action_rail_labels");
-	} else {
-		rail_labels_pref = -1;
-		user_forget("action_rail_labels");
-	}
-	config_save();
-}
+BB_MENU_CODE void config_rail_labels_set(int on) { set_tri_pref(&rail_labels_pref, "action_rail_labels", on); }
 BB_MENU_CODE int config_button_style(void) { return button_style_pref; }
-BB_MENU_CODE void config_button_style_set(int style)
-{
-	if (style == 0 || style == 1) {
-		button_style_pref = style;
-		config_user_changed("action_rail_style");
-	} else {
-		button_style_pref = -1;
-		user_forget("action_rail_style");
-	}
-	config_save();
-}
+BB_MENU_CODE void config_button_style_set(int style) { set_tri_pref(&button_style_pref, "action_rail_style", style); }
 BB_MENU_CODE int config_paper_style(void) { return paper_style_pref; }
 BB_MENU_CODE void config_paper_style_set(int paper)
 {
-	if (paper >= 0 && paper < 4) {
-		paper_style_pref = paper;
-		config_user_changed("paper_style");
-	} else {
-		paper_style_pref = -1;
-		user_forget("paper_style");
-	}
+	if (paper >= 0 && paper < 4) { paper_style_pref = paper; config_user_changed("paper_style"); }
+	else { paper_style_pref = -1; user_forget("paper_style"); }
 	config_save();
 }
 BB_MENU_CODE int config_auto_dim(void) { return auto_dim_pref; }
-BB_MENU_CODE void config_auto_dim_set(int on)
-{
-	auto_dim_pref = on ? 1 : 0;
-	config_user_changed("auto_dim_bottom");
+BB_MENU_CODE void config_auto_dim_set(int mode) { set_tri_pref(&auto_dim_pref, "auto_dim_bottom", mode); }
+BB_MENU_CODE int config_system_dim(int command) {
+ const char *key="auto_dim_bottom";
+ if(command==BB_DIM_SOURCE)return gamecfg_get(key)!=NULL;
+ if(command==BB_DIM_READ)return in_game?gamecfg_int(key,system_dim):system_dim;
+ if(in_game){
+  if(gamecfg_read_failed())return false;
+  if(command==BB_DIM_CLEAR || command==system_dim)gamecfg_unset(key);
+  else gamecfg_set_int(key,command);
+ }else{
+  system_dim=command==BB_DIM_CLEAR?0:command;
+  config_save();
+ }
+ return true;
+}
+BB_MENU_CODE bool config_auto_dim_for(const bb_system_t *sys) {
+ int choice=sys && sys->dim_preference?sys->dim_preference(BB_DIM_READ):BB_DIM_AUTO;
+ if(choice==BB_DIM_ON || choice==BB_DIM_OFF)return choice==BB_DIM_ON;
+ if(auto_dim_pref<0 && sys && sys->controls && touch_buttons_used())return false;   /* Auto never hides buttons in use */
+ return auto_dim_pref<0?!(sys && sys->auto_dim_off):auto_dim_pref!=0;
+}
+BB_MENU_CODE int config_audio_boost(void) { return audio_boost_pref; }
+BB_MENU_CODE void config_audio_boost_set(int level) {
+	audio_boost_pref = (level >= 0 && level <= 4) ? level : 0;
+	config_user_changed("audio_boost");
 	config_save();
 }
 
@@ -1359,9 +1379,10 @@ void config_customize_defaults(void)
  button_style_pref = -1;
  config_customize_clear();
  paper_style_pref = -1;
- auto_dim_pref = 1;
+ auto_dim_pref = -1;
+ audio_boost_pref = 0;
  user_forget("theme");user_forget("hand_skin");user_forget("hand_gloves");
- user_forget("action_rail_side");user_forget("action_rail_labels");user_forget("action_rail_style");user_forget("paper_style");user_forget("auto_dim_bottom");
+ user_forget("action_rail_side");user_forget("action_rail_labels");user_forget("action_rail_style");user_forget("paper_style");user_forget("auto_dim_bottom");user_forget("audio_boost");
  config_save();
 }
 

@@ -14,9 +14,11 @@
 #include "dev_switches.h"
 #include "app_input.h"
 #include "ui_list.h"
+#include "ui_card_scroll.h"
 #include "ui_pause.h"
 #include "ui.h"
 #ifdef __3DS__
+#include "bottom_dim.h"
 #include "r15_screens.h"
 #endif
 #include "ui_fixture.h"
@@ -153,7 +155,7 @@ BB_COLD_SIZE static bool PSX3D_COLD update_require_space(uint64_t bytes)
 }
 static bool update_cancelled(void)
 {return (__atomic_load_n(&update_net_busy,__ATOMIC_ACQUIRE)&2) || __atomic_load_n(&update_net_abort,__ATOMIC_ACQUIRE) || bb_index_cancelled() || aptShouldClose() || !gspHasGpuRight();}
-typedef struct {char *data;FILE *file;size_t used,limit,space_checked,base;long response;bool ranged;} sink;
+typedef struct {char *data;FILE *file;size_t used,limit,space_checked,base;long response,connect_s,timeout_s;bool ranged;} sink;
 static size_t update_dl_bytes; /* the staged file's bytes so far: "Downloading update NN%" */
 BB_COLD_SIZE static size_t update_header(char *p,size_t a,size_t b,void *ud)
 {
@@ -234,8 +236,8 @@ BB_COLD_SIZE static BB_MENU_CODE bool update_fetch(const char *url,sink *s,const
  curl_easy_setopt(c,CURLOPT_PROTOCOLS_STR,"https");
  curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS_STR,"https");
 #endif
- curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,10L);
- curl_easy_setopt(c,CURLOPT_TIMEOUT,s->file && !range ? 600L : 45L);
+ curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,s->connect_s?s->connect_s:10L);
+ curl_easy_setopt(c,CURLOPT_TIMEOUT,s->timeout_s?s->timeout_s:(s->file && !range ? 600L : 45L));
  curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
  curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,update_receive);
  curl_easy_setopt(c,CURLOPT_WRITEDATA,s);
@@ -373,9 +375,61 @@ BB_COLD_SIZE static bool update_hash_backoff(void)
  return now-update_failed_time<86400000;
 }
 static u64 update_now(void){return svcGetSystemTick()/(SYSCLOCK_ARM11/1000);} /* monotonic ms */
+typedef struct {
+ unsigned count;
+ char lines[BB_UPDATE_NOTE_MAX][BB_UPDATE_NOTE_LINE_LEN];
+} update_notes_buf_t;
+typedef struct {
+ const update_notes_buf_t *notes;
+ flist_t list;
+ ui_card_scroll_t scroll;
+ char header[48];
+ char top_title[48];
+} update_notes_view_t;
+static update_notes_buf_t *update_notes BB_MENU_BSS;
+static const char update_notes_hdr_fmt[] BB_MENU_TEXT_CONST = "Update to %s";
+static const char update_notes_top_fmt[] BB_MENU_TEXT_CONST = "What's new in %s";
+static const char update_notes_later_lbl[] BB_MENU_TEXT_CONST = "Later";
+static const char update_notes_ok_lbl[] BB_MENU_TEXT_CONST = "Update";
+static const char update_notes_saves_lbl[] BB_MENU_TEXT_CONST = "Saves kept";
+static const char update_notes_eyebrow_lbl[] BB_MENU_TEXT_CONST = "UPDATE AVAILABLE";
+static const ui_button_t update_notes_bar[UI_LOOK_TWO] BB_MENU_CONST = {
+ {KEY_B,update_notes_later_lbl,UI_ICON_BACK,R15_BAR_ANSWERS},
+ {KEY_A,update_notes_ok_lbl,UI_ICON_CHECK,false}
+};
+static void update_notes_bottom(void *ud);
+static void update_notes_top(void *ud);
+BB_COLD_SIZE static BB_MENU_CODE void update_notes_clear(void)
+{
+ free(update_notes);
+ update_notes=NULL;
+}
+BB_COLD_SIZE static BB_MENU_CODE void update_notes_fetch(void)
+{
+ update_notes_clear();
+ if(update_cancelled())return;
+ char notes_url[sizeof(update_manifest.url)];
+ if(!bb_update_notes_url(update_manifest.url,notes_url,sizeof(notes_url)))return;
+ char *raw=malloc(BB_UPDATE_NOTES_BYTES_MAX);
+ if(!raw)return;
+ unsigned saved_status=update_status;
+ sink s={.data=raw,.limit=BB_UPDATE_NOTES_BYTES_MAX,.connect_s=5,.timeout_s=8};
+ long code=0;
+ bool ok=update_fetch(notes_url,&s,NULL,&code) && code==200 && s.used>0;
+ update_status=saved_status;
+ if(ok){
+  update_notes_buf_t *buf=calloc(1,sizeof(*buf));
+  if(buf){
+   buf->count=bb_update_notes_parse(raw,s.used,buf->lines,BB_UPDATE_NOTE_MAX);
+   if(buf->count)update_notes=buf;else free(buf);
+  }
+ }
+ free(raw);
+}
 BB_COLD_SIZE static void update_discover_job(void *unused)
 {
  (void)unused;update_status=3;__atomic_store_n(&update_dl_bytes,0,__ATOMIC_RELAXED);
+ update_notes_clear();
  if(update_cancelled() || !update_title_version())goto done;
  update_status=3;
  char url[600];size_t n;
@@ -401,7 +455,8 @@ BB_COLD_SIZE static void update_discover_job(void *unused)
  if(!update_require_space((uint64_t)update_manifest.size*3+4u*1024u*1024u-have)){log_printf("update: not enough free space for %lu bytes\n",(unsigned long)update_manifest.size);goto done;}
  log_printf("update: manifest version=%u size=%lu installed=%u\n",update_manifest.version,(unsigned long)update_manifest.size,update_installed_version);
  update_status=2;update_machine.state=BB_UPDATE_DOWNLOAD;
- done:if(update_cancelled())__atomic_store_n(&update_transport_deferred,1,__ATOMIC_RELEASE);
+ update_notes_fetch();
+ done:if(update_machine.state!=BB_UPDATE_DOWNLOAD && update_cancelled())__atomic_store_n(&update_transport_deferred,1,__ATOMIC_RELEASE);
  else if(update_status==2 || update_status==7)update_check_failures=0;else if(update_check_failures<3)update_check_failures++;
  __atomic_store_n(&update_job_busy,0,__ATOMIC_RELEASE);
 }
@@ -613,7 +668,9 @@ bool bb_update_committed(void){return __atomic_load_n(&update_commit,__ATOMIC_AC
 bool bb_update_shutdown_timeout(u64 timeout)
 {
  if(update_thread){if(threadJoin(update_thread,timeout)!=0)return false;threadFree(update_thread);update_thread=NULL;}
- bb_update_net_stop();return true;
+ bb_update_net_stop();
+ if(!__atomic_load_n(&update_job_busy,__ATOMIC_ACQUIRE))update_notes_clear();
+ return true;
 }
 void bb_update_shutdown(void)
 {(void)bb_update_shutdown_timeout(U64_MAX);}
@@ -705,6 +762,7 @@ static bool update_check_start(void)
  bool explicit=update_check_now || update_explicit_retry;
  if(sw_nonet || sw_nocovers){if(explicit){update_check_now=update_explicit_retry=update_explicit_pending=false;}return false;}
  if(!bb_index_complete() && bb_index_busy())return false;
+ update_notes_clear();
  update_explicit_check=explicit;update_approved=false;update_machine.state=BB_UPDATE_IDLE;update_view.staging=false;
  if(!update_enqueue(update_discover_job))return false;
  update_status=1;update_last_check=update_now();update_checked=true;update_explicit_pending=explicit;update_check_now=update_explicit_retry=false;return true;
@@ -712,6 +770,44 @@ static bool update_check_start(void)
 static bool update_waits_for_save(void);
 static void update_say(const char *text,unsigned ms){snprintf(update_notice,sizeof(update_notice),"%s",text);update_notice_until=osGetTime()+ms;}
 static const char *update_settings_status(void);
+/* Pre-update papery notebook screen: shown before Update / Later when whatsnew.txt parsed cleanly. */
+BB_COLD_SIZE static BB_MENU_CODE bool update_notes_prompt(void)
+{
+ if(!update_notes || !update_notes->count)return false;
+ update_notes_view_t v={.notes=update_notes};
+ const char *ver=update_view.display[0]?update_view.display:update_manifest.display;
+ snprintf(v.header,sizeof(v.header),update_notes_hdr_fmt,ver);
+ snprintf(v.top_title,sizeof(v.top_title),update_notes_top_fmt,ver);
+ sfx_play(SFX_DIALOG);
+ ui_page_navigate(PAGE_NOTES_OPEN);
+#ifdef __3DS__
+ bottom_dim_resume_for(BD_NOTICE);
+#endif
+ ui_swap_enter();
+ bool presented=false,released=false,answer=false;
+ while(aptMainLoop() && gspHasGpuRight()){
+  if(dev_tick(false) || dev_ui_pending())break;
+  input_poll();
+  u32 held=input_keys_held();
+#ifdef __3DS__
+  u32 raw=r15_bar_card_touch(update_notes_bar,UI_LOOK_TWO,false,0,NULL,input_keys_down());
+#else
+  u32 raw=ui_bar_input(update_notes_bar,UI_LOOK_TWO,input_keys_down());
+#endif
+  u32 k=ui_swap_keys(raw,UI_SWAP_MENU);
+  if(presented && released && (k&KEY_B)){sfx_play(SFX_DENY);answer=false;break;}
+  if(presented && released && (k&KEY_A)){sfx_play(SFX_CONFIRM);answer=true;break;}
+  ui_card_scroll_input(&v.scroll,&v.list,(int)v.notes->count,k,input_contact());
+  if(!(held&(KEY_A|KEY_B|KEY_TOUCH)))released=true;
+  music_update();
+  ui_begin();
+  ui_page_present(false,update_notes_top,update_notes_bottom,&v);
+  presented=true;
+ }
+ if(aptMainLoop())ui_page_navigate(PAGE_NOTES_BACK);
+ ui_swap_enter();
+ return answer;
+}
 /* After an explicit check's discovery (worker idle, acquired): ask now, or say the result. False: Later. */
 static bool update_explicit_result(void)
 {
@@ -719,7 +815,9 @@ static bool update_explicit_result(void)
  update_explicit_pending=false;
  if(update_view.state==BB_UPDATE_DOWNLOAD){
   char text[160];snprintf(text,sizeof(text),"BreadBox %s is ready to download and install. Your saved games will be kept.",update_view.display);
-  if(!ui_confirm_notice("Update available",text,"A  Update","B  Later",false)){update_machine.state=BB_UPDATE_IDLE;update_view.state=BB_UPDATE_IDLE;update_explicit_check=false;return false;}
+  bool accepted=(update_notes && update_notes->count)?update_notes_prompt():ui_confirm_notice("Update available",text,"A  Update","B  Later",false);
+  update_notes_clear();
+  if(!accepted){update_machine.state=BB_UPDATE_IDLE;update_view.state=BB_UPDATE_IDLE;update_explicit_check=false;return false;}
   update_approved=true;update_postponed=false;update_countdown_since=0;update_install_attempted=false;update_settings_asked=false;update_pending_saved=false;log_printf("update: explicit acceptance version=%u\n",update_manifest.version);return true;
  }
  update_say(update_status==7?"BreadBox is up to date":update_settings_status(),4000);return true;
@@ -797,7 +895,11 @@ bool bb_update_tick(void)
   if(!update_space_cached){update_status=update_space_status;return false;}
   if(update_status==10 || update_status==17)update_status=2;
   if(update_preference==2 && !update_explicit_check)return false;
-  if(!update_approved && (update_preference==1 || update_explicit_check) && !ui_confirm_notice("Update available","BreadBox can update now. Your saved games will be kept.","A  Update","B  Later",false)){update_machine.state=BB_UPDATE_IDLE;return false;}
+  if(!update_approved && (update_preference==1 || update_explicit_check)){
+   bool accepted=(update_notes && update_notes->count)?update_notes_prompt():ui_confirm_notice("Update available","BreadBox can update now. Your saved games will be kept.","A  Update","B  Later",false);
+   update_notes_clear();
+   if(!accepted){update_machine.state=BB_UPDATE_IDLE;return false;}
+  }
   if(!update_approved && update_preference==0 && !update_explicit_check){
    if(update_elapsed(now,&update_idle_since)<5000)return false;
    if(!update_countdown_since){update_countdown_since=now;log_printf("update: automatic countdown started\n");}
@@ -813,6 +915,7 @@ bool bb_update_tick(void)
   if(bb_writers_busy())return false;
   if(!covers_stop() || bb_writers_busy() || bb_save_final_failed())return false;
   snprintf(update_restart_root,sizeof(update_restart_root),"%s",bb_index_root());
+  update_notes_clear();
   /* Worker drains consumers while main displays the progress card. */
   music_play(false);
   __atomic_store_n(&update_progress,0,__ATOMIC_RELEASE);

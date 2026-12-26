@@ -53,6 +53,11 @@ PROCESS = [
     (re.compile(r'`t3/[\w./-]+`|\bplan [A-Z]\b|\bin progress\b'), 'private branch or plan'),
     (re.compile(r'^(Status|Base): ', re.M), 'status line'),
 ]
+# In code comments: only what cannot be a normal code word.
+PROCESS_CODE = [
+    (re.compile(r'\bcoordinator\b', re.I), 'mentions the coordinator'),
+    (re.compile(r'\b[A-Z0-9]+(-[A-Z0-9]+)*-DESIGN\b'), 'cites an internal design document'),
+]
 PRIVATE = [
     (re.compile(r'/home/[a-z_][\w-]*/'), 'home-directory path'),
     (re.compile(r'\b(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])|192\.168|10\.\d{1,3})\.\d{1,3}\.\d{1,3}\b'),
@@ -104,7 +109,8 @@ def problems(files):
                     break
         if text is None:
             continue
-        rules = PRIVATE + private_names() + (PROCESS if kind(path) == 'prose' and path not in TEXT_EXEMPT else [])
+        rules = PRIVATE + private_names() + (
+            PROCESS_CODE if kind(path) == 'code' else PROCESS if kind(path) == 'prose' and path not in TEXT_EXEMPT else [])
         scan = text
         for rule, why in rules:
             m = rule.search(scan)
@@ -134,6 +140,7 @@ def self_test():
         'docs/m.md': 'Built in /home/someone/projects/app.',
         'app/o.c': '/* server 100.64.0.5:8091 */', 'tools/p.sh': 'ssh 192.168.0.10',
         'app/t.h': '// see devtools/locks/a.lock',
+        'app/u.h': '/* Coordinator ruling 2 */', 'app/v.c': '// (STEP2-DESIGN.md)', 'app/w.c': '// see LIBRARY-DESIGN 7',
         # crash dumps, wherever they land
         'qemu_dump_20261121-210845_4167142.core': None, 'tests/x/core.1234': None, 'build/vgcore.55': None,
         'tools/y/crash.dmp': None,

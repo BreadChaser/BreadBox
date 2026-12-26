@@ -92,7 +92,12 @@ static void setup_channel(int ch, bool stereo, float vol)
 	ndspChnSetMix(ch, mix);
 }
 
-// CSND plays mono only: split the interleaved music once
+static bool music_loaded(void)
+{
+	return csnd ? (music_l != NULL && music_r != NULL) : (music.data != NULL);
+}
+
+// CSND plays mono only: split the interleaved music once, then release the stereo source.
 static void split_music(void)
 {
 	music_l = linearAlloc(music.frames * 2);
@@ -101,12 +106,17 @@ static void split_music(void)
 		if (music_l) linearFree(music_l);
 		if (music_r) linearFree(music_r);
 		music_l = music_r = NULL;
+		linearFree(music.data);
+		music.data = NULL;
+		music.frames = 0;
 		return;
 	}
 	for (u32 i = 0; i < music.frames; i++) {
 		music_l[i] = music.data[i * 2];
 		music_r[i] = music.data[i * 2 + 1];
 	}
+	linearFree(music.data);
+	music.data = NULL;
 	GSPGPU_FlushDataCache(music_l, music.frames * 2);
 	GSPGPU_FlushDataCache(music_r, music.frames * 2);
 }
@@ -170,6 +180,8 @@ void uisound_exit(void)
 			linearFree(clips[i].data);
 	if (music.data)
 		linearFree(music.data);
+	music.data = NULL;
+	music.frames = 0;
 	if (music_l) linearFree(music_l);
 	if (music_r) linearFree(music_r);
 	music_l = music_r = NULL;
@@ -271,7 +283,7 @@ void music_play(bool on)
 {
 	if (back.buf)
 		back.play = on;   // still coming back: starts when it is all there
-	if (!ok || !music.data || (csnd && !music_l))
+	if (!ok || !music_loaded())
 		return;
 	on = on && g_cfg.music;
 	if (on && !music_on) {
@@ -310,15 +322,18 @@ void music_play(bool on)
 void music_unload(void)
 {
 	reload_stop();   // a game before it was all back
-	if (!ok || !music.data)
+	if (!ok || (!music.data && !music_l && !music_r))
 		return;
 	music_play(false);
 	svcSleepThread(30000000LL);   // let the DSP stop reading it
-	linearFree(music.data);
-	music.data = NULL;
+	if (music.data) {
+		linearFree(music.data);
+		music.data = NULL;
+	}
 	if (music_l) linearFree(music_l);
 	if (music_r) linearFree(music_r);
 	music_l = music_r = NULL;
+	music.frames = 0;
 }
 
 static void flush_music(bb_later_file *r)   // on the reading thread: 3 MB took one 20 ms frame here
@@ -330,7 +345,7 @@ static void flush_music(bb_later_file *r)   // on the reading thread: 3 MB took 
 }
 static void music_reload_later(bool start)
 {
-	if (!ok || music.data || back.buf)
+	if (!ok || music_loaded() || back.buf)
 		return;
 	FILE *f = fopen("romfs:/sfx/music.pcm", "rb");
 	if (!f)

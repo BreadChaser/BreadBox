@@ -1,6 +1,6 @@
 #include "bb_writers.h"
-// Play history and favourites for the library (LIBRARY-DESIGN.md section 7 in
-// the UI mock). Both are keyed by a game's save name, so a moved or renamed
+// Play history and favourites for the library.
+// Both are keyed by a game's save name, so a moved or renamed
 // folder keeps its history and its star.
 //   saves/playlog.ini     [<save name>] last=<unix time> seconds=<play time>
 //                         day=<unix day> today=<play time that day> (the room's Quit card; older builds skip them)
@@ -18,6 +18,8 @@
 #include "app_paths.h"
 #include "cold_code.h"
 #include "app_log.h"
+#include "app_config.h"
+#include "audio_boost.h"
 #include "playlog.h"
 #include "safefile.h"
 #include "bb_save.h"
@@ -26,7 +28,6 @@
 
 #define PLAYLOG_FILE BBP_PLAYLOG_FILE
 #define FAVS_FILE BBP_FAVOURITES_FILE
-#define MAX_LOG 1024
 #define TEXT_FILE_MAX (1024 * 1024)
 #define NAME_LEN 96
 
@@ -54,8 +55,7 @@ static int lines_of(const char *path, bool sections)
 }
 static bool grow(void *table, int *cap, size_t size)
 {
-	if (*cap >= MAX_LOG) return false;
-	int want = *cap + TABLE_SPARE > MAX_LOG ? MAX_LOG : *cap + TABLE_SPARE;
+	int want = *cap + TABLE_SPARE;
 	void *p = realloc(*(void **)table, (size_t)want * size);
 	if (!p) return false;
 	*(void **)table = p;
@@ -80,11 +80,52 @@ static const char *metadata_key(const char *key,char out[NAME_LEN])
  return key?key:"";
 }
 
+// Keep the on-disk order. Slot numbers survive a table realloc. Re-index a
+// removed star on the next lookup, and append new records incrementally.
+typedef struct { unsigned *slots, mask, indexed; } name_index;
+static name_index history_index BB_MENU_BSS, star_index BB_MENU_BSS;
+
+static BB_MENU_CODE unsigned name_slot(const char *name, unsigned mask)
+{
+ unsigned hash=2166136261u;
+ while(*name)hash=(hash^(unsigned char)*name++)*16777619u;
+ return hash&mask;
+}
+
+static BB_MENU_CODE int name_row(name_index *index, const void *table, size_t stride, unsigned count, const char *name)
+{
+ const char *base=table;
+ if(count>=TABLE_SPARE) {
+  if(count>index->mask/2) {
+   unsigned size=128;
+   while(size<=count*2)size*=2;
+   unsigned *slots=calloc(size,sizeof(*slots));
+   if(!slots)goto linear;
+   free(index->slots);
+   *index=(name_index){slots,size-1,0};
+  }
+  while(index->indexed<count) {
+   unsigned at=name_slot(base+stride*index->indexed,index->mask);
+   while(index->slots[at])at=(at+1)&index->mask;
+   index->slots[at]=++index->indexed;
+  }
+  unsigned at=name_slot(name,index->mask);
+  while(index->slots[at]) {
+   unsigned row=index->slots[at]-1;
+   if(!strcmp(base+stride*row,name))return (int)row;
+   at=(at+1)&index->mask;
+  }
+  return -1;
+ }
+linear:
+ for(unsigned i=0;i<count;i++)if(!strcmp(base+stride*i,name))return (int)i;
+ return -1;
+}
+
 static logent_t *find(const char *name, bool add)
 {
-	for (int i = 0; i < nlog; i++)
-		if (!strcmp(log_ents[i].name, name))
-			return &log_ents[i];
+ int row=name_row(&history_index,log_ents,sizeof(*log_ents),nlog,name);
+ if(row>=0)return &log_ents[row];
 	if (!add || (nlog >= cap_log && !GROW_LOG()))
 		return NULL;
 	logent_t *e = &log_ents[nlog++];
@@ -110,12 +151,13 @@ static BB_MENU_CODE void load(void)
 	bool have_favs = favs_check == SAFE_TEXT_READY;
 	cap_log = (have_log ? lines_of(PLAYLOG_FILE, true) : 0) + TABLE_SPARE;
 	cap_favs = (have_favs ? lines_of(FAVS_FILE, false) : 0) + TABLE_SPARE;
-	if (cap_log > MAX_LOG) cap_log = MAX_LOG;
-	if (cap_favs > MAX_LOG) cap_favs = MAX_LOG;
 	log_ents = calloc(cap_log, sizeof(*log_ents));
 	favs = calloc(cap_favs, sizeof(*favs));
-	if (!log_ents || !favs)
-		return;
+	if (!log_ents || !favs) {
+  free(log_ents); free(favs); log_ents=NULL; favs=NULL;
+  pl_log_writable=pl_favs_writable=false;
+  return;
+ }
 	char line[160];
 	FILE *f = have_log ? fopen(PLAYLOG_FILE, "r") : NULL;
 	logent_t *cur = NULL;
@@ -375,10 +417,7 @@ bool playlog_favourite(const char *name)
 {
  char scoped[NAME_LEN];name=metadata_key(name,scoped);
 	load();
-	for (int i = 0; i < nfavs; i++)
-		if (!strcmp(favs[i], name))
-			return true;
-	return false;
+ return name_row(&star_index,favs,sizeof(*favs),nfavs,name)>=0;
 }
 
 bool playlog_toggle_favourite(const char *name)
@@ -392,12 +431,13 @@ bool playlog_toggle_favourite(const char *name)
 		if (!strcmp(favs[i], name)) {
 			memmove(favs[i], favs[i + 1], (size_t)(nfavs - i - 1) * NAME_LEN);
 			nfavs--;
+   free(star_index.slots); star_index=(name_index){0};
 			PL_GIVE();
 			save_favs();
 			return false;
 		}
-	if (nfavs < cap_favs || GROW_FAVS())
-		snprintf(favs[nfavs++], NAME_LEN, "%s", name);
+	if (nfavs >= cap_favs && !GROW_FAVS()) { PL_GIVE(); return false; }
+	snprintf(favs[nfavs++], NAME_LEN, "%s", name);
 	PL_GIVE();
 	save_favs();
 	return true;
@@ -414,6 +454,7 @@ static int stops;         // reasons the clock is stopped (menu, system)
 
 void playlog_begin(const char *name)
 {
+	audio_boost_sync();
  char scoped[NAME_LEN];name=metadata_key(name,scoped);
 	load();
 	snprintf(cur_name, sizeof(cur_name), "%s", name ? name : "");
@@ -495,18 +536,21 @@ static void adopt_key(const char *old, const char *next, bool checked)
     bool favourite=playlog_favourite(old);
     if(!src && !favourite)return;
     PL_TAKE();
-    logent_t *dst=src?find(next,true):NULL;
-    if(src && dst && !dst->last && !dst->seconds) {
-        dst->last=src->last;dst->seconds=src->seconds;
+    // Adding a destination can move the history allocation.
+    u32 last=src?src->last:0, seconds=src?src->seconds:0;
+    bool have_src=src!=NULL;
+    logent_t *dst=have_src?find(next,true):NULL;
+    if(have_src && dst && !dst->last && !dst->seconds) {
+        dst->last=last;dst->seconds=seconds;
     }
     PL_GIVE();
-    if(src && !dst)return;
+    if(have_src && !dst)return;
     if(favourite && !playlog_favourite(next))playlog_toggle_favourite(next);
     if(favourite && !playlog_favourite(next))return;
     /* remembered first (from now on the marker is the writer's), then asked for: the marker
      * after a log holding the entry; no memory for either: not now, the next library open */
     if(!pl_note_migrated(next))return;
-    if(!pl_ask((src?1:0)|(favourite?2:0),marker))pl_ndone--;
+    if(!pl_ask((have_src?1:0)|(favourite?2:0),marker))pl_ndone--;
     return;
     if(src && (!dst || !save_log()))return;
     if(favourite && !playlog_favourite(next)) {

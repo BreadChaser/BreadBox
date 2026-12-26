@@ -217,7 +217,7 @@ static const char *const sizes[]={"Original","Fit","Stretch"};
 #define TOGGLE(k,l,c) {.key=k,.label=l,.kind=BB_SET_TOGGLE,.category=c,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE}
 static const bb_setting_desc settings[]={
  {.key="screen_size",.label="Screen size",.kind=BB_SET_CHOICE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.values=sizes,.nvalues=3,.def={1,1}},
- {.key="smoothing",.label="Filter",.kind=BB_SET_CHOICE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE,.values=filters,.nvalues=2},
+ {.key="smoothing",.label="Smoothing",.kind=BB_SET_CHOICE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE,.values=filters,.nvalues=2},
  {.key="color_correction",.label="Color",.kind=BB_SET_CHOICE,.category=BB_CAT_DISPLAY,.models=BB_MODEL_ALL,.flags=BB_SET_LIVE,.values=gba_color_names,.nvalues=GBA_COLOR_COUNT},
  TOGGLE("frame_blend","LCD ghosting",BB_CAT_DISPLAY),
  /* Boktai's solar sensor: only shown for games that have one */
@@ -395,7 +395,8 @@ static const bb_spine_art spine_art BB_MENU_TEXT_CONST = {
  .raw_first = true,
  .publisher_id = gba_spine_publisher_id, .publisher_name = gba_spine_publisher_name,
 };
-const bb_system_t bb_system_gba={.settings_model=&bb_gba_settings,.controls=true,.control_shoulders=true,.fast_forward=true,.rewind=true,.settings_open=settings_open,.setting_source=setting_source,.cheats=&bb_file_cheats,.abi=BB_SYSTEM_ABI,.id="gba",.name="Game Boy Advance",.short_name="GBA",.release_year=2001,.release_month=3,
+extern int gba_dim_preference(int);
+const bb_system_t bb_system_gba={.dim_preference=gba_dim_preference,.settings_model=&bb_gba_settings,.controls=true,.control_shoulders=true,.fast_forward=true,.rewind=true,.rewind_old_off=true,.settings_open=settings_open,.setting_source=setting_source,.cheats=&bb_file_cheats,.abi=BB_SYSTEM_ABI,.id="gba",.name="Game Boy Advance",.short_name="GBA",.release_year=2001,.release_month=3,
  .arena_start=__bb_gba_bss_start,.arena_end=__bb_gba_bss_end,
  .models=BB_MODEL_ALL,.link=BB_LINK_STATIC,.stereo=BB_STEREO_LAYERS,
  /* gpSP allocates the ROM cache in 1 MiB blocks; its runner checks total cache and save room. */

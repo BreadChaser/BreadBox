@@ -313,9 +313,15 @@ def one_game_list(path, system, key, entries, keylen):
     return read(path)
 
 
-def damaged_list(name, fname, system, key, keylen, entries, word, what):
+def damaged_list(name, fname, system, key, keylen, entries, word, what, raw_names=False):
     d = copy_of(small, name)
-    patch_file(d, fname, one_game_list(os.path.join(work, name + '.bbc'), system, key, entries, keylen))
+    if raw_names:   # the packer cleans control bytes out of names; the validator must still refuse a list that has one
+        cleaner, cheatpack.clean_name = cheatpack.clean_name, lambda desc: desc
+    try:
+        patch_file(d, fname, one_game_list(os.path.join(work, name + '.bbc'), system, key, entries, keylen))
+    finally:
+        if raw_names:
+            cheatpack.clean_name = cleaner
     expect(d, word, what)
 
 
@@ -324,7 +330,7 @@ damaged_list('e2', 'cheats-gba.bbc', '', b'\1\2\3\4', 4, [('g', 'wrong type for 
 damaged_list('e3', 'cheats-ps1.bbc', '', b'Game', 4, [('x', 'unknown type', '8000')], 'type of this list', 'an unknown type')
 damaged_list('e4', 'cheats-ps1.bbc', '', b'Game', 4, [('p', '', '8000 0001')], 'empty', 'an empty description')
 damaged_list('e5', 'cheats-ps1.bbc', '', b'Game', 4, [('p', 'no code here', '')], 'empty', 'an empty code')
-damaged_list('e6', 'cheats-ps1.bbc', '', b'Game', 4, [('p', 'bell \x07 inside', '8000 0001')], 'control', 'a control character')
+damaged_list('e6', 'cheats-ps1.bbc', '', b'Game', 4, [('p', 'bell \x07 inside', '8000 0001')], 'control', 'a control character', raw_names=True)
 good_one = one_game_list(os.path.join(work, 'good-one.bbc'), '', b'Game', [('p', 'Infinite lives', '8000 0001'), ('p', 'Infinite health', '8000 0002')], 4)
 d = copy_of(small, 'e7')
 patch_file(d, 'cheats-ps1.bbc', good_one)

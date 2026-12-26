@@ -1,0 +1,8 @@
+#!/bin/sh
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+real="${DEVKITARM:-/opt/devkitpro/devkitARM}/bin/arm-none-eabi-gcc"
+if [ "${BB_CCACHE:-1}" != "0" ] && [ -n "${CCACHE_DIR:-}" ]; then
+	if [ -x /usr/bin/ccache ]; then exec /usr/bin/ccache "$real" "$@"; fi
+	exec python3 "$here/ccache-shim.py" "$real" "$@"
+fi
+exec "$real" "$@"

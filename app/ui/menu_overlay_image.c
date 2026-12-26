@@ -9,8 +9,16 @@ PSX3D_COLD bb_overlay_status bb_fixed_check_header(const bb_overlay_header *head
 {
  if(!header || !spec || !spec->app_id || bytes < sizeof(*header))
   return BB_OVERLAY_IO;
- if(header->magic != BB_OVERLAY_MAGIC || header->format != BB_OVERLAY_FORMAT || header->flags != 0)
+ if(header->magic != BB_OVERLAY_MAGIC || header->format != BB_OVERLAY_FORMAT)
   return BB_OVERLAY_FORMAT_ERROR;
+ /* The resident overlay caller supplies only the original spec fields.
+  * Transient images always require zero flags, regardless of stack contents. */
+ if(spec->base == BB_OVERLAY_BASE || spec->defines_hash == 0u) {
+  if(header->flags != 0u)
+   return BB_OVERLAY_FORMAT_ERROR;
+ } else if(header->flags != spec->defines_hash) {
+  return BB_OVERLAY_DEFINES;
+ }
  if(header->abi != spec->abi || header->import_bytes != spec->import_bytes || spec->import_bytes == 0)
   return BB_OVERLAY_ABI_ERROR;
  if(header->tag != spec->tag)
@@ -73,6 +81,7 @@ PSX3D_COLD bb_overlay_status bb_fixed_load_image(const bb_fixed_slot_ops *ops, v
  if(file_bytes < sizeof(header) || file_bytes > spec->slot_limit ||
     read_image(read_context, &header, sizeof(header)) != sizeof(header))
   return BB_OVERLAY_IO;
+ out->got_defines_hash = header.flags;
 
  bb_overlay_status status = bb_fixed_check_header(&header, file_bytes, spec);
  if(status != BB_OVERLAY_OK)

@@ -22,6 +22,9 @@ bool saveid_preflight(const char *path, const char *base);
 // A record it needs is unreadable: saveid_unreadable, and name becomes one no
 // file can have ("<name> [?]"), so the refused start reads and writes nothing.
 bool saveid_confirm(const char *serial, char *name, size_t len, bool *created);
+// The ID the core made on its own for a disc whose ID was then corrected for its rules, else "". saveid_confirm goes
+// by it instead of the serial it is given: with the corrected one this version and 0.9.6 would choose different names.
+extern char saveid_disc_id[10];
 // The refused start of saveid_confirm, also for a game folder that could not be checked (folder builds).
 void saveid_refuse(char *name, size_t len);
 // saveid_begin: the name is another game's (its settings must not apply

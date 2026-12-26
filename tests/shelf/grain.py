@@ -3,7 +3,9 @@
 from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
-s=(root/'app/ui/shelf_scene_wood.c').read_text();s=s[s.index('static struct {u8 *buf;'):s.index('// White radial light')]
+worker_src=(root/'app/ui/shelf_grain_worker.c').read_text()
+wood_src=(root/'app/ui/shelf_scene_wood.c').read_text()
+s=worker_src[worker_src.index('static struct { u8 *buf;'):]+'\n'+wood_src[wood_src.index('enum { GRAIN_SLICE'):wood_src.index('// White radial light')]
 prefix=r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -25,6 +27,7 @@ static struct {C3D_Tex grain;} shelf_scene_state;
 #define CUR_PROCESS_HANDLE 0
 static bool cancelled,unavailable;static int regions;
 static const short shelf_scene_grain_region[9][4]={[0 ... 8]={0,0,4,4}};
+#define grain_region shelf_scene_grain_region
 static bool bb_index_cancelled(void){return cancelled;}
 static u64 svcGetSystemTick(void){return 0;}
 static void log_printf(const char *fmt,...){(void)fmt;}
@@ -79,11 +82,11 @@ with tempfile.TemporaryDirectory() as td:
 
 # Exercise the real procedural renderer too: row slicing must preserve every
 # texel (including nails), not merely the worker's handoff state above.
-source=(root/'app/ui/shelf_scene_wood.c').read_text()
+source=worker_src
 header=(root/'app/ui/shelf_scene_internal.h').read_text()
-regions=header[header.index('enum { G_BOARD'):header.index('extern const short shelf_scene_grain_region')]+source[source.index('const short shelf_scene_grain_region'):source.index('// ----')]
+regions=header[header.index('enum { G_BOARD'):header.index('extern const short shelf_scene_grain_region')]+source[source.index('static const short grain_region'):source.index('static inline float clampf')].replace('static const short grain_region','static const short shelf_scene_grain_region')
 texel=header[header.index('static inline u32 texel'):]
-renderer=texel[:texel.index('\n}\n')+3]+source[source.index('static float ih('):source.index('/* Missing grain used')]
+renderer=texel[:texel.index('\n}\n')+3]+source[source.index('static float ih('):source.index('static struct { u8 *buf;')].replace('grain_region[','shelf_scene_grain_region[')
 math_prefix=r'''
 #include <assert.h>
 #include <stdbool.h>

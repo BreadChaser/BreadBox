@@ -38,7 +38,30 @@ class Versions(unittest.TestCase):
         self.assertGreater(v.encode('0.9.0'), 16641 + 1000)
         # The tree builds the last published release or the next one (derived: stays true after each release).
         source = v.encode(v.header_version(ROOT / 'apps/breadbox/version.h'))
-        self.assertIn(source, (v.encode(v.PUBLISHED[-1]), v.next_release(v.PUBLISHED[-1])))
+        self.assertIn(source, (v.encode(v.PUBLISHED[-1]), v.next_release(v.PUBLISHED[-1]), *map(v.encode, v.HOTFIXES)))
+        self.assertGreaterEqual(source, v.encode(v.PUBLISHED[-1]))
+
+    def test_hotfix_releases(self):
+        # 0.9.6.1 is the release one number above 0.9.6: larger than it, below 0.9.7, and never a test number.
+        self.assertEqual(v.encode('0.9.6.1'), 25808)
+        self.assertEqual(v.text(25808), '0.9.6.1')
+        self.assertTrue(v.is_release(25808))
+        self.assertFalse(v.is_release(25809))
+        self.assertEqual(v.next_release('0.9.6.1'), v.encode('0.9.7'))
+        with self.assertRaises(ValueError):
+            v.check_test('25808')
+        self.assertEqual(v.next_test(25807), 25809)
+        self.assertEqual(v.first_test_from(25808), 25809)
+        v.check_release('0.9.6.1', 25808)
+        for value in (25807, 25809):
+            with self.assertRaises(ValueError):
+                v.check_release('0.9.6.1', value)
+        self.assertEqual(v.test_title('0.9.6.1', 1), 25809)
+        with self.assertRaisesRegex(ValueError, 'Cut a release'):
+            v.test_title('0.9.6.1', 63)   # that is 0.9.7
+        for version in ('0.9.6.2', '0.9.6.0', '0.9.6.01', '0.9.5.1'):   # not listed: no release
+            with self.assertRaises(ValueError):
+                v.encode(version)
 
     def test_release_and_test_table(self):
         # Every past release, a run of test numbers, this release and the next three: strictly increasing,
@@ -49,6 +72,10 @@ class Versions(unittest.TestCase):
             table.append((v.encode(version), version))
             room = 15 if version < '0.9.4' else 63
             for n in (1, 2, 18, room) if room == 63 else (1, room):
+                if f'{version}.{n}' in v.HOTFIXES:
+                    with self.assertRaises(ValueError):
+                        v.test_title(version, n)
+                    continue
                 table.append((v.test_title(version, n), f'{version}.{n}'))
         numbers = [number for number, _ in table]
         self.assertEqual(numbers, sorted(set(numbers)))
@@ -67,16 +94,16 @@ class Versions(unittest.TestCase):
         after = v.next_release(v.PUBLISHED[-1])
         self.assertEqual(v.next_test(last + 18), last + 19)
         # The counter steps over every release number up to 65422 (owner, 2026-11-20): past 0.9.5.63 it
-        # goes on as 0.9.6.1, past the last 0.9 test build into 0.10.0.1.
+        # goes on as 0.9.6.2, past the last 0.9 test build into 0.10.0.1.
         self.assertEqual(v.next_test(after - 1), after + 1)
         beyond = v.next_release(v.text(after))
         self.assertEqual(v.next_test(beyond - 1), beyond + 1)
-        self.assertEqual(v.text(v.next_test(25806)), '0.9.6.1')
+        self.assertEqual(v.text(v.next_test(25806)), '0.9.6.2')   # 25807 and the hotfix 25808 are releases
         self.assertEqual(v.next_test(v.encode('0.10.0') - 1), v.encode('0.10.0') + 1)
         value, seen = last, 0
         while value < v.encode('0.11.0'):   # every step is a test number, never a release number
             value = v.next_test(value)
-            self.assertGreaterEqual(v.decode(value)[3], 1)
+            self.assertFalse(v.is_release(value))
             seen += 1
         self.assertGreater(seen, 1000)
         self.assertEqual(v.next_test(65421), 65422)   # the real end: 2.15.13.63
@@ -109,7 +136,7 @@ class Versions(unittest.TestCase):
                 last = v.encode(table[-1])
                 after = v.next_release(table[-1])
                 beyond = v.next_release(v.text(after))
-                for value in (last + 1, after - 1, after + 1, beyond - 1, beyond + 1, v.encode('0.10.0') + 1):
+                for value in (v.next_test(last), after - 1, after + 1, beyond - 1, beyond + 1, v.encode('0.10.0') + 1):
                     with self.subTest(table=table[-1], value=value):
                         self.assertGreaterEqual(v.check_test(str(value))[3], 1)
                 for value in (after, beyond, v.encode('0.10.0'), last, last - 1):
@@ -126,7 +153,7 @@ class Versions(unittest.TestCase):
         self.assertNotEqual(run('check', str(header), str(after)), 0)   # the next release's own number
         self.assertEqual(run('check', str(header), str(after + 1)), 0)     # its first test number
         self.assertNotEqual(run('check', str(header), str(v.next_release(v.text(after)))), 0)
-        self.assertEqual(run('check', str(header), str(v.next_release(v.text(after)) + 1)), 0)   # 0.9.6.1
+        self.assertEqual(run('check', str(header), str(v.next_release(v.text(after)) + 1)), 0)
         self.assertEqual(run('check-release', str(header), str(v.encode(source))), 0)
         for value in (last + 18, after + 1, last - 1):
             self.assertNotEqual(run('check-release', str(header), str(value)), 0)
@@ -177,7 +204,7 @@ class Versions(unittest.TestCase):
         brings the release number anywhere else (reviews of 6efe76a2 finding 3 and of 22a96d34)."""
         repo = Path(__file__).resolve().parents[2]
         release = str(v.encode(v.header_version(repo / "apps/breadbox/version.h")))
-        test_number = str(v.test_title(v.PUBLISHED[-1], 18))
+        test_number = str(v.next_test(v.encode(v.PUBLISHED[-1]) + 18))
         after = str(v.next_release(v.PUBLISHED[-1]))   # the next release's own number: never a test number
         def make(*args, env=None):
             # -o app: the dry run never builds the executable; MAKE carries it into cia-development's sub-make.
@@ -262,11 +289,10 @@ class Versions(unittest.TestCase):
         try:
             if source not in published:
                 v.PUBLISHED = published + (source,)
-            previous = v.PUBLISHED[-2]
             v.check_release(source, v.encode(source))
-            v.check_test(v.encode(source) + 1)
+            v.check_test(v.next_test(v.encode(source)))
             with self.assertRaises(ValueError):
-                v.check_test(v.test_title(previous, 18))   # below the release just published
+                v.check_test(v.encode(source) - 1)   # below the release just published
         finally:
             v.PUBLISHED = published
 

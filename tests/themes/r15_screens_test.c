@@ -46,7 +46,9 @@ static void test_home_and_continue(void)
 		assert(strcmp(acts[0].badge, "A") == 0 && strcmp(acts[1].badge, "Y") == 0);
 		assert(strcmp(acts[2].badge, "X") == 0 && strcmp(acts[3].badge, "") == 0);
 		assert(acts[3].key == R15_KEY_START);
-		/* Corner badge never touches shifted icon. */
+		/* Centered icon never touches corner badge and stays centered regardless of badge. */
+		assert(fabsf(rail.slots[0].icon_cx - (rail.slots[0].rect.x + rail.slots[0].rect.w * 0.5f)) < 0.01f);
+		assert(fabsf(rail.slots[3].icon_cx - (rail.slots[3].rect.x + rail.slots[3].rect.w * 0.5f)) < 0.01f);
 		assert(rail.slots[0].icon_cx + R15_ICON_STD * 0.5f <= rail.slots[0].badge_rect.x);
 
 		/* Collection row: 3 prompts (A Open, Y Rescan, Quit locked at slot 3; slot 2 empty). */
@@ -56,6 +58,13 @@ static void test_home_and_continue(void)
 		assert(nacts == 3 && rail.back_slot == 3 && !rail.slots[2].occupied);
 		assert(strcmp(acts[rail.slots[0].action_index].label, "Open") == 0);
 		assert(strcmp(acts[rail.slots[3].action_index].label, "Quit") == 0);
+
+		/* Home header room: "BreadBox" + "v0.9.6.1" fit to the left of the pencil reserve without crowding. */
+		float hdr_w = frame.content.w - R15_SCR_HEADER_PAD_X * 2.0f - R15_SCR_DOODLE_RESERVE;
+		assert(hdr_w >= 170.0f);
+		float ver_w = (float)strlen("v0.9.6.1") * 7.0f;
+		float title_room = hdr_w - ver_w - R15_SCR_TEXT_GAP;
+		assert(title_room >= (float)strlen("BreadBox") * 12.0f);
 
 		/* Option B Home: hero Continue at top strictly above 3 menu rows (Collection/Share/Settings),
 		 * text aligned left on the content margin and snapshot on the right when a recent game exists. */

@@ -1,0 +1,10434 @@
+{
+ "schema": 1,
+ "games": [
+  {
+   "system": "gb",
+   "title": "Batman: The Video Game",
+   "region": "World",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.3,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.8,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gb",
+   "title": "Bionic Commando: Elite Forces",
+   "region": "USA, Australia",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 72,
+      "worst": 34,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "Runs slowly on Old 3DS: stretches at about a third of full speed.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 99,
+      "worst": 84,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "The slow second is in the start-up seconds.",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gb",
+   "title": "Donkey Kong Country",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.6,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.8,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gb",
+   "title": "Metal Gear Solid",
+   "region": "USA",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.5,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.8,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gb",
+   "title": "Perfect Dark",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.7,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.8,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": "Rumble Version."
+  },
+  {
+   "system": "gb",
+   "title": "Pokemon Crystal",
+   "region": "USA, Europe",
+   "revision": "Rev 1",
+   "serial": "",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Two minutes of play",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.7,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "Pause, postcards, rewind and fast forward worked.",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gb",
+   "title": "Pokemon Red",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Two minutes of play",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.9,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "Pause, postcards, rewind and fast forward worked.",
+    "issue": 0
+   },
+   "pc": null,
+   "note": "Super Game Boy enhanced."
+  },
+  {
+   "system": "gb",
+   "title": "Shantae",
+   "region": "",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start, with the animated title",
+      "setting": "",
+      "percent": 99,
+      "worst": 85,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "Dips for a second in the animated title sequence.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.7,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gb",
+   "title": "Street Fighter Alpha: Warriors' Dreams",
+   "region": "USA",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.7,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.8,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gb",
+   "title": "Super Mario Land",
+   "region": "World",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.7,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.8,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gb",
+   "title": "Super Mario Land 2: 6 Golden Coins",
+   "region": "World",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.8,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Start of the game",
+      "setting": "",
+      "percent": 100,
+      "worst": 99.8,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "4 Games on One Game Pak (Nicktoons)",
+   "region": "",
+   "revision": "",
+   "serial": "BI7E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Activision Anthology",
+   "region": "USA",
+   "revision": "",
+   "serial": "BAVE",
+   "old": {
+    "rating": "Not playable",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "The menus work. Entering a game shows a link-cable message and stops.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Advance Guardian Heroes",
+   "region": "USA",
+   "revision": "",
+   "serial": "BGCE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Advance Wars",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "AWRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Advance Wars 2 - Black Hole Rising",
+   "region": "USA",
+   "revision": "",
+   "serial": "AW2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Alien Hominid",
+   "region": "Europe",
+   "revision": "",
+   "serial": "BAHP",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Astro Boy - Omega Factor",
+   "region": "USA",
+   "revision": "",
+   "serial": "BTAE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Avatar - The Last Airbender",
+   "region": "USA",
+   "revision": "",
+   "serial": "BQZE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Avatar - The Last Airbender - The Burning Earth",
+   "region": "USA",
+   "revision": "",
+   "serial": "BBWE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Boktai 2 - Solar Boy Django",
+   "region": "USA",
+   "revision": "",
+   "serial": "U32E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Boktai - The Sun Is in Your Hand",
+   "region": "USA",
+   "revision": "",
+   "serial": "U3IE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Bookworm",
+   "region": "USA",
+   "revision": "",
+   "serial": "BKWE",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "A save imported from another emulator loaded and the game showed it.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "A save imported from another emulator loaded and the game showed it. Tried twice.",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Boulder Dash EX",
+   "region": "USA",
+   "revision": "",
+   "serial": "ABDE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Breath of Fire",
+   "region": "USA",
+   "revision": "",
+   "serial": "ABFE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Breath of Fire II",
+   "region": "USA",
+   "revision": "",
+   "serial": "AB2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Bruce Lee - Return of the Legend",
+   "region": "USA",
+   "revision": "",
+   "serial": "ALEE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Car Battler Joe",
+   "region": "USA",
+   "revision": "",
+   "serial": "ACBE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Castlevania - Aria of Sorrow",
+   "region": "USA",
+   "revision": "",
+   "serial": "A2CE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Castlevania - Circle of the Moon",
+   "region": "USA",
+   "revision": "",
+   "serial": "AAME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Castlevania - Harmony of Dissonance",
+   "region": "USA",
+   "revision": "",
+   "serial": "ACHE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "ChuChu Rocket!",
+   "region": "USA",
+   "revision": "",
+   "serial": "ACRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": "Reached a link-cable notice in one run where mGBA reached a puzzle. Not confirmed."
+  },
+  {
+   "system": "gba",
+   "title": "CIMA - The Enemy",
+   "region": "USA",
+   "revision": "",
+   "serial": "BCME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Bomberman",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FBME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Castlevania",
+   "region": "USA",
+   "revision": "",
+   "serial": "FADE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Donkey Kong",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FDKE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Dr. Mario",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FDME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Excitebike",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FEBE",
+   "old": {
+    "rating": "Starts",
+    "version": "0.9.0",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Race",
+      "setting": "",
+      "percent": 100,
+      "fps": 30.0,
+      "version": "0.9.0"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Ice Climber",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FICE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Metroid",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FMRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Pac-Man",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FP7E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Super Mario Bros.",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FSME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - The Legend of Zelda",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FZLE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Xevious",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FXVE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Classic NES Series - Zelda II - The Adventure of Link",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "FLBE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Codename - Kids Next Door - Operation S.O.D.A.",
+   "region": "USA",
+   "revision": "",
+   "serial": "BNDE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Crash Bandicoot 2 - N-Tranced",
+   "region": "USA",
+   "revision": "",
+   "serial": "AC8E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Crash Bandicoot Purple - Ripto's Rampage",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "BD4E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Crash Bandicoot - The Huge Adventure",
+   "region": "USA",
+   "revision": "",
+   "serial": "ACQE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Crouching Tiger, Hidden Dragon",
+   "region": "USA",
+   "revision": "",
+   "serial": "AQDE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "CT Special Forces",
+   "region": "USA",
+   "revision": "",
+   "serial": "AC7E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "CT Special Forces 2 - Back in the Trenches",
+   "region": "USA",
+   "revision": "",
+   "serial": "A9CE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Donkey Kong 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "-",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Donkey Kong Country",
+   "region": "USA",
+   "revision": "",
+   "serial": "A5NE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Donkey Kong Country 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "B2DE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Donkey Kong Country 3",
+   "region": "USA",
+   "revision": "",
+   "serial": "BDQE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Doom",
+   "region": "",
+   "revision": "",
+   "serial": "ADME",
+   "old": {
+    "rating": "Starts",
+    "version": "0.9.0",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "First level (E1M1)",
+      "setting": "",
+      "percent": 60,
+      "fps": 17.3,
+      "version": "0.9.0"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Doom 2",
+   "region": "",
+   "revision": "",
+   "serial": "A9DP",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Dragon Ball - Advanced Adventure",
+   "region": "USA",
+   "revision": "",
+   "serial": "BDVE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Dragon Ball GT - Transformation",
+   "region": "USA",
+   "revision": "",
+   "serial": "BT4E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Dragon Ball Z - Buu's Fury",
+   "region": "USA",
+   "revision": "",
+   "serial": "BG3E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Dragon Ball Z - Collectible Card Game",
+   "region": "USA",
+   "revision": "",
+   "serial": "ADZE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Dragon Ball Z - Supersonic Warriors",
+   "region": "USA",
+   "revision": "",
+   "serial": "AZJE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Dragon Ball Z - Taiketsu",
+   "region": "USA",
+   "revision": "",
+   "serial": "BDBE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Dragon Ball Z - The Legacy of Goku",
+   "region": "USA",
+   "revision": "",
+   "serial": "ALGE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Dragon Ball Z - The Legacy of Goku II",
+   "region": "USA",
+   "revision": "",
+   "serial": "ALFE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Dragon Quest Monsters - Caravan Heart",
+   "region": "Japan",
+   "revision": "",
+   "serial": "A9HJ",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Drill Dozer",
+   "region": "USA",
+   "revision": "",
+   "serial": "V49E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Driver 2 Advance",
+   "region": "USA",
+   "revision": "",
+   "serial": "ADUE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Final Fantasy 6 Advance # GBA",
+   "region": "",
+   "revision": "",
+   "serial": "BZ6E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Final Fantasy I & II - Dawn of Souls",
+   "region": "USA",
+   "revision": "",
+   "serial": "BFFE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Final Fantasy IV Advance",
+   "region": "USA",
+   "revision": "",
+   "serial": "BZ4E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Final Fantasy Tactics Advance",
+   "region": "USA",
+   "revision": "",
+   "serial": "AFXE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Final Fantasy V Advance",
+   "region": "USA",
+   "revision": "",
+   "serial": "BZ5E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Finding Nemo",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AZIE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Finding Nemo - The Continuing Adventures",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "BZIE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Fire Emblem",
+   "region": "USA, Australia",
+   "revision": "",
+   "serial": "AE7E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "A save imported from another emulator loaded and the game showed it. It reached Lyn's first map.",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Fire Emblem - The Sacred Stones",
+   "region": "USA, Australia",
+   "revision": "",
+   "serial": "BE8E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Fire Pro Wrestling",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AFPE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Fire Pro Wrestling 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "AFYE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Fortress",
+   "region": "",
+   "revision": "",
+   "serial": "AFOE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Frogger Advance - The Great Quest",
+   "region": "USA",
+   "revision": "",
+   "serial": "AFQE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Frogger's Adventures 2 - The Lost Wand",
+   "region": "USA",
+   "revision": "",
+   "serial": "AFBE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Frogger's Adventures - Temple of the Frog (2)",
+   "region": "USA",
+   "revision": "",
+   "serial": "AFRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "F-Zero - GP Legend",
+   "region": "USA",
+   "revision": "",
+   "serial": "BFZE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "F-Zero - Maximum Velocity",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AFZE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - All Grown Up! - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MGUE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Cartoon Network Collection - Limited Edition",
+   "region": "USA",
+   "revision": "",
+   "serial": "MCME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Cartoon Network Collection - Platinum Edition",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "MCNE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Cartoon Network Collection - Premium Edition",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "MCPE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Cartoon Network Collection - Special Edition",
+   "region": "USA",
+   "revision": "Rev 5",
+   "serial": "MCSE",
+   "old": {
+    "rating": "Not playable",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "White, frozen picture, as in other emulators. BreadBox keeps running and the pause menu works.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Cartoon Network Collection - Volume 1",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "MCTE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Cartoon Network Collection - Volume 2",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "MC2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Codename - Kids Next Door - Volume 1",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "MKDE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Disney Channel Collection - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MDCE",
+   "old": {
+    "rating": "Starts",
+    "version": "0.9.0",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Episode playing",
+      "setting": "",
+      "percent": 92,
+      "fps": 52.0,
+      "version": "0.9.0"
+     }
+    ],
+    "note": "Stopped in the first start-up check. Fixed for 0.9.0 and checked on an Old 3DS.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Disney Channel Collection - Volume 2",
+   "region": "USA",
+   "revision": "Rev 5",
+   "serial": "MDSE",
+   "old": {
+    "rating": "Not playable",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "White, frozen picture, as in other emulators. BreadBox keeps running and the pause menu works.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Dora the Explorer - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MDRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Dragon Ball GT - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MDBE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Nicktoons Collection - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MNCE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Nicktoons Collection - Volume 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "MN2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Nicktoons - Volume 3",
+   "region": "USA",
+   "revision": "",
+   "serial": "MN3E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Pokemon - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MPAE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Pokemon - Volume 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "MPBE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Pokemon - Volume 3",
+   "region": "USA",
+   "revision": "",
+   "serial": "MPCE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Pokemon - Volume 4",
+   "region": "USA",
+   "revision": "",
+   "serial": "MPDE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Shark Tale",
+   "region": "USA",
+   "revision": "Rev 6",
+   "serial": "MSAE",
+   "old": {
+    "rating": "Doesn't start",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "A 64 MB cartridge. These are not supported.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Shrek",
+   "region": "USA",
+   "revision": "Rev 6",
+   "serial": "MSKE",
+   "old": {
+    "rating": "Doesn't start",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "A 64 MB cartridge. These are not supported.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Shrek 2",
+   "region": "USA",
+   "revision": "Rev 6",
+   "serial": "M2SE",
+   "old": {
+    "rating": "Doesn't start",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "A 64 MB cartridge. These are not supported.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Sonic X - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MSHE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - SpongeBob SquarePants - Volume 1",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "MSSE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - SpongeBob SquarePants - Volume 2",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "MS2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - SpongeBob SquarePants - Volume 3",
+   "region": "USA",
+   "revision": "",
+   "serial": "MS3E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Strawberry Shortcake - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MSBE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Super Robot Monkey Team - Hyper Force Go! - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MSRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Teenage Mutant Ninja Turtles - Things Change",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "MTME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - The Adventures of Jimmy Neutron Boy Genius - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MJME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - The Fairly OddParents! - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MFOE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - The Fairly OddParents! - Volume 2",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "MF2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - The Proud Family - Volume 1",
+   "region": "USA",
+   "revision": "",
+   "serial": "MFPE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Game Boy Advance Video - Yu-Gi-Oh! - Yugi vs. Joey",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "MYGE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Ghost Rider",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "BR8E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Golden Sun",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AGSE",
+   "old": {
+    "rating": "Starts",
+    "version": "0.9.0",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Intro and name entry",
+      "setting": "",
+      "percent": 92,
+      "fps": 23.9,
+      "version": "0.9.0"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Golden Sun - The Lost Age",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AGFE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Gradius Advance",
+   "region": "Europe",
+   "revision": "",
+   "serial": "AGAP",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Gradius Galaxies",
+   "region": "USA",
+   "revision": "",
+   "serial": "AGAE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Grand Theft Auto Advance",
+   "region": "",
+   "revision": "",
+   "serial": "BGTE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Gunstar Super Heroes",
+   "region": "USA",
+   "revision": "",
+   "serial": "BHGE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Guru Logic Champ",
+   "region": "Japan",
+   "revision": "",
+   "serial": "AGCJ",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Hamtaro - Ham-Ham Games",
+   "region": "Japan, USA",
+   "revision": "",
+   "serial": "B85A",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Hamtaro - Ham-Ham Heartbreak",
+   "region": "USA",
+   "revision": "",
+   "serial": "AH3E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Harvest Moon - Friends of Mineral Town",
+   "region": "",
+   "revision": "",
+   "serial": "A4NE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Harvest Moon - More Friends of Mineral Town",
+   "region": "USA",
+   "revision": "",
+   "serial": "BFGE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "International Superstar Soccer",
+   "region": "Europe",
+   "revision": "",
+   "serial": "AISP",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Invincible Iron Man, The",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AIOE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Iridion 3D",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AI3E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Iridion II",
+   "region": "USA",
+   "revision": "",
+   "serial": "AI2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Jackie Chan Adventures - Legend of the Dark Hand",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AJCE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Karnaaj Rally",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AYKE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Kingdom Hearts - Chain of Memories",
+   "region": "USA",
+   "revision": "",
+   "serial": "B8CE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Kirby - Nightmare in Dream Land",
+   "region": "USA",
+   "revision": "",
+   "serial": "A7KE",
+   "old": {
+    "rating": "Starts",
+    "version": "0.9.0",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Gameplay",
+      "setting": "",
+      "percent": 100,
+      "fps": 60.0,
+      "version": "0.9.0"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Kirby & The Amazing Mirror",
+   "region": "",
+   "revision": "",
+   "serial": "B8KE",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "The first try on an earlier build stopped with \"Could not read the save files\". After a fix the game reached play in about 18 seconds. A save imported from another emulator loaded and the game showed it.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "A save imported from another emulator loaded and the game showed it.",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Klonoa 2 - Dream Champ Tournament",
+   "region": "USA",
+   "revision": "",
+   "serial": "AN6E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Klonoa - Empire of Dreams",
+   "region": "USA",
+   "revision": "",
+   "serial": "AKLE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Kururin Paradise",
+   "region": "Japan",
+   "revision": "",
+   "serial": "A9QJ",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Lady Sia",
+   "region": "USA",
+   "revision": "",
+   "serial": "ALDE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Lara Croft Tomb Raider - Legend",
+   "region": "USA",
+   "revision": "",
+   "serial": "BL8E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Lara Croft Tomb Raider - The Prophecy",
+   "region": "USA",
+   "revision": "",
+   "serial": "AL9E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Legend of Spyro, The - A New Beginning",
+   "region": "USA",
+   "revision": "",
+   "serial": "B3YE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Legend of Spyro, The - The Eternal Night",
+   "region": "USA",
+   "revision": "",
+   "serial": "BU7E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Legend of Zelda, The - A Link To The Past Four Swords",
+   "region": "",
+   "revision": "",
+   "serial": "AZLE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Legend of Zelda, The - The Minish Cap",
+   "region": "",
+   "revision": "",
+   "serial": "BZME",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "A save imported from another emulator loaded and the game showed it.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "A save imported from another emulator loaded and the game showed it.",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "LEGO Bionicle",
+   "region": "USA",
+   "revision": "",
+   "serial": "ALBE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "LEGO Island 2 - The Brickster's Revenge",
+   "region": "USA",
+   "revision": "",
+   "serial": "AL2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "LEGO Racers 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "ALRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "LEGO Star Wars II - The Original Trilogy",
+   "region": "USA",
+   "revision": "",
+   "serial": "BL7E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "LEGO Star Wars - The Video Game",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "BLWE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Lilo & Stitch",
+   "region": "USA",
+   "revision": "",
+   "serial": "ALTE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Lilo & Stitch 2 - Haemsterviel Havoc",
+   "region": "USA",
+   "revision": "",
+   "serial": "BLSE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Lufia - The Ruins of Lore",
+   "region": "USA",
+   "revision": "",
+   "serial": "AGDE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Lunar Legend",
+   "region": "USA",
+   "revision": "",
+   "serial": "ALNE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mario Golf - Advance Tour",
+   "region": "USA",
+   "revision": "",
+   "serial": "BMGE",
+   "old": {
+    "rating": "Starts",
+    "version": "0.9.0",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Town",
+      "setting": "",
+      "percent": 80,
+      "fps": 19.7,
+      "version": "0.9.0"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mario Kart - Super Circuit",
+   "region": "USA",
+   "revision": "",
+   "serial": "AMKE",
+   "old": {
+    "rating": "Starts",
+    "version": "0.9.0",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Race",
+      "setting": "",
+      "percent": 100,
+      "fps": 37.5,
+      "version": "0.9.0"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mario & Luigi - Superstar Saga",
+   "region": "",
+   "revision": "",
+   "serial": "A88E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mario Tennis - Power Tour",
+   "region": "USA, Australia",
+   "revision": "",
+   "serial": "BTME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mario vs. Donkey Kong",
+   "region": "USA, Australia",
+   "revision": "",
+   "serial": "BM5E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Max Payne",
+   "region": "USA",
+   "revision": "",
+   "serial": "BMEE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mazes of Fate",
+   "region": "USA",
+   "revision": "",
+   "serial": "BFQE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Medabots - Metabee",
+   "region": "USA",
+   "revision": "",
+   "serial": "A8BE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Medabots - Rokusho",
+   "region": "USA",
+   "revision": "",
+   "serial": "A9BE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Medal of Honor - Infiltrator",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "BMHE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Medal of Honor - Underground",
+   "region": "USA",
+   "revision": "",
+   "serial": "AUGE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman & Bass",
+   "region": "USA",
+   "revision": "",
+   "serial": "A6ME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Chip Challenge",
+   "region": "USA",
+   "revision": "",
+   "serial": "A89E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Network",
+   "region": "USA",
+   "revision": "",
+   "serial": "AREE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Network 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "AE2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Network 3 - Blue Version",
+   "region": "USA",
+   "revision": "",
+   "serial": "A3XE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Network 3 - White Version",
+   "region": "USA",
+   "revision": "",
+   "serial": "A6BE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Network 4 - Blue Moon",
+   "region": "USA",
+   "revision": "",
+   "serial": "B4BE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Network 4 - Red Sun",
+   "region": "USA",
+   "revision": "",
+   "serial": "B4WE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Network 5 - Team Colonel",
+   "region": "USA",
+   "revision": "",
+   "serial": "BRKE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Network 5 - Team Protoman",
+   "region": "USA",
+   "revision": "",
+   "serial": "BRBE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Network 6 - Cybeast Falzar",
+   "region": "USA",
+   "revision": "",
+   "serial": "BR6E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman - Battle Network 6 - Cybeast Gregar",
+   "region": "USA",
+   "revision": "",
+   "serial": "BR5E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman Zero",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AZCE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman Zero 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "A62E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman Zero 3",
+   "region": "USA",
+   "revision": "",
+   "serial": "BZ3E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Megaman Zero 4",
+   "region": "USA",
+   "revision": "",
+   "serial": "B4ZE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Metal Slug Advance",
+   "region": "",
+   "revision": "",
+   "serial": "BSME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Metroid Fusion",
+   "region": "USA",
+   "revision": "",
+   "serial": "AMTE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "Continue started the game in about 5 seconds and the first picture came within 9 seconds.",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Metroid - Zero Mission",
+   "region": "",
+   "revision": "",
+   "serial": "BMXE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Monster House",
+   "region": "USA",
+   "revision": "",
+   "serial": "BQ7E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Monsters, Inc.",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AMXE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mortal Kombat Advance",
+   "region": "",
+   "revision": "",
+   "serial": "AM5E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mother 1+2",
+   "region": "Japan",
+   "revision": "",
+   "serial": "A2UJ",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mother 3",
+   "region": "Japan",
+   "revision": "",
+   "serial": "A3UJ",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mother 3 (Tr)",
+   "region": "",
+   "revision": "",
+   "serial": "A3UJ",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Mr. Driller 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "BR2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Ms. Pac-Man - Maze Madness",
+   "region": "USA",
+   "revision": "",
+   "serial": "BPCE",
+   "old": {
+    "rating": "Starts",
+    "version": "0.9.0",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Intro",
+      "setting": "",
+      "percent": 100,
+      "fps": 60.0,
+      "version": "0.9.0"
+     }
+    ],
+    "note": "Stopped in the first start-up check. Fixed for 0.9.0 and checked on an Old 3DS.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Naruto - Ninja Council 2",
+   "region": "",
+   "revision": "",
+   "serial": "BN2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Need for Speed - Underground 2 (M4)",
+   "region": "",
+   "revision": "",
+   "serial": "BNFE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Ninja Five-0",
+   "region": "USA",
+   "revision": "",
+   "serial": "ANXE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "One Piece",
+   "region": "USA",
+   "revision": "",
+   "serial": "BONE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Phantasy Star Collection",
+   "region": "USA",
+   "revision": "",
+   "serial": "AYCE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pitfall - The Lost Expedition",
+   "region": "USA",
+   "revision": "",
+   "serial": "BPHE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Planet Monsters",
+   "region": "USA",
+   "revision": "",
+   "serial": "APME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pokemon - Adventure Red Chapter",
+   "region": "",
+   "revision": "",
+   "serial": "BPRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pokemon Emerald and FireRed ROM hacks (Elite Redux, Unbound, Monomyth)",
+   "region": "USA",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "new": {
+    "rating": "Not playable",
+    "version": "0.9.4",
+    "evidence": "player-report",
+    "speed": [],
+    "note": "About 10 to 15 pictures a second, a broken-sounding audio and an out-of-memory message when rewinding. 0.9.5 fixed hacks missing from the list and made games over 32 MB start; speed was not tested again.",
+    "issue": 9
+   },
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pokemon - Emerald Version",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "BPEE",
+   "old": {
+    "rating": "Starts",
+    "version": "0.9.0",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Intro",
+      "setting": "",
+      "percent": 100,
+      "fps": 60.0,
+      "version": "0.9.0"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "Played on a New 3DS. Sound was fine. Layered 3D showed magenta gaps in houses; the fix for 0.9.6 was checked in an emulator, not on a console.",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pokemon - FireRed Version",
+   "region": "USA, Europe",
+   "revision": "Rev 1",
+   "serial": "BPRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pokemon - LeafGreen Version",
+   "region": "USA, Europe",
+   "revision": "Rev 1",
+   "serial": "BPGE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pokemon Mystery Dungeon - Red Rescue Team",
+   "region": "USA, Australia",
+   "revision": "",
+   "serial": "B24E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pokemon - Noon Version (11-11-23)",
+   "region": "",
+   "revision": "",
+   "serial": "NOOE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pokemon Pinball - Ruby & Sapphire",
+   "region": "USA",
+   "revision": "",
+   "serial": "BPPE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pokemon - Ruby Version",
+   "region": "USA, Europe",
+   "revision": "Rev 2",
+   "serial": "AXVE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Pokemon - Sapphire Version",
+   "region": "USA, Europe",
+   "revision": "Rev 2",
+   "serial": "AXPE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Power Pro Kun Pocket 1, 2",
+   "region": "Japan",
+   "revision": "",
+   "serial": "B8PJ",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Power Pro Kun Pocket 3",
+   "region": "Japan",
+   "revision": "Rev 1",
+   "serial": "AP3J",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Power Pro Kun Pocket 4",
+   "region": "Japan",
+   "revision": "Rev 1",
+   "serial": "AP4J",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Power Pro Kun Pocket 5",
+   "region": "Japan",
+   "revision": "Rev 1",
+   "serial": "A5PJ",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Power Pro Kun Pocket 6",
+   "region": "Japan",
+   "revision": "",
+   "serial": "BP6J",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Power Pro Kun Pocket 7",
+   "region": "Japan",
+   "revision": "",
+   "serial": "BP7J",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Prince of Persia - The Sands of Time",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "BPYE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Puyo Pop",
+   "region": "USA",
+   "revision": "",
+   "serial": "APYE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Puyo Pop Fever",
+   "region": "Europe",
+   "revision": "",
+   "serial": "BPFP",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Racing Gears Advance",
+   "region": "USA",
+   "revision": "",
+   "serial": "BRAE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Rebelstar - Tactical Command",
+   "region": "USA",
+   "revision": "",
+   "serial": "BRLE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Rescue Heroes - Billy Blazes!",
+   "region": "USA",
+   "revision": "",
+   "serial": "AQHE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Rhythm Tengoku",
+   "region": "Japan",
+   "revision": "Rev 1",
+   "serial": "BRIJ",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Riviera - The Promised Land",
+   "region": "USA",
+   "revision": "",
+   "serial": "BREE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Rock 'N Roll Racing",
+   "region": "USA",
+   "revision": "",
+   "serial": "A4RE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Scurge - Hive",
+   "region": "USA",
+   "revision": "",
+   "serial": "BHVE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shaman King - Legacy of the Spirits - Soaring Hawk",
+   "region": "USA",
+   "revision": "",
+   "serial": "BHLE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shaman King - Legacy of the Spirits - Sprinting Wolf",
+   "region": "USA",
+   "revision": "",
+   "serial": "BWSE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shaman King - Master of Spirits",
+   "region": "USA",
+   "revision": "",
+   "serial": "BSOE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shaman King - Master of Spirits 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "B2ME",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shin Bokura no Taiyou - Gyakushuu no Sabata",
+   "region": "Japan",
+   "revision": "",
+   "serial": "U33J",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shining Force - Resurrection of the Dark Dragon",
+   "region": "USA",
+   "revision": "",
+   "serial": "AF5E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shining Soul",
+   "region": "USA",
+   "revision": "",
+   "serial": "AHUE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shining Soul II",
+   "region": "USA",
+   "revision": "",
+   "serial": "AU2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shrek 2",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "BSEE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shrek 2 - Beg for Mercy",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "BSIE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shrek - Hassle at the Castle",
+   "region": "USA",
+   "revision": "",
+   "serial": "AH4E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shrek - Reekin' Havoc",
+   "region": "USA",
+   "revision": "",
+   "serial": "AOIE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shrek - Smash n' Crash Racing",
+   "region": "USA",
+   "revision": "",
+   "serial": "B4IE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shrek - Super Slam",
+   "region": "USA",
+   "revision": "",
+   "serial": "B4UE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shrek - Swamp Kart Speedway",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "AS4E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Shrek the Third",
+   "region": "USA",
+   "revision": "",
+   "serial": "B3HE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Sigma Star Saga",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "B3GE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Sonic 3 - Fighter Sonic",
+   "region": "USA",
+   "revision": "",
+   "serial": "-",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Sonic Advance",
+   "region": "",
+   "revision": "",
+   "serial": "ASOE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Sonic Advance 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "A2NE",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "A save imported from another emulator loaded and the game showed it.",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "A save imported from another emulator loaded and the game showed it.",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Sonic Advance 3 (M6)",
+   "region": "",
+   "revision": "",
+   "serial": "B3SE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Sonic Battle",
+   "region": "USA",
+   "revision": "",
+   "serial": "BSBE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Sonic Pinball Party",
+   "region": "USA",
+   "revision": "",
+   "serial": "A3VE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Sonic The Hedgehog - Genesis",
+   "region": "USA",
+   "revision": "",
+   "serial": "BIJE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Spirits & Spells",
+   "region": "USA",
+   "revision": "",
+   "serial": "AWNE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Spyro 2 - Season of Flame",
+   "region": "USA",
+   "revision": "",
+   "serial": "A2SE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Spyro - Attack of the Rhynocs",
+   "region": "USA",
+   "revision": "",
+   "serial": "AOWE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Spyro Orange - The Cortex Conspiracy",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "BSTE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Spyro - Season of Ice",
+   "region": "USA",
+   "revision": "",
+   "serial": "ASYE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Star Wars - Episode II - Attack of the Clones",
+   "region": "USA",
+   "revision": "",
+   "serial": "AS2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Star Wars - Episode III - Revenge of the Sith",
+   "region": "USA",
+   "revision": "",
+   "serial": "BE3E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Star Wars - Flight of the Falcon",
+   "region": "USA",
+   "revision": "",
+   "serial": "BSWE",
+   "old": {
+    "rating": "Starts",
+    "version": "0.9.0",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "In flight, then score screen",
+      "setting": "",
+      "percent": 98,
+      "fps": 28.3,
+      "version": "0.9.0"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Star Wars - Jedi Power Battles",
+   "region": "USA",
+   "revision": "",
+   "serial": "ASWE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Star Wars - The New Droid Army",
+   "region": "USA",
+   "revision": "",
+   "serial": "A2WE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Star Wars Trilogy - Apprentice of the Force",
+   "region": "USA",
+   "revision": "",
+   "serial": "BCKE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Star X",
+   "region": "USA",
+   "revision": "",
+   "serial": "AS8E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Street Fighter Alpha 3",
+   "region": "USA",
+   "revision": "",
+   "serial": "AZUE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Summon Night - Swordcraft Story",
+   "region": "USA",
+   "revision": "",
+   "serial": "AB4E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Summon Night - Swordcraft Story 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "BSKE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Collapse! II",
+   "region": "USA",
+   "revision": "",
+   "serial": "BCLE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Mario Advance",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AMAE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Mario Advance 2 - Super Mario World",
+   "region": "",
+   "revision": "",
+   "serial": "AA2E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Mario Advance 3 - Yoshi's Island",
+   "region": "USA",
+   "revision": "",
+   "serial": "A3AE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Mario Advance 3 - Yoshi's Island (Virtual Console)",
+   "region": "USA",
+   "revision": "",
+   "serial": "A3AE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Mario Advance 4 - Super Mario Bros. 3",
+   "region": "",
+   "revision": "",
+   "serial": "AX4E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Mario Advance 4 - Super Mario Bros. 3 (V1.1)",
+   "region": "",
+   "revision": "",
+   "serial": "AX4E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Monkey Ball Jr.",
+   "region": "USA",
+   "revision": "",
+   "serial": "ALUE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Robot Taisen - Original Generation",
+   "region": "USA",
+   "revision": "",
+   "serial": "AOGE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Robot Taisen - Original Generation 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "B2RE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Super Street Fighter II Turbo - Revival",
+   "region": "USA",
+   "revision": "",
+   "serial": "AXRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Sword of Mana",
+   "region": "USA, Australia",
+   "revision": "",
+   "serial": "AVSE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Tactics Ogre - The Knight of Lodis",
+   "region": "USA",
+   "revision": "",
+   "serial": "ATOE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Tales of Phantasia",
+   "region": "USA, Australia",
+   "revision": "",
+   "serial": "AN8E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Tang Tang",
+   "region": "USA",
+   "revision": "",
+   "serial": "ATAE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Tim Burton's The Nightmare Before Christmas - The Pumpkin King",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "BNCE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "TMNT",
+   "region": "USA",
+   "revision": "",
+   "serial": "BEXE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Tom Clancy's Rainbow Six - Rogue Spear",
+   "region": "USA",
+   "revision": "",
+   "serial": "AR6E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Turbo Turtle Adventure",
+   "region": "USA",
+   "revision": "",
+   "serial": "AK3E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Turok - Evolution",
+   "region": "USA",
+   "revision": "",
+   "serial": "AT4E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Ultimate Spider-Man",
+   "region": "",
+   "revision": "",
+   "serial": "BULE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "V-Rally 3",
+   "region": "USA",
+   "revision": "",
+   "serial": "AVRE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Wario Land 4",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AWAE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "WarioWare, Inc. - Mega Microgame$!",
+   "region": "USA",
+   "revision": "",
+   "serial": "AZWE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "WarioWare, Inc. - Minigame Mania",
+   "region": "Europe",
+   "revision": "",
+   "serial": "AZWP",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "WarioWare - Twisted!",
+   "region": "USA, Australia",
+   "revision": "",
+   "serial": "RZWE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Wolfenstein 3D",
+   "region": "USA, Europe",
+   "revision": "",
+   "serial": "AWOE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yggdra Union - We'll Never Fight Alone",
+   "region": "USA",
+   "revision": "",
+   "serial": "BYUE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yu-Gi-Oh! - 7 Trials to Glory - World Championship Tournament 2005",
+   "region": "USA",
+   "revision": "",
+   "serial": "BY7E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yu-Gi-Oh! - Destiny Board Traveler",
+   "region": "USA",
+   "revision": "",
+   "serial": "BYDE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yu-Gi-Oh! - Dungeon Dice Monsters",
+   "region": "USA",
+   "revision": "",
+   "serial": "AYDE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yu-Gi-Oh! - GX Duel Academy",
+   "region": "",
+   "revision": "",
+   "serial": "BYGE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yu-Gi-Oh! - Reshef of Destruction",
+   "region": "USA",
+   "revision": "",
+   "serial": "AY8E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yu-Gi-Oh! - The Eternal Duelist Soul",
+   "region": "USA",
+   "revision": "",
+   "serial": "AY5E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yu-Gi-Oh! - The Sacred Cards",
+   "region": "USA",
+   "revision": "",
+   "serial": "AY7E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yu-Gi-Oh! - Ultimate Masters - World Championship Tournament 2006",
+   "region": "USA",
+   "revision": "",
+   "serial": "BY6E",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yu-Gi-Oh! - World Championship Tournament 2004",
+   "region": "USA",
+   "revision": "",
+   "serial": "BYWE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Yu-Gi-Oh! - Worldwide Edition - Stairway to the Destined Duel",
+   "region": "USA",
+   "revision": "",
+   "serial": "AYWE",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "gba",
+   "title": "Zoku Bokura no Taiyou - Taiyou Shounen Django",
+   "region": "Japan",
+   "revision": "Rev 1",
+   "serial": "U32J",
+   "old": {
+    "rating": "Starts",
+    "version": "before 0.9.0",
+    "evidence": "emulator",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": ""
+  },
+  {
+   "system": "nes",
+   "title": "Super Mario Bros.",
+   "region": "World",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": "",
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "Played on a New 3DS. The sound was off until a setting was switched; the cause was not found, and the setting was removed for 0.9.6, so sound is always on.",
+    "issue": 0
+   }
+  },
+  {
+   "system": "nes",
+   "title": "The Legend of Zelda",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": "",
+   "new": {
+    "rating": "Starts",
+    "version": "0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "Reached the title screen with an imported battery save. Only the start was checked.",
+    "issue": 0
+   }
+  },
+  {
+   "system": "ps1",
+   "title": "Alundra",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "SLUS-00553",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Ship gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Ape Escape",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94423",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Menus. Shows a \"digital controller\" warning until the controller is set to Analog; analog play not checked."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Blood Omen - Legacy of Kain",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00027",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening tavern gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Brave Fencer Musashi",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00726",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening forest gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Capcom vs. SNK",
+   "region": "",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": "The flash during a super move is part of the game, as reported by a player using PSX3D."
+  },
+  {
+   "system": "ps1",
+   "title": "Castlevania - Symphony of the Night",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00067",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Prologue, Dracula fight",
+      "setting": "Frameskip Off",
+      "percent": 100,
+      "fps": 60.7,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Prologue, Dracula fight",
+      "setting": "Frameskip Auto",
+      "percent": 100,
+      "fps": 56.8,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Prologue, Dracula fight",
+      "setting": "Frameskip Off",
+      "percent": 100,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Prologue, Dracula fight",
+      "setting": "Frameskip Auto",
+      "percent": 100,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "0.9.4",
+    "evidence": "player-report",
+    "speed": [],
+    "note": "A player rated it Great, but played a modified game image, so it is not counted as a result for the disc. In dialogue, text sometimes finished too fast or looked glitchy. A teleport froze the game with CPU speed set to 100.",
+    "issue": 12
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Richter prologue gameplay."
+   },
+   "note": "",
+   "tuned": [
+    "old"
+   ]
+  },
+  {
+   "system": "ps1",
+   "title": "Chrono Cross",
+   "region": "USA",
+   "revision": "Disc 1",
+   "serial": "SLUS-01041",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Name-entry menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Crash Bandicoot",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94900",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Off",
+      "percent": 92,
+      "fps": 22.2,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Auto",
+      "percent": 98,
+      "fps": 17.9,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Off",
+      "percent": 92,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Auto",
+      "percent": 98,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "N. Sanity Beach gameplay."
+   },
+   "note": "",
+   "tuned": [
+    "old"
+   ]
+  },
+  {
+   "system": "ps1",
+   "title": "Crash Bandicoot 2 - Cortex Strikes Back",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94154",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Off",
+      "percent": 88,
+      "fps": 26.7,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Auto",
+      "percent": 99,
+      "fps": 18.0,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Off",
+      "percent": 88,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Auto",
+      "percent": 99,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Warp-room gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Crash Bandicoot - Warped",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94244",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Warp-room opening; later gameplay not checked."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "CTR - Crash Team Racing",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94426",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Attract-mode race",
+      "setting": "Frameskip Off",
+      "percent": 84,
+      "fps": 24.8,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Attract-mode race",
+      "setting": "Frameskip Auto",
+      "percent": 96,
+      "fps": 15.2,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Attract-mode race",
+      "setting": "Frameskip Off",
+      "percent": 84,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Attract-mode race",
+      "setting": "Frameskip Auto",
+      "percent": 96,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "Continue started the game in about 4.6 seconds and the first picture came within 9 seconds.",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Adventure hub; a new save was created and loaded again (card data unchanged)."
+   },
+   "note": "",
+   "tuned": [
+    "new",
+    "old"
+   ]
+  },
+  {
+   "system": "ps1",
+   "title": "Diablo (En,Fr,De,Sv)",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00619",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Tristram gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Digimon World",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-01032",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Player-name entry."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Dino Crisis",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "SLUS-00922",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening playable sequence."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Driver 2",
+   "region": "USA",
+   "revision": "Disc 1 Rev 1",
+   "serial": "SLUS-01161",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Street gameplay; missions not checked."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Driver - You Are the Wheelman",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "SLUS-00842",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Garage driving test."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Einhaender",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94243",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "First-stage gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Final Fantasy Anthology - Final Fantasy VI",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "SLUS-00900",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening story after New Game; gameplay not checked."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Final Fantasy Chronicles - Chrono Trigger",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "SLUS-01363",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Title/load menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Final Fantasy IX",
+   "region": "USA",
+   "revision": "Disc 1 Rev 1",
+   "serial": "SLUS-01251",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Empty-card load menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Final Fantasy Origins",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "SLUS-01541",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Game-selection title and the first game's load menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Final Fantasy Tactics",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94221",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Name-entry menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Final Fantasy VII",
+   "region": "USA",
+   "revision": "Disc 1",
+   "serial": "SCUS-94163",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Battle",
+      "setting": "Frameskip Off",
+      "percent": 100,
+      "fps": 15.2,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Battle",
+      "setting": "Frameskip Auto",
+      "percent": 100,
+      "fps": 15.2,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Battle",
+      "setting": "Frameskip Off",
+      "percent": 100,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Battle",
+      "setting": "Frameskip Auto",
+      "percent": 100,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Title/New Game/Continue menu."
+   },
+   "note": "",
+   "tuned": [
+    "old"
+   ]
+  },
+  {
+   "system": "ps1",
+   "title": "Final Fantasy VIII",
+   "region": "USA",
+   "revision": "Disc 1",
+   "serial": "SLUS-00892",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Empty-card load menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Grandia",
+   "region": "USA",
+   "revision": "Disc 1",
+   "serial": "SCUS-94457",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Empty-card load menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Gran Turismo",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94194",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "problem",
+    "note": "Hangs after its loading screen (black picture). Works with a real BIOS."
+   },
+   "note": "With the built-in BIOS the PC check hung after the loading screen. With a real BIOS it worked."
+  },
+  {
+   "system": "ps1",
+   "title": "Gran Turismo 2 (Arcade Mode)",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "SCUS-94455",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Attract-mode replay race",
+      "setting": "Frameskip Off",
+      "percent": 61,
+      "fps": 15.6,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Attract-mode replay race",
+      "setting": "Frameskip Auto",
+      "percent": 64,
+      "fps": 12.1,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Attract-mode replay race",
+      "setting": "Frameskip Off",
+      "percent": 66,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Attract-mode replay race",
+      "setting": "Frameskip Auto",
+      "percent": 72,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Arcade race gameplay."
+   },
+   "note": "",
+   "tuned": [
+    "new",
+    "old"
+   ]
+  },
+  {
+   "system": "ps1",
+   "title": "Harvest Moon - Back to Nature",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-01115",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Load-diary menu; saving not checked."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Klonoa - Door to Phantomile",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00585",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Off",
+      "percent": 93,
+      "fps": 56.5,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Auto",
+      "percent": 100,
+      "fps": 23.0,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Off",
+      "percent": 94,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Auto",
+      "percent": 100,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Name entry and controller-settings menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Legacy of Kain - Soul Reaver",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00708",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening sequence; control not checked."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Legend of Dragoon, The",
+   "region": "USA",
+   "revision": "Disc 1",
+   "serial": "SCUS-94491",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Title and opening town/movie; gameplay not checked."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Legend of Legaia",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94254",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Title and opening story; gameplay not reached."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Medal of Honor",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00974",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening forest-mission gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "MediEvil",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94227",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Dan's Crypt gameplay/dialogue."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Mega Man Legends 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-01140",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "problem",
+    "note": "Black screen after the opening movie, with and without a real BIOS."
+   },
+   "note": "Black screen after the opening movie in the PC check, with and without a real BIOS."
+  },
+  {
+   "system": "ps1",
+   "title": "Mega Man X4",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00561",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening-stage X gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Metal Gear Solid",
+   "region": "USA",
+   "revision": "Disc 1 Rev 1",
+   "serial": "SLUS-00594",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Title menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Need for Speed - High Stakes",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00826",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Demo race",
+      "setting": "Frameskip Off",
+      "percent": 38,
+      "fps": 12.2,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Demo race",
+      "setting": "Frameskip Auto",
+      "percent": 38,
+      "fps": 11.0,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Demo race",
+      "setting": "Frameskip Off",
+      "percent": 41,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Demo race",
+      "setting": "Frameskip Auto",
+      "percent": 41,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Race gameplay."
+   },
+   "note": "",
+   "tuned": [
+    "new"
+   ]
+  },
+  {
+   "system": "ps1",
+   "title": "Oddworld - Abe's Oddysee",
+   "region": "USA",
+   "revision": "Rev 2",
+   "serial": "SLUS-00190",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "RuptureFarms gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Parasite Eve",
+   "region": "USA",
+   "revision": "Disc 1",
+   "serial": "SLUS-00662",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Empty-card slot menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "R4 - Ridge Racer Type 4",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00797",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Attract-mode race",
+      "setting": "Frameskip Off",
+      "percent": 89,
+      "fps": 26.9,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Attract-mode race",
+      "setting": "Frameskip Auto",
+      "percent": 95,
+      "fps": 20.4,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Attract-mode race",
+      "setting": "Frameskip Off",
+      "percent": 89,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Attract-mode race",
+      "setting": "Frameskip Auto",
+      "percent": 96,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Team-selection/car-data menus."
+   },
+   "note": "",
+   "tuned": [
+    "old"
+   ]
+  },
+  {
+   "system": "ps1",
+   "title": "Rayman",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00005",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Gameplay; a save was created and loaded again."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Resident Evil",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00170",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Mansion opening; later progress not checked."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Resident Evil 2 - Dual Shock Ver.",
+   "region": "USA",
+   "revision": "Disc 1",
+   "serial": "SLUS-00748",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Title/load menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Resident Evil 2 - Dual Shock Ver.",
+   "region": "Spain",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": "One player reported lines on screen with this PAL disc, using PSX3D. It did not happen with the US disc. A photo would help."
+  },
+  {
+   "system": "ps1",
+   "title": "Resident Evil 3 - Nemesis",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00923",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [],
+    "note": "The freeze to black in the warehouse (picking up an item, opening the item box) is fixed: the same route passes on a New 3DS.",
+    "issue": 8,
+    "earlier": [
+     {
+      "rating": "Not playable",
+      "version": "0.9.4",
+      "evidence": "player-report",
+      "issue": 8,
+      "note": "Froze to black in the opening warehouse when picking up an item or opening the item box."
+     }
+    ]
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Title/load menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Rising Zan: The Samurai Gunman",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00829",
+   "old": {
+    "rating": "Playable",
+    "version": "0.9.5",
+    "evidence": "player-report",
+    "speed": [],
+    "note": "Froze at 0 pictures a second with Fast 3D calculations and Simpler 3D clipping on. With both off it ran at its intended 20 a second, sometimes lower. Newer builds turn both off for this game on Old 3DS; not tested on a console yet.",
+    "issue": 20
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "tuned": [
+    "old"
+   ],
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Silent Hill",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00707",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Garage",
+      "setting": "Frameskip Off",
+      "percent": 90,
+      "fps": 21.8,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Garage",
+      "setting": "Frameskip Auto",
+      "percent": 100,
+      "fps": 12.1,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Alley",
+      "setting": "Frameskip Off",
+      "percent": 79,
+      "fps": 23.9,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Alley",
+      "setting": "Frameskip Auto",
+      "percent": 98,
+      "fps": 12.0,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Cafe",
+      "setting": "Frameskip Off",
+      "percent": 82,
+      "fps": 19.3,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Cafe",
+      "setting": "Frameskip Auto",
+      "percent": 96,
+      "fps": 12.1,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Garage",
+      "setting": "Frameskip Off",
+      "percent": 91,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Garage",
+      "setting": "Frameskip Auto",
+      "percent": 100,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Alley",
+      "setting": "Frameskip Off",
+      "percent": 80,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Alley",
+      "setting": "Frameskip Auto",
+      "percent": 100,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Cafe",
+      "setting": "Frameskip Off",
+      "percent": 84,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Cafe",
+      "setting": "Frameskip Auto",
+      "percent": 98,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening fog-street gameplay."
+   },
+   "note": "",
+   "tuned": [
+    "new",
+    "old"
+   ]
+  },
+  {
+   "system": "ps1",
+   "title": "Soul Blade",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "SLUS-00240",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Character-selection menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Spider-Man",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00875",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Rooftop gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Spyro 2 - Ripto's Rage!",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94425",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Glimmer gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Spyro the Dragon",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94228",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Gameplay on a fresh card; loading saved progress not checked."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Spyro - Year of the Dragon",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "SCUS-94467",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Sunrise Spring gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Star Ocean - The Second Story",
+   "region": "USA",
+   "revision": "Disc 1",
+   "serial": "SCUS-94421",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening playable sequence; battles not checked."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Street Fighter Alpha 3",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00821",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Fight (may be the demo)."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Suikoden II",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00958",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Load menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Tekken 3",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-00402",
+   "old": {
+    "rating": "Starts",
+    "version": "a build before 0.9.6",
+    "evidence": "console",
+    "speed": [
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Off",
+      "percent": 73,
+      "fps": 44.1,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Auto",
+      "percent": 98,
+      "fps": 15.2,
+      "version": "0.9.0"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Off",
+      "percent": 72,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     },
+     {
+      "scene": "Heaviest scene",
+      "setting": "Frameskip Auto",
+      "percent": 99,
+      "fps": null,
+      "version": "a build before 0.9.6"
+     }
+    ],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Fight (may be the demo)."
+   },
+   "note": "",
+   "tuned": [
+    "old"
+   ]
+  },
+  {
+   "system": "ps1",
+   "title": "Tenchu - Stealth Assassins",
+   "region": "USA",
+   "revision": "Rev 1",
+   "serial": "SLUS-00706",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening mission gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Tomba!",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94236",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening playable village/dialogue."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Tomb Raider",
+   "region": "USA",
+   "revision": "Rev 6",
+   "serial": "SLUS-00152",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Caves gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Tony Hawk's Pro Skater 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-01066",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Hangar gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Twisted Metal 2",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94306",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Arena gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Um Jammer Lammy",
+   "region": "USA",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "new": {
+    "rating": "Playable",
+    "version": "0.9.5",
+    "evidence": "player-report",
+    "speed": [],
+    "note": "Stage 1 drops to about 8 pictures a second in the bad and awful modes. The rest of the game ran fine.",
+    "issue": 22
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Vagrant Story",
+   "region": "USA",
+   "revision": "",
+   "serial": "SLUS-01040",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Opening playable area."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Wild Arms",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94608",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Empty-card load menu."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "WipEout 3 Special Edition",
+   "region": "Europe",
+   "revision": "",
+   "serial": "",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "new": {
+    "rating": "Playable",
+    "version": "0.9.4",
+    "evidence": "player-report",
+    "speed": [],
+    "note": "20 to 25 pictures a second with CPU speed 100 and Frameskip Off. With Real 3D, some shadows, birds and menu text look wrong and the player's craft flickers.",
+    "issue": 10
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Wipeout XL",
+   "region": "USA",
+   "revision": "",
+   "serial": "SCUS-94351",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Race gameplay."
+   },
+   "note": ""
+  },
+  {
+   "system": "ps1",
+   "title": "Worms World Party",
+   "region": "",
+   "revision": "",
+   "serial": "",
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": null,
+   "note": "",
+   "old": {
+    "rating": "",
+    "version": "PSX3D",
+    "evidence": "player-report",
+    "speed": [],
+    "note": "Reported to run slowly on Old 3DS, using PSX3D.",
+    "issue": 0
+   }
+  },
+  {
+   "system": "ps1",
+   "title": "Xenogears",
+   "region": "USA",
+   "revision": "Disc 1",
+   "serial": "SLUS-00664",
+   "old": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "new": {
+    "rating": "",
+    "version": "",
+    "evidence": "",
+    "speed": [],
+    "note": "",
+    "issue": 0
+   },
+   "pc": {
+    "version": "PSX3D 0.5.2",
+    "result": "reached",
+    "note": "Empty-card load menu."
+   },
+   "note": ""
+  }
+ ]
+}

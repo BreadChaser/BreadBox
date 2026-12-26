@@ -85,7 +85,7 @@ static uint8 HLCPUBusRead(uint32 A)
  A &= 0xFFFFFF;
 
  DBG_InHLRead = true;
- ret = CPUM.ReadFuncsA[CPUM.RWIndex[A]](A);
+ ret = CPUM.ReadFuncsA[CPUM.RWLookup(A)](A);
  DBG_InHLRead = false;
 
  if(CPUM.timestamp != ts_save)

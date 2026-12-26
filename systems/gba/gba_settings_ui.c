@@ -40,7 +40,7 @@ int gba_setting_field(int row)
 	return row>=0 && row<n ? f[row] : GBA_SET_SCREEN;
 }
 const char *gba_setting_label(int row,void *ud) {
- (void)ud;return (const char *[]){"Screen size","Filter","Color","LCD ghosting","3D","Sunlight","Rewind",
+ (void)ud;return (const char *[]){"Screen size","Smoothing","Color","LCD ghosting","3D","Sunlight","Rewind",
 	 "FF keys","Rewind keys"}[gba_setting_field(row)];
 }
 static const char *hotkey_value(int i)

@@ -60,7 +60,7 @@ void bb_forwarder_ui_open(const bb_system_t *sys,const char *path,const char *ke
 {
  assert(sys==shortcut_system && !strcmp(path,shortcut_path));
  assert(!strcmp(key,sys->id) && !strcmp(title,sys->name));
- assert(top && ud==&state);
+ assert(top && ud==&test_state);
  shortcut_opens++;
  fake_down=KEY_B;
  input_poll();
@@ -81,22 +81,22 @@ static void game_shortcut_contract(void)
   slot_opens=0;
   bb_save_slots_forget();
 #endif
-  state=(settings_state){.context={.game=true,.path=shortcut_path,.key=shortcut_system->id,.title=shortcut_system->name}};
-  state.rows=calloc(SETTINGS_ROWS,sizeof(*state.rows));assert(state.rows);
+  test_state=(settings_state){.context={.game=true,.path=shortcut_path,.key=shortcut_system->id,.title=shortcut_system->name}};
+  test_state.rows=calloc(SETTINGS_ROWS,sizeof(*test_state.rows));assert(test_state.rows);state_ptr=&test_state;
 #if R15_SAVE_SLOTS
-  state.top=slot_shelf_top;
+  test_state.top=slot_shelf_top;
 #endif
-  assert(push(&state,PAGE_SYSTEM,shortcut_system));
+  assert(push(&test_state,PAGE_SYSTEM,shortcut_system));
   int found=-1;
-  for(int i=0;i<state.count;i++) {
-   if(strcmp(state.rows[i].row.label,"Home Menu shortcut"))continue;
+  for(int i=0;i<test_state.count;i++) {
+   if(strcmp(test_state.rows[i].row.label,"Home Menu shortcut"))continue;
    assert(found<0);
    found=i;
   }
 #if R15_SAVE_SLOTS
   int slots=-1;
-  for(int i=0;i<state.count;i++) {
-   if(strcmp(state.rows[i].row.label,"Save slots"))continue;
+  for(int i=0;i<test_state.count;i++) {
+   if(strcmp(test_state.rows[i].row.label,"Save slots"))continue;
    assert(slots<0);
    slots=i;
   }
@@ -106,15 +106,15 @@ static void game_shortcut_contract(void)
    r15_row_view row=bb_save_slots_row(value,sizeof(value),1);
    assert(!strcmp(row.label,"Save slots") && !strcmp(row.value,"Slot 1 of 3 >"));
   } else {
-   assert(slots==0 && found==slots+1 && state.rows[slots].row.kind==BB_ROW_ACTION);
-   assert(level(&state)->selected==slots);
+   assert(slots==0 && found==slots+1 && test_state.rows[slots].row.kind==BB_ROW_ACTION);
+   assert(level(&test_state)->selected==slots);
    snapshot("save-slots-worker-start");
    snapshot("save-slots-worker-ready");
-   assert(!strcmp(settings_screen_row(&state,slots).value,"Slot 1 of 3 >"));
+   assert(!strcmp(settings_screen_row(&test_state,slots).value,"Slot 1 of 3 >"));
    assert(key(KEY_A,"open-save-slots"));
-   assert(slot_opens==1 && state.depth==1 && level(&state)->selected==slots);
+   assert(slot_opens==1 && test_state.depth==1 && level(&test_state)->selected==slots);
    snapshot("save-slots-after-back");
-   assert(!strcmp(settings_screen_row(&state,slots).value,"Slot 3 of 3 >"));
+   assert(!strcmp(settings_screen_row(&test_state,slots).value,"Slot 3 of 3 >"));
   }
 #endif
   if(theme_is_room()) {
@@ -123,20 +123,20 @@ static void game_shortcut_contract(void)
    assert(!strcmp(row.label,"Home Menu shortcut"));
    assert(!strcmp(row.value,">") && row.accent_value==R15_VALUE_NEW);
   } else {
-   assert(found>=0 && state.rows[found].row.kind==BB_ROW_ACTION);
-   r15_row_view row=settings_screen_row(&state,found);
+   assert(found>=0 && test_state.rows[found].row.kind==BB_ROW_ACTION);
+   r15_row_view row=settings_screen_row(&test_state,found);
    assert(!strcmp(row.value,">") && row.accent_value==R15_VALUE_NEW);
-   for(int i=0;level(&state)->selected!=found;i++) {
-    assert(i<state.count);
+   for(int i=0;level(&test_state)->selected!=found;i++) {
+    assert(i<test_state.count);
     assert(key(KEY_DOWN,"shortcut-focus"));
    }
    assert(key(KEY_A,"open-shortcut"));
    assert(shortcut_opens==1);
-   assert(state.depth==1 && level(&state)->selected==found);
-   assert(!strcmp(state.rows[found].row.label,"Home Menu shortcut"));
+   assert(test_state.depth==1 && level(&test_state)->selected==found);
+   assert(!strcmp(test_state.rows[found].row.label,"Home Menu shortcut"));
    assert(!key(KEY_B,"back-to-shelf"));
   }
-  system_open(&state,NULL);
-  free(state.rows);
+  system_open(&test_state,NULL);
+  free(test_state.rows);state_ptr=NULL;
  }
 }

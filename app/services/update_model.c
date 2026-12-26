@@ -5,8 +5,13 @@
 #include <ctype.h>
 #ifdef BB_UPDATE_HOST
 #include <openssl/evp.h>
+#define UPDATE_MODEL_CODE
+#define UPDATE_MODEL_CONST
 #else
 #include <mbedtls/sha256.h>
+#include "cold_code.h"
+#define UPDATE_MODEL_CODE BB_MENU_CODE
+#define UPDATE_MODEL_CONST BB_MENU_TEXT_CONST
 #endif
 
 /* Bounded JSON tokenizer. Exact byte extents, validated nesting and escapes;
@@ -186,4 +191,137 @@ bool bb_update_known_answer(void)
     !bb_update_manifest_parse(update_vector_data,sizeof(update_vector_data)-1,&manifest))return false;
  char bad[sizeof(update_vector_data)];memcpy(bad,update_vector_data,sizeof(bad));bad[0]='[';
  return !bb_update_manifest_parse(bad,sizeof(bad)-1,&manifest);
+}
+
+UPDATE_MODEL_CODE static bool update_dev_cia_url(const char *url,size_t len)
+{
+#ifdef BB_UPDATE_DEV_URL
+ size_t base=strlen(BB_UPDATE_DEV_URL);
+ if(!base || len<base+12 || strncmp(url,BB_UPDATE_DEV_URL,base))return false;
+ if(BB_UPDATE_DEV_URL[base-1]!='/' && url[base]!='/')return false;
+ for(size_t i=0;i<len;i++){
+  unsigned char c=(unsigned char)url[i];
+  if(c<=32 || c>126 || c=='?' || c=='#' || c=='\\')return false;
+ }
+ size_t i=base;
+ while(i<len && url[i]=='/')i++;
+ while(i<len){
+  size_t seg=i;
+  while(i<len && url[i]!='/')i++;
+  size_t slen=i-seg;
+  if((slen==1 && url[seg]=='.') || (slen==2 && url[seg]=='.' && url[seg+1]=='.'))return false;
+  if(i<len)i++;
+ }
+ return true;
+#else
+ (void)url;(void)len;return false;
+#endif
+}
+
+UPDATE_MODEL_CODE bool bb_update_notes_url(const char *cia_url,char *out,size_t cap)
+{
+ if(!cia_url || !out || !cap)return false;
+ size_t len=strlen(cia_url);
+ if(len<13 || strcmp(cia_url+len-13,"/BreadBox.cia") || strchr(cia_url,'?') || strchr(cia_url,'#') || strchr(cia_url,' '))return false;
+ if(!update_json_asset_url(cia_url,len,"BreadBox.cia") && !update_dev_cia_url(cia_url,len))return false;
+ if(len+1>cap)return false;
+ static const char notes_suffix[] UPDATE_MODEL_CONST = "/whatsnew.txt";
+ memcpy(out,cia_url,len-13);
+ memcpy(out+len-13,notes_suffix,14);
+ return true;
+}
+
+UPDATE_MODEL_CODE static bool update_notes_utf8_valid(const char *data,size_t len)
+{
+ for(size_t i=0;i<len;){
+  unsigned char c=(unsigned char)data[i];
+  if(c<0x80){
+   if(c<0x20 && c!='\t' && c!='\r' && c!='\n')return false;
+   if(c==0x7f)return false;
+   i++;
+  }else if(c>=0xc2 && c<=0xdf){
+   if(i+1>=len || ((unsigned char)data[i+1]&0xc0)!=0x80)return false;
+   i+=2;
+  }else if(c>=0xe0 && c<=0xef){
+   if(i+2>=len)return false;
+   unsigned char b1=(unsigned char)data[i+1],b2=(unsigned char)data[i+2];
+   if((b1&0xc0)!=0x80 || (b2&0xc0)!=0x80)return false;
+   if((c==0xe0 && b1<0xa0) || (c==0xed && b1>0x9f))return false;
+   i+=3;
+  }else if(c>=0xf0 && c<=0xf4){
+   if(i+3>=len)return false;
+   unsigned char b1=(unsigned char)data[i+1],b2=(unsigned char)data[i+2],b3=(unsigned char)data[i+3];
+   if((b1&0xc0)!=0x80 || (b2&0xc0)!=0x80 || (b3&0xc0)!=0x80)return false;
+   if((c==0xf0 && b1<0x90) || (c==0xf4 && b1>0x8f))return false;
+   i+=4;
+  }else return false;
+ }
+ return true;
+}
+
+UPDATE_MODEL_CODE static bool update_notes_is_rule(const char *s,size_t n)
+{
+ unsigned marks=0;
+ for(size_t i=0;i<n;i++){
+  if(s[i]==' ' || s[i]=='\t')continue;
+  if(s[i]=='-' || s[i]=='*' || s[i]=='_')marks++;
+  else return false;
+ }
+ return marks>=3;
+}
+
+UPDATE_MODEL_CODE static bool update_notes_clean_line(const char *s,size_t n,char out[BB_UPDATE_NOTE_LINE_LEN])
+{
+ while(n && (*s==' ' || *s=='\t' || *s=='\r')){s++;n--;}
+ while(n && (s[n-1]==' ' || s[n-1]=='\t' || s[n-1]=='\r'))n--;
+ if(!n || s[0]=='#' || (n>=3 && s[0]=='`' && s[1]=='`' && s[2]=='`') || update_notes_is_rule(s,n))return false;
+ if(n>=2 && (s[0]=='-' || s[0]=='*' || s[0]=='+') && (s[1]==' ' || s[1]=='\t')){s+=2;n-=2;}
+ else if(n>=3 && (unsigned char)s[0]==0xe2 && (unsigned char)s[1]==0x80 && (unsigned char)s[2]==0xa2){s+=3;n-=3;}
+ while(n && (*s==' ' || *s=='\t')){s++;n--;}
+ if(!n)return false;
+ size_t o=0,cap=BB_UPDATE_NOTE_LINE_LEN-1;
+ bool space=false,cut=false;
+ for(size_t i=0;i<n;){
+  unsigned char c=(unsigned char)s[i];
+  if(c==' ' || c=='\t'){space=true;i++;continue;}
+  size_t clen=(c<0x80)?1:(c<=0xdf)?2:(c<=0xef)?3:4;
+  if(i+clen>n)break;
+  size_t need=clen+(space && o?1:0);
+  if(o+need>cap){cut=true;break;}
+  if(space && o)out[o++]=' ';
+  space=false;
+  memcpy(out+o,s+i,clen);o+=clen;i+=clen;
+ }
+ if(cut){
+  size_t lim=cap>=3?cap-3:0;
+  if(o>lim){
+   o=lim;
+   while(o && ((unsigned char)out[o]&0xc0)==0x80)o--;
+  }
+  while(o && out[o-1]==' ')o--;
+  static const char dots[] UPDATE_MODEL_CONST = "...";
+  if(o+3<=cap){memcpy(out+o,dots,3);o+=3;}
+ }
+ out[o]=0;
+ return o>0;
+}
+
+UPDATE_MODEL_CODE unsigned bb_update_notes_parse(const char *data,size_t len,char lines[][BB_UPDATE_NOTE_LINE_LEN],unsigned max_lines)
+{
+ if(!data || !lines || !len || !max_lines || len>BB_UPDATE_NOTES_BYTES_MAX || memchr(data,0,len))return 0;
+ if(!update_notes_utf8_valid(data,len))return 0;
+ size_t pos=0;
+ if(len>=3 && (unsigned char)data[0]==0xef && (unsigned char)data[1]==0xbb && (unsigned char)data[2]==0xbf)pos=3;
+ unsigned count=0;
+ while(pos<len && count<max_lines){
+  size_t start=pos;
+  while(pos<len && data[pos]!='\n')pos++;
+  size_t llen=pos-start;
+  if(pos<len && data[pos]=='\n')pos++;
+  const char *s=data+start;
+  while(llen && (*s==' ' || *s=='\t' || *s=='\r')){s++;llen--;}
+  if(count && llen>=2 && s[0]=='#' && s[1]=='#')break;
+  if(update_notes_clean_line(s,llen,lines[count]))count++;
+ }
+ return count;
 }

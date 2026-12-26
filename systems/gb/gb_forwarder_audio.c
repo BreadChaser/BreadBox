@@ -53,6 +53,7 @@ bool bb_forwarder_turbo_gb(const char *path, const bb_fw_turbo_sink *sink)
 	bb_gb_mem_open(arena, arena_bytes);
 
 	struct retro_game_info game = { .path = path, .size = (size_t)fst.st_size };
+	if (desc.ext && desc.ext->stream_size && bb_gb_zip_path(path)) game.size = desc.ext->stream_size(path);
 	bool ok = bb_retro_turbo_audio(&desc, &game, sink);
 
 	bb_gb_mem_stats st;

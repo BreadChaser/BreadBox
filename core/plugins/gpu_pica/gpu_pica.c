@@ -31,6 +31,7 @@
 #include "gpu_pica.h"
 #include "gpu_pica_debug.h"
 #include "pica_pack_verts.h"
+#include "packet_bounds.h"
 #include "../gpulib/pica_layout.h"
 #include "../../frontend/plugin_lib.h"
 
@@ -448,72 +449,7 @@ static inline u16 pixel_5551(u16 p)
 
 typedef u32 __attribute__((may_alias)) u32a;
 
-// ------------------------------------------------------------------ deferred fills
-
-typedef struct { s16 x, y, w, h; u16 col; } pfill;
-static pfill fills[32];
-static int nfills;
-
-static void apply_fill_reference(const pfill *f)
-{
-	for (int r = 0; r < f->h; r++) {
-		u16 *row = gpu.vram + ((f->y + r) & 511) * VRAM_W;
-		for (int k = 0; k < f->w; k++)
-			row[(f->x + k) & 1023] = f->col;
-	}
-}
-
-static void apply_fill(const pfill *f)
-{
-	// gldbg=131072: baseline renderer CPU paths.
-	if (pica_debug & PICA_DEBUG_REFERENCE_CACHE) { apply_fill_reference(f); return; }
-	// GP0 fills start and end on 16-pixel boundaries. Split horizontal
-	// wrapping once, then fill pairs without a wrap test for every pixel.
-	int first = f->w < VRAM_W - f->x ? f->w : VRAM_W - f->x;
-	u32 col = f->col | ((u32)f->col << 16);
-	for (int r = 0; r < f->h; r++) {
-		u32a *row = (u32a *)(gpu.vram + ((f->y + r) & 511) * VRAM_W);
-		for (int k = 0; k < first / 2; k++)
-			row[f->x / 2 + k] = col;
-		for (int k = 0; k < (f->w - first) / 2; k++)
-			row[k] = col;
-	}
-}
-
-static void defer_fill(int x, int y, int w, int h, u16 col)
-{
-	for (int i = 0; i < nfills; i++)   // the same area again: the old fill no longer matters
-		if (fills[i].x == x && fills[i].y == y && fills[i].w == w && fills[i].h == h) {
-			fills[i].col = col;
-			if (i != nfills - 1) {   // keep the order: it is the newest now
-				pfill f = fills[i];
-				memmove(&fills[i], &fills[i + 1], (nfills - 1 - i) * sizeof(pfill));
-				fills[nfills - 1] = f;
-			}
-			return;
-		}
-	if (nfills == 32) {
-		apply_fill(&fills[0]);
-		memmove(&fills[0], &fills[1], 31 * sizeof(pfill));
-		nfills--;
-	}
-	fills[nfills++] = (pfill){ x, y, w, h, col };
-}
-
-// write the pending fills that touch this VRAM rectangle (in order)
-static void settle_fills(int x, int y, int w, int h)
-{
-	int keep = 0;
-	for (int i = 0; i < nfills; i++) {
-		const pfill *f = &fills[i];
-		bool hit = !(f->x >= x + w || f->x + f->w <= x || f->y >= y + h || f->y + f->h <= y);
-		if (hit)
-			apply_fill(f);
-		else
-			fills[keep++] = *f;
-	}
-	nfills = keep;
-}
+#include "pending_fills.h"
 
 // gpulib reads or writes software VRAM itself (transfers, copies, saving
 // a state): the fills there have to be written first
@@ -1460,13 +1396,15 @@ static void rect_for(int u0, int u1, int v0, int v1, int *rx, int *ry, int *cw, 
 #include "atlas_victim.h"
 _Static_assert(CELLS == PICA_ATLAS_CELLS, "atlas dimensions must agree");
 
+enum { ATLAS_ALLOW_EVICTION, ATLAS_KEEP_RESIDENTS };
+
 // A new entry of cw x ch cells: free space if there is any (large ones from
 // the bottom, small ones from the top, keeping large free areas together),
 // else the window whose newest occupant is oldest, preferring one no queued
 // draw reads. Evicting only the same size froze each size's share of a full
 // atlas: stale squares of one size were never reused while another size
 // thrashed, and synced, for the rest of the session.
-static PICA_COLD tcache *take_rect(int cw, int ch)
+static PICA_COLD tcache *take_rect(int cw, int ch, bool preserve_residents)
 {
 	int bx = -1, by = -1;
 	bool big = cw * ch >= 8;
@@ -1481,6 +1419,7 @@ static PICA_COLD tcache *take_rect(int cw, int ch)
 			f &= ~m >> k;   // bit x: cells x..x+cw-1 are free
 		if (f) { bx = __builtin_ctz(f); by = y; break; }
 	}
+	if (preserve_residents && bx < 0) return NULL;
 	if (bx < 0) {
 		// The window whose newest occupant is oldest: each cell's value
 		// once (from the entries in use, each read once: their cells are
@@ -1577,7 +1516,7 @@ static tcache *take_entry(int depth, u16 pg, int u0, int u1, int v0, int v1, int
 	rect_for(u0, u1, v0, v1, rx, ry, &cw, &ch);
 	if (region_cache())
 		avoid_drawn_rows(depth, pg, v0, v1, *rx, cw, ry, &ch);
-	return take_rect(cw, ch);
+	return take_rect(cw, ch, ATLAS_ALLOW_EVICTION);
 }
 
 // Several disjoint sprites may share a page/CLUT. Growing their union to
@@ -1620,6 +1559,31 @@ static PICA_COLD tcache *texture_new(int depth, u16 pg, u16 cl, u32 win, int u0,
  return c;
 }
 #endif
+
+// A queued draw owns both the atlas cells and its descriptor until the
+// normal eviction fence. Remove only its lookup routes. The old allocation
+// remains in the victim list, with lowest priority after retirement.
+static noinline __attribute__((section(".bb_ps1_helpers.text")))
+tcache *replace_busy_texture(tcache *old)
+{
+	tcache *next = take_rect(old->cw, old->ch, ATLAS_KEEP_RESIDENTS);
+	if (!next) return NULL;
+	texmemo_epoch++;
+	have_last = false;
+	unhash(old);
+	old->lru = 0;
+	next->depth = old->depth;
+	next->page = old->page;
+	next->clut = old->clut;
+	next->win = old->win;
+	next->rx = old->rx;
+	next->ry = old->ry;
+	next->valid = true;
+	int h = key_hash(next->depth, next->page, next->clut, next->win);
+	next->next = buckets[h];
+	buckets[h] = next;
+	return next;
+}
 
 // the texture for drawing texels u0..u1 x v0..v1 (inclusive; past 255 they
 // wrap, then the whole page is used) of this page and CLUT
@@ -1674,6 +1638,10 @@ static noinline tcache *PICA_HOT(texture_for_slow) texture_for_slow(u32 page, u3
 		}
 	}
 	if (c && !cache_valid(c)) {
+		tcache *next = !pica_async && !c->gpu_tiles && c->used_seq > synced_seq &&
+			nfree && rtt_old() ? replace_busy_texture(c) : NULL;
+		if (next) c = next;
+		else
 		if (!(c->gpu_tiles && !rtt_old() && atlas_target && frame_open)) texture_idle(c, SY_INVALIDATE);
 		if (rtt_old()) c->tiles = 0;
 		c->stamp = c->checked = gen_clock;
@@ -2244,9 +2212,11 @@ static noinline pvtx *defer_verts(int blend, int pass, bool dither, tcache *tex,
 	int bx0, int by0, int bx1, int by1)
 {
 	u8 mask = ps.mask & 1;
+	// The caller has ruled out mask tests. Overlapping adds can share
+	// the mask write because each covered pixel gets the same bit.
 	if (addq.n && (addq.state.blend != blend || addq.state.pass != pass || addq.state.dither != dither ||
 		addq.state.mask != mask || addq.n == ADD_PRIMS || addq.nv + nv > ADD_VERTS ||
-		ps.area_gen != addq.area_gen || ((blend != BL_ADD || mask) && add_overlap(bx0, by0, bx1, by1))))
+		ps.area_gen != addq.area_gen || (blend != BL_ADD && add_overlap(bx0, by0, bx1, by1))))
 		flush();
 	if (!addq.n) {
 		addq.state = (drawstate){ .atlas = 0, .blend = blend, .texmode = TX_MOD, .pass = pass, .dither = dither,
@@ -2669,22 +2639,11 @@ static void PICA_HOT(draw_poly_impl) draw_poly_impl(const u32 *w, u32 cmd)
 	}
 	// Only the bounds are decoded here. Positions, texels and colours stay
 	// in the original packet and are read again while finishing the vertices.
-	int bx0 = 0x7fff, bx1 = -0x8000, by0 = 0x7fff, by1 = -0x8000;
-	int u0 = 255, u1 = 0, v0 = 255, v1 = 0;
-	for (int k = 0; k < n; k++, xyword += stride) {
-		u32 xy = *xyword;
-		// Keep relative positions across x=1024/y=1024. The PS1 wraps one
-		// offset for the whole triangle, not each post-offset vertex.
-		int x = sext11(xy) + ps.ox, y = sext11(xy >> 16) + ps.oy;
-		bx0 = x < bx0 ? x : bx0; bx1 = x > bx1 ? x : bx1;
-		by0 = y < by0 ? y : by0; by1 = y > by1 ? y : by1;
-		if (textured) {
-			u32 uv = xyword[1];
-			int tu = uv & 0xff, tv = (uv >> 8) & 0xff;
-			u0 = tu < u0 ? tu : u0; u1 = tu > u1 ? tu : u1;
-			v0 = tv < v0 ? tv : v0; v1 = tv > v1 ? tv : v1;
-		}
-	}
+	packet_box bounds = packet_bounds(xyword, n, stride, textured);
+	int bx0 = ((s16)bounds.lo >> 5) + ps.ox, bx1 = ((s16)bounds.hi >> 5) + ps.ox;
+	int by0 = ((s32)bounds.lo >> 21) + ps.oy, by1 = ((s32)bounds.hi >> 21) + ps.oy;
+	int u0 = (u8)bounds.uvlo, u1 = (u8)bounds.uvhi;
+	int v0 = (u8)(bounds.uvlo >> 8), v1 = (u8)(bounds.uvhi >> 8);
 	if (textured)   // textured polygons also set the global texpage (bits 0-8, and 11)
 		ps.texpage = (ps.texpage & ~0x9ff) | (page & 0x9ff);
 	int blend = blend_of(cmd);
@@ -2851,150 +2810,7 @@ static void draw_poly_slow(const u32 *w, u32 cmd, u32 page, u32 clut)
 	emit_tris(tri, ntri, blend_of(cmd), texmode, tex, true, polygon_dither(cmd));
 }
 
-// Wide, short, opaque framebuffer sprites can sample a native snapshot.
-// Quantize RGB5 and apply modulation in the consuming draw, avoiding a
-// separate RGBA8 decode draw for every strip. Mask-set makes every visible
-// texel opaque; colour zero without STP must still remain transparent.
-static bool PICA_COLD __attribute__((section(".pica_rtt.text")))
-native_sprite(int x, int y, int w, int h, int u, int v, u32 col, u32 cmd)
-{
-	if (rtt_old() || (pica_debug & (PICA_DEBUG_NO_DRAW | PICA_DEBUG_REFERENCE_CACHE)) || !native_tex.data || !frame_open ||
-		w < 128 || w > 256 || h > 4 ||
-		(cmd & 2) || (ps.mask & 3) != 1 || ((ps.texpage >> 7) & 3) != 2 ||
-		(ps.texpage & 0x3000) || (ps.texwin & 0x3ff) ||
-		x < ps.dx1 || y < ps.dy1 || x+w > ps.dx2 || y+h > ps.dy2) return false;
-	int sx=(ps.texpage&15)*64+u, sy=((ps.texpage>>4)&1)*256+v;
-	int bx=sx&~7, by=sy&~7, cw=((sx+w+7)&~7)-bx, ch=((sy+h+7)&~7)-by;
-	if (cw>256 || ch>16 || bx+cw>VRAM_W || by+ch>VRAM_H) return false;
-	flush();
-	pvtx *out=alloc_verts(6);
-	if (!out) return false;
-	// The render target has top-down native tile rows; texture sampling
-	// flips V. Copy the band verbatim and reverse the consuming UVs.
-	int first=(int)(out-vbuf), tu=sx-bx, tv=ch-(sy-by);
-	if (cmd&1) col=0xff808080;
-	pvtx q[6]={
-		{ x,y,tu,tv,col }, { x+w,y,tu+w,tv,col }, { x,y+h,tu,tv-h,col },
-		{ x+w,y,tu+w,tv,col }, { x+w,y+h,tu+w,tv-h,col }, { x,y+h,tu,tv-h,col } };
-	to_gpu(q,6);
-	memcpy(out,q,sizeof(q));
-	C3D_FrameSplit(0); st_splits++;
-	GX_TextureCopy((u32*)((u16*)vram_tex.data+tiled(bx,by,VRAM_W)),
-		GX_BUFFER_DIM(cw,VRAM_W-cw),
-		(u32*)((u16*)native_tex.data+tiled(0,16-ch,256)),
-		GX_BUFFER_DIM(cw,256-cw),cw*ch*2,8);
-	if (base_dirty) apply_base();
-	C3D_SetScissor(GPU_SCISSOR_NORMAL,ps.dx1,0,ps.dx2,VRAM_H);
-	C3D_FVUnifSet(GPU_VERTEX_SHADER,u_texscale,1.f/256,1.f/16,0,0);
-	C3D_TexBind(0,&native_tex); clear_tex_cache();
-	for (int i=0;i<6;i++) C3D_TexEnvInit(C3D_GetTexEnv(i));
-	C3D_TexEnv *e=C3D_GetTexEnv(0);
-	C3D_TexEnvSrc(e,C3D_RGB,GPU_TEXTURE0,GPU_CONSTANT,0);
-	C3D_TexEnvFunc(e,C3D_RGB,GPU_MODULATE); C3D_TexEnvColor(e,0x001f1f1f);
-	C3D_TexEnvSrc(e,C3D_Alpha,GPU_TEXTURE0,GPU_TEXTURE0,0);
-	C3D_TexEnvOpAlpha(e,GPU_TEVOP_A_SRC_R,GPU_TEVOP_A_SRC_G,0);
-	C3D_TexEnvFunc(e,C3D_Alpha,GPU_ADD); C3D_TexEnvScale(e,C3D_Alpha,GPU_TEVSCALE_4);
-	e=C3D_GetTexEnv(1); C3D_TexEnvScale(e,C3D_RGB,GPU_TEVSCALE_4);
-	C3D_TexEnvSrc(e,C3D_Alpha,GPU_PREVIOUS,GPU_TEXTURE0,0);
-	C3D_TexEnvOpAlpha(e,GPU_TEVOP_A_SRC_ALPHA,GPU_TEVOP_A_SRC_B,0);
-	C3D_TexEnvFunc(e,C3D_Alpha,GPU_ADD); C3D_TexEnvScale(e,C3D_Alpha,GPU_TEVSCALE_4);
-	e=C3D_GetTexEnv(2); C3D_TexEnvScale(e,C3D_RGB,GPU_TEVSCALE_2);
-	C3D_TexEnvScale(e,C3D_Alpha,GPU_TEVSCALE_4);
-	e=C3D_GetTexEnv(3);
-	// Sprites have one colour. Keep the tint independent of vertex
-	// interpolation by supplying it directly as a TEV constant.
-	C3D_TexEnvSrc(e,C3D_RGB,GPU_PREVIOUS,GPU_CONSTANT,0);
-	C3D_TexEnvColor(e,col);
-	C3D_TexEnvFunc(e,C3D_RGB,GPU_MODULATE); C3D_TexEnvScale(e,C3D_RGB,GPU_TEVSCALE_2);
-	C3D_TexEnvSrc(e,C3D_Alpha,GPU_PREVIOUS,GPU_TEXTURE0,0);
-	C3D_TexEnvFunc(e,C3D_Alpha,GPU_ADD); C3D_TexEnvScale(e,C3D_Alpha,GPU_TEVSCALE_4);
-	C3D_AlphaTest(true,GPU_GREATER,0);
-	C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
-	C3D_DrawArrays(GPU_TRIANGLES,first,6);
-#ifdef PICA_SIM_HASH
-	// This path has no atlas entry. Include its ordered snapshot and draw
-	// explicitly, rather than silently omitting it from cold-boot hashes.
-	u32 record[] = { 0x4e415456, (u32)sx, (u32)sy, (u32)x, (u32)y,
-		(u32)w, (u32)h, col, ps.texpage, ps.mask };
-	sim_hash(record, sizeof(record));
-#endif
-	vstart=vpos; seq++; st_batches++; st_prims++; st_gpu_copies++;
-	psx3d_skip.render_prims++;
-	known_fx0=1; known_fx1=0; alt_fx0=1; alt_fx1=0;
-	mark_drawn(x,y,x+w-1,y+h-1);
-	base_dirty=state_dirty=true; sent_valid=false;
-	return true;
-}
-
-// one sprite (or a part of one) at x, y with page texels from u, v
-static void sprite(int x, int y, int sw, int sh, int u, int v, u32 col, u32 cmd, u32 clut)
-{
-	bool textured = cmd & 4;
-	int u0 = 0, v0 = 0, u1 = 0, v1 = 0;
-	tcache *tex = NULL;
-	if (textured) {
-		bool fx = ps.texpage & (1 << 12), fy = ps.texpage & (1 << 13);
-		// Split at each wrap in either direction, including repeated pages.
-		// Flipped texels run u, u-1, ... 0, 255; their first span is u+1.
-		if (sw > (fx ? u + 1 : 256 - u)) {
-			int k = fx ? u + 1 : 256 - u;
-			sprite(x, y, k, sh, u, v, col, cmd, clut);
-			sprite(x + k, y, sw - k, sh, fx ? 255 : 0, v, col, cmd, clut);
-			return;
-		}
-		if (sh > (fy ? v + 1 : 256 - v)) {
-			int k = fy ? v + 1 : 256 - v;
-			sprite(x, y, sw, k, u, v, col, cmd, clut);
-			sprite(x, y + k, sw, sh - k, u, fy ? 255 : 0, col, cmd, clut);
-			return;
-		}
-		u0 = u; v0 = v;
-		u1 = u0 + sw; v1 = v0 + sh;
-		if (fx) { u0 = u0 + 1; u1 = u0 - sw; }   // x flip
-		if (fy) { v0 = v0 + 1; v1 = v0 - sh; }   // y flip
-		int ua = u0 < u1 ? u0 : u1, ub = u0 < u1 ? u1 : u0;
-		int va = v0 < v1 ? v0 : v1, vb = v0 < v1 ? v1 : v0;
-		// Most sprites are small assets. Do not fetch the RTT-only code or
-		// resource descriptors for them on the Old's small caches.
-		if (sw >= 128 && sh <= 4 && native_sprite(x,y,sw,sh,u,v,col,cmd)) return;
-		tex = texture_for(ps.texpage, clut, ua, ub - 1, va, vb - 1);
-		u0 += tex->ax - tex->rx; u1 += tex->ax - tex->rx;
-		v0 += tex->ay - tex->ry; v1 += tex->ay - tex->ry;
-	}
-	pvtx q[4] = { { x, y, u0, v0, col }, { x + sw, y, u1, v0, col }, { x, y + sh, u0, v1, col },
-		{ x + sw, y + sh, u1, v1, col } };
-	int texmode = !textured ? TX_NONE : (cmd & 1) ? TX_RAW : TX_MOD;
-	emit_quad(q, blend_of(cmd), texmode, tex);
-}
-
-static void PICA_COLD draw_rect_impl(const u32 *w, u32 cmd)
-{
-	bool textured = cmd & 4;
-	int sw, sh;
-	switch ((cmd >> 3) & 3) {
-	case 1: sw = sh = 1; break;
-	case 2: sw = sh = 8; break;
-	case 3: sw = sh = 16; break;
-	default: {
-		u32 wh = w[textured ? 3 : 2];
-		sw = wh & 0x3ff; sh = (wh >> 16) & 0x1ff;
-	}
-	}
-	if (!sw || !sh)
-		return;
-	int x = sext11(sext11(w[1]) + ps.ox), y = sext11(sext11(w[1] >> 16) + ps.oy);
-	u32 col = (w[0] & 0xffffff) | 0xff000000;
-	u32 uv = textured ? w[2] : 0;
-	sprite(x, y, sw, sh, uv & 0xff, (uv >> 8) & 0xff, col, cmd, uv >> 16);
-}
-
-static void draw_rect(const u32 *w, u32 cmd)
-{
- u64 started = phase_begin(1);
- draw_rect_impl(w, cmd);
- phase_end(1, started);
-}
-
+#include "sprite_renderer.h"
 
 // a line becomes a quad one pixel thick across its main direction
 static void noinline draw_line(int x0, int y0, u32 c0, int x1, int y1, u32 c1, int blend)
@@ -3016,18 +2832,13 @@ static void noinline draw_line(int x0, int y0, u32 c0, int x1, int y1, u32 c1, i
 }
 
 // GP0 02: fill a VRAM rectangle (ignores the drawing area and mask)
-static void noinline fill_rect(const u32 *w)
+static inline __attribute__((always_inline)) void fill_part(int x, int y, int fw, int fh, u32 c)
 {
-	int x = w[1] & 0x3f0, y = (w[1] >> 16) & 0x1ff;
-	int fw = ((w[2] & 0x3ff) + 15) & ~15, fh = (w[2] >> 16) & 0x1ff;
-	if (!fw || !fh)
-		return;
 	// software VRAM too (textures are decoded from it), but only when
 	// something reads that area: games clear their framebuffer every frame
-	u32 c = w[0];
 	defer_fill(x, y, fw, fh, ((c >> 3) & 0x1f) | (((c >> 11) & 0x1f) << 5) | (((c >> 19) & 0x1f) << 10));
 	mark_vram(x, y, fw, fh);
-	u32 col = (w[0] & 0xffffff) | 0xff000000;
+	u32 col = (c & 0xffffff) | 0xff000000;
 	int save[4] = { ps.dx1, ps.dy1, ps.dx2, ps.dy2 };
 	u32 save_mask = ps.mask;
 	ps.mask = 0;   // fills write mask 0 whatever E6 says
@@ -3039,6 +2850,28 @@ static void noinline fill_rect(const u32 *w)
 	ps.dx1 = save[0]; ps.dy1 = save[1]; ps.dx2 = save[2]; ps.dy2 = save[3];
 	ps.area_gen++;
 	ps.mask = save_mask;
+}
+
+// A fill past x 1023 or y 511 continues at 0 (PSX-SPX GP0(02h)): up to four parts
+static void __attribute__((__cold__, __noinline__, __section__(".psx3d_cold.text"))) fill_wrapped(int x, int y, int fw, int fh, u32 c)
+{
+	int w1 = x + fw > VRAM_W ? VRAM_W - x : fw, h1 = y + fh > VRAM_H ? VRAM_H - y : fh;
+	fill_part(x, y, w1, h1, c);
+	if (w1 < fw) fill_part(0, y, fw - w1, h1, c);
+	if (h1 < fh) fill_part(x, 0, w1, fh - h1, c);
+	if (w1 < fw && h1 < fh) fill_part(0, 0, fw - w1, fh - h1, c);
+}
+
+static void noinline fill_rect(const u32 *w)
+{
+	int x = w[1] & 0x3f0, y = (w[1] >> 16) & 0x1ff;
+	int fw = ((w[2] & 0x3ff) + 15) & ~15, fh = (w[2] >> 16) & 0x1ff;
+	if (!fw || !fh)
+		return;
+	if (unlikely(x + fw > VRAM_W || y + fh > VRAM_H))
+		fill_wrapped(x, y, fw, fh, w[0]);
+	else
+		fill_part(x, y, fw, fh, w[0]);
 }
 
 static void set_ex(u32 word)
@@ -3598,7 +3431,6 @@ int PICA_HOT(renderer_do_cmd_list) renderer_do_cmd_list(uint32_t *list, int len,
 }
 
 // ------------------------------------------------------------------ frontend interface
-
 bool pica_init(const void *shbin, unsigned size)
 {
 	if (dvlb)
@@ -3625,6 +3457,12 @@ fail:
 
 static void __attribute__((__noinline__, section(".pica_rtt.text"))) init_rtt_buffers(void)
 {
+	// VRAM can still contain the library behind a partially drawn first picture.
+#ifdef __3DS__
+	C3D_RenderTargetClear(target, C3D_CLEAR_COLOR, 0, 0);
+#else
+	memset(vram_tex.data, 0, VRAM_W * VRAM_H * 2);
+#endif
 	if (C3D_TexInit(&native_tex,256,16,GPU_RGBA5551)) {
 		C3D_TexSetFilter(&native_tex,GPU_NEAREST,GPU_NEAREST);
 		C3D_TexSetWrap(&native_tex,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
@@ -3990,12 +3828,7 @@ static void PICA_COLD pica_probe_local(char *buf, int n)
 	memset(st_pic, 0, sizeof(st_pic));
 }
 
-// ------------------------------------------------------------------ PSX3D upload check
-// Read-only names for what the GPU drew that software VRAM hasn't seen yet
-// (psx3d/source/uploadskip.c). Aliases: no code or storage of their own.
-extern const u16 pica_drawn_blocks[32] __attribute__((alias("drawn")));
-extern const u32 pica_drawn_tiles[64][4] __attribute__((alias("fine_drawn")));
-extern const bool pica_rtt_detected __attribute__((alias("rtt_detected")));
+#include "pica_upload_aliases.h"
 
 // ------------------------------------------------------------------ PSX3D stereo hooks
 // Reserved entry points for GPU stereo integration. Mode 2 currently uses screen depth.

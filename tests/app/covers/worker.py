@@ -107,7 +107,7 @@ with socket.socket() as refused,http.server.ThreadingHTTPServer(('127.0.0.1',0),
  # Exercise the production shelf drain owner with the real cover cache below.
  shelf=(root/'app/ui/shelf.c').read_text()
  start=shelf.index('static bool cover_drain_pending;')
- end=shelf.index('bool shelf_scene_launch_settled BB_LATE_BSS;',start)
+ end=shelf.index('// App-owned shelf_scene_launch_settled',start)
  Path(tmp,'shelf-drain.inc').write_text(shelf[start:end])
  thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
  thread2=threading.Thread(target=server2.serve_forever,daemon=True);thread2.start()

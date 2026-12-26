@@ -47,7 +47,7 @@ int bb_library_resolve(const bb_library_game *game, bb_catalog_item *item);
 void bb_library_fill(bb_library_game *game, const bb_system_t *system, int row, const bb_catalog_item *item);
 void bb_library_sort(bb_library_row *row, int mode);
 typedef void (*bb_library_prepare)(bb_library_game *, const bb_system_t *, int, const bb_catalog_item *, int);
-int bb_library_build(bb_library_row *rows, int max_rows, bb_library_game *games, int max_games,
+int bb_library_build(bb_library_row *rows, int max_rows, bb_library_game *games, int max_games, int available,
  int *nrows, int *total, char *last_title, size_t title_cap, bb_library_prepare prepare);
 int bb_library_favorites(bb_library_row *fav, bb_library_game *games, int count, int max_games);
 bool bb_library_favorite(bb_library_game *games, int count, const bb_library_game *game);

@@ -24,6 +24,7 @@ vfs_implementation.o
 cpu_threaded.o
 bios_data.o
 arm_stub.o
+gba_video_arm.o
 video.o
 cpu.o
 3ds_utils.o

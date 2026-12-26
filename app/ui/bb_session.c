@@ -7,6 +7,10 @@
 #include "page_turn.h"
 #include "app_policy.h"
 #include "bb_registry.h"
+#include "bb_index.h"
+/* Weak: the host suites that build this file without the index count as settled. */
+bb_index_status_t bb_index_status(void) __attribute__((weak));
+const char *bb_index_root(void) __attribute__((weak));
 #ifdef __3DS__
 #include "cold_code.h"
 #endif
@@ -187,12 +191,54 @@ int bb_system_total(void)
  for(unsigned i=0;i<bb_system_count;i++)total+=bb_system_library_count(bb_systems[i]);
  return total;
 }
+/* The counts the screens print. bb_system_library_count follows the lists as they are built: it falls to 0 while a
+ * launch puts the index away, and each list starts over (a game list is rebuilt from the first game) when a scan
+ * replaces the index's snapshot, so the number shown jumped down and climbed again after every game. A shown count
+ * only grows until the library has settled (the index finished, every list final), then it is exact: games removed
+ * from the card still lower it. A different games folder starts again. Logic (is there a library, is it empty) keeps
+ * using bb_system_total / bb_system_library_count. */
+static int shown_floor[BB_MAX_SYSTEMS];
+static uint32_t shown_root;
+static bool counts_settled(void)
+{
+ if(bb_index_status) {   /* SCANNING from the start request to the result; IDLE while the list is put away */
+  const bb_index_status_t state=bb_index_status();
+  if(state==BB_INDEX_IDLE || state==BB_INDEX_SCANNING)return false;
+ }
+ for(unsigned i=0;i<bb_system_count;i++) {
+  const bb_shell_ops *ops=bb_systems[i]->shell;
+  if(ops && ops->library_final && !ops->library_final())return false;
+ }
+ return true;
+}
+static int shown_count(unsigned i,bool settled)
+{
+ int n=bb_system_library_count(bb_systems[i]);
+ if(i>=BB_MAX_SYSTEMS)return n;
+ if(settled || n>shown_floor[i])shown_floor[i]=n;
+ return shown_floor[i];
+}
+static bool shown_start(void)
+{
+ uint32_t root=0;const char *p=bb_index_root?bb_index_root():NULL;   /* empty while the index is put away: the folder is unchanged */
+ if(p && *p){root=2166136261u;for(;*p;p++)root=(root^(unsigned char)*p)*16777619u;}
+ if(root && root!=shown_root){if(shown_root)memset(shown_floor,0,sizeof(shown_floor));shown_root=root;}
+ return counts_settled();
+}
+int bb_system_total_shown(void)
+{
+ const bool settled=shown_start();int total=0;
+ for(unsigned i=0;i<bb_system_count;i++)total+=shown_count(i,settled);
+ return total;
+}
 void bb_system_counts(char *out,size_t cap)
 {
  size_t used=0;if(!cap)return;out[0]=0;
+ const bool settled=shown_start();
  const bb_system_t *order[BB_MAX_SYSTEMS];unsigned count=bb_system_display_order(order,BB_MAX_SYSTEMS,false);
  for(unsigned i=0;i<count && used<cap-1;i++) {
-  const bb_system_t *s=order[i];int n=bb_system_library_count(s);
+  const bb_system_t *s=order[i];unsigned k=0;while(k<bb_system_count && bb_systems[k]!=s)k++;
+  int n=k<bb_system_count?shown_count(k,settled):bb_system_library_count(s);
   int wrote=snprintf(out+used,cap-used,"%s%d %s",i?" + ":"",n,s->short_name);
   if(wrote<0)return;
   if((size_t)wrote>=cap-used)return;

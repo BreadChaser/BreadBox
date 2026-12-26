@@ -1,0 +1,12 @@
+Tests of the ARM interpreter in systems/nds/cpu. All run inside systems/nds/tests/conformance.py (the host suite)
+except the ROM runner, which needs a ROM from outside the repository.
+
+units.c        hand-derived expectations: branches, interworking, exceptions, banking, PSR, unaligned accesses,
+               load/store multiple corner cases, ARMv4T versus ARMv5TE, coprocessor and halt hooks, all conditions.
+diff_gen.py    random single-instruction vectors (ARM and Thumb, many classes).
+diff_runner.c  ARM Linux program run under qemu-arm -cpu arm926: executes each vector, the SIGILL after it hands the
+               register state back. diff_check.c runs the same vectors on the interpreter and compares registers,
+               N Z C V Q and a 4 KiB data area. Needs qemu-arm and an ARM Linux cross compiler (BB_NDS_SKIP_QEMU=1 skips it).
+gba_rom.c      runs a public ARMv4T ROM (jsmolka/gba-tests, MIT) on the ARM7 core with a GBA memory map:
+                 cc ... gba_rom.c ../../cpu/*.c -o gba_rom; gba_rom arm.gba 12; gba_rom thumb.gba 7
+               exit 0 and "r12 = 0" (arm.gba) or "r7 = 0" (thumb.gba) mean every test passed.

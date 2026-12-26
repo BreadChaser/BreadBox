@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""compare.py BASE.elf NEW.elf [--allow-lib-moves] [--exact-core-data] [--accepted-core]: did the core (and the libraries) keep
-their layout in NEW? See build/3ds/core-first.ld and docs/building.md.
+"""compare.py BASE.elf NEW.elf [--allow-lib-moves] [--exact-core-data] [--accepted-core] [--frontend-objects DIR]: did the
+core (and the libraries) keep their layout in NEW? See build/3ds/core-first.ld and docs/building.md.
+--frontend-objects DIR: the frontend's own object files (build/3ds/build-breadbox). A function they define is frontend code,
+never a library's, wherever the packer put it: menu code marked for the alignment gaps (cold_code.h) can sit in a gap among the
+libraries and move to another gap there when the frontend grows (the growth fixture of check.sh does that).
 The verified public baseline check also verifies reviewed core function and
 disc-reader fingerprints. The original address checks still run.
 If BASE predates core-first.ld (a release up to v0.4.1), it only reports how far each
@@ -16,19 +19,33 @@ Then the core's code words are compared. A word may differ only as a call/branch
 pointer to, the same symbol (or the same place in a core region) that moved.
 Prints a report and exits 1 on any failure."""
 import bisect, collections, hashlib, re, struct, subprocess, sys
+from pathlib import Path
 
 TOOLS = '/opt/devkitpro/devkitARM/bin/arm-none-eabi-'
 PAGE = 0x1000
 
 
-def region_deltas(unique, new_syms, lo, hi, new_lib=None):
+def region_deltas(unique, new_syms, lo, hi, new_lib=None, frontend=frozenset()):
     """How far each symbol of BASE's region [lo, hi) moved in NEW (a Counter of shifts). unique: name -> BASE address.
     new_lib: NEW's library region, for the library rule. Menu code marked for the alignment gaps (cold_code.h) may sit
     in a gap between libraries and move to another gap when the frontend grows; a symbol that leaves the library
     region is that, never library code, and is not counted. Everything else, a library function that moves inside
-    the region included, is counted."""
+    the region included, is counted. frontend: names the frontend's own objects define (library rule only): such a
+    function is menu code in a gap, wherever it lands, and never counted."""
     return collections.Counter(new_syms[n][0] - ad for n, ad in unique.items() if lo <= ad < hi and
-                               (new_lib is None or new_lib[0] <= new_syms[n][0] < new_lib[1]))
+                               (new_lib is None or (n not in frontend and new_lib[0] <= new_syms[n][0] < new_lib[1])))
+
+
+def frontend_functions(directory):
+    """The functions the frontend's object files in directory define (--frontend-objects)."""
+    objects = sorted(str(p) for p in Path(directory).rglob('*.o'))
+    names = set()
+    for start in range(0, len(objects), 100):
+        for line in subprocess.check_output([TOOLS + 'nm', '--defined-only', *objects[start:start + 100]], text=True).splitlines():
+            fields = line.split()
+            if len(fields) == 3 and fields[1] in 'tT':
+                names.add(fields[2])
+    return names
 
 
 def load(path):
@@ -144,7 +161,13 @@ def literal_words(path, lo, hi):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    argv = sys.argv[1:]
+    frontend = frozenset()
+    if '--frontend-objects' in argv:
+        at = argv.index('--frontend-objects')
+        frontend = frontend_functions(argv[at + 1])
+        del argv[at:at + 2]
+    args = [a for a in argv if not a.startswith('--')]
     allow_lib = '--allow-lib-moves' in sys.argv
     exact_data = '--exact-core-data' in sys.argv
     if len(args) != 2:
@@ -182,11 +205,14 @@ def main():
     else:
         disc = None
     qualified = set()
+    rewind_call = None
     if use_records and not cross:
         lo = disc[0] if disc else S('psx3d_core_align') + 0x4f0
         try:
             qualified = accepted_core_words(args[0], args[1], a, b, lo, S('__psx3d_core_text_end'),
                                             (S('__psx3d_core_text_start'), S('__psx3d_core_asm_end')))
+            from core_literals import rewind_readback_call
+            rewind_call = rewind_readback_call(args[0], args[1], a, b)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             sys.exit(f'FAIL accepted core function: {error}')
 
@@ -206,7 +232,7 @@ def main():
         lib = None
         if rule == 'lib' and not cross:
             lib = (b['syms']['__psx3d_libs_text_start'][0], b['syms']['__psx3d_libs_text_end'][0])
-        deltas = region_deltas(unique, b['syms'], lo, hi, lib)
+        deltas = region_deltas(unique, b['syms'], lo, hi, lib, frontend)
         count = sum(deltas.values())
         if not deltas:
             if hi > lo:
@@ -255,6 +281,9 @@ def main():
                 continue
             if wa == wb:
                 kinds['identical'] += 1
+                continue
+            if addr == rewind_call:
+                kinds['qualified rewind readback call'] += 1
                 continue
             if addr in qualified:
                 kinds['qualified core function word'] += 1

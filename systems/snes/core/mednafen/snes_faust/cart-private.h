@@ -62,7 +62,7 @@ struct CartInfo
 #ifdef __3DS__
  uint8* ROM;
 #else
- uint8 ROM[ROM_CAPACITY];
+ alignas(256) uint8 ROM[ROM_CAPACITY];
 #endif
 };
 

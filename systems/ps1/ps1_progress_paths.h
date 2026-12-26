@@ -98,6 +98,7 @@ int ps1_progress_slot_dir(char *out, size_t cap, const char *folder, unsigned se
  * refuses or asks again, never takes it as 0. */
 bool ps1_import_ports(const char *folder, unsigned *mask_out, bool *needs_libretro);
 bool ps1_settings_identity(const char *path, const char *base, char *name, size_t cap, char serial[10]);
+bool ps1_slot_disc_identity(const char *path, const char *base, char *name, size_t cap, char serial[10]);
 bool ps1_slot_shared_ports(const char *folder, unsigned *mask_out);
 
 /* A card the core names (Shared or Game Code mode) stays at its 0.9.5 path: true only for a shared port Save Slots gave

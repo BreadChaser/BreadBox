@@ -16,16 +16,17 @@ def toolchain():
     return cc, qemu
 
 
-def build(out, cc, driver, cart):
+def build(out, cc, driver, cart, flags=()):
     """Returns (driver executable, cartridge) built in the folder out."""
     prefix, suffix = cc.rsplit('gcc', 1)
     core = out / 'core'
     shutil.copytree(root / 'gba-core', core, ignore=shutil.ignore_patterns('*.o', '*.a', '*.so'))
     subprocess.run(['make', '-s', '-j2', '-C', core, 'platform=armv6-hardfloat', f'CC={cc}',
-                    f'CXX={prefix}g++{suffix}', 'EXTRA_CFLAGS=-DSMALL_TRANSLATION_CACHE -DROM_BUFFER_SIZE=4'],
+                    f'CXX={prefix}g++{suffix}',
+                    'EXTRA_CFLAGS=-DSMALL_TRANSLATION_CACHE -DROM_BUFFER_SIZE=4 ' + ' '.join(flags)],
                    check=True, capture_output=True)
     subprocess.run([prefix + 'ld', '-r', '-o', out / 'core.o', *core.rglob('*.o')], check=True)
-    subprocess.run([cc, '-O2', '-static', '-no-pie', '-I' + str(core / 'libretro/libretro-common/include'),
+    subprocess.run([cc, '-O2', '-static', '-no-pie', *flags, '-I' + str(core / 'libretro/libretro-common/include'),
                     here / driver, out / 'core.o', '-lm', '-ldl', '-lrt', '-o', out / 'check'], check=True)
     return out / 'check', image(out, cc, cart, 'cart.gba', 0x08000000)
 

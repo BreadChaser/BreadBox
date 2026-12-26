@@ -12,6 +12,22 @@ Remote control is intended for a trusted local area network. It does not use
 TLS, so do not expose it to the public internet. The optional `update=<URL>`
 command accepts a LAN URL only; public hosts and addresses are refused.
 
+## Verified LAN uploads
+
+When status advertises `"pull_game":1`, send
+`pull-game URL PATH SIZE SHA256 [overwrite] [force]` while idle. PATH may
+contain spaces. Use plain HTTP with the control peer's numeric IPv4 address
+and an explicit port. The server must return Content-Length and honor
+open-ended byte ranges with a 206 and matching Content-Range. Redirects
+are refused. Only serve the source file, using a fresh unguessable path.
+
+Repeat the same destination, byte count and SHA-256 after interruption.
+Files larger than 50 MiB retain a hash-specific partial file. The console
+reads the staged file back and checks its size and SHA-256 before renaming.
+Success includes `size` and `sha256`. Existing files require `overwrite`.
+For older builds use the unchanged `put` or `put-game` stream and verify
+with `get`.
+
 ## Recording and exact replay
 
 The developer recorder saves a starting guest state and frame-numbered PS1

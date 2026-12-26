@@ -5,6 +5,7 @@
 #include <string.h>
 #include <utime.h>
 #include <zlib.h>
+#include "../common/cart_unpacks.h"
 
 static unsigned long bytes_read;
 static size_t counted_fread(void *p, size_t size, size_t n, FILE *f)
@@ -16,7 +17,16 @@ static size_t counted_fread(void *p, size_t size, size_t n, FILE *f)
 #define fread counted_fread
 #include "../../systems/gb/gb_cart.c"
 #undef fread
+static size_t body_bytes;
+static ssize_t counted_read(int fd,void *p,size_t n)
+{
+ ssize_t got=read(fd,p,n);
+ if(got>0)body_bytes+=(size_t)got;
+ return got;
+}
+#define read counted_read
 #include "../../systems/gb/gb_retro.c"
+#undef read
 
 static int by_crc(const void *l, const void *r)
 {
@@ -65,6 +75,132 @@ static bb_probe_result probe(const char *path, size_t size, bb_entry *entry)
  return bb_gb_probe(&in, entry);
 }
 
+static bool cancel_second(void *arg)
+{
+ return ++*(unsigned *)arg==2;
+}
+
+static void plain_starts(unsigned code)
+{
+ const size_t size=32768u<<code;
+ const char *path="First Play [Rev A].gb";
+ unsigned char *rom=make_rom(size,0x1b,code),*data=malloc(size),head[512];
+ char error[96],previous[BB_KEY_LEN],listed[BB_KEY_LEN];
+ struct utimbuf stamp={1700000000,1700000000};
+ for(int i=0;i<2;i++){
+  write_file(path,rom,size);
+  assert(!utime(path,&stamp));
+  bytes_read=body_bytes=0;
+  bb_launch launch={.path=path};
+  assert(bb_gb_identify(path,NULL,&launch.id,error,sizeof error));
+  if(i)assert(!strcmp(listed,launch.id.key));
+  strcpy(listed,launch.id.key);
+  bb_gb_retro_session(&launch);
+  struct retro_game_info game={.path=path,.size=size};
+  assert(prepare(&game) && bb_gb_core_head(head,sizeof head) && bb_gb_core_body(data,size));
+  assert(body_bytes==size+HEAD_BYTES && bytes_read<16384 && !memcmp(data,rom,size));
+  assert(launch.id.crc==crc32(0,rom,size));
+  if(i)assert(strcmp(previous,launch.id.key));
+  strcpy(previous,launch.id.key);
+  release_cartridge_stream();
+  bb_gb_retro_session(NULL);
+  rom[size/2+1000]^=1; /* same date, size and samples, different save family */
+ }
+ free(data);
+ free(rom);
+}
+
+static void archive_tests(const char *dir)
+{
+ char cwd[1024];
+ assert(getcwd(cwd,sizeof cwd) && !chdir(dir));
+ const char *raw="Game [USA].gb",*zip="Game [USA].zip",*other="Other [Rev 1].zip";
+ bb_content_id original,copy,different;
+ char error[96],a[BB_KEY_LEN],b[BB_KEY_LEN],c[BB_KEY_LEN];
+ uint32_t ca,cb,cc;
+ const char *same="Same [USA].zip";
+ bb_entry probe_entry;
+ assert(probe("Odd [USA].gb",0,&probe_entry)==BB_PROBE_NO);
+ assert(probe("Odd [USA].zip",0,&probe_entry)==BB_PROBE_NO);
+ assert(probe(same,0,&probe_entry)==BB_PROBE_YES && !full_reads);
+ assert(bb_gb_identify(same,NULL,&copy,error,sizeof error));
+ assert(bb_gb_storage_key_path(same,b,&cb,NULL,NULL));
+ assert(bb_gb_home_key(same,a,&ca,NULL,NULL) && !strcmp(a,b) && full_reads==1);
+ assert(bb_forwarder_cart_gb(same,&copy,NULL) && full_reads==1);
+ replace_same_stamp(same);
+ assert(bb_gb_storage_key_path(same,c,&cc,NULL,NULL) && strcmp(b,c) && full_reads==2);
+ assert(bb_gb_identify(same,NULL,&different,error,sizeof error) && !strcmp(copy.key,different.key));
+ assert(bb_gb_identify(raw,NULL,&original,error,sizeof error));
+ assert(bb_gb_identify(zip,NULL,&copy,error,sizeof error));
+ assert(bb_gb_identify(other,NULL,&different,error,sizeof error));
+ assert(!strcmp(original.key,copy.key) && strcmp(original.key,different.key));
+ assert(bb_gb_storage_key_path(raw,a,&ca,NULL,NULL));
+ assert(bb_gb_storage_key_path(zip,b,&cb,NULL,NULL));
+ assert(bb_gb_storage_key_path(other,c,&cc,NULL,NULL));
+ assert(!strcmp(a,b) && ca==cb && strcmp(a,c) && ca!=cc);
+ assert(bb_gb_home_key(zip,b,&cb,NULL,NULL) && !strcmp(a,b) && ca==cb);
+ bb_entry plain,packed;
+ assert(probe(raw,0,&plain)==BB_PROBE_YES && probe(zip,0,&packed)==BB_PROBE_YES);
+ assert(strcmp(plain.key,packed.key) && !strncmp(packed.key,"GB-LIST-",8));
+ assert(!bb_gb_path_is_color("Misnamed.zip"));
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ bb_gb_caption disk,member;
+ char sampled[BB_KEY_LEN];
+ assert(bb_gb_sample(raw,&original,&disk));
+ assert(bb_gb_home_keys(zip,b,&cb,sampled,&member,NULL,NULL));
+ assert(!strcmp(original.key,sampled) && !strcmp(disk.title,member.title) && disk.color==member.color);
+ assert(!strcmp(a,b) && ca==cb);
+#endif
+ const char *invalid[]={"Empty.zip","Notes.zip","Several.zip","Truncated.zip","Encrypted.zip",
+                        "Oversized.zip","gba.zip","nes.zip"};
+ bb_entry e;
+ for(unsigned i=0;i<sizeof invalid/sizeof *invalid;i++){
+  assert(probe(invalid[i],0,&e)==BB_PROBE_NO);
+  assert(!bb_gb_identify(invalid[i],NULL,&copy,error,sizeof error));
+ }
+ assert(!bb_gb_identify("Corrupt.zip",NULL,&copy,error,sizeof error));
+ assert(!bb_gb_storage_key_path("Corrupt.zip",b,&cb,NULL,NULL));
+ unsigned checks=0;
+ assert(!bb_gb_storage_key_path("Color [USA].ZIP",b,&cb,cancel_second,&checks) && checks==2);
+ checks=0;
+ bb_forwarder_poll poll={cancel_second,&checks};
+ assert(!bb_forwarder_cart_gb("Color [USA].ZIP",&copy,&poll) && checks==2);
+ assert(bb_forwarder_cart_gb(zip,&copy,NULL) && !strcmp(copy.key,original.key));
+ assert(bb_forwarder_cart_gb(raw,&copy,NULL) && !strcmp(copy.key,original.key));
+ checks=0;
+ assert(!bb_gb_home_key("Color [USA].ZIP",b,&cb,cancel_second,&checks) && checks==2);
+ for(int color=0;color<2;color++){
+  const char *path=color?"Color [USA].ZIP":zip;
+  assert(probe(path,0,&e)==BB_PROBE_YES && !strcmp(e.title,"Inner [USA]"));
+  assert(bb_gb_path_is_color(path)==!!color);
+  size_t arena;
+  assert(bb_gb_arena_bytes(path,&arena));
+  if(color)assert(arena==9060352);
+  bb_launch launch={.path=path};
+  assert(bb_gb_identify(other,NULL,&different,error,sizeof error)); /* evict for a cold start */
+  unsigned before=full_reads;
+  assert(bb_gb_identify(path,&e,&launch.id,error,sizeof error));
+  bb_gb_retro_session(&launch);
+  struct retro_game_info game={.path=path,.size=stream_size(path)};
+  assert(game.size==(color?8388608:32768) && prepare(&game));
+  uint8_t head[512],*data=malloc(game.size);
+  assert(data && bb_gb_core_head(head,sizeof head) && bb_gb_core_body(data,game.size));
+  assert(full_reads==before+2);
+  assert(!memcmp(data,head,sizeof head) && bb_gb_storage_key(data,game.size,b,&cb));
+  assert(!strcmp(launch.id.key,b) && launch.id.crc==cb);
+  if(!color)assert(!strcmp(launch.id.key,a) && launch.id.crc==ca);
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+  bb_gb_caption caption;
+  assert(bb_gb_loaded_caption(&caption) && caption.color==!!color && !strcmp(caption.title,"BB-TEST"));
+#endif
+  free(data);
+  release_cartridge_stream();
+  bb_gb_retro_session(NULL);
+ }
+ plain_starts(0);plain_starts(6);plain_starts(8);
+ assert(!chdir(cwd));
+}
+
 int main(int argc, char **argv)
 {
  {
@@ -79,6 +215,7 @@ int main(int argc, char **argv)
  }
 
  assert(argc == 2);
+ archive_tests(argv[1]);
  char a[512], b[512];
  snprintf(a, sizeof(a), "%s/a.gb", argv[1]);
  snprintf(b, sizeof(b), "%s/b.gb", argv[1]);

@@ -885,6 +885,10 @@
 #define UI_CARD_TILT -.012f           // every Room card lies turned this much about its middle (the desk card's angle)
 #define UI_LOOK_HEAD_GAP 4            // a list look's title stands this far over its rule
 #define UI_ROOM_LIST_PAD 6           // a list look's selection reaches this far past the row's text
+#define UI_SEARCH_RIGHT 28
+#define UI_SEARCH_LEFT 8
+#define UI_SEARCH_RADIUS 9
+#define UI_SEARCH_FIELDS 3
 #define UI_SHELF_PAGE 5               // L / R in a list not sorted A to Z: this many games
 #define UI_LETTERS_SHOWN 7            // the Room card: a window of letters round the current one (the list themes show all)
 

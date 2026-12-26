@@ -23,6 +23,7 @@
 #include "uisound.h"
 #include "bb_memprobe.h"
 #include "devtools.h"
+#include "room_workers.h"
 BB_MENU_OBJECT_TEXT_CONST;
 
 enum { TRAY_SOFT = DOODLE_TAB_SOFT, TRAY_SHARP = DOODLE_TAB_SHARP, TRAY_ERASER = DOODLE_TAB_ERASER, TRAY_UNDO = DOODLE_TAB_UNDO,
@@ -48,12 +49,7 @@ extern bool bb_index_cancelled(void) __attribute__((weak));
 static void *heap_alloc(size_t n) { return calloc(1, n); }
 #endif
 
-typedef struct {
-	unsigned gen;
-	int st;                        // 0 running, 1 done empty, 2 done loaded, -1 cancelled, -2 read failed
-	char key[DOODLE_KEY_MAX];
-	doodle_t d;
-} doodle_job;
+typedef bb_doodle_job doodle_job;
 
 // The state lives in linear memory from the first page that names itself until the screen closes; only this small
 // record stays static (the late zeroed state has no room to spare in every build).
@@ -182,6 +178,7 @@ static void drop(void)
 	covers_spine_trim(0);   // the logos may come back
 }
 
+#if !(defined(__arm__) && defined(BB_HOME_IMAGE_BUILD))
 static bool load_cancelled(void)
 {
 #ifdef __arm__
@@ -203,6 +200,7 @@ static void load_worker(void *arg)
 	}
 	__atomic_store_n(&j->st, st, __ATOMIC_RELEASE);
 }
+#endif
 
 static void load_poll(bool wait)
 {
@@ -261,8 +259,13 @@ static void page_open(const char *page)
 	if (!j) return;
 	j->gen = D.gen;
 	strcpy(j->key, S.key);
+#if defined(__arm__) && defined(BB_HOME_IMAGE_BUILD)
+	if (bb_doodle_load_defer(j)) D.work = j;
+	else free(j);
+#else
 	if (bb_index_defer_visible(load_worker, j)) D.work = j;
 	else free(j);
+#endif
 }
 
 void doodle_page_next(void)
@@ -532,6 +535,19 @@ u32 doodle_page_input(u32 keys, const char *key, const doodle_page_draw *page)
 	return 0;
 }
 
+void doodle_load_wait(void)
+{
+	load_poll(true);
+}
+
+void doodle_cleared(void)
+{
+	if (!state_p) return;
+	if (S.d) doodle_init(S.d, S.key);
+	if (S.tex_ok) layer_clear();
+}
+
+#ifndef BB_HOME_IMAGE_BUILD
 void doodle_clear_all_ask(bool show_game)
 {
 	if (!doodle_store_ready() || !state()) return;
@@ -547,7 +563,9 @@ void doodle_clear_all_ask(bool show_game)
 	if (S.tex_ok) layer_clear();
 	erase_sound();
 }
+#endif
 
+#ifndef BB_HOME_IMAGE_BUILD
 // The pages' names (their strings live here, in the layout's gaps).
 static const char *const settings_pages[] = { "top", "customize", "hands", "systems", "system", "advanced", "collection", "about" };
 const char *doodle_settings_name(char *out, size_t size, const char *game, int page, const char *system)
@@ -567,5 +585,6 @@ const char *doodle_shelf_name(char *out, size_t size, bool room, bool systems, c
 }
 const char *doodle_clear_all_label(void) { return "Clear all drawings"; }
 const char *doodle_clear_all_desc_key(void) { return "app.clear_drawings"; }
+#endif
 
 #include "components/doodle.inc"

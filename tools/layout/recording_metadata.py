@@ -18,7 +18,7 @@ DEV_PATHS = {
 
 
 def version(header):
-    rows = re.findall(r'^\s*#define\s+BB_VERSION\s+"([0-9]+\.[0-9]+\.[0-9]+)"\s*$',
+    rows = re.findall(r'^\s*#define\s+BB_VERSION\s+"([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)"\s*$',
                       Path(header).read_text(), re.M)
     if len(rows) != 1:
         raise ValueError('expected one literal BB_VERSION in ' + str(header))

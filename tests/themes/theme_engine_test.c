@@ -488,6 +488,32 @@ static void test_r15_chrome(void)
 			assert(rail.slots[i - 1].occupied && rail.slots[i - 1].action_index == i);
 			assert(r15_rail_hit(&rail, ar->x + ar->w * 0.5f, ar->y + ar->h * 0.5f) == i);
 		}
+		/* Centered rail icons: icon_cx is strictly centered for every slot (no badge zig-zag). */
+		for (int s = 0; s < rail.slot_count; s++) {
+			const r15_rail_slot *sl = &rail.slots[s];
+			assert(fabsf(sl->icon_cx - (sl->rect.x + sl->rect.w * 0.5f)) < 0.01f);
+			if (rail.compact) {
+				assert(fabsf(sl->icon_cy - (sl->rect.y + 12.5f)) < 0.01f);
+			} else {
+				assert(fabsf(sl->icon_cy - (sl->rect.y + 21.0f)) < 0.01f);
+			}
+		}
+		/* Labels OFF centers icon_cy vertically in each button; icon size tokens grow without labels. */
+		{
+			r15_rail_geo nolbl;
+			r15_rail_layout(&right_frame, acts, n, &nolbl);
+			for (int s = 0; s < nolbl.slot_count; s++) {
+				const r15_rail_slot *sl = &nolbl.slots[s];
+				assert(fabsf(sl->icon_cx - (sl->rect.x + sl->rect.w * 0.5f)) < 0.01f);
+				assert(fabsf(sl->icon_cy - (sl->rect.y + sl->rect.h * 0.5f)) < 0.01f);
+			}
+		}
+		assert(R15_ICON_TEX_STD == 26.0f && R15_ICON_TEX_STD_NOLBL == 32.0f);
+		assert(R15_ICON_TEX_COMPACT == 20.0f && R15_ICON_TEX_COMPACT_NOLBL == 26.0f);
+		assert(R15_ICON_STD == 22.0f && R15_ICON_STD_NOLBL == 28.0f);
+		assert(R15_ICON_COMPACT == 16.0f && R15_ICON_COMPACT_NOLBL == 22.0f);
+		assert(R15_TAG_ICON_STD == 24.0f && R15_TAG_ICON_STD_NOLBL == 30.0f);
+		assert(R15_TAG_ICON_COMPACT == 18.0f && R15_TAG_ICON_COMPACT_NOLBL == 24.0f);
 		/* Regression: compact 6-row rail puts badge in top-right, icon clear of badge, and full-width label below both. */
 		if (rail.compact) {
 			for (int s = 0; s < rail.slot_count; s++) {
@@ -996,11 +1022,13 @@ static void test_v2_builtins_fonts_and_room_assets(const char *tmp_dir, const ch
 		"pause", "ff", "rewind", "notes", "eraser", "check", "cross", "quit"
 	};
 	for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); i++) {
+		int iw = 0, ih = 0;
 		assert(theme_assets_icon_slot_by_name(icons[i]) >= 0);
 		snprintf(sub, sizeof(sub), "%s/assets/romfs/ui/icons/%s.png", repo_root, icons[i]);
 		assert(theme_assets_png_probe(sub, BB_THEME_CAP_ICON_FILE,
 		                              BB_THEME_CAP_ICON_MAX_DIM, BB_THEME_CAP_ICON_MAX_DIM,
-		                              NULL, NULL, NULL));
+		                              &iw, &ih, NULL));
+		assert(iw == 32 && ih == 32);
 	}
 
 	theme_assets_shutdown();

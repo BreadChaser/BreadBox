@@ -321,8 +321,14 @@ bool bbm_game_owner_tag(const char *folder, char out[64])
 {
 	char id_path[SAFE_PATH_CAP];
 	struct stat st;
-	if (!folder || !*folder || snprintf(id_path, sizeof id_path, "%s/game.id", folder) >= (int)sizeof id_path ||
-	    stat(id_path, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 256)
+	if (!folder || !*folder || snprintf(id_path, sizeof id_path, "%s/game.id", folder) >= (int)sizeof id_path)
+		return false;
+	unsigned char cached[BBG_STRONG_MAX];
+	size_t cached_len = 0;
+	int cid = bbg_owner_id_read(id_path, cached, &cached_len);
+	if (cid == BBG_OWNER_ID_OK) return bbm_game_owner_tag_mem(cached, cached_len, out);
+	if (cid == BBG_OWNER_ID_ABSENT || cid == BBG_OWNER_ID_ERR) return false;
+	if (stat(id_path, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 256)
 		return false;
 	uint32_t crc;
 	uint64_t fnv;

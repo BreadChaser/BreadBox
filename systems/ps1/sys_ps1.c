@@ -21,7 +21,13 @@
 #include "home.h"
 #include "app_main.h"
 #include "bb_settings.h"
+#ifdef __3DS__
+#include "ingame_image.h"
+#define PS1_SETTINGS_MODEL bb_ingame_sys_settings
+#else
 extern const bb_settings_ops bb_ps1_settings;
+#define PS1_SETTINGS_MODEL bb_ps1_settings
+#endif
 #include "bb_system.h"
 #include "bb_postcard_launch.h"
 #include "bb_loading.h"
@@ -201,7 +207,7 @@ static const bb_shell_ops shell={.catalog=catalog,.launch=launch,.init=shell_ini
  .has_legacy=ps1_has_legacy,.plan_scope=ps1_plan_scope,
  .plan_path=ps1_plan_path,.move_path=ps1_move_path,.earlier_saves=ps1_earlier_saves,.setup_library_rows=true,
  .slot_shared_ports = ps1_slot_shared_ports,
- .slot_import_ports = ps1_import_ports, .slot_disc_identity = ps1_settings_identity,
+ .slot_import_ports = ps1_import_ports, .slot_disc_identity = ps1_slot_disc_identity,
 #endif
  .legacy_continue=&legacy_continue,.count=library_count,.resolve=resolve,
  .poll_library=library_poll_adapter,.continue_capture=continue_capture,.library_final=ps1_library_final,.release_menu=ps1_library_release_menu,
@@ -239,12 +245,13 @@ static const bb_package package=BB_PACKAGE_JEWEL_CASE;
 #if PS1_SPINE_LOGOS
 static const bb_spine_art spine_art BB_MENU_TEXT_CONST={.raw_first=true,.library_rows=true};
 #endif
-const bb_system_t bb_system_ps1={.cheats=&bb_legacy_cheats,.settings_model=&bb_ps1_settings,.abi=BB_SYSTEM_ABI,.id="ps1",.name="PlayStation",.short_name="PS1",.release_year=1994,.release_month=12,
+extern int config_system_dim(int);
+const bb_system_t bb_system_ps1={.cheats=&bb_legacy_cheats,.settings_model=&PS1_SETTINGS_MODEL,.abi=BB_SYSTEM_ABI,.id="ps1",.name="PlayStation",.short_name="PS1",.release_year=1994,.release_month=12,
  /* PS1 main RAM if mapping falls back to the heap, and the PICA 1024x1024 RGBA8 atlas. */
  .budget={{.heap_kib=2112,.linear_kib=4096,.exec_kib=8320},{.heap_kib=2112,.linear_kib=4096,.exec_kib=8320}},
  .models=BB_MODEL_ALL,.link=BB_LINK_STATIC,.stereo=BB_STEREO_LAYERS,
  .stereo_available=ps1_3d_available,
- .scan_priority=1,.probe_bytes=0,.probe=bb_ps1_probe,.identify=bb_ps1_identify,
+ .scan_priority=1,.auto_dim_off=true,.dim_preference=config_system_dim,.probe_bytes=0,.probe=bb_ps1_probe,.identify=bb_ps1_identify,
  .settings=settings,.nsettings=sizeof(settings)/sizeof(*settings),.setting_value=setting_value,
  .continue_available=continue_available,
  .extensions=extensions,.folder_hints=hints,.run=run,.save=NULL,.shell=&shell,.dev=&dev,

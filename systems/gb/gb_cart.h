@@ -3,6 +3,8 @@
 #define BB_GB_CART_H
 
 #include "bb_system.h"
+#include <string.h>
+#include <strings.h>
 
 #define BB_GB_HEADER_SIZE 0x150
 #define BB_GB_ROM_MAX (8 * 1024 * 1024)
@@ -32,6 +34,31 @@ uint32_t bb_gb_crc32(uint32_t crc, const void *data, size_t bytes);
 /* The same fingerprint over bytes already in memory (the ones given to the core). */
 /* The save family key (128-bit digest) and full CRC-32 of every byte given to the core (see gb_cart.c). */
 typedef struct {uint32_t crc, sum, weighted, fnv, at; size_t size;} bb_gb_digest;
+typedef struct {char *key; uint32_t *crc; char *sampled;} gb_zip_home;
+typedef enum { GB_ZIP_HOME, GB_ZIP_ARENA, GB_ZIP_COLOR, GB_ZIP_KEY, GB_ZIP_SAMPLE, GB_ZIP_TITLE, GB_ZIP_PROBE } gb_zip_op;
+typedef struct {
+ uint8_t head[512];
+ char leaf[512];
+ size_t size;
+ uint32_t crc;
+} bb_gb_member;
+static inline bool bb_gb_zip_path(const char *path)
+{
+ const char *ext=path?strrchr(path,'.'):NULL;
+ return ext && !strcasecmp(ext,".zip");
+}
+#if defined(__3DS__) || defined(BB_CART_ZIP_TEST) || defined(BB_RESIDENT_MODULE_BUILD)
+int bb_gb_archive(const char *,gb_zip_op,void *,void *,size_t,bool (*)(void *),void *);
+bool bb_gb_zip_read(const char *,bb_gb_member *,void *,size_t,bb_gb_digest *,bool (*)(void *),void *);
+#else
+#define bb_gb_archive(...) (-1)
+/* Standalone core fixtures without a ZIP library. */
+static inline bool bb_gb_zip_read(const char *p,bb_gb_member *m,void *d,size_t n,bb_gb_digest *h,bool (*c)(void *),void *a)
+{
+ (void)p;(void)m;(void)d;(void)n;(void)h;(void)c;(void)a;
+ return false;
+}
+#endif
 void bb_gb_digest_begin(bb_gb_digest *, size_t size);
 void bb_gb_digest_add(bb_gb_digest *, const void *data, size_t bytes);
 bool bb_gb_digest_key(const bb_gb_digest *, char key[BB_KEY_LEN], uint32_t *crc);

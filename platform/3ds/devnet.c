@@ -631,6 +631,30 @@ static void sd_mutate(int fd, const char *command, const char *args)
     }
     send_json(fd,ok ? "{\"ok\":true}" : "{\"error\":\"SD operation failed (mv refuses existing destinations; rm accepts files only, rmdir empty folders only)\"}");
 }
+static void publish_upload(int fd, const char *path, const char *part, long long size, bool existed, const char *hash)
+{
+    struct stat st;
+    char backup[PATH_LEN + 8];
+    snprintf(backup,sizeof(backup),"%s.putold",path);
+    /* Never delete a retained rollback copy from an interrupted publication. */
+    if (!stat(backup,&st) || errno != ENOENT || (existed && rename(path,backup))) {
+        remove(part);
+        send_json(fd,"{\"error\":\"cannot preserve previous file; target unchanged (check .putold)\"}"); return;
+    }
+    if (rename(part,path)) {
+        bool restored = !existed || !rename(backup,path);
+        remove(part);
+        send_json(fd,restored ? "{\"error\":\"publication failed; previous target restored\"}" :
+                 "{\"error\":\"publication failed; previous target retained in .putold\"}"); return;
+    }
+    if (existed) remove(backup);
+	char json[PATH_LEN * 2 + 160];
+	size_t used = snprintf(json, sizeof(json), "{\"ok\":true,\"path\":");
+	used += json_quote(json + used, sizeof(json) - used, path);
+	snprintf(json + used, sizeof(json) - used, ",\"size\":%lld,\"replaced\":%s%s%s%s}", size, existed ? "true" : "false",
+	         hash ? ",\"sha256\":\"" : "", hash ? hash : "", hash ? "\"" : "");
+	send_json(fd, json);
+}
 static void put_file(int fd, const char *args, const u8 *extra, size_t extra_len, bool game_only)
 {
 	char raw[PATH_LEN], path[PATH_LEN], line[PATH_LEN + 32];
@@ -678,7 +702,13 @@ static void put_file(int fd, const char *args, const u8 *extra, size_t extra_len
 		send_json(fd, "{\"error\":\"cannot create the .part file\"}");
 		return;
 	}
-	/* Large FAT writes: far fewer SD round trips than 8 KiB fwrites. */
+#ifdef __3DS__
+    /* Best effort: some SOC versions cap the window below this. Never block
+       the shared SOC session in poll while waiting for the next packet. */
+    int window = 65536;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &window, sizeof(window));
+#endif
+    /* Large FAT writes: far fewer SD round trips than 8 KiB fwrites. */
 	static u8 buffer[64 * 1024];
 	long long left = size;
 	size_t fill = extra_len < (unsigned long long)left ? extra_len : (size_t)left;
@@ -700,7 +730,7 @@ static void put_file(int fd, const char *args, const u8 *extra, size_t extra_len
 			want = (size_t)left;
 		u64 deadline = osGetTime() + 15000;
 		int n = -1;
-		while (!devnet_stopping()) {
+		while (!files_busy && !devnet_stopping()) {
 			n = recv(fd, buffer + fill, want, 0);
 			if (n > 0 || n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) ||
 			    osGetTime() > deadline)
@@ -721,26 +751,11 @@ static void put_file(int fd, const char *args, const u8 *extra, size_t extra_len
 		                         : "{\"error\":\"upload transfer or write failed; nothing written\"}");
 		return;
 	}
-    char backup[PATH_LEN + 8];
-    snprintf(backup,sizeof(backup),"%s.putold",path);
-    /* Never delete a retained rollback copy from an interrupted publication. */
-    if (!stat(backup,&st) || errno != ENOENT || (existed && rename(path,backup))) {
-        remove(part);
-        send_json(fd,"{\"error\":\"cannot preserve previous file; target unchanged (check .putold)\"}"); return;
-    }
-    if (rename(part,path)) {
-        bool restored = !existed || !rename(backup,path);
-        remove(part);
-        send_json(fd,restored ? "{\"error\":\"publication failed; previous target restored\"}" :
-                 "{\"error\":\"publication failed; previous target retained in .putold\"}"); return;
-    }
-    if (existed) remove(backup);
-	char json[PATH_LEN + 64];
-	size_t used = snprintf(json, sizeof(json), "{\"ok\":true,\"path\":");
-	used += json_quote(json + used, sizeof(json) - used, path);
-	snprintf(json + used, sizeof(json) - used, ",\"size\":%lld,\"replaced\":%s}", size, existed ? "true" : "false");
-	send_json(fd, json);
+    publish_upload(fd, path, part, size, existed, NULL);
 }
+#ifdef __3DS__
+#include "devpull.h"
+#endif
 /* Older console tools address the active log by its pre-0.9.6 path. */
 static __attribute__((noinline, section(".bb_menu.text.stream_console_path")))
 void stream_console_path(int fd, const char *path)
@@ -802,7 +817,11 @@ static bool file_command(int fd, const char *command, const u8 *extra, size_t ex
 		send_json(fd, json);
 	} else if (!strcmp(command, "logs"))
 		list_dir(fd, BBP_LOGS_DIR, log_name);
-	else if (!strncmp(command, "put ", 4))
+#ifdef __3DS__
+    else if (!strncmp(command, "pull-game ", 10))
+        pull_game(fd, command + 10);
+#endif
+    else if (!strncmp(command, "put ", 4))
 		put_file(fd, command + 4, extra, extra_len, false);
 	else if (!strncmp(command, "put-game ", 9))
 		put_file(fd, command + 9, extra, extra_len, true);
@@ -1016,7 +1035,7 @@ static BB_MENU_CODE file_kind file_request_kind(const char *command)
 	if (!strcmp(command, "sd-space")) return FILE_SD;
 #endif
 	if (!strcmp(command, "crashes") || !strcmp(command, "logs") || !strncmp(command, "ls ", 3) ||
-	    !strncmp(command, "get sdmc:", 9) || !strncmp(command, "put ", 4) || !strncmp(command, "put-game ", 9) ||
+	    !strncmp(command, "pull-game ", 10) || !strncmp(command, "get sdmc:", 9) || !strncmp(command, "put ", 4) || !strncmp(command, "put-game ", 9) ||
 	    !strncmp(command, "mkdir ", 6) || !strncmp(command, "rm ", 3) ||
 	    !strncmp(command, "rmdir ", 6) || !strncmp(command, "mv ", 3))
 		return FILE_SD;

@@ -335,7 +335,12 @@ static __attribute__((noinline)) void mini_draw(const scene *s)
    cy=s->dy+stick->y+(cy>stick->y+s->dy?1:-1)*R15_PP_MARK_DY*s->pic->lcd.h/240;
   }
   const cv_action_t *a=&m->action[i];
-  if(cv_turbo(a->id)){symbol(a->sym,cx,cy,5,p->ink);bolt(s,cx-s->dx+7,cy-s->dy,p->ink);}
+  if(a->sym==CV_SYM_WORD && m->cartridge) {
+   /* Narrow bar cells need the same compact glyphs as physical caps. */
+   bool turbo=cv_turbo(a->id);
+   action(s,*a,cx-(turbo?3:0),cy,5,i>=4 || turbo || cd_len(a->label)>1,false);
+   if(turbo)bolt(s,cx-s->dx+5,cy-s->dy,p->ink);
+  } else if(cv_turbo(a->id)){symbol(a->sym,cx,cy,5,p->ink);bolt(s,cx-s->dx+7,cy-s->dy,p->ink);}
   else if(a->sym==CV_SYM_WORD)label(cx,cy+5,p->ink,CD_ALIGN_CENTER|(t->hit.w>34?CD_ALIGN_LARGE:0),a->label);
   else symbol(a->sym,cx,cy,5,m->fixed?p->soft:p->ink);
  }
@@ -505,7 +510,9 @@ unsigned cd_run(const bb_controls_diagram_request *req)
   char scope[16];upper(scope,m.view.ops->scope(&m.view),sizeof scope);
   int tx=0,ty=0;
   bool modal=m.mode==CD_PICKED;
-  uint32_t keys=IO->frame("Controls",scope,modal?NULL:m.notice,bar,nbar,modal,draw,&s,&tx,&ty);
+  cd_navigation nav=modal?CD_NAV_PICKER:m.mode==CD_HOTKEYS?CD_NAV_HOTKEYS:
+                    cd_top_edge(&m)?CD_NAV_TOP:CD_NAV_BODY;
+  uint32_t keys=IO->frame("Controls",scope,modal?NULL:m.notice,bar,nbar,nav,draw,&s,&tx,&ty);
   cd_input in={read_input(keys,touched),tx,ty};
   touched=(keys&(CD_KEY_TOUCH|CD_KEY_DRAG))!=0;
   if(in.kind==CD_IN_NONE)continue;

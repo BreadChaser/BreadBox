@@ -164,7 +164,7 @@ static __attribute__((noinline,section(".bb_menu.text.gamecfg_write_run"))) __at
 		UNLOCK_WRITES();
 		if (finished) { free(finished); bb_writer_end(); }
 		if (!job) return;
-		if (!gamecfg_write(job)) log_printf("PS1 settings: write failed for %s\n", job->path);
+		if (!gamecfg_write(job)) {bb_scope_report_failure();log_printf("PS1 settings: write failed for %s\n", job->path);}
 		finished = job;
 	}
 }
@@ -205,14 +205,14 @@ __attribute__((noinline,section(".bb_menu.text.gamecfg_write_pending"))) bool ga
 }
 #endif
 
-/* Quit and Settings cleanup can still queue writes without menu ownership. */
+/* Quit and Settings cleanup can still queue writes without menu ownership. A write that cannot be queued raises the
+ * save-failed notice here, for every caller. */
 static __attribute__((noinline,section(".bb_menu.text.gamecfg_hand_over"))) bool hand_over(int count)
 {
 	if (!game[0]) return false;
 	size_t bytes = count > 0 ? (size_t)count * sizeof(*kv) : 0;
 	write_job *job = malloc(sizeof(*job) + bytes);
-	if (!job) return false;
-	if (!bb_writer_begin()) { free(job); return false; }
+	if (!job || !bb_writer_begin()) { free(job); bb_scope_report_failure(); return false; }
 	job->count = count;
 	path_of(job->path, sizeof(job->path));
 	if (bytes) memcpy(job->values, kv, bytes);
@@ -235,6 +235,7 @@ static __attribute__((noinline,section(".bb_menu.text.gamecfg_hand_over"))) bool
 	UNLOCK_WRITES();
 	free(job);
 	bb_writer_end();
+	bb_scope_report_failure();
 	return false;
 }
 
@@ -351,8 +352,7 @@ static PSX3D_COLD void set_value(const char *key, const char *value)
 		if (!strcmp(kv[i].key, key))
 			break;
 	if (i == nkv) {
-		if (nkv == MAX_KEYS)
-			return;
+		if (nkv == MAX_KEYS) {bb_scope_report_failure();return;}
 		nkv++;
 		snprintf(kv[i].key, sizeof(kv[i].key), "%s", key);
 		kv[i].value[0] = 0;

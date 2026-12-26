@@ -14,6 +14,7 @@ bool bbp_route_declined(void) __attribute__((weak));   /* the owner-state module
 #include "video_close.h"
 #include "dev_switches.h"
 #include "audio.h"
+#include "audio_boost.h"
 #include "app_input.h"
 #include "ui.h"
 #include "r15_screens.h"
@@ -104,13 +105,6 @@ static bb_retro_speed speed_cfg RUNNER_SESSION;
 static int rewind_state RUNNER_SESSION;
 #endif
 #endif
-/* CRC-32 of the cartridge file for the bundled list, read in small pieces (a system whose core reads its own content has no copy here). */
-BB_MENU_CODE static bool file_crc(const char *path,uint32_t *crc){
- FILE *f=fopen(path,"rb");if(!f)return false;
- unsigned char piece[2048];size_t got;uLong sum=crc32(0,NULL,0);
- while((got=fread(piece,1,sizeof(piece),f))>0)sum=crc32(sum,piece,(uInt)got);
- bool ok=!ferror(f);fclose(f);*crc=(uint32_t)sum;return ok;
-}
 void bb_retro_ctr_cheat_db(const char *path){cheat_db=path;}
 static int cheat_count(void){return (int)bb_cheats_count(&cheats);}
 static const char *cheat_label(int i){return bb_cheats_label(&cheats,(unsigned)i);}
@@ -129,9 +123,9 @@ static uint64_t ticks(void){return svcGetSystemTick();}
 static void sleep_ticks(uint64_t n){svcSleepThread(n*1000000000ULL/SYSCLOCK_ARM11);}
 #ifdef BB_RETRO_SPEED
 static void speed_say(const char *text);
-static void audio(const int16_t *p,size_t n){if(sound && !speed_muted)audio_write(p,n);}
+static void BB_FRAME_CODE(retro) audio(const int16_t *p,size_t n){if(sound && !speed_muted)audio_write(p,n);}
 #else
-static void audio(const int16_t *p,size_t n){if(sound)audio_write(p,n);}
+static void BB_FRAME_CODE(retro) audio(const int16_t *p,size_t n){if(sound)audio_write(p,n);}
 #endif
 /* The card's save errors (UI_NOT_SAVED): in the Pause card and in game for a few seconds, as GBA's save_notice does (the
  * Pause card may close at once, as it does after Pause -> Rewind, and then only the in-game line is left). */
@@ -170,21 +164,15 @@ bool bb_core_cheat_code_valid(const char *) __attribute__((weak));
 #define CORE_CHEAT_VALID NULL
 #endif
 
-#if defined(BB_CORE_MEMORY_RULES) || (defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS)
-#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
-BB_MENU_CODE static void open_core_cheats(const bb_retro_desc *desc,CHEAT_SOURCE,const void *rom,size_t size,const char *path)
-#else
-BB_MENU_CODE static void open_core_cheats(const bb_retro_desc *desc,CHEAT_SOURCE,const void *rom,size_t size,const char *path)
-#endif
+/* The streamed cartridge's verified CRC names the bytes the core runs.
+ * Reading the path here would also hash the archive instead of its member. */
+BB_MENU_CODE static void open_core_cheats(const bb_retro_desc *desc,CHEAT_SOURCE,uint32_t crc)
 {
- uint32_t crc=0;
- const char *db=cheat_db;cheat_db=NULL;   /* one run's: the system sets it again at every launch */
- if(db && (rom?(crc=(uint32_t)crc32(0,rom,(uInt)size),true):file_crc(path,&crc))) {
-  uint8_t key[4]={(uint8_t)(crc>>24),(uint8_t)(crc>>16),(uint8_t)(crc>>8),(uint8_t)crc};
-  CHEAT_OPEN(desc,db,key,CORE_CHEAT_VALID);
- } else CHEAT_OPEN(desc,NULL,NULL,CORE_CHEAT_VALID);
+ const char *db=cheat_db;
+ cheat_db=NULL;
+ uint8_t key[4]={(uint8_t)(crc>>24),(uint8_t)(crc>>16),(uint8_t)(crc>>8),(uint8_t)crc};
+ CHEAT_OPEN(desc,db,db?key:NULL,CORE_CHEAT_VALID);
 }
-#endif
 
 #ifdef BB_CORE_MEMORY_RULES
 #define CHEAT_REFUSED_LINE "Not enough memory for this cheat, so it stays off."
@@ -214,12 +202,6 @@ BB_MENU_CODE static void cheats_settle(void)
 static void cheats_settle(void){}
 #endif
 
-#if !defined(BB_CORE_MEMORY_RULES) && (!defined(BB_NEW_GAME_FOLDERS) || !BB_NEW_GAME_FOLDERS)
-#define open_core_cheats(desc,key,rom,size,path) do{uint32_t crc_=0;const void *r_=(rom);const char *db_=cheat_db;cheat_db=NULL;\
- if(db_ && (r_?(crc_=(uint32_t)crc32(0,r_,(uInt)(size)),true):file_crc(path,&crc_))){uint8_t k4_[4]={(uint8_t)(crc_>>24),(uint8_t)(crc_>>16),(uint8_t)(crc_>>8),(uint8_t)crc_};\
-  bb_cheats_open(&cheats,(desc)->system->id,key,(desc)->core->cheat_reset,(desc)->core->cheat_set,db_,k4_,0);}\
- else bb_cheats_open(&cheats,(desc)->system->id,key,(desc)->core->cheat_reset,(desc)->core->cheat_set,NULL,NULL,0);}while(0)
-#endif
 #ifdef BB_RETRO_LAYERED_PICTURE
 void bb_retro_ctr_stereo(const bb_retro_stereo_ops *ops){stereo_ops=ops;}
 bool bb_retro_ctr_frame_skipped(void){return host.skip;}
@@ -242,7 +224,7 @@ static void close_frame(void)
  if(video_gpu_accepting())video_hold();
  else video_gpu_discard_frame();
 }
-static bool upload_now(const void *data,unsigned w,unsigned h,size_t pitch,enum retro_pixel_format fmt)
+static bool BB_FRAME_CODE(retro) upload_now(const void *data,unsigned w,unsigned h,size_t pitch,enum retro_pixel_format fmt)
 {
  if(!video_gpu_accepting() || w>1024 || h>1024)return false;
  if(!video_gpu_wait_readers()){bb_exit_abandon();return false;}
@@ -268,7 +250,7 @@ static bool upload_now(const void *data,unsigned w,unsigned h,size_t pitch,enum 
 }
 /* A skipped picture is only remembered (no conversion, no GPU wait); a later shown picture replaces it, and
  * anything that needs the newest picture (pause card, postcard, Continue snapshot) uploads it first. */
-static bool upload(const void *data,unsigned w,unsigned h,size_t pitch,enum retro_pixel_format fmt)
+static bool BB_FRAME_CODE(retro) upload(const void *data,unsigned w,unsigned h,size_t pitch,enum retro_pixel_format fmt)
 {
 #ifdef BB_RETRO_LAYERED_PICTURE
  uint64_t begin=stereo_ops && !host.skip?ticks():0;
@@ -297,7 +279,7 @@ static void release_texture(void)
 #endif
  ready=false;deferred.valid=false;
 }
-static void draw(void *unused)
+BB_FRAME_CODE(retro) static void draw(void *unused)
 {
  (void)unused;if(!ready)return;
  float sx,sy;bb_retro_scale_aspect(sub.width,sub.height,host.av.geometry.aspect_ratio,screen_size,&sx,&sy);
@@ -471,11 +453,11 @@ static void rebase(void){bb_retro_rebase(&host);}
 #ifdef BB_RETRO_SPEED
 static void reset(void){host.desc->core->reset();bb_speed_reset();}
 static void restored(void)
-{if(sound){audio_exit();sound=audio_init(host.av.timing.sample_rate);audio_pause(true);}rebase();bb_speed_reset();}
+{if(sound){audio_exit();sound=audio_init(host.av.timing.sample_rate);if(sound)audio_boost_sync();audio_pause(true);}rebase();bb_speed_reset();}
 #else
 static void reset(void){host.desc->core->reset();}
 static void restored(void)
-{if(sound){audio_exit();sound=audio_init(host.av.timing.sample_rate);audio_pause(true);}rebase();}
+{if(sound){audio_exit();sound=audio_init(host.av.timing.sample_rate);if(sound)audio_boost_sync();audio_pause(true);}rebase();}
 #endif
 bool bb_retro_ctr_state(int slot,bool save)
 {
@@ -506,9 +488,16 @@ bool bb_retro_ctr_key(const char *name,unsigned frames)
 #endif
  return false;
 }
+#ifdef __3DS__
+#include "retro_touch.h"
+static ui_play_controls touch_panel RUNNER_SESSION;
+#endif
 static void event(APT_HookType type,void *unused)
 {
  (void)unused;
+#ifdef __3DS__
+ if(type==APTHOOK_ONSUSPEND || type==APTHOOK_ONSLEEP)ui_play_reset(&touch_panel);
+#endif
  if(type==APTHOOK_ONSUSPEND || type==APTHOOK_ONSLEEP || type==APTHOOK_ONEXIT)bb_pause_suspend(!host.stalled);
  if(type==APTHOOK_ONRESTORE || type==APTHOOK_ONWAKEUP)bb_pause_restore();
 }
@@ -611,7 +600,7 @@ static void report_sample(double interval,unsigned frames,unsigned drawn,unsigne
  if(stereo_ops)stereo_ops->report();
 #endif
 }
-static uint32_t prepare_frame(const bb_retro_desc *desc,uint32_t held)
+static uint32_t BB_FRAME_CODE(retro) prepare_frame(const bb_retro_desc *desc,uint32_t held)
 {
  if(desc->common_settings) {
   screen_size=bb_setting(desc->system,0);bool next_filter=bb_setting(desc->system,1);
@@ -634,67 +623,38 @@ static inline void retro_dim_reset(void)
 #ifdef __3DS__
 #ifdef BB_RETRO_SPEED
  compact_fps=speed_cfg.fps_row && bb_setting(host.desc->system,speed_cfg.fps_row)>0;
+ retro_touch_begin(&touch_panel,&bb_active_controls,g_new3ds,rewind_state==BB_RETRO_REWIND_ON,compact_fps,input_contact().held);
  if(compact_fps){
   statsview_context(&compact_fps,false,NULL);
   statsview_begin(host.desc->system->name);
   return;   /* The statsview_begin hook also starts the idle timer. */
  }
 #endif
- bottom_dim_begin(config_auto_dim());
+#ifndef BB_RETRO_SPEED
+ retro_touch_begin(&touch_panel,&bb_active_controls,g_new3ds,false,0,input_contact().held);
+#endif
+ bottom_dim_begin(config_auto_dim_for(host.desc->system));
 #endif
 }
 
-#ifdef __3DS__
-/* The dark play panel: Pause, Faster, and Rewind when it is on. The console has every button these games
- * use, so the bar is all there is. */
-static void retro_panel(r15_play_panel *m, bool *rw_ok)
+static unsigned retro_actions(uint32_t held,uint32_t *game)
 {
- bool rw_on = false;
- *rw_ok = false;
-#ifdef BB_RETRO_SPEED
- *rw_ok = rewind_state == BB_RETRO_REWIND_ON;
- rw_on = bb_speed_rewinding();
+  uint32_t down=input_keys_down();
+#ifdef __3DS__
+  if((held&KEY_TOUCH) || touch_panel.owner>=0 || touch_panel.blocked || g_bottom_dim.hidden){
+   ui_play_poll(&touch_panel,input_contact());
+   uint32_t bit=retro_touch_key(&touch_panel);
+   held|=bit;
+   if(touch_panel.pressed)down|=bit;
+  }
 #endif
- play_panel_start(m);
- play_panel_cell(m, "ff", R15_ACT_ICON_FF, "Faster", speed_fast());
- if (*rw_ok) play_panel_cell(m, "rewind", R15_ACT_ICON_REWIND, "Rewind", rw_on);
+  return bb_controls_actions(&bb_active_controls,held,down,game);
 }
-#endif
 
 static bool retro_touch_pause(void)
 {
 #ifdef __3DS__
- bool woke = false;
- if (g_bottom_dim.enabled && bottom_dim_hide_touch((input_keys_held() & KEY_TOUCH) != 0, &woke)) return false;   /* the touch that wakes the screen does nothing else */
- if (!(input_keys_down() & KEY_TOUCH)) return false;
- touchPosition tp; hidTouchRead(&tp);
- r15_play_panel m;
- bool rw_ok;
- retro_panel(&m, &rw_ok);
- r15_play_panel_geo geo;   /* a new touch only (the runner acts on the down edge) */
- r15_play_panel_geometry(&m, &geo);
- int hit = r15_play_panel_hit(&m, &geo, (float)tp.px, (float)tp.py, NULL, NULL);
- if (hit == R15_PP_HIT_CELL + PLAY_CELL_PAUSE) return true;
- if (hit == R15_PP_HIT_CELL + 1) {        /* Faster */
-#ifdef BB_RETRO_SPEED
-  uint32_t mask = input_hotkey_mask(0);
-  if (mask) { injected = mask; injected_frames = 1; }
-  else { if (!speed_fast()) bb_speed_ff_next(); bb_speed_pause(0); }
-#endif
-  return false;
- }
- if (hit == R15_PP_HIT_CELL + 2 && rw_ok) {   /* Rewind (>= 8 frames > Old 3DS step_frames=6) */
-#ifdef BB_RETRO_SPEED
-  uint32_t mask = input_hotkey_mask(1);
-  if (mask) { injected = mask; injected_frames = 10; }
-  else if (bb_speed_back() == BB_SPEED_RESTART) {
-   if (bb_retro_ctr_finish_failed_rewind()) speed_say(UI_REWIND_RESTARTED);
-   else speed_say(UI_REWIND_RESTART_TO_CONTINUE);
-  }
-#endif
-  return false;
- }
- return false;
+ return touch_panel.menu;
 #else
  return (input_keys_down() & KEY_TOUCH) != 0;
 #endif
@@ -704,13 +664,11 @@ static void retro_draw_bottom(void *unused)
 {
  (void)unused;
 #ifdef __3DS__
- r15_play_panel m;
- bool rw_ok;
- retro_panel(&m, &rw_ok);
- r15_play_panel_draw(&m);
+ ui_play_speed(&touch_panel,speed_fast());
+ ui_play_draw(&touch_panel);
+ touch_panel.dirty=false;
 #ifdef BB_RETRO_SPEED
  if(compact_fps){
-  statsview_bar_side(m.mirrored);
   statsview_draw_corner();
  }
 #endif
@@ -738,13 +696,13 @@ static bool retro_bottom_wanted(void)
  bool fading=__atomic_load_n(&ui_resume_pending,__ATOMIC_ACQUIRE)!=0, last=was_fading && !fading;
  was_fading=fading;
  bool marks=bottom_dim_wanted((unsigned)speed_fast()|(unsigned)rewinding<<1);
- return marks || fading || last;
+ return marks || fading || last || touch_panel.dirty;
 #else
  return true;
 #endif
 }
 
-static void present_frame(uint64_t emu_cost,uint64_t *drawn,uint64_t *shown,uint64_t *present_ticks)
+static void BB_FRAME_CODE(retro) present_frame(uint64_t emu_cost,uint64_t *drawn,uint64_t *shown,uint64_t *present_ticks)
 {
  uint64_t present_cost=0;
  bool shown_now=false;
@@ -831,7 +789,7 @@ static BB_MENU_CODE void note_started_game(const bb_launch *l,const char *system
 static inline __attribute__((always_inline)) bool load_content(const char *path,
  const bb_retro_desc *desc,void **rom,size_t *size)
 {
- (void)desc;
+ if(desc->ext && desc->ext->stream_size && (*size=desc->ext->stream_size(path)))return true;
  FILE *file=fopen(path,"rb");
  if(!file)return false;
  if(fseek(file,0,SEEK_END)){fclose(file);return false;}
@@ -864,7 +822,7 @@ static inline __attribute__((always_inline)) bb_run_result finish_run(void *rom,
  bb_cheats_close(&cheats);bb_retro_close(&host);free(rom);dev_game_ended(saved);
  if(!stopped && saved)return result;
  snprintf(error,cap,"%s",start_refusal?start_refusal:stopped?bb_save_continue_failed:
-          execution_ok?"Could not save battery. Retry from your collection.":restore_error);
+          execution_ok?UI_SAVE_RETRY_FROM_COLLECTION:restore_error);
  return BB_RUN_FAILED;
 }
 
@@ -881,7 +839,7 @@ static inline void start_devices(aptHookCookie *cookie)
 {
  ready=false;
  sound=!sw_nosound && audio_init(host.av.timing.sample_rate);
- if(sound)audio_pause(false);
+ if(sound){audio_boost_sync();audio_pause(false);}
  injected_frames=0;
  ui_wants_3d=false;
  aptHook(cookie,event,NULL);
@@ -889,7 +847,7 @@ static inline void start_devices(aptHookCookie *cookie)
 
 /* Apply the system's launch policy before the pause menu can open cheats. */
 static inline __attribute__((always_inline)) void open_launch_cheats(const bb_retro_desc *desc,
- const bb_launch *launch,const bbp_game *game,void *rom,size_t size)
+ const bb_launch *launch,const bbp_game *game)
 {
 #ifdef BB_RETRO_CONTENT_BUFFER
  if(desc->cart_cheats) {
@@ -903,18 +861,20 @@ static inline __attribute__((always_inline)) void open_launch_cheats(const bb_re
  if(!desc->system->cheats)return;
 #endif
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
- open_core_cheats(desc,game,rom,size,launch->path);
+ open_core_cheats(desc,game,launch->id.crc);
 #else
  (void)game;
- open_core_cheats(desc,launch->id.key,rom,size,launch->path);
+ open_core_cheats(desc,launch->id.key,launch->id.crc);
 #endif
 }
 
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
-BB_MENU_CODE static bb_run_result run(const bb_launch *l,const bb_retro_desc *desc,const bb_retro_progress *progress,
+BB_FRAME_CODE(retro) __attribute__((noinline))
+static bb_run_result run(const bb_launch *l,const bb_retro_desc *desc,const bb_retro_progress *progress,
  char *error,size_t cap,void *rom,size_t size)
 #elif defined(BB_RETRO_CONTENT_BUFFER)
-BB_MENU_CODE static bb_run_result run(const bb_launch *l,const bb_retro_desc *desc,char *error,size_t cap,void *rom,size_t size)
+BB_FRAME_CODE(retro) __attribute__((noinline))
+static bb_run_result run(const bb_launch *l,const bb_retro_desc *desc,char *error,size_t cap,void *rom,size_t size)
 #else
 bb_run_result bb_retro_ctr_run(const bb_launch *l,const bb_retro_desc *desc,char *error,size_t cap)
 #endif
@@ -952,7 +912,7 @@ bb_run_result bb_retro_ctr_run(const bb_launch *l,const bb_retro_desc *desc,char
  if(strcmp(key0,l->id.key) && !save_paths(&game_files)){bb_retro_close(&host);goto failed;}
 #endif
  log_printf("retro: loaded fps=%.8f\n",host.av.timing.fps);
- open_launch_cheats(desc,l,&game_files,rom,size);
+ open_launch_cheats(desc,l,&game_files);
  picture_memory=linearAlloc(BB_THUMB_BYTES);   /* NULL: saves without pictures */
  bb_save_config saves={.system=desc->system,.key=l->id.key,.battery_path=battery_path,
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
@@ -999,7 +959,7 @@ bb_run_result bb_retro_ctr_run(const bb_launch *l,const bb_retro_desc *desc,char
 #endif
   input_poll();uint32_t held=input_keys_held();
   int remote_ui=dev_ui_pending();
-  unsigned actions=bb_controls_actions(&bb_active_controls,held,input_keys_down(),&held);
+  unsigned actions=retro_actions(held,&held);
   if(actions&6) {
    stereo_menu_enter();speed_menu_enter();
    flush_picture();
@@ -1057,7 +1017,7 @@ progress_failed:
  return BB_RUN_FAILED;
 #endif
 failed:
- free(rom);snprintf(error,cap,"Could not load core or content");return BB_RUN_FAILED;
+ free(rom);snprintf(error,cap,UI_GAME_NOT_STARTED);return BB_RUN_FAILED;
 }
 
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS

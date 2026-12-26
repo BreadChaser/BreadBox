@@ -8,6 +8,10 @@
 #define FIRST_RUN_WAIT_S 8
 static bool welcome_skipped;   // given up for this run: config still says the first start has not been shown
 static bool fresh_profile BB_MENU_BSS;
+#ifdef BB_HOME_IMAGE_BUILD
+void bb_first_run_state_save(bool *fresh, bool *skipped) { *fresh = fresh_profile; *skipped = welcome_skipped; }
+void bb_first_run_state_restore(bool fresh, bool skipped) { fresh_profile = fresh; welcome_skipped = skipped; }
+#endif
 void bb_first_run_set_fresh(bool fresh) { fresh_profile = fresh; }
 PSX3D_COLD bool bb_welcome_pending(void) { return bb_welcome_due() && !welcome_skipped; }
 PSX3D_COLD bool bb_first_run_browse(bool room_ready) { return fresh_profile && room_ready && bb_welcome_pending(); }

@@ -16,6 +16,9 @@
 #include <unistd.h>
 #include <time.h>
 #include <zlib.h>
+#include <minizip/zip.h>
+#include "bb_system.h"
+#include "gb_cart.h"
 #include "bb_gen.h"
 #include "bb_move.h"
 #include "bb_paths.h"
@@ -89,8 +92,12 @@ int __wrap_open(const char *p, int f, ...)
 	if (f & O_CREAT) here()->creates++;
 	return __real_open(p, f, m);
 }
+bool gb_bridge_loaded_start(const char *, unsigned);
+static const char *tracked;
+static unsigned opens;
 FILE *__wrap_fopen(const char *p, const char *m)
 {
+	if (tracked && !strcmp(tracked, p)) opens++;
 	here()->calls++;
 	if (m[0] != 'r') here()->creates++;
 	return __real_fopen(p, m);
@@ -229,6 +236,14 @@ static bbp_route_result nes_start(unsigned n, const char *title, bool batch, cha
 		paths_while_pending = bbp_path(path, sizeof path, BBP_BATTERY, &g, 0, NULL) > 0 &&
 			strlen(path) > strlen(want) && !strcmp(path + strlen(path) - strlen(want), want);
 	}
+	if (started_without_folder) {
+		bbp_game g = {.system = "nes", .key = cart.key, .progress_dir = folder};
+		char base[700], battery[700];
+		expect(bbp_path(base, sizeof base, BBP_STATE_BASE, &g, 0, NULL) > 0 &&
+		       bbp_path(battery, sizeof battery, BBP_BATTERY, &g, 0, NULL) > 0 &&
+		       bbp_empty_first_slot(base, battery), "unpublished first slot is empty");
+		expect(!bbp_empty_first_slot(folder, battery) && !bbp_empty_first_slot(base, folder), "no other path can bypass recovery");
+	}
 	menu_dirs_at_start = on_menu.dirs;
 	release_worker();
 	bbp_session_end();
@@ -241,6 +256,45 @@ static void report(const char *what)
 	       " | worker: %u calls, %u new folders, %u renames, %u new files\n", what, publisher_calls,
 	       on_menu.calls, on_menu.dirs, on_menu.renames, on_menu.creates,
 	       on_worker.calls, on_worker.dirs, on_worker.renames, on_worker.creates);
+}
+
+static void check_gb_archive(const char *rom, const char *key)
+{
+ const char *path="sdmc:/roms/gb/Catrap (USA).zip";
+ unsigned char image[32768], header[0x150];
+ FILE *file=fopen(rom,"rb");
+ expect(file && fread(image,1,sizeof image,file)==sizeof image,"read the plain cartridge");
+ if(!file)return;
+ fclose(file);
+ char folders[3][512]={{0}}, battery[700];
+ for(int copy=0;copy<3;copy++){
+  if(copy){
+   if(copy==2)image[777]^=1; /* outside the sampled windows, same title and header */
+   zipFile z=zipOpen(path,APPEND_STATUS_CREATE);
+   expect(z && zipOpenNewFileInZip(z,"Games/Catrap [USA].gb",NULL,NULL,0,NULL,0,NULL,Z_DEFLATED,6)==ZIP_OK &&
+          zipWriteInFileInZip(z,image,sizeof image)==ZIP_OK && zipCloseFileInZip(z)==ZIP_OK &&
+          zipClose(z,NULL)==ZIP_OK,"make a ZIP cartridge");
+   expect(gb_bridge_slot_header(path,header) && !memcmp(header,image,sizeof header),
+          "Save Slots reads the actual member header");
+   bb_content_id id={0};
+   expect(bb_gb_identify(path,NULL,&id,NULL,0),"shortcut identity accepts a ZIP path");
+  }
+  reset();
+  worker_hold=true;
+  expect(gb_bridge_launch_folder(copy?path:rom,folders[copy])==0,"resolve the cartridge's progress folder");
+  release_worker();
+  bbp_session_end();
+  expect(has_owner(folders[copy]),"folder has an owner");
+  if(!copy){
+   bbp_game g={.system="gb",.key=key,.progress_dir=folders[0]};
+   expect(bbp_path(battery,sizeof battery,BBP_BATTERY,&g,0,NULL)>0 &&
+          tree_write_file(battery,"save",4,false),"seed player battery");
+  }else{
+   expect((strcmp(folders[0],folders[copy])==0)==(copy==1),"only identical bytes share the existing folder");
+   expect(safe_verify(battery,"save",4),"original battery remains in place and unchanged");
+   expect(gb_bridge_settings_route(path),"ZIP settings route");
+  }
+ }
 }
 
 int main(void)
@@ -464,12 +518,24 @@ int main(void)
 	       "Game Boy cartridge");
 	reset();
 	worker_hold = true;
-	expect(gb_bridge_launch_route(rom) == 0, "Game Boy first start made no folder");
+	tracked = rom;
+	expect(!gb_bridge_loaded_start(rom, 2) && !publisher_calls && opens == 1, "refused slot stops before publication");
+	reset();
+	worker_hold = true;
+	opens = 0;
+	expect(gb_bridge_loaded_start(rom, 0) && opens == 1, "Game Boy first start uses just the core read");
 	release_worker();
 	bbp_session_end();
 	report("Game Boy first game");
 	expect(fast_calls == 1 && on_menu.dirs == 0 && on_menu.creates == 0 && on_worker.dirs == 6,
 	       "a never-played Game Boy game must start at once and get its folders from the worker");
+	reset();
+	opens = 0;
+	expect(gb_bridge_loaded_start(rom, 0) && opens == 1 && !publisher_calls, "repeat checks the existing owner without a reread");
+	bbp_session_end();
+	report("Game Boy repeat");
+	tracked = NULL;
+	check_gb_archive(rom,full);
 	const char *rom2 = "sdmc:/roms/gb/Tetris (World).gb";
 	expect(gb_bridge_make_rom(rom2, "TETRIS", 9, full, sampled, rec, &rec_len, hex), "second Game Boy cartridge");
 	reset();

@@ -6,15 +6,25 @@ The required names are the union of the NEW objects' pinned functions and pinned
 the list frozen from the accepted baseline (--record rewrites it from NEW objects found in
 BASE). A name absent from either image fails unless pinned-missing.json lists it with a
 reason; a function only in NEW has no baseline code and is reported as new."""
-import collections, json, os, subprocess, sys
+import argparse, collections, json, os, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import accepted, baseline_guard, compare, hotcode, recording_metadata
+import accepted, baseline_guard, candidate_output, compare, hotcode, recording_metadata
 from system_literals import SystemLiterals
 NM = '/opt/devkitpro/devkitARM/bin/arm-none-eabi-nm'
-base, new, build = [a for a in sys.argv[1:] if not a.startswith('--')][:3]
-record = '--record' in sys.argv
-if record: baseline_guard.require_accepted(base)
+parser = argparse.ArgumentParser(description=__doc__)
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument('--record', action='store_true')
+mode.add_argument('--write-candidate', type=Path)
+parser.add_argument('base')
+parser.add_argument('new')
+parser.add_argument('build')
+args = parser.parse_args()
+base, new, build = args.base, args.new, args.build
+if args.record: baseline_guard.require_accepted(base)
+if args.write_candidate and Path(base).resolve() != Path(new).resolve():
+    parser.error('--write-candidate compares the clean candidate ELF with itself')
+record = args.record or args.write_candidate
 ld = open(build + '/../core-first.ld').read()
 from pin_contract import FRONTEND_OBJECTS, frontend_names
 objs = sorted(FRONTEND_OBJECTS)
@@ -32,7 +42,7 @@ allow_missing = json.loads(Path(os.environ.get('PINNED_MISSING') or Path(__file_
 for k, why in allow_missing.items():
     if not str(why).strip(): print(f'FAIL pinned-missing.json: {k} needs a reason'); bad += 1
 frozen_file = Path(os.environ.get('PINNED_NAMES') or Path(__file__).with_name('pinned-names.json'))
-frozen = {} if record else json.loads(frozen_file.read_text())['objects']
+frozen = {} if args.record else json.loads(frozen_file.read_text())['objects']
 if not record and not frozen:
     print('FAIL pinned-names.json has no objects'); bad += 1
 used_missing = set()
@@ -45,7 +55,7 @@ recorded = {}
 for o in sorted(set(objs) | set(frozen)):
     names = frontend_names(build, o, ld)
     if record:
-        recorded[o] = sorted(s for s in names if s in b or s in allow_missing)
+        recorded[o] = sorted({s for s in names if s in b or s in allow_missing} | set(frozen.get(o, ())))
         continue
     # A baseline function that vanished from the NEW objects (deleted, renamed, inlined)
     # still has to be checked: the frozen list names it.
@@ -65,7 +75,11 @@ for o in sorted(set(objs) | set(frozen)):
     for s in moved[:5]: print(f'      {s} {sorted(b[s])} -> {sorted(n[s])}')
     bad += len(moved)
 if record:
-    frozen_file.write_text(json.dumps({'comment': 'Pinned per-frame function names of the accepted baseline (check-pinned.py --record BASE NEW BUILD). Required by check-pinned.py even when a NEW object no longer defines them.', 'objects': recorded}, indent=1) + '\n')
+    if args.write_candidate:
+        candidate_output.write(args.write_candidate, {'objects': recorded})
+        frozen_file = args.write_candidate
+    else:
+        frozen_file.write_text(json.dumps({'comment': 'Pinned per-frame function names of the accepted baseline (check-pinned.py --record BASE NEW BUILD). Required by check-pinned.py even when a NEW object no longer defines them.', 'objects': recorded}, indent=1) + '\n')
     print('recorded', sum(map(len, recorded.values())), 'names in', frozen_file)
     sys.exit(0)
 for k in sorted(set(allow_missing) - used_missing):

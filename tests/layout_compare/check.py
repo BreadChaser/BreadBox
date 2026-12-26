@@ -20,8 +20,8 @@ def moved(name, to):
     return new
 
 
-def shifts(new, region, lib=None):
-    return {d: c for d, c in region_deltas(unique, new, *region, lib).items() if d}
+def shifts(new, region, lib=None, frontend=frozenset()):
+    return {d: c for d, c in region_deltas(unique, new, *region, lib, frontend).items() if d}
 
 
 # nothing moved: nothing counted anywhere
@@ -31,6 +31,10 @@ assert shifts(same, LIB, LIB) == {} and shifts(same, CORE) == {}
 assert shifts(moved('page_turn_style_parse', 0x2d36b8), LIB, LIB) == {}
 # a library function that moved inside the library region is still caught
 assert shifts(moved('strlen', 0x100210), LIB, LIB) == {0x10: 1}
+# a frontend function in a library gap that moved to another gap inside the region is menu code, not a library function;
+# the library function that moved alongside it is still caught
+assert shifts(moved('page_turn_style_parse', 0x1a2000), LIB, LIB, {'page_turn_style_parse'}) == {}
+assert shifts(moved('strlen', 0x100210), LIB, LIB, {'page_turn_style_parse'}) == {0x10: 1}
 # so is the whole library region shifting (its end moves with it)
 whole = {n: [a + 0x1000] if LIB[0] <= a < LIB[1] else [a] for n, a in base.items()}
 assert shifts(whole, LIB, (LIB[0] + 0x1000, LIB[1] + 0x1000)) == {0x1000: 3}

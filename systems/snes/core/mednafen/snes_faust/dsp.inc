@@ -339,6 +339,12 @@ static INLINE void RunADSR(const unsigned voice_num)
 {
  DSP_Voice* const v = &Voices[voice_num];
 
+ if(v->ADSRPhase == ADSR_PHASE_RELEASE && v->ADSRLevel == 0)
+ {
+  v->ADSRBentFastNext = false;
+  return;
+ }
+
  int32 new_env = v->ADSRLevel;
  const uint16 ADSR1 = v->Latch_ADSR1;
  const uint16 ADSR2 = Regs[(voice_num << 4) | VRO_ADSR2];
@@ -479,34 +485,42 @@ static INLINE void V3c(unsigned voice_num)
 {
  DSP_Voice* const v = &Voices[voice_num];
 
+ if(MDFN_LIKELY(v->ADSRLevel == 0))
  {
-  const int16* const rbp = &v->RB[(v->Phase >> 12) + v->RB_Pos];
-  unsigned ph = (v->Phase >> 4) & 0xFF;
-  int32 tmp;
-
-  tmp =  ((rbp[0] * ResampHalfImp[255 - ph]) >> 11) + 
-         ((rbp[1] * ResampHalfImp[511 - ph]) >> 11) + 
-	 ((rbp[2] * ResampHalfImp[256 + ph]) >> 11);
-
-  tmp = sign_15_to_s16(tmp);
-
-  tmp += ((rbp[3] * ResampHalfImp[  0 + ph]) >> 11);
-
-  if(tmp < -16384) 
-   tmp = -16384;
-
-  if(tmp > 16383)
-   tmp = 16383;
-
-  v->CurSample = tmp;
-
-  if(HGS.Latch_NON & (1U << voice_num))
-  {
-   v->CurSample = sign_15_to_s16(HGS.NoiseVal);
-  }
+  v->CurSample = 0;
  }
+ else
+ {
+  int32 samp;
+  if(MDFN_UNLIKELY(HGS.Latch_NON & (1U << voice_num)))
+  {
+   samp = sign_15_to_s16(HGS.NoiseVal);
+  }
+  else
+  {
+   const int16* const rbp = &v->RB[(v->Phase >> 12) + v->RB_Pos];
+   unsigned ph = (v->Phase >> 4) & 0xFF;
+   int32 tmp;
 
- v->CurSample = ((v->CurSample * v->ADSRLevel) >> 10) &~ 1;
+   tmp =  ((rbp[0] * ResampHalfImp[255 - ph]) >> 11) +
+          ((rbp[1] * ResampHalfImp[511 - ph]) >> 11) +
+          ((rbp[2] * ResampHalfImp[256 + ph]) >> 11);
+
+   tmp = sign_15_to_s16(tmp);
+
+   tmp += ((rbp[3] * ResampHalfImp[  0 + ph]) >> 11);
+
+   if(tmp < -16384)
+    tmp = -16384;
+
+   if(tmp > 16383)
+    tmp = 16383;
+
+   samp = tmp;
+  }
+
+  v->CurSample = ((samp * v->ADSRLevel) >> 10) &~ 1;
+ }
 
  if((v->BRR_Header & 0x3) == 0x01)
  {
@@ -545,15 +559,20 @@ static MDFN_HOT MDFN_FASTCALL void V3(unsigned voice_num)
  V3c(voice_num);
 }
 
-static MDFN_HOT MDFN_FASTCALL void VoiceAccum(unsigned voice_num, unsigned lr)
+static INLINE void VoiceAccum(unsigned voice_num, unsigned lr)
 {
- DSP_Voice* const v = &Voices[voice_num];
- int32 tmp = (v->CurSample * (int8)Regs[(voice_num << 4) | (VRO_VOLL + lr)]) >> 7;
+ const int32 sample = Voices[voice_num].CurSample;
+ if(MDFN_UNLIKELY(sample != 0))
+ {
+  const int32 tmp = (sample * (int8)Regs[(voice_num << 4) | (VRO_VOLL + lr)]) >> 7;
+  if(tmp)
+  {
+   HGS.Accum[lr] = ClampS16(HGS.Accum[lr] + tmp);
 
- HGS.Accum[lr] = ClampS16(HGS.Accum[lr] + tmp);
-
- if(HGS.Latch_EON & (1U << voice_num))
-  HGS.EchoAccum[lr] = ClampS16(HGS.EchoAccum[lr] + tmp);
+   if(HGS.Latch_EON & (1U << voice_num))
+    HGS.EchoAccum[lr] = ClampS16(HGS.EchoAccum[lr] + tmp);
+  }
+ }
 }
 
 static MDFN_HOT MDFN_FASTCALL void V4(unsigned voice_num)
@@ -597,12 +616,23 @@ static MDFN_HOT MDFN_FASTCALL void V4(unsigned voice_num)
     shift = 12;
    }
 
+   const int32 w0 = weights[filter][0];
+   const int32 w1 = weights[filter][1];
+   const unsigned pos = v->RB_Pos;
+   int32 s0 = v->RB[pos + 10];
+   int32 s1 = v->RB[pos + 11];
+   int16* const rb0 = &v->RB[pos];
+   int16* const rb12 = &v->RB[pos + 12];
+
    for(unsigned i = 0; i < 4; i++)
    {
     int32 s = (int32)((uint32)(int16)(brrd & 0xF000) << shift) >> 13;
 
-    s += (v->RB[(v->RB_Pos + i + 10)] * weights[filter][0]) >> 6;
-    s += (v->RB[(v->RB_Pos + i + 11)] * weights[filter][1]) >> 6;
+    if(filter)
+    {
+     s += (s0 * w0) >> 6;
+     s += (s1 * w1) >> 6;
+    }
 
     if(s < -32768)
      s = -32768;
@@ -612,11 +642,18 @@ static MDFN_HOT MDFN_FASTCALL void V4(unsigned voice_num)
 
     s = sign_15_to_s16(s);
 
-    v->RB[v->RB_Pos +  0 + i] = s;
-    v->RB[v->RB_Pos + 12 + i] = s;
+    rb0[i] = s;
+    rb12[i] = s;
+    s0 = s1;
+    s1 = s;
     brrd <<= 4;
    }
-   v->RB_Pos = (v->RB_Pos + 4) % 12;
+   {
+    unsigned npos = pos + 4;
+    if(npos >= 12)
+     npos -= 12;
+    v->RB_Pos = npos;
+   }
    v->RB_In += 4;
   }
  }
@@ -696,18 +733,36 @@ static INLINE void ReadEchoBuffer(unsigned lr)
   HGS.EchoFIRBufPos = (HGS.EchoFIRBufPos + 1) & 7;
 }
 
-static INLINE void RunFIR(unsigned lr)
+static INLINE void RunFIRPair(void)
 {
- int32 accum = 0;
+ uint32 f0123, f4567;
+ memcpy(&f0123, &HGS.Latch_FIR[0], 4);
+ memcpy(&f4567, &HGS.Latch_FIR[4], 4);
+ if(MDFN_LIKELY((f0123 | f4567) == 0))
+ {
+  HGS.EchoFIROut[0] = 0;
+  HGS.EchoFIROut[1] = 0;
+  return;
+ }
 
+ int32 acc0 = 0, acc1 = 0;
+ const unsigned pos = HGS.EchoFIRBufPos;
  for(unsigned i = 0; i < 7; i++)
-  accum += ((int8)HGS.Latch_FIR[i] * HGS.EchoFIRBuf[lr][(HGS.EchoFIRBufPos + i) & 0x7]) >> 7;
+ {
+  const int32 f = (int8)HGS.Latch_FIR[i];
+  const unsigned idx = (pos + i) & 0x7;
+  acc0 += (f * HGS.EchoFIRBuf[0][idx]) >> 7;
+  acc1 += (f * HGS.EchoFIRBuf[1][idx]) >> 7;
+ }
 
- accum = (int16)accum;
- accum += ((int8)HGS.Latch_FIR[7] * HGS.EchoFIRBuf[lr][(HGS.EchoFIRBufPos + 7) & 0x7]) >> 7;
- accum = ClampS16(accum) &~ 1;
-
- HGS.EchoFIROut[lr] = accum;
+ acc0 = (int16)acc0;
+ acc1 = (int16)acc1;
+ const int32 f7 = (int8)HGS.Latch_FIR[7];
+ const unsigned idx7 = (pos + 7) & 0x7;
+ acc0 += (f7 * HGS.EchoFIRBuf[0][idx7]) >> 7;
+ acc1 += (f7 * HGS.EchoFIRBuf[1][idx7]) >> 7;
+ HGS.EchoFIROut[0] = ClampS16(acc0) &~ 1;
+ HGS.EchoFIROut[1] = ClampS16(acc1) &~ 1;
 }
 
 static INLINE void WriteEchoBuffer(unsigned lr)
@@ -719,260 +774,307 @@ static INLINE void WriteEchoBuffer(unsigned lr)
 
 static INLINE int16 CalcOutput(unsigned lr)
 {
- int16 m = ClampS16((     HGS.Accum[lr] * (int8)Regs[lr ? GRA_MVOLR : GRA_MVOLL]) >> 7);
- int16 e = ClampS16((HGS.EchoFIROut[lr] * (int8)Regs[lr ? GRA_EVOLR : GRA_EVOLL]) >> 7);
- int16 ret = ClampS16(m + e);
-
  if(Regs[GRA_FLG] & 0x40)	// Mute
-  ret = 0;
+  return 0;
 
- return ret;
+ const int32 a = HGS.Accum[lr];
+ const int32 ef = HGS.EchoFIROut[lr];
+ if(!(a | ef))
+  return 0;
+
+ int16 m = ClampS16((a * (int8)Regs[lr ? GRA_MVOLR : GRA_MVOLL]) >> 7);
+ int16 e = ClampS16((ef * (int8)Regs[lr ? GRA_EVOLR : GRA_EVOLL]) >> 7);
+ return ClampS16(m + e);
 }
 
-template<unsigned which>
-static MDFN_HOT void DSP_Cycle(void)
+static uint8 DSP_CycPhase;
+
+static INLINE int32 bb_dsp_max_read_pending(void)
 {
- switch(which)
+ if((Regs[GRA_FLG] & 0x20) && HGS.EchoWriteDisable)
+  return 0x3FFFFFFF;
+ if(DSP_CycPhase <= 29)
+  return 29 - (int32)DSP_CycPhase;
+ if(DSP_CycPhase == 30)
+  return 0;
+ return 30;
+}
+
+static INLINE void bb_dsp_step_voices_0_21(void)
+{
+ TickT01PreDiv();
+ TickTimer(2);
+ TickTimer(2);
+
+ /* Voice 0 tail (cycles 0..4) */
+ V5(0);
+ V6(0);
+ V7(0);
+ V8(0);
+ V9(0);
+
+ /* Voices 1..7 (cycles 0..21) in exact dependency & accumulation order */
+ for(unsigned v = 1; v < 8; v++)
  {
-  case 0x00:
+  if(v >= 3)
+   V1(v);
+  V2(v);
+  V3a(v);
+  V3b(v);
+  V3c(v);
+  V4(v);
+  V5(v);
+  if(v < 7)
+  {
+   V6(v);
+   V7(v);
+   V8(v);
+   if(v < 6)
+    V9(v);
+  }
+ }
+
+ /* Cycles 17, 20, 21 voice-0/1 prefetch */
+ V1(0);
+ V1(1);
+ V2(0);
+}
+
+static INLINE void bb_dsp_step_22_29(void)
+{
+ V3a(0);
+ V9(6);
+ V6(7);
+ ReadEchoBuffer(0);
+ HGS.Latch_FIR[0] = Regs[GRA_FIR0];
+
+ V7(7);
+ ReadEchoBuffer(1);
+ HGS.Latch_FIR[1] = Regs[GRA_FIR1];
+ HGS.Latch_FIR[2] = Regs[GRA_FIR2];
+
+ V8(7);
+ HGS.Latch_FIR[3] = Regs[GRA_FIR3];
+ HGS.Latch_FIR[4] = Regs[GRA_FIR4];
+ HGS.Latch_FIR[5] = Regs[GRA_FIR5];
+
+ V3b(0);
+ V9(7);
+ HGS.Latch_FIR[6] = Regs[GRA_FIR6];
+ HGS.Latch_FIR[7] = Regs[GRA_FIR7];
+ RunFIRPair();
+
+ OutputL = CalcOutput(0);
+ HGS.Accum[0] = 0;
+ if(HGS.EchoFIROut[0])
+  HGS.EchoAccum[0] = ClampS16(HGS.EchoAccum[0] + ClampS16((HGS.EchoFIROut[0] * (int8)Regs[GRA_EFB]) >> 7));
+ if(HGS.EchoFIROut[1])
+  HGS.EchoAccum[1] = ClampS16(HGS.EchoAccum[1] + ClampS16((HGS.EchoFIROut[1] * (int8)Regs[GRA_EFB]) >> 7));
+
+ HGS.Latch_PMON = Regs[GRA_PMON];
+ (&ResampBuf[0].BufPudding()->f)[OutputBufPos] = (int32)((uint32)OutputL << 8);
+ (&ResampBuf[1].BufPudding()->f)[OutputBufPos] = (int32)((uint32)CalcOutput(1) << 8);
+ OutputBufPos = (OutputBufPos + 1) & 1023;
+ HGS.Accum[1] = 0;
+
+ HGS.Latch_NON = Regs[GRA_NON];
+ HGS.Latch_EON = Regs[GRA_EON];
+ HGS.Latch_DIR = Regs[GRA_DIR];
+ HGS.EchoWriteDisable = Regs[GRA_FLG] & 0x20;
+
+ HGS.Latch_EDL = Regs[GRA_EDL];
+ HGS.Latch_ESA = Regs[GRA_ESA];
+ if(HGS.KPollCycle)
+  HGS.IKON &= ~HGS.Latch_IKON;
+ if(!HGS.EchoWriteDisable)
+  WriteEchoBuffer(0);
+ HGS.EchoWriteDisable = Regs[GRA_FLG] & 0x20;
+}
+
+static INLINE void bb_dsp_step_30_31(void)
+{
+ if(!HGS.EchoWriteDisable)
+  WriteEchoBuffer(1);
+ HGS.EchoAccum[0] = HGS.EchoAccum[1] = 0;
+
+ if(HGS.KPollCycle)
+ {
+  HGS.Latch_KOFF = Regs[GRA_KOFF];
+  HGS.Latch_IKON = HGS.IKON;
+ }
+ HGS.KPollCycle = !HGS.KPollCycle;
+
+ ClockRC();
+
+ if(CheckRC(Regs[GRA_FLG] & 0x1F))
+ {
+  HGS.NoiseVal = (HGS.NoiseVal >> 1) | (((HGS.NoiseVal << 14) ^ (HGS.NoiseVal << 13)) & 0x4000);
+ }
+
+ HGS.EchoBase = HGS.Latch_ESA << 8;
+ if(!HGS.EchoOffset)
+  HGS.EchoBound = (HGS.Latch_EDL & 0xF) << 11;
+ HGS.EchoOffset += 4;
+ if(HGS.EchoOffset >= HGS.EchoBound)
+  HGS.EchoOffset = 0;
+
+ V3c(0);
+ V4(0);
+ V1(2);
+}
+
+static MDFN_HOT NO_INLINE void bb_dsp_step(uint32 count)
+{
+ static const uint8 cyc_v[22] = {
+  0, 0, 0,  1, 1, 1,  2, 2, 2,  3, 3, 3,  4, 4, 4,  5, 5, 5,  6, 6, 6,  7
+ };
+ static const uint8 cyc_k[22] = {
+  0, 1, 2,  3, 4, 2,  3, 4, 2,  3, 4, 2,  3, 4, 2,  3, 4, 2,  3, 4, 2,  3
+ };
+
+ uint8 ph = DSP_CycPhase;
+ while(count)
+ {
+  if(ph == 0 && count >= 22)
+  {
+   bb_dsp_step_voices_0_21();
+   count -= 22;
+   ph = 22;
+   if(count >= 8)
+   {
+    bb_dsp_step_22_29();
+    count -= 8;
+    ph = 30;
+    if(count >= 2)
+    {
+     bb_dsp_step_30_31();
+     count -= 2;
+     ph = 0;
+    }
+   }
+   continue;
+  }
+  count--;
+  if(ph < 22)
+  {
+   const unsigned v = cyc_v[ph];
+   switch(cyc_k[ph])
+   {
+    case 0: /* 0x00 */
 	V5(0);
 	V2(1);
-
 	TickT01PreDiv();
 	TickTimer(2);
 	break;
 
-  case 0x01:
+    case 1: /* 0x01 */
 	V6(0);
 	V3(1);
 	break;
 
-  case 0x02:
-	V7(0);
-	V4(1);
-	V1(3);
+    case 2: /* 0x02, 0x05, 0x08, 0x0B, 0x0E, 0x11, 0x14 */
+	V7(v);
+	V4(v + 1);
+	V1((v + 3) & 7);
 	break;
 
-  case 0x03:
-	V8(0);
-	V5(1);
-	V2(2);
+    case 3: /* 0x03, 0x06, 0x09, 0x0C, 0x0F, 0x12, 0x15 */
+	V8(v - 1);
+	V5(v);
+	V2((v + 1) & 7);
 	break;
 
-  case 0x04:
-	V9(0);
-	V6(1);
-	V3(2);
+    case 4: /* 0x04, 0x07, 0x0A, 0x0D, 0x10, 0x13 */
+	V9(v - 1);
+	V6(v);
+	V3(v + 1);
+	if(ph == 0x10)
+	 TickTimer(2);
 	break;
-
-  case 0x05:
-	V7(1);
-	V4(2);
-	V1(4);
-	break;
-
-  case 0x06:
-	V8(1);
-	V5(2);
-	V2(3);
-	break;
-
-  case 0x07:
-	V9(1);
-	V6(2);
-	V3(3);
-	break;
-
-  case 0x08:
-	V7(2);
-	V4(3);
-	V1(5);
-	break;
-
-  case 0x09:
-	V8(2);
-	V5(3);
-	V2(4);
-	break;
-
-  case 0x0A:
-	V9(2);
-	V6(3);
-	V3(4);
-	break;
-
-  case 0x0B:
-	V7(3);
-	V4(4);
-	V1(6);
-	break;
-
-  case 0x0C:
-	V8(3);
-	V5(4);
-	V2(5);
-	break;
-
-  case 0x0D:
-	V9(3);
-	V6(4);
-	V3(5);
-	break;
-
-  case 0x0E:
-	V7(4);
-	V4(5);
-	V1(7);
-	break;
-
-  case 0x0F:
-	V8(4);
-	V5(5);
-	V2(6);
-	break;
-
-  case 0x10:
-	V9(4);
-	V6(5);
-	V3(6);
-
-	TickTimer(2);
-	break;
-
-  case 0x11:
-	V1(0);
-	V7(5);
-	V4(6);
-	break;
-
-  case 0x12:
-	V8(5);
-	V5(6);
-	V2(7);
-	break;
-
-  case 0x13:
-	V9(5);
-	V6(6);
-	V3(7);
-	break;
-
-  case 0x14:
-	V1(1);
-	V7(6);
-	V4(7);
-	break;
-
-  case 0x15:
-	V2(0);
-	V8(6);
-	V5(7);
-	break;
-
-  case 0x16:	// 22
+   }
+  }
+  else
+  {
+   switch(ph)
+   {
+    case 0x16:	// 22
 	V3a(0);
 	V9(6);
 	V6(7);
-	//
 	ReadEchoBuffer(0);
 	HGS.Latch_FIR[0] = Regs[GRA_FIR0];
 	break;
 
-  case 0x17:	 // 23
+    case 0x17:	// 23
 	V7(7);
-	//
 	ReadEchoBuffer(1);
 	HGS.Latch_FIR[1] = Regs[GRA_FIR1];
 	HGS.Latch_FIR[2] = Regs[GRA_FIR2];
 	break;
 
-  case 0x18:	// 24
+    case 0x18:	// 24
 	V8(7);
-	//
 	HGS.Latch_FIR[3] = Regs[GRA_FIR3];
 	HGS.Latch_FIR[4] = Regs[GRA_FIR4];
 	HGS.Latch_FIR[5] = Regs[GRA_FIR5];
 	break;
 
-  case 0x19:	// 25
+    case 0x19:	// 25
 	V3b(0);
 	V9(7);
-	//
 	HGS.Latch_FIR[6] = Regs[GRA_FIR6];
 	HGS.Latch_FIR[7] = Regs[GRA_FIR7];
-	RunFIR(0);
-	RunFIR(1);
+	RunFIRPair();
 	break;
 
-  case 0x1A:	// 26
+    case 0x1A:	// 26
 	OutputL = CalcOutput(0);
 	HGS.Accum[0] = 0;
 
-	HGS.EchoAccum[0] = ClampS16(HGS.EchoAccum[0] + ClampS16((HGS.EchoFIROut[0] * (int8)Regs[GRA_EFB]) >> 7));
-	HGS.EchoAccum[1] = ClampS16(HGS.EchoAccum[1] + ClampS16((HGS.EchoFIROut[1] * (int8)Regs[GRA_EFB]) >> 7));
+	if(HGS.EchoFIROut[0])
+	 HGS.EchoAccum[0] = ClampS16(HGS.EchoAccum[0] + ClampS16((HGS.EchoFIROut[0] * (int8)Regs[GRA_EFB]) >> 7));
+	if(HGS.EchoFIROut[1])
+	 HGS.EchoAccum[1] = ClampS16(HGS.EchoAccum[1] + ClampS16((HGS.EchoFIROut[1] * (int8)Regs[GRA_EFB]) >> 7));
 	break;
 
-  case 0x1B:	// 27
+    case 0x1B:	// 27
 	HGS.Latch_PMON = Regs[GRA_PMON];
 
-#if 0
-	(&ResampBuf[0].BufPudding()->f)[OutputBufPos] = (int32)((uint32)(int16)sawthing << 7);
-	(&ResampBuf[1].BufPudding()->f)[OutputBufPos] = (int32)((uint32)(int16)sawthing << 7);
-	sawthing += 32768;
-#else
-	(&ResampBuf[0].BufPudding()->f)[OutputBufPos] = /*((int16)rand() >> 1)*/ (int32)((uint32)OutputL << 8);
-	(&ResampBuf[1].BufPudding()->f)[OutputBufPos] = /*((int16)rand() >> 1)*/ (int32)((uint32)CalcOutput(1) << 8);
-#endif
+	(&ResampBuf[0].BufPudding()->f)[OutputBufPos] = (int32)((uint32)OutputL << 8);
+	(&ResampBuf[1].BufPudding()->f)[OutputBufPos] = (int32)((uint32)CalcOutput(1) << 8);
 	OutputBufPos = (OutputBufPos + 1) & 1023;
 	HGS.Accum[1] = 0;
 	break;
 
-  case 0x1C: // 28
+    case 0x1C:	// 28
 	HGS.Latch_NON = Regs[GRA_NON];
 	HGS.Latch_EON = Regs[GRA_EON];
 	HGS.Latch_DIR = Regs[GRA_DIR];
-
-	//
-	//
 	HGS.EchoWriteDisable = Regs[GRA_FLG] & 0x20;
 	break;
 
-  case 0x1D: // 29
+    case 0x1D:	// 29
 	HGS.Latch_EDL = Regs[GRA_EDL];
 	HGS.Latch_ESA = Regs[GRA_ESA];
 
 	if(HGS.KPollCycle)
 	 HGS.IKON &= ~HGS.Latch_IKON;
 
-	//
-	//
 	if(!HGS.EchoWriteDisable)
 	 WriteEchoBuffer(0);
 
 	HGS.EchoWriteDisable = Regs[GRA_FLG] & 0x20;
 	break;
 
-  case 0x1E: // 30
+    case 0x1E:	// 30
 	if(!HGS.EchoWriteDisable)
 	 WriteEchoBuffer(1);
 	HGS.EchoAccum[0] = HGS.EchoAccum[1] = 0;
-
-	 //for(unsigned i = 0; i < 8; i++)
-	 //{
-	 // if(KONCounter[i] < 9)
-	 //  KONCounter[i]++;
-	 //}
 
 	if(HGS.KPollCycle)
 	{
 	 HGS.Latch_KOFF = Regs[GRA_KOFF];
 	 HGS.Latch_IKON = HGS.IKON;
-
-	 //for(unsigned i = 0; i < 8; i++)
-	 //{
-	 // if(HGS.Latch_IKON & (1U << i))
-	 //  KONCounter[i] = 0;
-	 //}
 	}
 	HGS.KPollCycle = !HGS.KPollCycle;
 
@@ -983,9 +1085,6 @@ static MDFN_HOT void DSP_Cycle(void)
 	 HGS.NoiseVal = (HGS.NoiseVal >> 1) | (((HGS.NoiseVal << 14) ^ (HGS.NoiseVal << 13)) & 0x4000);
 	}
 
-	//
-	//
-	//
 	HGS.EchoBase = HGS.Latch_ESA << 8;
 
 	if(!HGS.EchoOffset)
@@ -1001,18 +1100,26 @@ static MDFN_HOT void DSP_Cycle(void)
 	V3c(0);
 	break;
 
-  case 0x1F:	//31
+    case 0x1F:	// 31
 	V4(0);
 	V1(2);
 	break;
+   }
+  }
+  ph = (ph + 1) & 0x1F;
  }
+ DSP_CycPhase = ph;
+}
 
- SPC700_IOHandler = &DSP_Cycle<(which + 1) & 0x1F>;
+static MDFN_HOT void DSP_Cycle_One(void)
+{
+ bb_dsp_step(1);
 }
 
 static MDFN_COLD void DSP_Reset(bool powering_up)
 {
- SPC700_IOHandler = &DSP_Cycle<0>;
+ DSP_CycPhase = 0;
+ SPC700_IOHandler = &DSP_Cycle_One;
 
  memset(Regs, 0, sizeof(Regs));
  for(unsigned voice_num = 0; voice_num < 8; voice_num++)
@@ -1162,42 +1269,6 @@ static int32 DSP_EndFrame(int16* SoundBuf)
 
 static void DSP_StateAction(StateMem* sm, const unsigned load, const bool data_only)
 {
- uint8 DSP_CycPhase = 0;
-
- #define DSPCPH(n) { if(&DSP_Cycle<n> == SPC700_IOHandler) DSP_CycPhase = n; }
- DSPCPH(0x00) 
- DSPCPH(0x01)
- DSPCPH(0x02) 
- DSPCPH(0x03) 
- DSPCPH(0x04) 
- DSPCPH(0x05) 
- DSPCPH(0x06) 
- DSPCPH(0x07) 
- DSPCPH(0x08) 
- DSPCPH(0x09) 
- DSPCPH(0x0A) 
- DSPCPH(0x0B) 
- DSPCPH(0x0C) 
- DSPCPH(0x0D) 
- DSPCPH(0x0E) 
- DSPCPH(0x0F) 
- DSPCPH(0x10) 
- DSPCPH(0x11)
- DSPCPH(0x12) 
- DSPCPH(0x13) 
- DSPCPH(0x14) 
- DSPCPH(0x15) 
- DSPCPH(0x16) 
- DSPCPH(0x17) 
- DSPCPH(0x18) 
- DSPCPH(0x19) 
- DSPCPH(0x1A) 
- DSPCPH(0x1B) 
- DSPCPH(0x1C) 
- DSPCPH(0x1D) 
- DSPCPH(0x1E) 
- DSPCPH(0x1F) 
- #undef DSPCPH
 
  if(MDFN_UNLIKELY(load && load <= 0x00102399))
  {
@@ -1354,41 +1425,7 @@ static void DSP_StateAction(StateMem* sm, const unsigned load, const bool data_o
   }
 
   DSP_CycPhase &= 0x1F;
-  #define DSPCPHS(n) { if(n == DSP_CycPhase) SPC700_IOHandler = &DSP_Cycle<n>; }
-  DSPCPHS(0x00)
-  DSPCPHS(0x01)
-  DSPCPHS(0x02) 
-  DSPCPHS(0x03) 
-  DSPCPHS(0x04) 
-  DSPCPHS(0x05) 
-  DSPCPHS(0x06) 
-  DSPCPHS(0x07) 
-  DSPCPHS(0x08) 
-  DSPCPHS(0x09) 
-  DSPCPHS(0x0A) 
-  DSPCPHS(0x0B) 
-  DSPCPHS(0x0C) 
-  DSPCPHS(0x0D) 
-  DSPCPHS(0x0E) 
-  DSPCPHS(0x0F) 
-  DSPCPHS(0x10) 
-  DSPCPHS(0x11)
-  DSPCPHS(0x12) 
-  DSPCPHS(0x13) 
-  DSPCPHS(0x14) 
-  DSPCPHS(0x15) 
-  DSPCPHS(0x16) 
-  DSPCPHS(0x17) 
-  DSPCPHS(0x18) 
-  DSPCPHS(0x19) 
-  DSPCPHS(0x1A) 
-  DSPCPHS(0x1B) 
-  DSPCPHS(0x1C) 
-  DSPCPHS(0x1D) 
-  DSPCPHS(0x1E) 
-  DSPCPHS(0x1F) 
-  #undef DSPCPHS
-
+  SPC700_IOHandler = &DSP_Cycle_One;
  }
 
  if(data_only)

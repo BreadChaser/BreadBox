@@ -266,6 +266,9 @@ u32 thumb_register_allocation[] =
 #define arm_imm_lsl_to_rot(value)                                             \
   (32 - value)                                                                \
 
+#if defined(_3DS) && BB_GBA_TRIAL_IMMEDIATES
+__attribute__((section(".gba_imm_trial.text")))
+#endif
 u32 arm_disect_imm_32bit(u32 imm, u32 *stores, u32 *rotations)
 {
   u32 store_count = 0;
@@ -283,6 +286,14 @@ u32 arm_disect_imm_32bit(u32 imm, u32 *stores, u32 *rotations)
   /* Find chunks of non-zero data at 2 bit alignments. */
   while(1)
   {
+#if BB_GBA_TRIAL_IMMEDIATES
+    /* A chunk at shift 24 or higher returns below, so the previous
+       iteration can leave left_shift at most 30. */
+    u32 remaining = imm >> left_shift;
+    if (!remaining)
+      return store_count;
+    left_shift += (u32)__builtin_ctz(remaining) & ~1U;
+#else
     for(; left_shift < 32; left_shift += 2)
     {
       if((imm >> left_shift) & 0x03)
@@ -292,6 +303,7 @@ u32 arm_disect_imm_32bit(u32 imm, u32 *stores, u32 *rotations)
     /* We've hit the end of the useful data. */
     if(left_shift == 32)
       return store_count;
+#endif
 
     /* Hit the end, it might wrap back around to the beginning. */
     if(left_shift >= 24)
@@ -1656,7 +1668,14 @@ static u8 *arm_block_ram(u8 **tptr, u32 list, u32 rn, bool load, int delta, u32 
   generate_function_far_call((load ? armfn_block_load_address : armfn_block_store_address));
   generate_branch_filler(ARMCOND_EQ, slow);
   generate_restore_flags();
+#if BB_GBA_TRIAL_SPARSE
+  /* Walk only selected registers. Their architectural transfer order is
+     still low to high, and the emitter produces the same native words. */
+  for (u32 remaining = list & 0xffffu; remaining; remaining &= remaining - 1) {
+    unsigned i = __builtin_ctz(remaining);
+#else
   for(unsigned i=0;i<16;i++)if(list&(1u<<i)) {
+#endif
     if(load) {
       u32 dest=arm_prepare_store_reg(reg_a0,i);
       ARM_LDR_IMM(0, dest, reg_a2, offset);
@@ -2072,8 +2091,42 @@ static u8 *arm_block_ram(u8 **tptr, u32 list, u32 rn, bool load, int delta, u32 
   condition ^= 0x01;                                                          \
   generate_branch_filler(condition, backpatch_address)                        \
 
+#if BB_GBA_TRIAL_IDLE && !defined(TRACE_INSTRUCTIONS)
+/* A single unconditional B to itself in IWRAM costs one cycle per lap.
+ * Negative host counters reach exactly zero. When already due, charge the
+ * one lap the ordinary branch executes. No registers, flags or bus reads
+ * change between these scheduler calls. */
+static __attribute__((noipa)) u8 *generate_iwram_self_branch(u8 *translation_ptr,
+                                                          u8 **branch, u32 pc,
+                                                          unsigned update)
+{
+  ARM_MOV_REG_IMMSHIFT(0, reg_a0, reg_cycles, ARMSHIFT_ASR, 31);
+  ARM_ADD_REG_IMM(0, reg_cycles, reg_cycles, 1, 0);
+  ARM_BIC_REG_REG(0, reg_cycles, reg_cycles, reg_a0);
+  ARM_B(0, 0);  /* Skip the PC word the straight update stub reads from LR-12. */
+  write32(pc);
+  generate_function_far_call(update);
+  generate_branch_filler(ARMCOND_AL, *branch);
+  return translation_ptr;
+}
+
+#define generate_direct_b(mode, self_opcode)                                  \
+  if (opcode == (self_opcode) && pc == block_start_pc &&                       \
+      (pc >> 24) == 3 && cycle_count == 1 &&                                  \
+      pc != cheat_master_hook && pc != arm_idle_pc_##mode)                     \
+  {                                                                           \
+    translation_ptr = generate_iwram_self_branch(translation_ptr,              \
+      &block_exits[block_exit_position++].branch_source, pc, armfn_gbaup_##mode);\
+    cycle_count = 0;                                                           \
+  }                                                                           \
+  else                                                                        \
+    generate_branch(mode)
+#else
+#define generate_direct_b(mode, self_opcode) generate_branch(mode)
+#endif
+
 #define arm_b()                                                               \
-  generate_branch(arm)                                                        \
+  generate_direct_b(arm, 0xeafffffe)                                           \
 
 #define arm_bl()                                                              \
   generate_update_pc((pc + 4));                                               \
@@ -2091,7 +2144,7 @@ static u8 *arm_block_ram(u8 **tptr, u32 list, u32 rn, bool load, int delta, u32 
   generate_branch(arm)                                                        \
 
 #define thumb_b()                                                             \
-  generate_branch(thumb)                                                      \
+  generate_direct_b(thumb, 0xe7fe)                                             \
 
 #define thumb_bl()                                                            \
   generate_update_pc(((pc + 2) | 0x01));                                      \

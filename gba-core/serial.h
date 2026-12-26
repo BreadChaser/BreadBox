@@ -26,6 +26,14 @@
 #define SERIAL_MODE_AUTO          6  // Choose best fit automatically
 
 extern int serial_mode;
+#if BB_GBA_TRIAL_SERIAL
+extern u32 serial_irq_cycles;
+#endif
+
+static inline bool serial_device_updates(void)
+{
+  return (unsigned)serial_mode - SERIAL_MODE_RFU <= SERIAL_MODE_SERIAL_AW2 - SERIAL_MODE_RFU;
+}
 
 // Register writes
 cpu_alert_type write_siocnt(u16 value);

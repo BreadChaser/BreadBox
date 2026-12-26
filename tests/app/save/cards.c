@@ -45,6 +45,7 @@ static int alerts;
 void emu_osd_alert(const char *text) { emu_osd(text); alerts++; }
 void __real_LoadMcd(int mcd, char *str) { (void)mcd; real_loads++; snprintf(real_path, sizeof(real_path), "%s", str ? str : "(null)"); }
 void __wrap_LoadMcd(int mcd, char *str);
+extern char card_disc_id[12];   /* systems/ps1/ps1_disc_serial.h */
 
 // an SD card error on one file (run.sh links -Wl,--wrap=stat,--wrap=fopen)
 enum { ON_STAT = 1, ON_OPEN = 2, ON_READ = 4 };
@@ -191,6 +192,56 @@ static void reset(void)
 	blank(ram);
 	blank(Mcd1Data);
 	blank(Mcd2Data);
+}
+
+/* A disc whose ID was read wrong up to 0.9.6: its "Per disc" cards stay in the files that version made. */
+static void old_disc_name(void)
+{
+	unsigned char a[CARD], b[CARD];
+	char path[64];
+	reset();
+	mkdir("saves_x", 0700);
+	pattern(a, 3); pattern(b, 5);
+	put("saves_x/TEKKEN-3SL_1.mcd", a, CARD);
+	strcpy(card_disc_id, "TEKKEN-3SL");
+	snprintf(path, sizeof(path), "saves_x/SLUS-00402_1.mcd");
+	core_names(1, path);
+	CHECK(!memcmp(Mcd1Data, a, CARD));                                  /* the player's card, not an empty one */
+	memcpy(Mcd1Data, b, CARD);
+	CHECK(cards_check() && file_is("saves_x/TEKKEN-3SL_1.mcd", b));      /* and an older version finds what was saved */
+	CHECK(access("saves_x/SLUS-00402_1.mcd", F_OK) != 0);
+	/* both ports "Per disc", in one start of the game */
+	unsigned char c[CARD];
+	pattern(c, 7);
+	put("saves_x/TEKKEN-3SL_2.mcd", a, CARD);
+	snprintf(path, sizeof(path), "saves_x/SLUS-00402_1.mcd");
+	__wrap_LoadMcd(1, path);
+	snprintf(path, sizeof(path), "saves_x/SLUS-00402_2.mcd");
+	core_names(2, path);
+	CHECK(!memcmp(Mcd1Data, b, CARD) && !memcmp(Mcd2Data, a, CARD));
+	memcpy(Mcd2Data, c, CARD);
+	CHECK(cards_check() && file_is("saves_x/TEKKEN-3SL_2.mcd", c) && file_is("saves_x/TEKKEN-3SL_1.mcd", b));
+	CHECK(access("saves_x/SLUS-00402_1.mcd", F_OK) != 0 && access("saves_x/SLUS-00402_2.mcd", F_OK) != 0);
+	/* the card shared by all games is not a disc's */
+	put("saves_x/pcsx-card2.mcd", a, CARD);
+	snprintf(path, sizeof(path), "saves_x/pcsx-card2.mcd");
+	core_names(2, path);
+	CHECK(!memcmp(Mcd2Data, a, CARD));
+	/* the game over, another disc after it: its own name */
+	strcpy(saveid_disc_id, "TEKKEN3SL");
+	cards_end();
+	CHECK(!card_disc_id[0] && !saveid_disc_id[0]);
+	put("saves_x/SLUS-00594_1.mcd", a, CARD);
+	snprintf(path, sizeof(path), "saves_x/SLUS-00594_1.mcd");
+	core_names(1, path);
+	CHECK(!memcmp(Mcd1Data, a, CARD));
+	cards_end();
+	static const char *const left[] = { "TEKKEN-3SL_1.mcd", "TEKKEN-3SL_1.mcd.bak", "TEKKEN-3SL_2.mcd", "TEKKEN-3SL_2.mcd.bak", "pcsx-card2.mcd", "SLUS-00594_1.mcd" };
+	for (size_t i = 0; i < sizeof(left) / sizeof(left[0]); i++) {
+		snprintf(path, sizeof(path), "saves_x/%s", left[i]);
+		remove(path);
+	}
+	CHECK(!rmdir("saves_x"));
 }
 
 static void card1(void)
@@ -831,14 +882,89 @@ static void refused_continue_keeps_older_backup(void)
 	CHECK(!unlink("game.sta"));
 }
 
+#ifdef BB_CARD_PLAY_TEST
+#include "card_queue.h"
+#include "card_step.h"
+static void play_save(void)
+{
+	unsigned char a[CARD], b[CARD];
+	pattern(a, 3);
+	pattern(b, 5);
+	hold_card = true;
+	const size_t headers[] = { 0, 64, 3904 };
+	for (unsigned i = 0; i < 3; i++) {
+		reset();
+		size_t prefix = headers[i], bytes = CARD + prefix;
+		put_card("card2.mcd", prefix, 7);
+		char path[] = "card2.mcd";
+		core_names(2, path);
+		memcpy(Mcd2Data, a, CARD);
+		CHECK(!cards_check() && queued_card);
+		memcpy(Mcd2Data, b, CARD);
+		bb_save_settle();
+		unsigned char *expected = card_file(prefix, 3);
+		unsigned char *actual = malloc(bytes);
+		FILE *file = fopen("card2.mcd", "rb");
+		CHECK(file && fread(actual, 1, bytes, file) == bytes && fgetc(file) == EOF &&
+			!memcmp(expected, actual, bytes));
+		if (file) fclose(file);
+		free(actual);
+		free(expected);
+		CHECK(cards_check() && queued_card);
+		bb_save_settle();
+		CHECK(cards_check() && !queued_card);
+	}
+	for (int closing = 0; closing < 3; closing++) {
+		reset();
+		cards_begin("game.srm");
+		CHECK(!cards_check() && !queued_card);
+		memcpy(ram, a, CARD);
+		CHECK(!cards_check() && queued_card && size_of("game.srm") < 0);
+		memcpy(ram, b, CARD);
+		CHECK(!cards_check() && queued_card);
+		if (!closing) {
+			CHECK(rewind_step_direct() == 1 && restored_word == 42);
+			CHECK(queued_card && size_of("game.srm") < 0 && !memcmp(ram, b, CARD));
+			bb_save_settle();
+			CHECK(file_is("game.srm", a));
+			CHECK(cards_check() && queued_card);
+			bb_save_settle();
+			CHECK(cards_check() && !queued_card);
+		} else if (closing == 1) {
+			CHECK(cards_save_now() == CARD_WRITE_SAVED);
+		} else CHECK(cards_finalize() == CARD_WRITE_SAVED);
+		CHECK(!queued_card && file_is("game.srm", b) && file_is("game.srm.bak", a));
+		CHECK(!cards_check() && !queued_card);
+	}
+	reset();
+	cards_begin("game.srm");
+	memcpy(ram, a, CARD);
+	CHECK(!cards_check() && queued_card);
+	write_fail = 1;
+	bb_save_settle();
+	write_fail = 0;
+	now_ms += 29999;
+	CHECK(!cards_check() && !queued_card && alerts == 1);
+	now_ms++;
+	CHECK(!cards_check() && queued_card);
+	bb_save_settle();
+	CHECK(cards_check() && file_is("game.srm", a));
+	hold_card = false;
+}
+#endif
+
 int main(void)
 {
 	char dir[4096];
 	if (!test_mkdtemp(dir, sizeof(dir), "psx3d-cards") || chdir(dir)) return 2;
 	history_set_root("hist");
+#ifdef BB_CARD_PLAY_TEST
+	play_save();
+#endif
 	card1();
 	card2();
 	core_card_waits();
+	old_disc_name();
 	sd_errors();
 	card_formats();
 	card_restore_formats();

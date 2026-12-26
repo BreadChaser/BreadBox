@@ -625,6 +625,45 @@ int main(void)
   run_folder_job();
   assert(bb_games_dir_discover_poll()==BB_GAMES_DIR_FOUND && folder_scans==2 && !folder_refresh);
  }
+ {   /* Auto-dim bottom: default Auto (Off on PS1, On on GBA/GB/NES), explicit On/Off round-trip, reset back to Auto */
+  static const bb_system_t ps1 = { .id = "ps1", .auto_dim_off = true };
+  static const bb_system_t gba = { .id = "gba", .auto_dim_off = false };
+  static const bb_system_t gb  = { .id = "gb",  .auto_dim_off = false };
+  static const bb_system_t nes = { .id = "nes", .auto_dim_off = false };
+  static const bb_system_t snes = { .id = "snes" },nds = { .id = "nds" };
+  config_customize_defaults();
+  assert(config_auto_dim() == -1);
+  assert(!config_auto_dim_for(&ps1));
+  assert(config_auto_dim_for(&gba) && config_auto_dim_for(&gb) && config_auto_dim_for(&nes));
+  assert(config_auto_dim_for(&snes) && config_auto_dim_for(&nds));
+  assert(config_auto_dim_for(NULL));
+  assert(!contains(PSX3D_CONFIG, "auto_dim_bottom="));
+
+  /* Explicit Off (0) saves, survives PlayStation reset and reload, disables everywhere. */
+  config_auto_dim_set(0);
+  assert(config_auto_dim() == 0);
+  assert(!config_auto_dim_for(&ps1) && !config_auto_dim_for(&gba));
+  assert(contains(PSX3D_CONFIG, "auto_dim_bottom=0\n"));
+  config_reset_defaults();
+  assert(config_auto_dim() == 0);
+  config_load();
+  assert(config_auto_dim() == 0 && !config_auto_dim_for(&gba));
+
+  /* Explicit On (1) saves, reloads, enables everywhere including PS1. */
+  config_auto_dim_set(1);
+  assert(config_auto_dim() == 1);
+  assert(config_auto_dim_for(&ps1) && config_auto_dim_for(&gba));
+  assert(contains(PSX3D_CONFIG, "auto_dim_bottom=1\n"));
+  config_load();
+  assert(config_auto_dim() == 1 && config_auto_dim_for(&ps1));
+
+  /* Reset Customize restores Auto (-1) and removes the key from config.ini. */
+  config_customize_defaults();
+  assert(config_auto_dim() == -1 && !config_auto_dim_for(&ps1) && config_auto_dim_for(&gba));
+  assert(!contains(PSX3D_CONFIG, "auto_dim_bottom="));
+  config_load();
+  assert(config_auto_dim() == -1 && !config_auto_dim_for(&ps1) && config_auto_dim_for(&gba));
+ }
  puts("PASS: PlayStation reset keeps theme, hands, sound and shared hotkeys; resets PlayStation values; saved games folder survives a fallback root");
  return 0;
 }

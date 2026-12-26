@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "note": "Shrinking baseline of legacy menu and en.txt conformance gaps per system. The list may only shrink: remove fixed gaps with menu-conformance.py --update.",
+  "systems": {
+    "gb": [
+      "architecture:uses-custom-pause-rows"
+    ],
+    "gba": [
+      "architecture:uses-custom-pause-rows",
+      "architecture:uses-settings-model",
+      "en-txt:missing-desc-key:color_correction",
+      "en-txt:missing-desc-key:frame_blend",
+      "en-txt:missing-desc-key:rewind",
+      "en-txt:missing-desc-key:screen_size",
+      "en-txt:missing-desc-key:smoothing",
+      "en-txt:missing-desc-key:solar",
+      "setting:missing-common:buttons",
+      "setting:missing-common:cheats",
+      "setting:missing-common:show_fps"
+    ],
+    "nes": [
+      "architecture:uses-custom-pause-rows"
+    ],
+    "ps1": [
+      "architecture:missing-shared-save-ops",
+      "architecture:uses-settings-model",
+      "en-txt:missing-desc-key:controller",
+      "en-txt:missing-desc-key:smooth",
+      "en-txt:missing-desc-key:stretch",
+      "setting:missing-common:buttons",
+      "setting:missing-common:cheats",
+      "setting:missing-common:rewind",
+      "setting:missing-common:show_fps"
+    ],
+    "snes": [
+      "architecture:uses-custom-pause-rows",
+      "descriptor:missing-package",
+      "en-txt:missing-desc-key:rewind",
+      "setting:missing-common:buttons",
+      "setting:missing-common:cheats",
+      "setting:missing-common:screen_size",
+      "setting:missing-common:show_fps",
+      "setting:missing-common:smoothing"
+    ]
+  }
+}

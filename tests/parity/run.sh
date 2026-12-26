@@ -28,7 +28,7 @@ for layout in loose folders; do
   -DBB_MULTIPLE_LOADABLE_CORES -DBB_STATE_PREFLIGHT -DBB_DESCRIPTOR_GAME_ROWS -DBB_CHEAT_EXTENDED_KEY -DSAVE_WRITER_TEST -ffunction-sections -fdata-sections -Wl,--gc-sections,--wrap=malloc -iquote "$out/include/generated" \
   -Itests/app/host -Itests/gba_saves -Iapp/settings -Iapp/ui -Iinclude/breadbox -Iplatform/3ds -Isystems/common -Isystems/nes -Icore/deps/libretro-common/include \
   tests/parity/nes_settings.c tests/parity/nes_shelf_settings.c systems/nes/nes_cart.c systems/nes/sys_nes.c systems/nes/nes_progress.c systems/common/gb_mem.c \
-  app/ui/bb_profile.c app/services/{bb_paths,bb_postcard_scan,bb_progress_owner,bb_move,bb_move_seed,bb_move_tx,bb_resync_cache,bb_gen,bb_gen_file,bb_gen_io,bbfs_posix}.c app/ui/config_scope.c app/ui/safefile.c app/ui/{bb_save,bb_later,older_points,battery_seal,postcard_files,bb_final,save_writer,history,bb_continue_read}.c "${extra[@]}" -pthread -lminizip -lz -lm -o "$out/nes-settings"
+  app/ui/bb_profile.c app/ui/boxart.c app/ui/bb_names.c app/services/{bb_paths,bb_postcard_scan,bb_progress_owner,bb_move,bb_move_seed,bb_move_tx,bb_resync_cache,bb_gen,bb_gen_file,bb_gen_io,bbfs_posix}.c app/ui/config_scope.c app/ui/safefile.c app/ui/{bb_save,bb_later,older_points,battery_seal,postcard_files,bb_final,save_writer,history,bb_continue_read}.c "${extra[@]}" -pthread -lminizip -lz -lm -o "$out/nes-settings"
  mkdir "$out/$layout"
  cp "$out"/arcade*.zip "$out/$layout/"
  (cd "$out/$layout" && ../nes-settings)

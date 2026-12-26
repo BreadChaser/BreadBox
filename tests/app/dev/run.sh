@@ -4,6 +4,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 python3 "$ROOT/tests/app/dev/switch_file.py"
+(cd "$ROOT" && python3 tests/gba/upload.py)
 cc -DBB_REMOTE_RUN_FAILED_REPLY -std=gnu11 -Wall -Wextra -Werror -ffunction-sections \
   -I"$ROOT/tests/app/host" -I"$ROOT/app/ui" -I"$ROOT/include/breadbox" \
   -c "$ROOT/platform/3ds/bb_launch_budget.c" -o "$TMP/launch-budget.o"

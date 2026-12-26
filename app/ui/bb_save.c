@@ -296,6 +296,7 @@ bool bb_save_exists(unsigned slot)
 }
 BB_MENU_CODE bool bb_save_continue_present(unsigned slot)
 {
+ if(live && slot==BB_SLOT_CONTINUE && bbp_empty_first_slot(state_base,battery_path))return ops->protect_continue && (bb_save_continue_held || history_archive_pending(key));
  return live && (ops->protect_continue ? (slot==BB_SLOT_CONTINUE && bb_save_continue_held) || !bb_save_absent(slot) || history_archive_pending(key) : bb_save_exists(slot));
 }
 static BB_LATE_COLD void state_buffers(bool on);
@@ -523,7 +524,7 @@ static __attribute__((noinline)) bool state_op(unsigned slot,bool save,const bb_
  }
  state_buffer_release(h);
  if(postcard_start)ok=ok && archive_continue(true,HIST_START);
- if(!save && ok && config.restored)config.restored();
+ if(!save && ok && config.restored){config.restored();audio_boost_sync();}
  if(postcard_start)return ok;
  int card=bb_slot_card((int)slot);char said[96];
  if(poisoned)notice("Postcard load failed. Restart the game to continue.");
@@ -605,7 +606,7 @@ BB_MENU_CODE bool bb_save_restore_backup(bool game,const hist_entry_t *choice)
  memcpy(pending,job.ram,ram_bytes);
  durable_crc=crc32(0,job.ram,ram_bytes);
  bb_pause_reset();
- if(config.restored)config.restored();
+ if(config.restored){config.restored();audio_boost_sync();}
  return true;
 }
 #endif
@@ -1097,10 +1098,8 @@ bool bb_save_begin(const bb_save_config *c,char *error,size_t cap)
  const char *unready=NULL;
  if(!bb_save_settle_timeout(0) && !(bb_later_first_folders_only && bb_later_first_folders_only()))unready="Still saving. Try again in a moment.";
  else if(bb_save_final_failed())unready="The last game's save is not on the SD card yet. Check the card.";
- if(unready){
-  if(error && cap)snprintf(error,cap,"%s",unready);
-  return false;
- }
+ if(unready && error && cap)snprintf(error,cap,"%s",unready);
+ if(unready)return false;
  if(ops || !c || !c->system || !c->system->save)return false;
  config=*c;ops=c->system->save;durable=rtc_durable=poisoned=stopped=playing=bb_save_continue_held=false;state_refusal.text=state_refusal.brief=NULL;sync_ok=true;cont_fresh=false;
  if(!ops->state_size || !ops->state_save || !ops->state_load)goto fail;
@@ -1122,14 +1121,15 @@ bool bb_save_begin(const bb_save_config *c,char *error,size_t cap)
  if(legacy_core_bytes>=core_bytes)legacy_core_bytes=0;
  if(ops->battery)ops->battery(&ram,&ram_bytes);
  rtc_bytes=ops->rtc_size?ops->rtc_size():0;
- if(!core_bytes || core_bytes>32*1024*1024 || ram_bytes>1024*1024 ||
+ if(!core_bytes || core_bytes>32*1024*1024 || ram_bytes>BB_SAVE_MAX_RAM ||
   (ram_bytes && !ram) || rtc_bytes>244 || (rtc_bytes && (!ops->rtc_get || !ops->rtc_set)))goto fail;
  snapshot_bytes=ram_bytes+1+(rtc_bytes?12+rtc_bytes:0);
  pending=calloc(1,snapshot_bytes);saved_rtc=rtc_bytes?malloc(12+rtc_bytes):NULL;
  thumb=c->picture?c->picture_buffer:NULL;   /* NULL: no pictures */
  if(!pending || (rtc_bytes && !saved_rtc))goto fail;
- if(rtc_bytes){
-  if(!bbp_rtc_path(rtc_path,sizeof(rtc_path),battery_path))goto fail;
+ bool empty=bbp_empty_first_slot(state_base,battery_path);
+ if(rtc_bytes && !bbp_rtc_path(rtc_path,sizeof(rtc_path),battery_path))goto fail;
+ if(rtc_bytes && !empty){
   safe_format_t fmt=rtc_format();safe_info_t info;void *p=safe_startup_load(rtc_path,&fmt,&info);
   if(p){
    rtc_words v;memcpy(&v,(char *)p+8,rtc_bytes);bool ok=ops->rtc_set(&v,rtc_bytes);
@@ -1137,7 +1137,7 @@ bool bb_save_begin(const bb_save_config *c,char *error,size_t cap)
    safe_release(p);if(!ok)goto fail;
   }else switch(start_without(rtc_path,true,NULL,info.outcome)){case START_FAIL:goto fail;case START_DECLINED:goto declined;default:break;}
  }
- if(ram_bytes){
+ if(ram_bytes && !empty){
   safe_format_t fmt=battery_format();safe_info_t info;void *p=safe_startup_load(battery_path,&fmt,&info);
 #if BB_PROGRESS_PATHS
   for(unsigned skip=0;p && !battery_seal_matches(battery_path,p,ram_bytes);){
@@ -1150,8 +1150,8 @@ bool bb_save_begin(const bb_save_config *c,char *error,size_t cap)
   if(p){memcpy(ram,p,ram_bytes);durable=true;if(info.from!=SAFE_CURRENT){safe_repair(battery_path,&fmt,p,info.from);notice("Battery save restored from backup.");}safe_release(p);}
   else switch(start_without(battery_path,false,ram,info.outcome)){case START_FAIL:goto fail;case START_DECLINED:goto declined;default:break;}
   if(durable)history_card_start(key,".sav",ram,ram_bytes);
-  durable_crc=battery_pin_crc(0,ram,ram_bytes);
  }
+ if(ram_bytes)durable_crc=battery_pin_crc(0,ram,ram_bytes);
  return save_started(c->writer_core); /* Thread/allocation failure has the proven synchronous fallback. */
 fail:
  free(pending);free(saved_rtc);pending=saved_rtc=NULL;thumb=NULL;ops=NULL;
@@ -1163,3 +1163,25 @@ declined:   /* the player went back at the damaged-save question: nothing change
  return false;
 }
 BB_MENU_CODE uint32_t bb_save_durable_crc(void){return __atomic_load_n(&durable_crc,__ATOMIC_ACQUIRE);}   /* for battery_pin.c: a CRC seen here is behind its pin */
+#if defined(BB_EXPERIMENTAL_NDS) && BB_EXPERIMENTAL_NDS
+/* The DS learns its backup chip from the game's first SPI writes: the battery grows in place (the DS session). */
+BB_MENU_CODE bool bb_save_resize_battery(void)
+{
+ void *ram=NULL;size_t n=0;
+ if(!live || poisoned || !ops || !ops->battery)return false;
+ if(!ops->battery(&ram,&n))n=0;
+ if(n==ram_bytes)return true;
+ size_t snap=n+1+(rtc_bytes?12+rtc_bytes:0);
+ unsigned char *np=(n>BB_SAVE_MAX_RAM || (n && !ram))?NULL:calloc(1,snap);
+ if(!np)return false;
+ bool ok=true;if(writer){save_writer_flush(writer);save_writer_stop(writer);writer=NULL;}
+ if(ram_bytes && durable){   /* the replaced file goes to the backups first */
+  safe_format_t old=battery_format();safe_info_t info;void *prior=safe_load(battery_path,&old,ONLY_CURRENT,&info);
+  if(prior){bb_final_read_begin(NULL,NULL);ok=battery_pin_history_add(key,HIST_SAVE,".sav",prior,ram_bytes);bb_final_read_end();safe_release(prior);}
+  else ok=info.outcome==SAFE_ABSENT || info.outcome==SAFE_DAMAGED;
+ }
+ if(ok){free(pending);pending=np;ram_bytes=n;snapshot_bytes=snap;durable=false;durable_crc=0;}else free(np);
+ writer=(ram_bytes || rtc_bytes)?save_writer_start(snapshot_bytes,persist_background,config.writer_core):NULL;
+ return ok;
+}
+#endif

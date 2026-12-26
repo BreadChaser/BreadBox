@@ -47,9 +47,9 @@ deep.mkdir(parents=True);(deep/'yes.gba').write_bytes(h)
 for i in range(8300):(base/'many'/f'{i}.bin').touch()
 (base/'grow').mkdir()
 for i in range(10):(base/'grow'/f'{i}.bin').touch()
-for d in ['sysgen','bigcold','nogba']:(base/d).mkdir()
+for d in ['sysgen','bigcold','nogba','resume']:(base/d).mkdir()
 for i in range(5):(base/'sysgen'/f'Advance-{i}.gba').write_bytes(h);(base/'sysgen'/f'PlayStation-{i}.bin').touch()
-for i in range(400):(base/'bigcold'/f'Advance-{i:03}.gba').write_bytes(h)
+for i in range(400):(base/'bigcold'/f'Advance-{i:03}.gba').write_bytes(h);(base/'resume'/f'Advance-{i:03}.gba').write_bytes(h)
 for i in range(3):(base/'nogba'/f'PlayStation-{i}.bin').touch()
 (base/'collection').mkdir()
 for i in range(317):(base/'collection'/f'Advance-{i:03}.gba').write_bytes(h)
@@ -65,9 +65,9 @@ mkdir "$tmp/visit/roms"
 mv "$tmp/roms" "$tmp/hidden"
 mkdir "$tmp/roms"
 cp "$tmp/index" "$tmp/current-index"
-# Old-format caches (BBI6, BBI7) can still pass their stored checksum,
+# Old-format caches (BBI6, BBI7, BBI8) can still pass their stored checksum,
 # but must be treated as uncached (never published before the fresh walk).
-for old_magic in BBI6 BBI7; do
+for old_magic in BBI6 BBI7 BBI8; do
  cp "$tmp/current-index" "$tmp/index"
  printf '%s' "$old_magic" | dd of="$tmp/index" conv=notrunc status=none
  (cd "$tmp" && ./check stale)
@@ -126,6 +126,14 @@ ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
  -pthread $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/slow"
 (cd "$tmp" && ./slow)
 
+# The count through a rescan, a launch that stops the scan, and the return: see tests/bb_index/resume.c
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
+ -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_CACHE='"resume-index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
+ $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
+ "$root/systems/gba/sys_gba_scan.c" "$root/systems/ps1/sys_ps1_scan.c" "$root/tests/bb_index/registry.c" "$root/app/ui/bb_session.c" "$root/app/ui/bb_order.c" "$root/systems/gba/gba_saveid.c" "$root/app/services/bb_paths.c" "$root/systems/gba/gba_legacy.c" "$root/systems/gba/gba_save_scan.c" "$root/systems/gba/gba_cart.c" "$root/app/ui/safefile.c" "$root/tests/bb_index/resume.c" \
+ -pthread $(pkg-config --libs minizip) -lcrypto -lz -o "$tmp/resume_check"
+(cd "$tmp" && ./resume_check)
+
 # A persisted cache is a starting view, never a permanent directory listing.
 cp "$tmp/roms/GBA/native.gba" "$tmp/roms/GBA/added.gba"
 (cd "$tmp" && ./check changes 4)
@@ -161,7 +169,7 @@ for scenario in metadata-error balanced-rename case-permutation allocation-sweep
  (cd "$tmp/$scenario" && ../reread "$scenario")
 done
 
-# Size-trusted re-walk regression with retail-style game names (BBI8).
+# Size-trusted re-walk regression with retail-style game names (BBI9).
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -g ${TEST_CFLAGS:-} \
  -ffunction-sections -fdata-sections -Wl,--gc-sections -DBB_INDEX_TEST -DBB_INDEX_CACHE='"trust-index"' -I"$root/app/ui" -I"$root/include/breadbox" -I"$root/platform/3ds" \
  $(pkg-config --cflags minizip) "${BB_INDEX_SOURCE:-$root/app/ui/bb_index.c}" \
@@ -185,8 +193,8 @@ with zipfile.ZipFile(gba_dir / 'Golden Sun (USA).zip', 'w', zipfile.ZIP_DEFLATED
 PY
 (cd "$tmp" && ./trust_size cold)
 (cd "$tmp" && ./trust_size warm)
-printf 'BBI7' | dd of="$tmp/trust-index" conv=notrunc status=none
-(cd "$tmp" && ./trust_size old-bbi7)
+printf 'BBI8' | dd of="$tmp/trust-index" conv=notrunc status=none
+(cd "$tmp" && ./trust_size old-bbi8)
 (cd "$tmp" && ./trust_size warm)
 (cd "$tmp" && ./trust_size hold-y)
 # File grew: only the grown file is re-probed, cache updates, next warm boot opens 0 files.
@@ -204,5 +212,5 @@ cp "$tmp/valid-gba.bin" "$tmp/retail/(2001) Nintendo Game Boy Advance/Castlevani
 # Renamed folder is discovered and old paths leave the list.
 mv "$tmp/retail/(2001) Nintendo Game Boy Advance" "$tmp/retail/GBA Favorites"
 (cd "$tmp" && ./trust_size renamed-folder)
-puts_ok="bb_index: size-trusted walk (warm 0 opens, BBI7 fallback, Hold-Y, grew/shrank, deleted/added, renamed folder): PASS"
+puts_ok="bb_index: size-trusted walk (warm 0 opens, BBI8 fallback, Hold-Y, grew/shrank, deleted/added, renamed folder): PASS"
 echo "$puts_ok"

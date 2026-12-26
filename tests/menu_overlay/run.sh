@@ -62,7 +62,18 @@ fi
 
 # 4. Build tool, VA-disjointness gate, sealing contract, and crash symbolization checks
 python3 "$ROOT/tests/menu_overlay/build_check.py"
+python3 "$ROOT/tests/menu_overlay/edit_scope_test.py"
 
 cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -I"$ROOT/include/breadbox" \
  "$ROOT/tests/menu_overlay/backups.c" "$ROOT/overlays/backups/inventory.c" -o "$TMP/backups"
 "$TMP/backups"
+
+# 5. Home menu image fixed-loader + export/poison validation + stub post-close state
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+ -I"$ROOT/include/breadbox" -I"$ROOT/app/ui" -I"$ROOT/app/settings" -I"$ROOT/tests/app/host" \
+ "$ROOT/tests/menu_overlay/home_host.c" "$ROOT/app/ui/menu_overlay_image.c" -o "$TMP/home-image-host"
+"$TMP/home-image-host"
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+ -I"$ROOT/include/breadbox" -I"$ROOT/app/ui" -I"$ROOT/app/settings" -I"$ROOT/tests/app/host" \
+ "$ROOT/tests/menu_overlay/stub_host.c" "$ROOT/app/settings/settings_home_stub.c" -o "$TMP/settings-stub-host"
+"$TMP/settings-stub-host"

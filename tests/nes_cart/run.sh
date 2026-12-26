@@ -18,7 +18,12 @@ def make(name, entries, compression=zipfile.ZIP_DEFLATED):
         for member, data in entries:
             archive.writestr(member, data)
 
+make("Same [USA].zip", [("Test.nes", rom)], zipfile.ZIP_STORED)
+make("Replacement [Rev 2].zip", [("Test.nes", rom[:-1]+bytes([rom[-1]^1]))], zipfile.ZIP_STORED)
 make("valid.zip", [("games/Original.NES", rom), ("notes.txt", b"test")])
+(out / "Game [USA].nes").write_bytes(rom)
+make("Game [USA].zip", [("Folder/Inner [USA].nes", rom)])
+make("Other [Rev 1].zip", [("Folder/Inner [USA].nes", rom[:-1] + bytes([rom[-1] ^ 1]))])
 make("empty.zip", [])
 make("ambiguous.zip", [("first.nes", rom), ("second.nes", rom)])
 make("not-a-game.zip", [("invalid.nes", bytes(32))])
@@ -33,5 +38,5 @@ bad.write_bytes(data)
 (out / "truncated.zip").write_bytes((out / "valid.zip").read_bytes()[:-22])
 PY
 cc -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
- -Iinclude/breadbox -Isystems/nes tests/nes_cart/check.c systems/nes/nes_cart.c $HOST_MBEDTLS -lminizip -lz -o "$out/check"
+ -Iinclude/breadbox -Isystems/nes tests/nes_cart/check.c systems/nes/nes_cart.c $HOST_MBEDTLS -Wl,--wrap=unzOpenCurrentFile,--wrap=unzReadCurrentFile -lminizip -lz -o "$out/check"
 (cd "$out" && ./check)

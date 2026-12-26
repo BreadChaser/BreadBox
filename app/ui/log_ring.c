@@ -9,6 +9,7 @@
 #define BB_LOG_LATE
 #endif
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 // No lock anywhere (log_ring.h): a line takes its place in one atomic step and is marked
@@ -23,9 +24,10 @@ static unsigned head, tail, dropped;   // bytes given out / taken (unsigned, wra
 static bool closed;
 // The kept lines: three slots behind a small lock of their own, held only while bytes are copied
 // (never for the file), so the menu never waits on the card and the writer never reads a slot
-// the menu is changing.
+// the menu is changing. The slots are made once, by log_ring_init (static, they took 396 B of the few late zeroed
+// bytes the image has left); if that fails, kept lines are counted as lost.
 typedef struct { bool used; uint32_t seq, n; char line[LOG_RING_KEPT_LINE]; } kept_line;
-static kept_line kept[LOG_RING_KEPT] BB_LOG_LATE;
+static kept_line *kept BB_LOG_LATE;
 static uint32_t kept_seq;
 #ifdef __3DS__
 static LightLock kept_lock;
@@ -43,7 +45,10 @@ static void mark(unsigned at, uint32_t h) { __atomic_store_n(&words[at / 4], h, 
 void log_ring_init(void)
 {
 	memset(words, 0, sizeof(words));
-	memset(kept, 0, sizeof(kept));
+	if (!kept)
+		kept = malloc(LOG_RING_KEPT * sizeof(*kept));
+	if (kept)
+		memset(kept, 0, LOG_RING_KEPT * sizeof(*kept));
 	head = tail = dropped = kept_seq = 0;
 #ifdef __3DS__
 	LightLock_Init(&kept_lock);
@@ -76,6 +81,10 @@ bool log_ring_put(const char *line, unsigned n)
 // Under kept_lock: the line goes into a free slot, else over the oldest one (counted as lost).
 static void put_kept_locked(const char *line, unsigned n, uint32_t seq)
 {
+	if (!kept) {
+		__atomic_add_fetch(&dropped, 1, __ATOMIC_RELAXED);
+		return;
+	}
 	int pick = 0;
 	for (int i = 0; i < LOG_RING_KEPT; ++i)
 		if (!kept[i].used || (kept[pick].used && kept[i].seq < kept[pick].seq))
@@ -103,7 +112,7 @@ static unsigned drain_kept(bool (*write)(const char *p, unsigned n, void *ctx), 
 	kept_line out[LOG_RING_KEPT];
 	unsigned count = 0, total = 0;
 	KEPT_LOCK();
-	for (int i = 0; i < LOG_RING_KEPT; ++i)
+	for (int i = 0; kept && i < LOG_RING_KEPT; ++i)
 		if (kept[i].used) {
 			out[count++] = kept[i];
 			kept[i].used = false;

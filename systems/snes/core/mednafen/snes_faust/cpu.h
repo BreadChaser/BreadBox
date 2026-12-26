@@ -68,18 +68,30 @@ struct CPU_Misc
  readfunc DM_ReadFuncsB[256];
  writefunc DM_WriteFuncsB[256];
 
- // +1 so we can avoid a masking for 16-bit reads/writes(note that this
- // may result in the address passed to the read/write handlers being
- // 0x1000000 instead of 0x000000 in some cases, so code with that in mind.
-#ifdef __3DS__
- uint8* RWIndex;
-#else
- uint8 RWIndex[256 * 65536 + 1];
+ // Two-level 256-byte page table replacing the 16 MiB flat RWIndex array.
+ // (A >> 8) & 0xFFFF wraps 0x1000000 to page 0 for unmasked 16-bit reads/writes.
+ static constexpr uint8 RW_SPLIT = 0xFF;
+ static constexpr uint8 RW_CHEAT = 0xFE;
+
+ uint8* RWPage;
+ uint16* RWSubIdx;
+ uint8 (*RWSubPages)[256];
+ uint32 RWSubCount;
+ uint32 RWSubCap;
+#if defined(__arm__) && !defined(__thumb__) && defined(BB_SNES_CPU_ARM) && BB_SNES_CPU_ARM
+ uint32* FastPage;
 #endif
+
+ INLINE uint8 RWLookup(uint32 A) const
+ {
+  const uint32 page = (A >> 8) & 0xFFFF;
+  const uint8 idx = RWPage[page];
+  return MDFN_LIKELY(idx != RW_SPLIT) ? idx : RWSubPages[RWSubIdx[page]][A & 0xFF];
+ }
 
  INLINE uint8 ReadA(uint32 A)
  {
-  uint8 ret = ReadFuncsA[RWIndex[A]](A);
+  uint8 ret = ReadFuncsA[RWLookup(A)](A);
 
   mdr = ret;
 
@@ -89,7 +101,7 @@ struct CPU_Misc
  INLINE void WriteA(uint32 A, uint8 V)
  {
   mdr = V;
-  WriteFuncsA[RWIndex[A]](A, V);
+  WriteFuncsA[RWLookup(A)](A, V);
  }
 
  INLINE uint8 ReadB(uint8 A)
@@ -116,7 +128,7 @@ struct CPU_Misc
  //
  INLINE uint8 CPU_Read(uint32 A)
  {
-  uint8 ret = ReadFuncs[RWIndex[A]](A);
+  uint8 ret = ReadFuncs[RWLookup(A)](A);
 
   mdr = ret;
 
@@ -126,7 +138,7 @@ struct CPU_Misc
  INLINE void CPU_Write(uint32 A, uint8 V)
  {
   mdr = V;
-  WriteFuncs[RWIndex[A]](A, V);
+  WriteFuncs[RWLookup(A)](A, V);
  }
 
  INLINE void CPU_IO(void)

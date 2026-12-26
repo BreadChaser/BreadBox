@@ -87,6 +87,14 @@ extern const bb_folder_imports *mod_folder_io;
 #define bbg_names_lock(...) mod_folder_io->bbg_names_lock(__VA_ARGS__)
 #undef bbg_names_unlock
 #define bbg_names_unlock(...) mod_folder_io->bbg_names_unlock(__VA_ARGS__)
+#undef bbg_owner_id_drop
+#define bbg_owner_id_drop(...) mod_folder_io->bbg_owner_id_drop(__VA_ARGS__)
+#undef bbg_owner_id_peek_enter
+#define bbg_owner_id_peek_enter(...) mod_folder_io->bbg_owner_id_peek_enter(__VA_ARGS__)
+#undef bbg_owner_id_peek_leave
+#define bbg_owner_id_peek_leave(...) mod_folder_io->bbg_owner_id_peek_leave(__VA_ARGS__)
+#undef bbg_owner_id_read
+#define bbg_owner_id_read(...) mod_folder_io->bbg_owner_id_read(__VA_ARGS__)
 #undef bbg_new_id
 #define bbg_new_id(...) mod_folder_io->bbg_new_id(__VA_ARGS__)
 #undef bbg_now
@@ -242,6 +250,7 @@ extern const bb_folder_imports *mod_folder_io;
 #define safe_copy_stage(...) mod_folder_io->safe_copy_stage(__VA_ARGS__)
 #undef safe_load
 #define safe_load(...) mod_folder_io->safe_load(__VA_ARGS__)
+#define bb_gb_archive mod_folder_io->bb_gb_archive
 #define safe_read_cancelled mod_folder_io->safe_read_cancelled
 #undef safe_name
 #define safe_name(...) mod_folder_io->safe_name(__VA_ARGS__)

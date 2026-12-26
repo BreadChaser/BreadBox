@@ -19,6 +19,7 @@
  ***************************************************************************/
 
 #include "mdec.h"
+#include "arm_features.h"
 
 /* memory speed is 1 byte per MDEC_BIAS psx clock
  * That mean (PSXCLK / MDEC_BIAS) B/s
@@ -77,6 +78,11 @@ static void printmatrixu8(u8 *m) {
 }
 #endif
 
+#ifdef HAVE_ARMV6
+// mdec_arm.S: the same results (tests/mdec)
+void mdec_idct_arm(int *block, int used_col);
+#define idct mdec_idct_arm
+#else
 static inline void fillcol(int *blk, int val) {
 	blk[0 * DSIZE] = blk[1 * DSIZE] = blk[2 * DSIZE] = blk[3 * DSIZE]
 		= blk[4 * DSIZE] = blk[5 * DSIZE] = blk[6 * DSIZE] = blk[7 * DSIZE] = val;
@@ -206,6 +212,7 @@ static void idct(int *block,int used_col) {
 		}
 	}
 }
+#endif
 
 // mdec0: command register
 #define MDEC0_STP			0x02000000
@@ -394,6 +401,11 @@ static inline void yuv2rgb15(int *blk, unsigned short *image) {
 	}
 }
 
+#ifdef HAVE_ARMV6
+// mdec_arm.S too. Config.Mdec (grey pictures) has no switch.
+void mdec_rgb24_arm(const int *blk, u8 *image);
+#define yuv2rgb24 mdec_rgb24_arm
+#else
 static inline void putlinebw24(u8 * image, int *Yblk) {
 	int i;
 	unsigned char Y;
@@ -405,18 +417,11 @@ static inline void putlinebw24(u8 * image, int *Yblk) {
 	}
 }
 
-/* Round first, then saturate the signed sample before applying the 128 bias.
- * SSAT's shifted operand combines the arithmetic shift and saturation on ARM11.
- * The unsigned arithmetic preserves the original 32-bit rounding wrap. */
+/* Round first, then saturate the sample before applying the 128 bias. The
+ * unsigned arithmetic wraps like the ARM version. */
 static inline unsigned char mdec_sample8(unsigned int rounded)
 {
-#if defined(__arm__) && defined(__ARM_ARCH) && __ARM_ARCH >= 6
-	int sample;
-	__asm__("ssat %0, #8, %1, asr #20" : "=r"(sample) : "r"(rounded));
-	return sample + 128;
-#else
 	return clamp8((int)rounded >> 20);
-#endif
 }
 
 static __attribute__((noinline)) void putquadrgb24(u8 *image, int *Yblk, int Cr, int Cb) {
@@ -442,11 +447,6 @@ static __attribute__((noinline)) void putquadrgb24(u8 *image, int *Yblk, int Cr,
 	image[17 * 3 + 0] = mdec_sample8(Y + R);
 	image[17 * 3 + 1] = mdec_sample8(Y + G);
 	image[17 * 3 + 2] = mdec_sample8(Y + B);
-#if defined(_3DS) && defined(__arm__)
-	// The Old 3DS has a 4 KiB instruction-cache set span. Keep the later
-	// core functions at their recorded addresses when this kernel shrinks.
-	__asm__ volatile("b 1f\n\t.space 92\n1:");
-#endif
 }
 
 static void yuv2rgb24(int *blk, u8 *image) {
@@ -471,6 +471,7 @@ static void yuv2rgb24(int *blk, u8 *image) {
 		}
 	}
 }
+#endif
 
 void mdecInit(void) {
 	memset(&mdec, 0, sizeof(mdec));
@@ -581,6 +582,40 @@ void mdec0Interrupt()
 #define SIZE_OF_24B_BLOCK (16*16*3)
 #define SIZE_OF_16B_BLOCK (16*16*2)
 
+/* The rest of a decoded block a previous transfer left: copy at most size
+ * bytes (a transfer may end inside it) and keep what is left for the next. */
+static __attribute__((noinline, section(".psx3d_cold.text")))
+int drain_pending(u8 *image, int size, int block_size)
+{
+	int n = mdec.block_buffer - mdec.block_buffer_pos + block_size;
+	if (n <= 0) {   /* the format changed (24 to 15 bit) or a damaged state */
+		mdec.block_buffer_pos = 0;
+		return 0;
+	}
+	if (n > size)
+		n = size;
+	memcpy(image, mdec.block_buffer_pos, n);
+	mdec.block_buffer_pos += n;
+	if (mdec.block_buffer_pos == mdec.block_buffer + block_size)
+		mdec.block_buffer_pos = 0;
+	return n;
+}
+
+static __attribute__((noinline, section(".psx3d_cold.text")))
+void drain_after_input(u32 adr, u32 words)
+{
+	u32 words_max = 0;
+	u8 *image = getDmaRam(adr & ~3, &words_max);
+	if (image == INVALID_PTR || words > words_max) {
+		log_unhandled("bad dma1 madr %x\n", adr);
+		HW_DMA1_CHCR &= SWAP32(~0x01000000);
+		return;
+	}
+	drain_pending(image, words * 4, (mdec.reg0 & MDEC0_RGB24) ? SIZE_OF_16B_BLOCK : SIZE_OF_24B_BLOCK);
+	set_event(PSXINT_MDECOUTDMA, words * MDEC_BIAS + MDEC_DELAY);
+	psxRegs.cycle += words * MDEC_BIAS / 4;
+}
+
 void psxDma1(u32 adr, u32 bcr, u32 chcr) {
 	u32 words, words_max = 0;
 	int blk[DSIZE2 * 6];
@@ -596,6 +631,14 @@ void psxDma1(u32 adr, u32 bcr, u32 chcr) {
 	/* size in byte */
 	size = words * 4;
 
+	if (!(mdec.reg1 & MDEC1_BUSY) && mdec.block_buffer_pos &&
+	    mdec.block_buffer - mdec.block_buffer_pos +
+	    ((mdec.reg0 & MDEC0_RGB24) ? SIZE_OF_16B_BLOCK : SIZE_OF_24B_BLOCK) >= (int)(words * 4)) {
+		/* the input is used up; what waits of the last block covers it all.
+		 * A larger request waits for new input like any other. */
+		drain_after_input(adr, words);
+		return;
+	}
 	if (!(mdec.reg1 & MDEC1_BUSY)) {
 		/* add to pending */
 		mdec.pending_dma1.adr = adr;
@@ -620,12 +663,9 @@ void psxDma1(u32 adr, u32 bcr, u32 chcr) {
 
 		/* there is some partial block pending ? */
 		if(mdec.block_buffer_pos != 0) {
-			int n = mdec.block_buffer - mdec.block_buffer_pos + SIZE_OF_16B_BLOCK;
-			/* TODO: check if partial block do not  larger than size */
-			memcpy(image, mdec.block_buffer_pos, n);
+			int n = drain_pending(image, size, SIZE_OF_16B_BLOCK);
 			image += n;
 			size -= n;
-			mdec.block_buffer_pos = 0;
 		}
 
 		while(size >= SIZE_OF_16B_BLOCK) {
@@ -649,12 +689,9 @@ void psxDma1(u32 adr, u32 bcr, u32 chcr) {
 
 		/* there is some partial block pending ? */
 		if(mdec.block_buffer_pos != 0) {
-			int n = mdec.block_buffer - mdec.block_buffer_pos + SIZE_OF_24B_BLOCK;
-			/* TODO: check if partial block do not  larger than size */
-			memcpy(image, mdec.block_buffer_pos, n);
+			int n = drain_pending(image, size, SIZE_OF_24B_BLOCK);
 			image += n;
 			size -= n;
-			mdec.block_buffer_pos = 0;
 		}
 
 		while(size >= SIZE_OF_24B_BLOCK) {
@@ -730,20 +767,23 @@ int mdecFreeze(void *f, int Mode) {
 	gzfreeze(&mdec.reg0, sizeof(mdec.reg0));
 	gzfreeze(&mdec.reg1, sizeof(mdec.reg1));
 
+	/* rebuilt only when loading; the end may be exactly the end of RAM */
 	v = (u8 *)mdec.rl - base;
 	gzfreeze(&v, sizeof(v));
-	mdec.rl = (u16 *)(base + (v & 0x1ffffe));
+	if (Mode == 0)
+		mdec.rl = (u16 *)(base + (v == 0x200000 ? v : v & 0x1ffffe));
 	v = (u8 *)mdec.rl_end - base;
 	gzfreeze(&v, sizeof(v));
-	mdec.rl_end = (u16 *)(base + (v & 0x1ffffe));
+	if (Mode == 0)
+		mdec.rl_end = (u16 *)(base + (v == 0x200000 ? v : v & 0x1ffffe));
 
 	v = 0;
 	if (mdec.block_buffer_pos)
 		v = mdec.block_buffer_pos - mdec.block_buffer;
 	gzfreeze(&v, sizeof(v));
-	mdec.block_buffer_pos = 0;
-	if (v && v < sizeof(mdec.block_buffer))
-		mdec.block_buffer_pos = mdec.block_buffer;
+	if (Mode == 0)   /* load; a save leaves the live output where it is */
+		mdec.block_buffer_pos = v && v < sizeof(mdec.block_buffer) && !(v & 3)
+			? mdec.block_buffer + v : 0;
 
 	gzfreeze(&mdec.block_buffer, sizeof(mdec.block_buffer));
 	gzfreeze(&mdec.pending_dma1, sizeof(mdec.pending_dma1));

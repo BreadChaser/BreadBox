@@ -242,7 +242,7 @@ static bool append(snapshot *s,const bb_system_t *system,const char *path,const 
  * whenever a system's probe changes what it accepts or records, or files already on a card keep the old answer. */
 static void cache_magic(unsigned char magic[8])
 {
- memcpy(magic,"BBI8",4);uint32_t h=2166136261u;
+ memcpy(magic,"BBI9",4);uint32_t h=2166136261u;
  for(unsigned i=0;i<bb_system_count;i++)for(const char *p=bb_systems[i]->id;;p++) {
   h=(h^(unsigned char)*p)*16777619u;if(!*p)break;
  }
@@ -317,27 +317,6 @@ bad:
 done:
     fclose(f); free(vbuf); return s;
 }
-static void cache_write(const char *root, snapshot *s, unsigned id)
-{
-    if (cancelled(id)) return;
-    FILE *f=safe_begin(BB_INDEX_CACHE);
-    if (!f) return;
-    uint32_t count=s->count, rl=strlen(root), hash=2166136261u, zero=0;
-    unsigned char magic[8];cache_magic(magic);
-    bool ok=io_bytes(f,magic,8,true,NULL) && io32(f,&count,true) && io32(f,&rl,true) &&
-        io32(f,&zero,true) && io_bytes(f,(void *)root,rl,true,&hash);
-    for(unsigned i=0;i<s->count && ok;i++) {
-     item *p=s->items[i];unsigned kind=0,len=strlen(p->path);
-     while(kind<bb_system_count && bb_systems[kind]!=p->system)kind++;
-     unsigned char rec[3]={kind+1,len&255,len>>8};
-     uint64_t file_size=p->file_size;
-     ok=!cancelled(id) && io_bytes(f,rec,3,true,&hash) && io_bytes(f,p->path,len,true,&hash) &&
-        io_bytes(f,&p->entry,sizeof(p->entry),true,&hash) && io_bytes(f,&file_size,sizeof(file_size),true,&hash);
-    }
-    ok=ok && !fseek(f,16,SEEK_SET) && io32(f,&hash,true);
-    bool saved=safe_finish(f,BB_INDEX_CACHE,ok);
-    LOG("index: cache write entries=%u bytes=%u ok=%d\n",(unsigned)count,s->bytes,saved);
-}
 /* The folders still waiting to be walked, per open directory level, with ONE cap over all levels (MAX_PENDING).
  * A level's child list is packed names, {u16 priority, u8 length, name}, in 16 KiB blocks plus an array of pointers in
  * visiting order. It is only a cache: when the cap would be passed, the shallowest open ancestor's list is freed
@@ -385,6 +364,7 @@ typedef struct {
 typedef struct {
     snapshot *s; unsigned id, dirs, entries, headers, omitted, ambiguous, errors, pending, peak;
     uint64_t start, last; bool limited, sizes_changed; frame *frames[MAX_LEVELS];
+    const char *root; const snapshot *base; bool saved; unsigned saved_headers; uint64_t saved_at, saved_wait;   /* checkpoint() */
     cache_map cache;
 #ifdef BB_INDEX_TEST
     unsigned reused;
@@ -410,6 +390,56 @@ static BB_MENU_CODE void cache_map_init(cache_map *m, const snapshot *s)
     }
     m->s=s; m->slots=slots; m->mask=mask;
 }
+static const item *map_find(const cache_map *m,const char *path)
+{
+    if(!m->slots) return NULL;
+    unsigned idx=hash_bytes(2166136261u,path,strlen(path))&m->mask;
+    while(m->slots[idx]) {
+        const item *hit=m->s->items[m->slots[idx]-1];
+        if(!strcmp(hit->path,path)) return hit;
+        idx=(idx+1)&m->mask;
+    }
+    return NULL;
+}
+static bool write_item(FILE *f,const item *p,uint32_t *hash,unsigned id)
+{
+    unsigned kind=0,len=strlen(p->path);
+    while(kind<bb_system_count && bb_systems[kind]!=p->system)kind++;
+    unsigned char rec[3]={kind+1,len&255,len>>8};
+    uint64_t file_size=p->file_size;
+    return !cancelled(id) && io_bytes(f,rec,3,true,hash) && io_bytes(f,(void *)p->path,len,true,hash) &&
+        io_bytes(f,(void *)&p->entry,sizeof(p->entry),true,hash) && io_bytes(f,&file_size,sizeof(file_size),true,hash);
+}
+/* The cache file holds s's games and, when base is given (a scan that has read a cached list and not reached the end of
+ * the card), the games of base that s does not list yet: a stopped scan then loses neither the cached games it had not
+ * reached nor the ones it found. Files gone from the card are dropped by the next finished scan, as always. */
+static void cache_write(const char *root, const snapshot *s, const snapshot *base, unsigned id)
+{
+    if (cancelled(id)) return;
+    cache_map seen={0};
+    unsigned rest=0,bytes=s->bytes;
+    if(base) {
+        cache_map_init(&seen,s);
+        if(!seen.slots && s->count) return;   /* no room for the lookup: the previous file stays */
+        for(unsigned i=0;i<base->count;i++)
+            if(!map_find(&seen,base->items[i]->path)) { rest++; bytes+=sizeof(item)+strlen(base->items[i]->path)+1; }
+        /* a list the reader would refuse (cache_read: the same limits) must never replace a good file */
+        if(s->count+rest>MAX_ITEMS || bytes>MAX_BYTES) { free(seen.slots); return; }
+    }
+    FILE *f=safe_begin(BB_INDEX_CACHE);
+    if (!f) { free(seen.slots); return; }
+    uint32_t count=s->count+rest, rl=strlen(root), hash=2166136261u, zero=0;
+    unsigned char magic[8];cache_magic(magic);
+    bool ok=io_bytes(f,magic,8,true,NULL) && io32(f,&count,true) && io32(f,&rl,true) &&
+        io32(f,&zero,true) && io_bytes(f,(void *)root,rl,true,&hash);
+    for(unsigned i=0;i<s->count && ok;i++) ok=write_item(f,s->items[i],&hash,id);
+    for(unsigned i=0;base && i<base->count && ok;i++)
+        if(!map_find(&seen,base->items[i]->path)) ok=write_item(f,base->items[i],&hash,id);
+    free(seen.slots);
+    ok=ok && !fseek(f,16,SEEK_SET) && io32(f,&hash,true);
+    bool saved=safe_finish(f,BB_INDEX_CACHE,ok);
+    LOG("index: cache write entries=%u bytes=%u ok=%d\n",(unsigned)count,s->bytes,saved);
+}
 static bool scan_stop(scan *c)
 {
     if (cancelled(c->id)) return true;
@@ -419,9 +449,38 @@ static bool scan_stop(scan *c)
     if (cancelled(c->id)) return true;
     return c->limited;
 }
+/* A stopped scan (a game is launched, the app leaves) used to throw away everything it had found: a first scan kept its
+ * games only in memory and a scan behind a cached list never wrote the games it had added. The return then walked the
+ * card again from the old list (from zero games on a first scan: the count climbed again), and a library that takes
+ * longer to scan than one visit lasts never got anywhere. So a running scan saves its progress every CHECKPOINT_MS:
+ * the games it has found plus the cached ones it has not reached yet (cache_write), through the same atomic write as a
+ * finished scan (a stop or a cut mid-write leaves the previous file whole). The next start reads that list at once,
+ * validates the card behind it (files already listed are not opened again) and the count only grows. A write waits at
+ * least 8 times its own duration, so a big list costs the walk about 1/9th, and is skipped when nothing new was opened
+ * since the last one. */
+#ifdef BB_INDEX_TEST
+unsigned bb_index_test_checkpoint_ms, bb_index_test_checkpoints;
+#define CHECKPOINT_MS (bb_index_test_checkpoint_ms?bb_index_test_checkpoint_ms:5000u)
+#else
+#define CHECKPOINT_MS 5000u
+#endif
+static void checkpoint(scan *c)
+{
+    if(c->headers==c->saved_headers || c->limited || c->errors || cancelled(c->id)) return;
+    uint64_t now=millis();
+    cache_write(c->root,c->s,c->base,c->id);
+    c->saved_headers=c->headers;c->saved=true;
+    uint64_t took=millis()-now;
+    c->saved_wait=took*8>CHECKPOINT_MS?took*8:CHECKPOINT_MS;
+    c->saved_at=millis();
+#ifdef BB_INDEX_TEST
+    LOCK();bb_index_test_checkpoints++;UNLOCK();
+#endif
+}
 static void progress(scan *c, const char *phase)
 {
     uint64_t now=millis();
+    if(now-c->saved_at>=c->saved_wait) checkpoint(c);
     if(now-c->last>=1000) {
         LOG("index: %s dirs=%u entries=%u headers=%u games=%u ms=%llu\n",
             phase,c->dirs,c->entries,c->headers,c->s->count,(unsigned long long)(now-c->start));
@@ -692,23 +751,17 @@ static void walk_children(scan *c,frame *f,const char *dir,unsigned depth)
  * Returns true if reused without opening/probing; launch still verifies cartridge/disc before saves. */
 static BB_MENU_CODE bool cache_reuse(scan *c,const char *path,uint64_t file_size)
 {
-    if(!c->cache.slots || file_size==INDEX_SIZE_UNKNOWN) return false;
-    unsigned idx=hash_bytes(2166136261u,path,strlen(path))&c->cache.mask;
-    while(c->cache.slots[idx]) {
-        const item *hit=c->cache.s->items[c->cache.slots[idx]-1];
-        if(!strcmp(hit->path,path)) {
-            if(hit->file_size==file_size) {
+    if(file_size==INDEX_SIZE_UNKNOWN) return false;
+    const item *hit=map_find(&c->cache,path);
+    if(!hit) return false;
+    if(hit->file_size==file_size) {
 #ifdef BB_INDEX_TEST
-                c->reused++;
+        c->reused++;
 #endif
-                if(!append(c->s,hit->system,path,&hit->entry,file_size,true)) c->limited=true;
-                return true;
-            }
-            c->sizes_changed=true;
-            return false;
-        }
-        idx=(idx+1)&c->cache.mask;
+        if(!append(c->s,hit->system,path,&hit->entry,file_size,true)) c->limited=true;
+        return true;
     }
+    c->sizes_changed=true;
     return false;
 }
 static inline void probe_file(scan *c,const char *path,uint64_t file_size)
@@ -845,7 +898,7 @@ static void worker_main(void *unused)
         LOCK();validated_clean=false;UNLOCK();   /* before the allocation: a failed one must not leave the old list blessed */
         snapshot *fresh=cached?calloc(1,sizeof(*fresh)):s;
         if(!fresh)goto finish;
-        scan c={.s=fresh,.id=id,.start=millis(),.last=millis()};
+        scan c={.s=fresh,.id=id,.start=millis(),.last=millis(),.root=root,.base=cached?s:NULL,.saved_at=millis(),.saved_wait=CHECKPOINT_MS};
         if(cached && !refresh) cache_map_init(&c.cache,s);
 #ifndef BB_INDEX_TEST
         c.sd=malloc(sizeof(*c.sd));
@@ -871,6 +924,9 @@ static void worker_main(void *unused)
          * they do not stop the check from replacing the cached list. A read error or a memory limit does. */
         finished=!c.limited && !c.errors && !cancelled(id);
         result=c.errors?BB_INDEX_ERROR:(finished?BB_INDEX_COMPLETE:BB_INDEX_LIMITED);
+        /* A scan that ended at a limit or an error must leave the list a complete check found, not its checkpoint
+         * (a stop is different: the checkpoint is what the next start continues from). */
+        if(c.saved && !finished && cached && (c.limited || c.errors) && !cancelled(id)) cache_write(root,s,NULL,id);
         if(finished) {
             uint32_t next=content(fresh);
             /* Never replace a usable cache by a partial scan (unplugged SD,
@@ -882,7 +938,7 @@ static void worker_main(void *unused)
                 if(!publish(fresh,id,true)){release(fresh);goto finish;}
                 s=fresh;
             } else if(cached) {release(fresh);fresh=s;}
-            if(!cached || refresh || next!=last_content || c.sizes_changed)cache_write(root,fresh,id);
+            if(!cached || refresh || next!=last_content || c.sizes_changed)cache_write(root,fresh,NULL,id);
             last_content=next;have_content=true;
             {uint32_t now[BB_MAX_SYSTEMS];system_contents(fresh,now);LOCK();if(!stopping && request_id==id && current==fresh){remember_systems(now,false);strcpy(validated_root,root);validated_clean=true;}UNLOCK();}
         } else if(cached) release(fresh);

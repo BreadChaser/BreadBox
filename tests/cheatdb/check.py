@@ -76,8 +76,8 @@ subprocess.run([sys.executable, '-I', os.path.join(repo, 'tools', 'cheats', 'pac
                stdout=subprocess.DEVNULL)
 
 
-def read_db(name):
-    d = open(os.path.join(out, name), 'rb').read()
+def read_db(name, where=None):
+    d = open(os.path.join(where or out, name), 'rb').read()
     magic, ver, kl, cnt, io, do, size, hcrc = struct.unpack('<4s7I', d[:32])
     eq((magic, ver, size, hcrc), (b'BBCH', 3, len(d), zlib.crc32(d[:28]) & 0xFFFFFFFF), name + ' header')
     eq(io + cnt * (kl + 8), do, name + ' index end')
@@ -124,4 +124,73 @@ usa = ps1[b'Test Game (USA) (GameShark)']
 eq([e[1][:12] for e in usa], ['Infinite Liv', 'Infinite hea'], 'a template and an empty code are left out')
 assert len(usa[1][1]) > 150, 'a long description is kept whole'
 eq(usa[1][1].endswith('x' * 20), True, 'long description ends intact')
+
+# A separate list full of naming problems: the same name and code twice, a name that documents a
+# typed value with '?', a one-letter name, and two distinct codes that share one name. --lint flags
+# the first three without dropping the two distinct cheats.
+lint_fix = os.path.join(work, 'lint-fixture')
+
+
+def lint_put(rel, data):
+    p = os.path.join(lint_fix, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'w', encoding='utf-8') as fh:
+        fh.write(data)
+
+
+def cht(entries):
+    text = 'cheats = %d\n\n' % len(entries)
+    for i, (d, c) in enumerate(entries):
+        text += 'cheat%d_desc = "%s"\ncheat%d_code = "%s"\ncheat%d_enable = false\n\n' % (i, d, i, c, i)
+    return text
+
+
+lint_put('metadat/no-intro/Nintendo - Game Boy Advance.dat', '''clrmamepro (
+	name "Nintendo - Game Boy Advance"
+)
+game (
+	name "Lint Game (USA)"
+	rom ( name "Lint Game (USA).gba" size 8388608 crc 44444444 serial "ALGE" )
+	serial "ALGE"
+)
+''')
+# the packer packs every system, so the empty others must exist too
+os.makedirs(os.path.join(lint_fix, 'cht/Nintendo - Game Boy Color'), exist_ok=True)
+lint_put('metadat/no-intro/Nintendo - Game Boy Color.dat', 'clrmamepro (\n\tname "x"\n)\n')
+lint_put('metadat/no-intro/Nintendo - Game Boy.dat', '''clrmamepro (
+	name "Nintendo - Game Boy"
+)
+game (
+	name "Control Game (USA)"
+	rom ( name "Control Game (USA).gb" size 65536 crc AABBCCDD )
+)
+''')
+# a raw cp1252 smart quote (a C1 control byte after the latin-1 read): clean_name repairs it to
+# curly quotes and --lint flags the control byte in the source.
+os.makedirs(os.path.join(lint_fix, 'cht/Nintendo - Game Boy'), exist_ok=True)
+with open(os.path.join(lint_fix, 'cht/Nintendo - Game Boy/Control Game (USA) (GameShark).cht'), 'wb') as fh:
+    fh.write(b'cheats = 1\n\ncheat0_desc = "He said \x93hi\x94"\ncheat0_code = "01630AC0"\ncheat0_enable = false\n\n')
+lint_put('cht/Sony - PlayStation/Lint Game (USA) (GameShark).cht', cht([('Infinite Lives', '80001000 0009')]))
+lint_put('cht/Nintendo - Game Boy Advance/Lint Game (USA) (Code Breaker).cht', cht([
+    ('Max Money', '82003AB0+0063'),
+    ('Max Money', '82003AB0+0063'),
+    ('Start with ?? lives', '82003AB0+0064'),
+    ('A', '82003AB0+0065'),
+    ('Invincible', '82003AB0+0066'),
+    ('Invincible', '82003AB0+0067'),
+]))
+lint_out = os.path.join(work, 'lint-out')
+lint = subprocess.run([sys.executable, '-I', os.path.join(repo, 'tools', 'cheats', 'pack.py'),
+                       '--lint', lint_fix, lint_out], check=True, capture_output=True, text=True).stdout
+for want in ('duplicate: 1', 'placeholder: 1', 'single-letter: 1', 'control: 1',
+             'gba 44444444 duplicate Max Money', 'gba 44444444 placeholder Start with ?? lives',
+             'gba 44444444 single-letter A', 'gb aabbccdd control He said \x93hi\x94'):
+    assert want in lint, '--lint report missing %r:\n%s' % (want, lint)
+lint_gba = read_db('gba.bbc', lint_out)
+eq([e[2] for e in lint_gba[bytes.fromhex('44444444')]],
+   ['82003AB0 0063', '82003AB0 0064', '82003AB0 0065', '82003AB0 0066', '82003AB0 0067'],
+   'a duplicate name+code is kept once; two distinct codes that share a name are both kept')
+# the control-byte name is repaired to real curly quotes in the packed list
+lint_gb = read_db('gb.bbc', lint_out)
+eq(lint_gb[struct.pack('>I', 0xAABBCCDD)][0][1], 'He said \u201chi\u201d', 'a cp1252 smart quote is repaired')
 print('cheat database packer PASS')

@@ -164,7 +164,11 @@ FUNCTION(dyna_linker):
 	beq	0f
 	add	r6, r5, r6, asr #6  /* old target */
 	teq	r0, r6
+#ifdef _3DS
+	beq	ndrc_stale_link
+#else
 	bxeq	r0     /* Stale i-cache */
+#endif
 	mov	r0, r4
 	mov	r1, r5
 	mov	r2, r6
@@ -648,6 +652,103 @@ FUNCTION(get_reg):
 	bx	lr
 
 #endif /* HAVE_ARMV6 */
+
+/* DIV and DIVU for generated code, three instructions per quotient bit.
+ * r0 = dividend, r1 = divisor -> r0 = remainder, r1 = quotient, like the
+ * R3000A for zero divisors and 0x80000000 / -1. Changes r2, r3 and lr. */
+	.section .bb_ps1_helpers.text.ndrc,"ax",%progbits
+	.align	5
+FUNCTION(ndrc_div):
+	cmp	r1, #0
+	beq	2f
+	eor	r2, r0, r1
+	and	r2, r2, #0x80000000
+	orr	r2, r2, r0, lsr #31		@ b31 = negate the quotient, b0 = the remainder
+	push	{r2, lr}
+	rsbmi	r1, r1, #0
+	cmp	r0, #0
+	rsbmi	r0, r0, #0
+	bl	ndrc_divu_nonzero
+	pop	{r2, lr}
+	movs	r2, r2, lsl #1			@ C = quotient sign, Z = keep the remainder
+	rsbcs	r1, r1, #0
+	rsbne	r0, r0, #0
+	bx	lr
+2:	cmp	r0, #0				@ n / 0: remainder n, quotient -1 or 1
+	mvnge	r1, #0
+	movlt	r1, #1
+	bx	lr
+	.size	ndrc_div, .-ndrc_div
+
+FUNCTION(ndrc_divu):
+	cmp	r1, #0
+	mvneq	r1, #0
+	bxeq	lr
+ndrc_divu_nonzero:
+	clz	r3, r1
+	clz	r2, r0
+	subs	r3, r3, r2			@ highest quotient bit
+	mov	r2, #0
+	movlo	r1, r2
+	bxlo	lr
+	rsb	r3, r3, #31
+	add	r3, r3, r3, lsl #1
+	add	pc, pc, r3, lsl #2
+	nop
+.irp bit,31,30,29,28,27,26,25,24,23,22,21,20,19,18,17,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0
+	cmp	r0, r1, lsl #\bit
+	adc	r2, r2, r2
+	subcs	r0, r0, r1, lsl #\bit
+.endr
+	mov	r1, r2
+	bx	lr
+	.size	ndrc_divu, .-ndrc_divu
+
+/* Slow accesses of generated code: the first table level, which the stubs of
+ * generated code used to walk themselves, then the handlers above. Same
+ * registers as those: r0 = address, (r1 = data,) r2 = cycles, also returned
+ * by the writes. */
+.macro slow_read name load handler
+FUNCTION(\name):
+	ldr	r1, [fp, #LO_mem_rtab]
+	lsr	r3, r0, #12
+	ldr	r1, [r1, r3, lsl #2]
+	lsls	r1, r1, #1
+	\load	r0, [r1, r0]
+	bxcc	lr
+	b	\handler
+	.size	\name, .-\name
+.endm
+.macro slow_write name store handler
+FUNCTION(\name):
+	ldr	r3, [fp, #LO_mem_wtab]
+	lsr	r12, r0, #12
+	ldr	r3, [r3, r12, lsl #2]
+	lsls	r3, r3, #1
+	\store	r1, [r3, r0]
+	bxcc	lr
+	b	\handler
+	.size	\name, .-\name
+.endm
+	slow_read	ndrc_slow_read8, ldrbcc, jump_handler_read8
+	slow_read	ndrc_slow_read16, ldrhcc, jump_handler_read16
+	slow_read	ndrc_slow_read32, ldrcc, jump_handler_read32
+	slow_write	ndrc_slow_write8, strbcc, jump_handler_write8
+	slow_write	ndrc_slow_write16, strhcc, jump_handler_write16
+	slow_write	ndrc_slow_write32, strcc, jump_handler_write32
+
+#ifdef _3DS
+/* dyna_linker found the jump already linked: the instruction cache still has
+ * the old one, and in a tight loop it would keep it. r0 = target, r5 = jump. */
+FUNCTION(ndrc_stale_link):
+	mov	r4, r0
+	mov	r0, r5
+	add	r1, r5, #4
+	bl	ctr_clear_cache_range
+	bx	r4
+	.size	ndrc_stale_link, .-ndrc_stale_link
+#endif
+	.text
 
 #ifdef __ELF__
 .section .note.GNU-stack,"",%progbits

@@ -148,9 +148,11 @@ bool ps1_launch_cards_question(void)
 	if (start_again)
 		ui_confirm_ok("Start the game again", "The older copy of this game's saves is back. "
 			"Start the game again to play it with its own settings.", true);
-	else
-		ui_confirm_ok("Could not start the game", "This game's save folder could not be checked. "
+	else {
+		const char *warning = bbp_launch_owner_warning();
+		ui_confirm_ok("Could not start the game", warning ? warning : "This game's save folder could not be checked. "
 			"Its saves stay on your SD card as they are.", true);
+	}
 	return false;
 }
 

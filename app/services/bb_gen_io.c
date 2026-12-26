@@ -4,10 +4,12 @@
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
 #include "bb_folders_shared.h"
 #include "bb_paths.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <zlib.h>
 #ifdef __3DS__
@@ -68,6 +70,24 @@ typedef struct {
 	bbg_lock save_name_lock;         /* the recorded save names last read, valid while `changes` is the same */
 	struct { char folder[BBG_PATH], name[BBG_SAVE_NAME]; uint32_t changes; bool used; } names[4];
 	unsigned next_name;
+	bbg_lock owner_id_lock;          /* single-entry read-only game.id cache for card opens */
+	uint32_t owner_id_writes;
+	struct {
+		char folder[BBG_PATH];
+		unsigned char bytes[BBG_STRONG_MAX];
+		size_t len;
+		uint32_t changes, writes;
+		bool valid;
+	} owner_id;
+	bool owner_id_reading;
+	char owner_id_reading_folder[BBG_PATH];
+	bool owner_id_peek_busy;
+	unsigned owner_id_peek_depth;
+#ifdef __3DS__
+	uintptr_t owner_id_peek_thread;
+#else
+	pthread_t owner_id_peek_thread;
+#endif
 } gen_state;
 static gen_state *st;
 static bool locks_init(void)
@@ -79,6 +99,7 @@ static bool locks_init(void)
 	lock_init(&st->lease_lock);
 	lock_init(&st->name_lock);
 	lock_init(&st->save_name_lock);
+	lock_init(&st->owner_id_lock);
 	return true;
 }
 #define fence_lock (st->fence_lock)
@@ -755,19 +776,20 @@ bbg_dir_state bbg_open_dir(const bbg_game *g, const char *path, bbg_dir *out)
 	bool named_ours = !strncmp(leaf, ".gen-", 5) && strlen(leaf) > 21 && !strncmp(leaf + 5, g->owner, 16) && leaf[21] == '-';
 	if (!dir) return out->state = BBG_DIR_DAMAGED;          /* a file where a folder belongs: no owner to tell */
 	if (!g->strong_len) return out->state = BBG_DIR_OURS;
-	char record[BBG_PATH], *bytes = NULL;
+	char record[BBG_PATH];
+	unsigned char id_buf[BBG_STRONG_MAX];
 	size_t len = 0;
 	if (!bbg_path(record, path, BBG_OWNER_RECORD)) return out->state;
-	rc = raw_slurp(record, BBG_STRONG_MAX + 1, &bytes, &len);
+	int cid = bbg_owner_id_read(record, id_buf, &len);
+	rc = cid == BBG_OWNER_ID_OK ? BBFS_OK : cid == BBG_OWNER_ID_ABSENT ? BBFS_ABSENT : cid == BBG_OWNER_ID_BAD ? BBFS_BAD : BBFS_ERR;
 	if (rc == BBFS_ABSENT || rc == BBFS_BAD) out->state = named_ours ? BBG_DIR_DAMAGED : BBG_DIR_FOREIGN;
 	else if (rc != BBFS_OK) out->state = BBG_DIR_UNKNOWN;
-	else if (len == g->strong_len && !memcmp(bytes, g->strong, len)) out->state = BBG_DIR_OURS;
+	else if (len == g->strong_len && !memcmp(id_buf, g->strong, len)) out->state = BBG_DIR_OURS;
 	else {
 		bool zero = true;
-		for (size_t i = 0; i < len; i++) if (bytes[i]) zero = false;
+		for (size_t i = 0; i < len; i++) if (id_buf[i]) zero = false;
 		out->state = named_ours && (len != g->strong_len || zero) ? BBG_DIR_DAMAGED : BBG_DIR_FOREIGN;
 	}
-	free(bytes);
 	return out->state;
 }
 
@@ -1022,9 +1044,171 @@ bool bbg_fence(void)
 	if (!locks_init() || !fence_dir[0]) return false;
 	if (!lock_within(&fence_lock, FENCE_WAIT_MS)) return false;   /* refused: the caller changes nothing more */
 	bool ok = toggle('a') && toggle('b');
-	__atomic_add_fetch(&st->changes, 1, __ATOMIC_RELEASE);
+	__atomic_add_fetch(&st->changes, 1, __ATOMIC_RELEASE);   /* also invalidates the game.id cache: hits and stores require it to match */
 	unlock(&fence_lock);
 	return ok;
+}
+
+/* ---- single-entry read-only game.id cache for card opens ---------------------------------------------------- */
+extern bool safe_read_cancelled(const char *path) __attribute__((weak));
+
+static bool owner_id_peek_on_self_locked(void)
+{
+	if (!st->owner_id_peek_busy) return false;
+#ifdef __3DS__
+	return st->owner_id_peek_thread == (uintptr_t)threadGetCurrent();
+#else
+	return pthread_equal(st->owner_id_peek_thread, pthread_self());
+#endif
+}
+
+static bool owner_id_path_affects(const char *path, const char *folder)
+{
+	if (!path || !*path || !folder || !*folder) return false;
+	size_t fl = strlen(folder), pl = strlen(path);
+	while (pl > 1 && path[pl - 1] == '/') pl--;
+	while (fl > 1 && folder[fl - 1] == '/') fl--;
+	if (pl == fl) return !strncasecmp(path, folder, fl);
+	if (pl > fl) return !strncasecmp(path, folder, fl) && path[fl] == '/';
+	return !strncasecmp(folder, path, pl) && folder[pl] == '/';
+}
+
+void bbg_owner_id_drop(void)
+{
+	if (!st) return;
+	lock(&st->owner_id_lock);
+	__atomic_add_fetch(&st->owner_id_writes, 1, __ATOMIC_RELEASE);
+	st->owner_id.valid = false;
+	st->owner_id.folder[0] = 0;
+	unlock(&st->owner_id_lock);
+}
+
+void bbg_owner_id_invalidate_path(const char *path)
+{
+	if (!st || !path || !*path) return;
+	lock(&st->owner_id_lock);
+	bool hit = (st->owner_id.valid && owner_id_path_affects(path, st->owner_id.folder)) ||
+		(st->owner_id_reading && owner_id_path_affects(path, st->owner_id_reading_folder));
+	if (hit) {
+		__atomic_add_fetch(&st->owner_id_writes, 1, __ATOMIC_RELEASE);
+		st->owner_id.valid = false;
+		st->owner_id.folder[0] = 0;
+	}
+	unlock(&st->owner_id_lock);
+}
+
+bool bbg_owner_id_peek_enter(void)
+{
+	if (!locks_init()) return false;
+	lock(&st->owner_id_lock);
+	bool ok = false;
+	if (!st->owner_id_peek_busy) {
+		st->owner_id_peek_busy = true;
+		st->owner_id_peek_depth = 1;
+#ifdef __3DS__
+		st->owner_id_peek_thread = (uintptr_t)threadGetCurrent();
+#else
+		st->owner_id_peek_thread = pthread_self();
+#endif
+		ok = true;
+	} else if (owner_id_peek_on_self_locked()) {
+		st->owner_id_peek_depth++;
+		ok = true;
+	}
+	unlock(&st->owner_id_lock);
+	return ok;
+}
+
+void bbg_owner_id_peek_leave(bool entered)
+{
+	if (!entered || !st) return;
+	lock(&st->owner_id_lock);
+	if (owner_id_peek_on_self_locked() && st->owner_id_peek_depth > 0) {
+		if (--st->owner_id_peek_depth == 0) st->owner_id_peek_busy = false;
+	}
+	unlock(&st->owner_id_lock);
+}
+
+int bbg_owner_id_read(const char *path, unsigned char out[BBG_STRONG_MAX], size_t *len_out)
+{
+	*len_out = 0;
+	if (!path || !out) return BBG_OWNER_ID_ERR;
+	if (safe_read_cancelled && safe_read_cancelled(NULL)) return BBG_OWNER_ID_ERR;
+	size_t plen = strlen(path);
+	static const char suf[] = "/" BBG_OWNER_RECORD;
+	const size_t slen = sizeof suf - 1;
+	bool cacheable = st && plen > slen && plen - slen < BBG_PATH && !strcmp(path + plen - slen, suf);
+	char folder[BBG_PATH];
+	uint32_t changes = 0, writes = 0;
+	if (cacheable) {
+		memcpy(folder, path, plen - slen);
+		folder[plen - slen] = 0;
+		changes = bbg_changes();
+		lock(&st->owner_id_lock);
+		if (!owner_id_peek_on_self_locked()) {
+			cacheable = false;
+		} else {
+			writes = __atomic_load_n(&st->owner_id_writes, __ATOMIC_ACQUIRE);
+			if (st->owner_id.valid && st->owner_id.changes == changes && st->owner_id.writes == writes &&
+			    !strcmp(st->owner_id.folder, folder)) {
+				memcpy(out, st->owner_id.bytes, st->owner_id.len);
+				*len_out = st->owner_id.len;
+				unlock(&st->owner_id_lock);
+				return BBG_OWNER_ID_OK;
+			}
+			st->owner_id_reading = true;
+			memcpy(st->owner_id_reading_folder, folder, plen - slen + 1);
+		}
+		unlock(&st->owner_id_lock);
+	}
+
+	bbfs_file *f = NULL;
+#ifdef __3DS__
+	extern void log_printf(const char *, ...);
+	u64 began = svcGetSystemTick();
+#endif
+	bbfs_rc rc = bbfs_open_read(path, &f);
+#ifdef __3DS__
+	int open_err = errno;
+	u64 elapsed = svcGetSystemTick() - began;
+	if (elapsed > SYSCLOCK_ARM11 / 20)
+		log_printf("import: slow safefile op=%s path=%s us=%lu errno=%d\n",
+			"fopen(p,mode)", path, (unsigned long)(elapsed / (SYSCLOCK_ARM11 / 1000000)), open_err);
+	errno = open_err;
+#endif
+	unsigned char buf[BBG_STRONG_MAX + 1];
+	size_t n = 0;
+	if (rc == BBFS_OK) {
+		while (n <= BBG_STRONG_MAX) {
+			size_t got = 0;
+			rc = bbfs_read(f, buf + n, sizeof buf - n, &got);
+			if (!got || rc != BBFS_OK) break;
+			n += got;
+		}
+		if (bbfs_close(f) != BBFS_OK && rc == BBFS_OK) rc = BBFS_ERR;
+	}
+	int res = rc == BBFS_ABSENT ? BBG_OWNER_ID_ABSENT : rc == BBFS_OK ? BBG_OWNER_ID_OK : BBG_OWNER_ID_ERR;
+	if (res == BBG_OWNER_ID_OK && (n == 0 || n > BBG_STRONG_MAX)) res = BBG_OWNER_ID_BAD;
+	if (res == BBG_OWNER_ID_OK) {
+		memcpy(out, buf, n);
+		*len_out = n;
+	}
+	if (cacheable) {
+		lock(&st->owner_id_lock);
+		if (res == BBG_OWNER_ID_OK && !(safe_read_cancelled && safe_read_cancelled(NULL)) &&
+		    changes == bbg_changes() && writes == __atomic_load_n(&st->owner_id_writes, __ATOMIC_ACQUIRE)) {
+			memcpy(st->owner_id.folder, folder, plen - slen + 1);
+			memcpy(st->owner_id.bytes, buf, n);
+			st->owner_id.len = n;
+			st->owner_id.changes = changes;
+			st->owner_id.writes = writes;
+			st->owner_id.valid = true;
+		}
+		st->owner_id_reading = false;
+		st->owner_id_reading_folder[0] = 0;
+		unlock(&st->owner_id_lock);
+	}
+	return res;
 }
 
 /* Choosing a vacant live name and committing the transaction that installs there is one step for every owner. The menu

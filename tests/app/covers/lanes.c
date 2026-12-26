@@ -590,6 +590,13 @@ static void check_ps1_shipped(void)
  unsigned asks = covers_attempts;
  covers_spine_offer(0, rom[0], 7, 70, 0);
  assert(!find_slot(0, 7) && covers_attempts == asks);
+ static const bb_shell_ops shell = {.setup_library_rows=true};
+ rows.shell = &shell;
+ assert(cover_game(0, &record) && record.system == &rows);
+ covers_spine_offer(0, rom[0], 7, 70, 0);
+ assert(find_slot(0, 7) && covers_attempts == asks);
+ covers_spine_invalidate();
+ rows.shell = NULL;
  rows.spine_art = &row_spine;
  lib_n = previous;
  snprintf(key[0], sizeof key[0], "gba/Game %02d", 0);

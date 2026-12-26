@@ -53,11 +53,13 @@ enum {
 #define R15_Z_TEXT        0.42f
 #define R15_BOX_CORE_W    60.0f
 #define R15_BOX_CORE_H    52.0f
-#define R15_ICON_TEX_STD  20.0f
-#define R15_ICON_TEX_COMPACT 16.0f
+#define R15_ICON_TEX_STD           26.0f
+#define R15_ICON_TEX_STD_NOLBL     32.0f
+#define R15_ICON_TEX_COMPACT       20.0f
+#define R15_ICON_TEX_COMPACT_NOLBL 26.0f
 #define R15_MARKER_CORE_W 224.0f
 #define R15_MARKER_CORE_H 24.0f
-#define R15_MARKER_ROW_DIV 23
+#define R15_MARKER_ROW_DIV 26
 #define R15_MARKER_ROW_Y_OFF 4.0f
 #define R15_MARKER_ROW_H_SUB 4.0f
 #define R15_ALPHA_FULL    255
@@ -110,8 +112,10 @@ enum {
 #define R15_AZ_GAP        1.0f
 #define R15_ALPHA_TAB_BG  70
 #define R15_BODY_TARGET_CAP 20.2f
-#define R15_ICON_STD      18.0f
-#define R15_ICON_COMPACT  14.0f
+#define R15_ICON_STD               22.0f
+#define R15_ICON_STD_NOLBL         28.0f
+#define R15_ICON_COMPACT           16.0f
+#define R15_ICON_COMPACT_NOLBL     22.0f
 #define R15_SCROLL_W      3.0f
 /* Connected bar (Hand-drawn button style): one outline per group, single dividers between cells. */
 #define R15_LINK_LINE     2.0f   /* outline and divider weight */
@@ -201,7 +205,11 @@ typedef struct {
 #define R15_TAG_LABEL_UP 9.0f
 #define R15_TAG_ICON_Y 18.0f
 #define R15_TAG_COMPACT_Y 12.0f
-#define R15_TAG_ICON_SIZE 14.0f
+#define R15_TAG_ICON_STD           24.0f
+#define R15_TAG_ICON_STD_NOLBL     30.0f
+#define R15_TAG_ICON_COMPACT       18.0f
+#define R15_TAG_ICON_COMPACT_NOLBL 24.0f
+#define R15_TAG_ICON_SIZE          R15_TAG_ICON_COMPACT
 #define R15_TAG_TEXT_PAD 8.0f
 static inline r15_rect r15_tag_rect(r15_rect rail, int slots, int index)
 {
@@ -263,15 +271,29 @@ enum {
 	R15_PP_PARTS = 4,
 	R15_PP_EDGE = 4,          /* the bar sits this far from the screen edge, the pad from the others */
 	R15_PP_BAR_W = 58,
-	R15_PP_FPS_INSET = 14,    /* from the outside screen edge, opposite the bar */
-	R15_PP_FPS_BASELINE = 225,
+	R15_PP_FPS_INSET = 10,    /* the counter: two lines ("60 FPS", "100% Speed") in the pad's foot beside the bar */
+	R15_PP_FPS_W = 78,
+	R15_PP_FPS_BASELINE = 208,
+	R15_PP_FPS_LINE = 20,
+	R15_PP_FPS_PIXELS = 30,
+	R15_PP_FPS_NUMBER_W = 42,
+	R15_PP_FPS_TAG_X = 45,    /* both tags start here, clear of "100%" */
+	R15_PP_FPS_TAG_W = R15_PP_FPS_W - R15_PP_FPS_TAG_X,
+	R15_PP_FPS_CHARS = 8,
+	R15_PP_NAME_INSET = 8,    /* the app's name in the pad's outer lower corner, on the counter's last line */
+	R15_PP_NAME_W = 100,
+	R15_PP_NAME_PIXELS = 22,
+	R15_PP_FPS_TOP = 0, R15_PP_FPS_FOOT = 1,   /* the counter's two lines */
+	R15_PP_FPS_TAG_PIXELS = 20,
 	R15_PP_PAD_X0 = 68,       /* the bar's edge + 6 */
 	R15_PP_PAD_X1 = 316,
 	R15_PP_WELL_R = 60,       /* the stick's circle: radius 54 + 6 clearance; touches inside it drive the stick */
 	R15_PP_CAP_R = 22,
 	R15_PP_CAP_TRAVEL = 35,   /* the cap's centre reaches the well's edge (60 - 22 - 3): full tilt */
 	R15_PP_MARK_DX = 72,      /* a corner's mark sits this far from the stick's centre (clear of the circle) */
-	R15_PP_MARK_DY = 67
+	R15_PP_MARK_DY = 67,
+	R15_PP_MARK_DY_FPS = 40,  /* the lower corners' marks move up to clear the counter */
+	R15_PP_MARK_W_FPS = 50    /* and there the stick's ring is beside them: a long name is set smaller */
 };
 
 typedef enum { R15_PP_PAD_NONE = 0, R15_PP_PAD_STICK = 1, R15_PP_PAD_TALL = 2 } r15_pp_pad;
@@ -289,6 +311,7 @@ typedef struct {
 typedef struct {
 	bool mirrored;            /* bar on the right edge */
 	bool labels;              /* the labels toggle (Customize > Button labels) */
+	bool counter;             /* the FPS counter stands in the pad's foot */
 	int ncells;
 	r15_pp_mark cells[R15_PP_CELLS_MAX];
 	r15_pp_pad pad;
@@ -315,6 +338,7 @@ bool r15_rect_contains(const r15_rect *r, float x, float y);
 void r15_frame_layout(const bb_theme_pack *pack, int rail_side_override,
                       int rail_labels_override, r15_frame_geo *out);
 void r15_frame_active(r15_frame_geo *out);
+void r15_search_icon(float x, float y, uint32_t ink);
 
 void r15_rail_layout(const r15_frame_geo *frame,
                      const r15_rail_action *actions, int action_count,

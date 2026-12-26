@@ -26,6 +26,7 @@ void gba_state_bios_clear(void);
 bool gba_state_bios_switch(gba_state_bios_verdict verdict);   /* after a successful load; false: not switched */
 void gba_state_bios_session(void);   /* a new game session: the dynarec's caches are new */
 void gba_state_bios_request(uint32_t choice);
+void gba_state_bios_request_file(const char *file);   /* where the choice's file is, relative to the BIOS folder; NULL: the usual one */
 bool gba_state_bios_launch_failed(void);
 uint32_t gba_state_bios_file_crc(void);   /* the currently loaded image, or zero for built-in */
 const char *gba_state_bios_continue_text(void);

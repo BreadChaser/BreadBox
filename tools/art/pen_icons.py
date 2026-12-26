@@ -3,7 +3,7 @@
 
 One stroke engine (one weight, pen-pressure swell, tapered open ends, a slight drift, the pen running a
 little past where a closed shape started) draws every icon, so the set reads as one hand.
-Writes assets/romfs/ui/icons/<name>.png (24 x 24, black ink, the shape in alpha; the app tints it).
+Writes assets/romfs/ui/icons/<name>.png (32 x 32, black ink, the shape in alpha; the app tints it).
 
   uv run -q --with pillow --with numpy python tools/art/pen_icons.py [OUT_DIR]
 """
@@ -16,7 +16,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 SIZE = 24
-SS = 8  # supersampling
+OUT_SIZE = 32
+SS = 8  # supersampling per output pixel
 
 PEN = dict(width=1.9, wobble=0.42, wobble_len=9, overlap=1.4, pressure=0.22)
 
@@ -97,6 +98,7 @@ def head(tip, back, size=4.2):
 # (points, closed) per stroke. File names are the app's (assets/romfs/ui/icons): slots = save, fav = cheats/star,
 # play = resume/continue, import = folder, share = play together.
 PEN_ICONS = {
+    "search": [(arcp(10, 10, 6.2, 0, 360, 40), False), ([(14.6, 14.6), (20.5, 20.5)], False)],
     "pause": [([(9, 5.5), (9.2, 18.5)], False), ([(15, 5.5), (14.8, 18.5)], False)],
     "notes": [([(15.5, 4), (20, 8.5), (10, 18.5), (5, 19.5), (6, 14)], True),
               ([(13, 6.5), (17.5, 11)], False), ([(11, 21), (19.5, 20.6)], False)],
@@ -138,23 +140,32 @@ PEN_ICONS = {
 
 
 def draw_icon(name):
-    """The icon as a 24 x 24 L mask."""
-    layer = Image.new("L", (SIZE * SS, SIZE * SS), 0)
+    """The icon as a 32 x 32 L mask sampled from the 24 x 24 logical grid."""
+    hi = OUT_SIZE * SS
+    scale = hi / SIZE
+    layer = Image.new("L", (hi, hi), 0)
     for j, (pts, closed) in enumerate(PEN_ICONS[name]):
         sd = seed_of(name, j)
         if len(pts) < 12:
             pts = jitter(pts, sd)
-        stroke(layer, pts, closed, sd, PEN["width"], SS)
-    return layer.resize((SIZE, SIZE), Image.Resampling.BOX)
+        stroke(layer, pts, closed, sd, PEN["width"], scale)
+    return layer.resize((OUT_SIZE, OUT_SIZE), Image.Resampling.BOX)
 
 
 def main():
+    if sys.argv[1:] == ["--search-mask"]:
+        mask = draw_icon("search").resize((18, 18), Image.Resampling.LANCZOS)
+        for y in range(18):
+            line = " ".join("{%d,%d,%d}," % (x, y, mask.getpixel((x,y))) for x in range(18) if mask.getpixel((x,y)) > 12)
+            if line:
+                print(line)
+        return
     root = Path(__file__).resolve().parents[2]
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else root / "assets/romfs/ui/icons"
     out.mkdir(parents=True, exist_ok=True)
     for name in PEN_ICONS:
         mask = draw_icon(name)
-        im = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+        im = Image.new("RGBA", (OUT_SIZE, OUT_SIZE), (0, 0, 0, 0))
         im.putalpha(mask)
         im.save(out / f"{name}.png", optimize=True)
 

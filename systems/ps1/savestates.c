@@ -27,6 +27,7 @@
 #include "statefile_disk.h"
 #ifdef __3DS__
 #include "bb_postcard_launch.h"
+#include "ingame_image.h"
 #endif
 #include "bb_pause.h"
 #include "app_input.h"
@@ -934,7 +935,16 @@ static BB_MENU_CODE backup_result continue_pick(backup_request *r,const states_t
 }
 int states_run(bool saving, const char *prefix, const char *title, int *slot, states_pick_t *pick)
 {
-	if(!saving && pick->page==STATES_PAGE_RING)return ps1_older(prefix,pick);
+#ifdef __3DS__
+	if (!bb_ingame_image_acquire()) return -1;
+#endif
+	if(!saving && pick->page==STATES_PAGE_RING) {
+		int r = ps1_older(prefix,pick);
+#ifdef __3DS__
+		bb_ingame_image_release_ref();
+#endif
+		return r;
+	}
 	static browser_t b;
  memset(&state_list,0,sizeof(state_list));
 	memset(&b, 0, sizeof(b));
@@ -1066,6 +1076,9 @@ int states_run(bool saving, const char *prefix, const char *title, int *slot, st
  if(slot_tossed>=0){slot_t *gone=&b.slot[slot_tossed];if(gone->tex_ok && gspHasGpuRight()){video_gpu_idle();C3D_TexDelete(&gone->tex);}memset(gone,0,sizeof(*gone));slot_tossed=-1;}
  pc_close(&slot_view);
 	release(&b);
+#ifdef __3DS__
+	bb_ingame_image_release_ref();
+#endif
 	return result;
 }
 
@@ -1090,6 +1103,9 @@ int states_resume_prompt(const char *prefix, const char *title, const char *note
 	r.note = note;
 	r.title = title;
 	if (!state_at_resume(prefix, STATE_AUTO, &r.saved)) return RESUME_NONE;
+#ifdef __3DS__
+	if (!bb_ingame_image_acquire()) return RESUME_BACK;
+#endif
 	r.older=ps1_older(prefix,NULL)>0;
 	u16 *px = malloc(TW * TH * 2);
 	thm_hdr_t h;
@@ -1120,6 +1136,9 @@ int states_resume_prompt(const char *prefix, const char *title, const char *note
 	else if (resume == RESUME_OLDER && aptMainLoop()) ui_page_navigate(PAGE_OLDER_OPEN);
 	else if (resume == RESUME_CONTINUE || resume == RESUME_START) ui_page_game_started();
 	bb_loading_pause(false);
+#ifdef __3DS__
+	bb_ingame_image_release_ref();
+#endif
 	return resume;
 }
 

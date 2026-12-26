@@ -67,6 +67,7 @@
 #include <errno.h>
 #include "../../core/plugins/gpulib/psx3d_frameskip.h"
 #include "../../core/plugins/gpu_pica/gpu_pica.h"
+#include "frame_pace_loop.h"
 #define SRM_CHECK_FRAMES 180
 #define DISPLAY_HZ 59.831        // 3DS LCD refresh rate   // look for memory card writes every ~3 seconds
 #define PACE_DEBT 3ULL            // frames of lateness the pacer keeps when far behind
@@ -86,6 +87,7 @@ static int  osd_n;
 static int  osd_frames;
 static bool osd_dirty;
 static double fps_target = 60.0;
+extern double ps1_frame_rate __attribute__((alias("fps_target")));   // steered to the LCD
 static float fps_measured, emu_ms, present_ms;
 static bool core_initialized;
 static bool has_audio;
@@ -1040,7 +1042,7 @@ enum { M_RESUME, M_UNDO, M_CLIP, M_SAVE, M_LOAD, M_DISC, M_CHEATS, M_SETTINGS, M
 // bb_pause.h: one card for every system); this list (the pinned list callback's) says the same. Its data stays
 // where it was: the frame loop addresses emu.c's statics through section anchors.
 static const char *const menu_names[] = {"Resume", "Undo", "Record test clip", "Save postcard", "Load postcard", "Swap disc",
-										 "Cheats", "Settings",	 "Reset game", "Quit game", "Fast forward", "Rewind"};
+										 "Cheats", "Settings",	 UI_RESTART_GAME, "Quit game", "Fast forward", "Rewind"};
 // the shared row an item is (BB_PAUSE_*: the row of that name on the shared card), -1 for the PS1's own rows
 // (disc, test clip, fast forward, rewind). A name lookup, not a table: emu.c gains no data.
 PSX3D_COLD_FN(menu_kind) static int menu_kind(int item)
@@ -1183,7 +1185,7 @@ static void menu_note(menu_t *m, const char *text)
 	snprintf(m->note, sizeof(m->note), "%s", text);
 	m->note_until = svcGetSystemTick() + 3ULL * SYSCLOCK_ARM11;
 }
-#define PAUSE_REWIND_STEPS 18   // about three seconds of game time: the history keeps six steps a second
+#define PAUSE_REWIND_STEPS 3   // about three seconds of game time
 static void continue_in_play(const char *prefix);
 static bool leave_unplayed(void);
 
@@ -1390,9 +1392,9 @@ PSX3D_COLD_FN(menu_run) static bool menu_run(int initial_screen)
 				if ((k & KEY_A) && settings_ui_run(true, NULL)) goto resume;   // Settings is the next page
 				break;
 			case M_RESET:
-				if ((k & KEY_A) && ui_confirm_destructive_action("Reset game?",
+				if ((k & KEY_A) && ui_confirm_destructive_action(UI_RESTART_GAME_ASK,
 						"Restart the game from the beginning. The game as it is now is kept in the backups.",
-						"A  Reset game", true)) {
+						UI_RESTART_GAME_ANSWER, true)) {
 					save_ref_t copy;
 					bool kept = safety_copy(HIST_RESET, NULL, &copy);
 					retro_reset();
@@ -1413,7 +1415,7 @@ PSX3D_COLD_FN(menu_run) static bool menu_run(int initial_screen)
 			case M_REWIND:
 				if (k & KEY_A) {
 					int steps = 0, step = 1;
-					while (steps < PAUSE_REWIND_STEPS && (step = rewind_step()) > 0)
+					while (steps < PAUSE_REWIND_STEPS && (step = rewind_step_direct()) > 0)
 						steps++;
 					log_printf("rewind: pause row, %d steps of %d, result %d\n", steps, PAUSE_REWIND_STEPS, step);
 					if (step < 0 && state_last_result == STATE_PARTLY) {
@@ -1951,7 +1953,7 @@ PSX3D_COLD_FN(explain_failure) static void explain_failure(const char *path)
 				"%s file but is not next to it. Copy it into the same folder.", name, ext ? ext + 1 : "disc list");
 	} else if (!library_is_ps1_image(path))
 		snprintf(load_error, sizeof(load_error), "Not a PlayStation disc\nThis looks like a disc of another "
-			"console. " APP_NAME " only plays PS1 games.");
+			"console. " APP_NAME " can only play PlayStation discs.");
 	else
 		snprintf(load_error, sizeof(load_error), "Could not start the game\nThe disc could not be read. It may "
 			"be damaged or in a format " APP_NAME " can't open. " APP_NAME " opens .cue + .bin, .chd, .pbp, .iso, .img, "
@@ -2219,7 +2221,7 @@ static bool run_game(const char *path, const char *save_name, const char *title)
 		bool ff = sw_ff || (!dev_batch_active() && input_fast_forward());
 		speed_icon = rewinding && rewind_active() ? -1 : ff ? 1 : 0;
 		if (rewinding && rewind_active()) {
-			// step back about 6 times a second of game time, shown at 20/s
+			// Poll every third loop. rewind_step paces the held key.
 			static int rw;
 			if (++rw >= 3) {
 				rw = 0;

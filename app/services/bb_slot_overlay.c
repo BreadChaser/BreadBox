@@ -109,6 +109,12 @@ static BB_MENU_CODE bbg_result slots_dispatch(bb_slot_request *request, const bb
 	return status == BB_OVERLAY_OK ? (bbg_result)value : BBG_UNKNOWN;
 }
 
+BB_MENU_CODE bool bb_picture_browse(const bb_slot_picker *picker, char path[BBG_PATH])
+{
+	bb_slot_request request = {.action = BB_SLOT_PICTURE, .picker = picker, .picture = path};
+	return slots_dispatch(&request, NULL) == BBG_OK && request.confirmed;
+}
+
 /* Recovery and play need no import adapters. */
 static BB_MENU_CODE bbg_result slots_call(bb_slot_request *request)
 {
@@ -153,7 +159,7 @@ static BB_MENU_CODE int prelaunch_job(const bbg_game *owner, const bbp_game *gam
 	return 1;
 }
 
-/* Just before a launch begins (menu thread, the overlay still loads): the slot this launch plays, verified through the
+/* Just before a launch begins, or with slot_after_open once the core has loaded the game (menu thread): the slot this launch plays, verified through the
  * system's own owner route (its Earlier saves operation) and kept in the launch's request (the route binds it). 0, or
  * why nothing starts (BBG_CHANGED: Home showed another slot). Nothing verified (a game without a folder yet, or a
  * system without that operation): the launch route decides as before. */

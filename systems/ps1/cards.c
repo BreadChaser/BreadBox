@@ -15,6 +15,8 @@
 #include "libretro.h"
 #include "app_paths.h"
 #include "app_log.h"
+#include "app_config.h"
+#include "audio_boost.h"
 #include "memory_cards.h"
 #include "emu.h"
 #include "bb_final.h"
@@ -32,6 +34,7 @@
 #include "bb_platform.h"
 #endif
 #include "ps1_pad.h"
+#include "ps1_disc_serial.h"
 #include "clip.h"
 #include "history.h"
 #include "ui_words.h"
@@ -114,14 +117,19 @@ static void card_session_copy(const card_hist_t *h, const void *data, size_t siz
 
 // The game is about to write a card with far fewer saves than the SD card
 // holds (formatted, or most saves deleted): pin the SD card's version.
-static void card_pin_if_emptied(const card_hist_t *h, const void *old, const void *now, size_t size)
+static bool card_pin_if_emptied(const card_hist_t *h, const void *old, const void *now, size_t size)
 {
 	int before = old ? card_saves(old, size) : 0, after = card_saves(now, size);
-	if (clip_replay_session || !before || !h->ext[0] || !(after == 0 || (before - after >= 2 && after * 2 <= before)))
-		return;
+	if (!before || !h->ext[0] || !(after == 0 || (before - after >= 2 && after * 2 <= before)))
+		return false;
 	log_printf("memory card %s%s: %d saves -> %d, pinned a copy\n", h->group, h->ext, before, after);
-	if (history_add(h->group, HIST_CARD_PIN, h->ext, old, size))
-		emu_osd_alert("The game emptied the memory card: a copy of the old card is in Backups");
+	return history_add(h->group, HIST_CARD_PIN, h->ext, old, size);
+}
+
+static void card_alerts(bool pinned, bool ok)
+{
+	if (pinned) emu_osd_alert("The game emptied the memory card: a copy of the old card is in Backups");
+	if (!ok) emu_osd_alert("Could not save the memory card. Is the SD card full?");
 }
 
 #define CARD_RETRY_MS (30 * 1000)   // a failed memory card write is tried again
@@ -171,18 +179,19 @@ static CARDS_COLD card_load_t card_load(const char *path, void *data, size_t siz
 }
 
 static CARDS_COLD bool card_write(const char *path, const void *data, const void *shadow, size_t size, const char *label,
-	card_hist_t *h)
+	card_hist_t *h, bool *deferred_pin)
 {
 	safe_format_t fmt = card_format(size);
-	card_pin_if_emptied(h, shadow, data, size);
-	if (safe_write(path, &fmt, data, true)) {
-		log_printf("saved %s %s\n", label, path);
-		return true;
-	}
-	log_printf("%s: could not write %s\n", label, path);
-	emu_osd_alert("Could not save the memory card. Is the SD card full?");
-	return false;
+	bool pinned = card_pin_if_emptied(h, shadow, data, size);
+	bool ok = safe_write(path, &fmt, data, true);
+	if (ok) log_printf("saved %s %s\n", label, path);
+	else log_printf("%s: could not write %s\n", label, path);
+	if (deferred_pin) *deferred_pin = pinned;
+	else card_alerts(pinned, ok);
+	return ok;
 }
+
+#include "card_play.inc"
 
 static bool size_of_path(const char *path)
 {
@@ -255,7 +264,9 @@ static CARDS_COLD bool srm_save(void)
 		return false;
 	if (srm_dirty && osGetTime() < srm_retry_at)
 		return false;
-	if (!card_write(srm_path, mem, srm_shadow, size, "memory card", &srm_hist)) {
+	if (capture_card(0, mem, 0, size, &srm_shadow, &srm_dirty, &srm_retry_at,
+		srm_path, "memory card", &srm_hist)) return false;
+	if (!card_write(srm_path, mem, srm_shadow, size, "memory card", &srm_hist, NULL)) {
 		srm_dirty = true;
 		srm_retry_at = osGetTime() + CARD_RETRY_MS;
 		return false;
@@ -363,10 +374,25 @@ static CARDS_COLD void core_card_open(int i)
 	snapshot_card(2u << i, &c->hist, can_snapshot ? c->shadow : NULL, bytes);
 }
 
+BB_MENU_DATA char card_disc_id[12] = "";
+/* The file of a card the core names. A "Per disc" card is called after the disc's ID ("SLUS-00402_1.mcd"). Where that
+ * ID was read wrong up to 0.9.6, the player's card has the wrong name: it is kept, so this version finds the card and
+ * an older one still does after it. A shared card ("pcsx-card1.mcd") has no "_". Takes snprintf's own arguments in its
+ * place: __wrap_LoadMcd sits among measured frame code and must keep its size. */
+static BB_MENU_CODE __attribute__((noipa)) int core_card_name(char *path, size_t cap, const char *format, const char *named)
+{
+	const char *leaf = strrchr(named, '/'), *port = leaf ? strchr(leaf, '_') : NULL;
+	if (card_disc_id[0] && port)
+		return snprintf(path, cap, "%.*s%s%s", (int)(leaf + 1 - named), named, card_disc_id, port);
+	return snprintf(path, cap, format, named);
+}
+
 __attribute__((optimize("Os"))) void __wrap_LoadMcd(int mcd, char *str)
 {
 	typeof(core_card[0]) *c = mcd == 1 || mcd == 2 ? &core_card[mcd - 1] : NULL;
 	if (c) {
+		cards_join_play();
+		reserve_card(mcd, 0);
 		free(c->shadow);free(c->image);
 		memset(c, 0, sizeof(*c));
 	}
@@ -374,7 +400,7 @@ __attribute__((optimize("Os"))) void __wrap_LoadMcd(int mcd, char *str)
 		__real_LoadMcd(mcd, str);
 		return;
 	}
-	snprintf(c->path, sizeof(c->path), "%s", str);
+	core_card_name(c->path, sizeof(c->path), "%s", str);
 	c->data = (u8 *)(mcd == 1 ? Mcd1Data : Mcd2Data);   // the core's empty card until loaded
 	card_hist_init(&c->hist, c->path);
 	c->on = true;
@@ -382,6 +408,7 @@ __attribute__((optimize("Os"))) void __wrap_LoadMcd(int mcd, char *str)
 		core_card_open(mcd - 1);
 	else
 		c->pending = c->locked = true;   // nothing is written to it before it is read (cards_begin)
+	if (c->shadow) reserve_card(mcd, CORE_CARD_SIZE + c->prefix);
 	str[0] = 0;               // the core's Config.McdN: memory only from now on
 	__real_LoadMcd(mcd, str); // still marks the card as inserted and new (an empty name leaves its data alone)
 }
@@ -399,9 +426,12 @@ static CARDS_COLD bool core_cards_save(bool now)
 			continue;
 		if (c->dirty && !now && osGetTime() < c->retry_at)
 			continue;
-  if(c->image)memcpy(c->image+c->prefix,c->data,CORE_CARD_SIZE);
-  size_t bytes=CORE_CARD_SIZE+c->prefix;
-		if (card_write(c->path,c->image?c->image:c->data,c->shadow,bytes,i?"memory card 2":"memory card 1",&c->hist)) {
+		size_t bytes = CORE_CARD_SIZE + c->prefix;
+		const char *label = i ? "memory card 2" : "memory card 1";
+		if (capture_card(i+1, c->data, c->prefix, bytes, &c->shadow, &c->dirty, &c->retry_at,
+			c->path, label, &c->hist)) continue;
+		if (c->image) memcpy(c->image + c->prefix, c->data, CORE_CARD_SIZE);
+		if (card_write(c->path, c->image ? c->image : c->data, c->shadow, bytes, label, &c->hist, NULL)) {
 			c->dirty = false;
 			if (c->shadow)
 				memcpy(c->shadow+c->prefix, c->data, CORE_CARD_SIZE);
@@ -433,6 +463,8 @@ static BB_MENU_CODE BB_COLD_SIZE void begin_card_history(void)
 
 CARDS_COLD void cards_begin(const char *srm)
 {
+	cards_join_play();
+	audio_boost_sync();
 	// The first call after emu.c plugs the pad into the same port:
 	// suppress automatic analog enable before the game reads it (ps1_pad.h).
 	ps1_pad_settle();
@@ -456,6 +488,10 @@ CARDS_COLD void cards_begin(const char *srm)
 	for (int i = 0; i < 2; i++)
 		if (core_card[i].pending)
 			core_card_open(i);
+	/* Both mandatory shadows must fit before any optional play copy. */
+	reserve_card(0, srm_shadow ? retro_get_memory_size(RETRO_MEMORY_SAVE_RAM) : 0);
+	for (int i = 0; i < 2; i++)
+		reserve_card(i+1, core_card[i].shadow ? CORE_CARD_SIZE + core_card[i].prefix : 0);
 }
 
 /* Snapshot the loaded card shadows only once the normal launch has been
@@ -495,6 +531,7 @@ card_trouble_t cards_trouble(char *label, size_t len)
 
 CARDS_COLD bool cards_retry(void)
 {
+	cards_join_play();
 	void *mem = retro_get_memory_data(RETRO_MEMORY_SAVE_RAM);
 	size_t size = retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
 	if (srm_trouble && mem && size) {
@@ -609,8 +646,31 @@ void cards_accept(void)
 
 bool cards_check(void)
 {
-	bool card = srm_save();
-	return core_cards_save(false) || card;
+	bool saved = false;
+#if defined(__3DS__) || defined(BB_CARD_PLAY_TEST)
+	u64 start = card_ticks();
+	if (active_batch) {
+		if (cards_play_pending()) return false;
+		saved = collect_cards();
+	}
+	capturing = true;
+#endif
+	saved |= srm_save();
+	saved |= core_cards_save(false);
+#if defined(__3DS__) || defined(BB_CARD_PLAY_TEST)
+	capturing = false;
+	if (active_batch) {
+		__atomic_store_n(&batch_done, false, __ATOMIC_RELAXED);
+		bool queued = bb_later_try(BB_JOB_STATE, run_cards, NULL);
+		capture_us = elapsed_us(start);
+		if (!queued) {
+			run_cards(NULL);
+			capture_us = elapsed_us(start);
+			saved |= collect_cards();
+		}
+	}
+#endif
+	return saved;
 }
 
 // leaving the game, sleep, HOME: every card now, failed writes included
@@ -636,6 +696,7 @@ static BB_MENU_CODE void cards_pause_write(void *unused)
 
 BB_MENU_CODE bool cards_pause_save_start(void)
 {
+	cards_join_play();
  __atomic_store_n(&pause_write_done,false,__ATOMIC_RELAXED);
  pause_write_active=bb_later_try(BB_JOB_STATE,cards_pause_write,NULL);
  return pause_write_active;
@@ -649,6 +710,7 @@ BB_MENU_CODE bool cards_pause_save_pending(void)
 
 card_write_result cards_save_now(void)
 {
+	cards_join_play();
 #ifdef __3DS__
  /* APT hooks run on the same thread as the pause card. Join the queued
   * write before touching either the live cards or the filesystem again. */
@@ -672,6 +734,7 @@ static BB_MENU_CODE void cards_close_write(void *result)
  * immutable newest bytes; the shared gate owns paths and retry/discard. */
 CARDS_COLD card_write_result cards_finalize(void)
 {
+	cards_join_play();
  card_write_result result;
 #if defined(__3DS__) || defined(BB_PS1_CARD_CLOSE_TEST)
  /* The stopped core still owns its card memory while the close worker writes.
@@ -700,8 +763,18 @@ CARDS_COLD card_write_result cards_finalize(void)
  return result;
 }
 
+/* The game is over, and with it the disc: the next one starts with no ID of another. In cards_join_play's place in
+ * cards_end, which must keep its size (measured code lies behind it). */
+static BB_MENU_CODE __attribute__((noipa)) void end_disc(void)
+{
+	saveid_disc_id[0] = card_disc_id[0] = 0;
+	cards_join_play();
+}
+
 BB_COLD_SIZE void cards_end(void)
 {
+	end_disc();
+	for (int i = 0; i < 3; i++) reserve_card(i, 0);
 	cards_open = false;
 #if BB_PS1_FOLDERS
 	ps1_progress_clear();
@@ -820,6 +893,7 @@ BB_MENU_CODE CARDS_COLD int cards_copy_saves(card_copy_t *row)
 // restarts the game (games keep their own view of the card's directory).
 CARDS_COLD card_restore_result cards_put_back(const hist_entry_t *e)
 {
+	cards_join_play();
 	card_restore_result result = CARD_RESTORE_REFUSED;
 	struct {
 		const char *path, *label;

@@ -219,6 +219,110 @@ static void check_clipped_bitmap_spans()
 
 #include "seeded_bitmap_frames.inc"
 
+static void check_mode4_noop_and_direct_blit()
+{
+  for (unsigned i = 0; i < 512; ++i)
+    palette_ram_converted[i] = convert_palette((0x1357 + i * 251) & 32767);
+  // Fill both Mode 4 pages with distinct indices 0..255 across all 4 byte lanes.
+  for (unsigned y = 0; y < 160; ++y) {
+    for (unsigned x = 0; x < 240; ++x) {
+      vram[y * 240 + x] = (u8)((x + y * 7) & 255);
+      vram[0xa000 + y * 240 + x] = (u8)(((255 - x) + y * 13) & 255);
+    }
+  }
+  // Ensure explicit index-0 pixels appear in every byte lane (0, 1, 2, 3) on row 4.
+  vram[4 * 240 + 4] = 0;
+  vram[4 * 240 + 9] = 0;
+  vram[4 * 240 + 14] = 0;
+  vram[4 * 240 + 19] = 0;
+  memset(vram + 0x14000, 0x35, 0x200);
+
+  for (unsigned i = 0; i < 128; ++i)
+    oam_ram[i * 4] = 0x0200;
+  // Priority 0 opaque OBJ (above BG2 when BG2 prio >= 1) and priority 3 opaque OBJ
+  // (below BG2 when BG2 prio <= 2), plus a priority 1 semitransparent OBJ.
+  oam_ram[0] = 0x0004; oam_ram[1] = 12; oam_ram[2] = 0x0200;  // prio 0, opaque
+  oam_ram[4] = 0x0004; oam_ram[5] = 4;  oam_ram[6] = 0x0e00;  // prio 3, opaque (under BG2!)
+  oam_ram[8] = 0x0404; oam_ram[9] = 28; oam_ram[10] = 0x0600; // prio 1, semitransparent
+
+  write_ioreg(REG_BLDALPHA, 0x0b09);
+  write_ioreg(REG_WIN0V, 0x0020);
+  write_ioreg(REG_BG2PA, 256);
+  write_ioreg(REG_BG2PC, 0);
+  write_ioreg(REG_VCOUNT, 4);
+  order_obj(4);
+
+  // Test no-op and active BLDCNT/BLDY combinations, both pages, BG2 prio 0..3
+  // (including OBJ below BG2!), aligned/unaligned windows, and odd/negative scroll.
+  const unsigned bldcnts[] = {
+    0x0000, // effect 0, no target 2 (even with semitransparent OBJ -> no-op!)
+    0x3f40, // Star X: effect 1, zero target 1 -> no-op
+    0x0054, // effect 1, target 1 set, zero target 2 -> no-op
+    0x0060, // effect 1, ONLY backdrop target 1 -> no-op
+    0x3460, // effect 1, ONLY backdrop target 1 + all target 2 -> still no-op!
+    0x3444, // effect 1, BG2 target 1 + target 2 -> active
+    0x3450, // effect 1, OBJ target 1 + target 2 -> active
+    0x0400, // effect 0 + target 2 BG2 -> active for translucent OBJ
+    0x0080, // effect 2, zero target 1 -> no-op
+    0x00a0, // effect 2, backdrop target 1 -> active when BLDY != 0
+    0x0084, // effect 2, BG2 target 1 -> active when BLDY != 0
+    0x00d4, // effect 3, BG2+OBJ target 1 -> active when BLDY != 0
+  };
+  const unsigned winhs[] = {0x00f0, 0x01ef, 0x03e5, 0x0518, 0x0217};
+  const s32 refxs[] = {0, 256, -4 * 256, 40 * 256};
+
+  for (unsigned page : {0u, 0x10u}) {
+    for (unsigned bgprio : {0u, 2u, 3u}) {
+      write_ioreg(REG_BG2CNT, bgprio);
+      for (unsigned mosaic : {0u, 0x22u}) {
+        write_ioreg(REG_MOSAIC, mosaic);
+        if (mosaic)
+          write_ioreg(REG_BG2CNT, bgprio | 0x40u);
+        for (unsigned bldy : {0u, 9u}) {
+          write_ioreg(REG_BLDY, bldy);
+          for (unsigned bldcnt : bldcnts) {
+            write_ioreg(REG_BLDCNT, bldcnt);
+            for (unsigned winh : winhs) {
+              write_ioreg(REG_WIN0H, winh);
+              write_ioreg(REG_WININ, 0x34);
+              write_ioreg(REG_WINOUT, 0x24);
+              for (s32 refx : refxs) {
+                affine_reference_x[0] = refx;
+                affine_reference_y[0] = 4 * 256;
+                write_ioreg(REG_DISPCNT, 4u | page | 0x3400u);
+                check_bitmap_row();
+                write_ioreg(REG_DISPCNT, 4u | page | 0x1400u);
+                check_bitmap_row();
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  // Out-of-bounds Y (py >= 160) must leave backdrop + OBJ intact.
+  write_ioreg(REG_BG2CNT, 0);
+  write_ioreg(REG_MOSAIC, 0);
+  write_ioreg(REG_BLDCNT, 0x3f40);
+  write_ioreg(REG_DISPCNT, 4u | 0x1400u);
+  affine_reference_x[0] = 0;
+  affine_reference_y[0] = 160 * 256;
+  check_bitmap_row();
+  // Mode 3 & Mode 5 no-op BLDCNT must still match stock exactly.
+  for (unsigned m : {3u, 5u}) {
+    order_obj(m);
+    affine_reference_y[0] = 4 * 256;
+    write_ioreg(REG_DISPCNT, m | 0x1400u);
+    for (unsigned bldcnt : {0x3f40u, 0x0080u, 0x0084u, 0x3444u}) {
+      write_ioreg(REG_BLDCNT, bldcnt);
+      write_ioreg(REG_BLDY, 0);
+      check_bitmap_row();
+      write_ioreg(REG_BLDY, 7);
+      check_bitmap_row();
+    }
+  }
+}
+
 int main() {
  for(unsigned c=0;c<32768;c++)for(unsigned y=0;y<=16;y++)for(bool up:{false,true})
   assert(effect_brightness(convert_palette(c),y,up)==bright(convert_palette(c),y,up));
@@ -240,5 +344,6 @@ int main() {
  check_spans();
  check_clipped_bitmap_spans();
  check_seeded_bitmap_frames();
+ check_mode4_noop_and_direct_blit();
  puts("PASS bitmap effects: Mode 3–5 span dispatch, all 32768 colours x 17 coefficients x brighten/darken, direct flags/stack/opaque zero, indexed transparency, mosaic, affine and clipped bitmap spans");
 }

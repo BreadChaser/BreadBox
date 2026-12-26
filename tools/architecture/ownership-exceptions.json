@@ -207,8 +207,8 @@
     ]
    }
   },
-  "app/ui/room_walls.c": {
-   "reason": "room corkboard reads PS1 state thumbnails (P3TH) by savestates.c file names; should ask the save service for the card picture (room/pause follow-up, step 2/3)",
+  "app/ui/room_walls_scan.c": {
+   "reason": "room corkboard scan reads PS1 state thumbnails (P3TH) by savestates.c file names; should ask the save service for the card picture (room/pause follow-up, step 2/3)",
    "approved": {
     "ps1-state-policy": [
      "ok = fread(hd, 1, 12, f) == 12 && !memcmp(hd, \"P3TH\", 4);",

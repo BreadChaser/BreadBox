@@ -137,6 +137,24 @@ static inline unsigned stepLfsr(unsigned const reg, unsigned const feedbackMask)
 	return ((reg >> 1) & ~feedbackMask) | ((0u - bit) & feedbackMask);
 }
 
+// In long mode the next eight output bits are already in the register.
+// Count low bits (high output), weighting the partial first and last
+// periods at a block boundary. None of the new feedback bits can reach
+// the output within this block, so all taps can advance together.
+template<unsigned Period>
+static inline unsigned long longModeBlock(unsigned &reg, unsigned long first) {
+	static unsigned const steps = block_cycles / Period;
+	static unsigned const mask = (1u << steps) - 1;
+	unsigned bits = ~reg & mask;
+	bits -= (bits >> 1) & 0x55;
+	bits = (bits & 0x33) + ((bits >> 2) & 0x33);
+	unsigned const count = (bits + (bits >> 4)) & 15;
+	unsigned long const high = count * Period - (reg & 1 ? 0 : Period - first)
+	                         + ((reg >> steps) & 1 ? 0 : Period - first);
+	reg = (reg >> steps) | (((reg ^ (reg >> 1)) & mask) << (15 - steps));
+	return high;
+}
+
 uint_least32_t *Channel4::Lfsr::renderBinned(uint_least32_t *buf, unsigned long const outBase, long const vHigh,
 		unsigned long const until, unsigned long &clock, unsigned long &previous, BlockAverage &average) {
 	if (counter_ > until)
@@ -155,6 +173,13 @@ uint_least32_t *Channel4::Lfsr::renderBinned(uint_least32_t *buf, unsigned long 
 	while (t < last) {
 		unsigned long const binEnd = std::min((binStart | (block_cycles - 1)) + 1, last);
 		unsigned long high = 0;
+#ifndef BB_GB_NOISE_SCALAR
+		if (feedbackMask == 0x4000 && binEnd - t == block_cycles && next > t && next - t <= period) {
+			high = period == 4 ? longModeBlock<4>(reg, next - t) : longModeBlock<8>(reg, next - t);
+			t = binEnd;
+			next += block_cycles;
+		}
+#endif
 		while (t < binEnd) {
 			unsigned long const segEnd = std::min(next, binEnd);
 			if (~reg & 1)

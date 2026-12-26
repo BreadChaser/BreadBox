@@ -101,6 +101,8 @@ void bb_platform_drop(void){}
 void bb_platform_restore_menu(void){index_stopping=false;}
 #define RELEASE(name) void name(void){releases++;}
 RELEASE(bb_last_picture_release)
+bool bb_shelf_back_poll(const char *game,uint8_t **pixels,int *w,int *h)
+{assert(!game && !pixels && !w && !h);return false;}
 void bb_index_stop_request(void)
 {
  if(import_live || update_live || covers_busy_workers || writer_blocked)index_stop_while_busy++;
@@ -127,6 +129,8 @@ RELEASE(ui_mark_release)
 RELEASE(room_scene_release)
 RELEASE(room_hands_release)
 RELEASE(room_scene_tv_maps_release)
+void bb_home_image_release(void){bb_whatsnew_exit();releases++;}
+RELEASE(bb_ingame_image_release)
 bool home_release_cache(void){releases++;return true;}
 void bb_mem_probe(const char *s,const bb_system_t *sys){(void)s;(void)sys;}
 void room_pace_return_start(void){}
@@ -189,9 +193,14 @@ void bb_launch_wait_frame(const char *what, unsigned waited_ms)
  wait_frames++;
  svcSleepThread(10000000);
 }
+static bool queue_full;
+static bool try_later(bb_later_kind kind,void (*fn)(void *),void *arg){return !queue_full && bb_later_try(kind,fn,arg);}
+#define BB_CART_WAIT_TEST
+#define bb_later_try try_later
 #define launch_error wait_error
 #include "../../../platform/3ds/bb_launch_wait.c"
 #undef launch_error
+#undef bb_later_try
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
 static const bbm_resync_policy *installed_policy;
 void bbm_set_launch_resync_policy(const bbm_resync_policy *policy){installed_policy=policy;}
@@ -207,6 +216,36 @@ bool bbp_publish_game_folder(char *out,size_t cap,const bbp_folder_owner *owner)
  return snprintf(out,cap,"published")<(int)cap;
 }
 static void note_launch_folder(void *out){*(bool *)out=true;}
+static bool slow_identity(void *arg,bb_cart_cancel cancel,void *ctx)
+{
+ assert(!pthread_equal(pthread_self(),*(pthread_t *)arg));
+ while(!cancel(ctx))sched_yield();
+ return false;
+}
+
+static bool same_thread_identity(void *arg,bb_cart_cancel cancel,void *ctx)
+{
+ (void)cancel;(void)ctx;
+ return pthread_equal(pthread_self(),*(pthread_t *)arg);
+}
+
+static void cancel_identity(void)
+{
+ pthread_t menu=pthread_self();
+ folder_cancel_on_draw=true;
+ __atomic_store_n(&folder_frames,0,__ATOMIC_RELEASE);
+ assert(!bb_cart_identity_wait(slow_identity,&menu,NULL,NULL));
+ queue_full=true;
+ assert(bb_cart_identity_wait(same_thread_identity,&menu,NULL,NULL));
+ queue_full=false;
+ assert(__atomic_load_n(&folder_frames,__ATOMIC_ACQUIRE)>0);
+ bb_save_settle();
+ folder_cancel_on_draw=false;
+ keys_down=0;
+ __atomic_store_n(&folder_frames,0,__ATOMIC_RELEASE);
+ puts("launch: a cold cartridge identity runs on the worker and Back stops its read");
+}
+
 static void empty_folder_wait(void)
 {
  bbp_folder_owner owner={0};
@@ -241,6 +280,7 @@ static void first_move_wait_cancel(void)
  closing=true;assert(installed_policy->cancel(installed_policy->ctx));closing=false;
  assert(!installed_policy->cancel(installed_policy->ctx));
  puts("launch: a comparison worker's wait is canceled by B, HOME, closing and a lost GPU, as the drain is");
+ cancel_identity();
  empty_folder_wait();
 }
 #endif

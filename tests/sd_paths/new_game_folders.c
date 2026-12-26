@@ -191,10 +191,12 @@ static void game_paths(void)
 }
 
 static bool fail_listing;
+static ino_t fail_dir_inode;
 struct dirent *__real_readdir(DIR *);
 struct dirent *__wrap_readdir(DIR *dir)
 {
-	if (fail_listing) {
+	struct stat info;
+	if (fail_listing || (fail_dir_inode && !fstat(dirfd(dir), &info) && info.st_ino == fail_dir_inode)) {
 		errno = EIO;
 		return NULL;
 	}
@@ -238,7 +240,7 @@ static void cartridge_records(void)
 	for (unsigned marker = 0; marker <= BBP_OWNER_MARKER_BYTES; marker += BBP_OWNER_MARKER_BYTES) {
 		bbp_cartridge_owner owner = {marker ? (const void *)&expected : expected.id, marker};
 		size_t bytes = marker + sizeof saved.id + sizeof saved.crc;
-		assert(bbp_verify_cartridge_owner(path, &owner) == BBP_OWNER_UNREADABLE);
+		assert(bbp_verify_cartridge_owner(path, &owner) == BBP_OWNER_MISSING);
 		saved = expected;
 		unsigned char *first = marker ? (unsigned char *)&saved : saved.id;
 		write_cartridge_record(path, first, bytes);
@@ -568,6 +570,67 @@ static void folder_publication(void)
 	}
 }
 
+static const char *late_progress;
+static int publish_with_late_progress(char *out, size_t cap, const bbp_folder_owner *owner)
+{
+	owner_file(late_progress, "kept at publication");
+	return bbp_publish_game_folder(out, cap, owner);
+}
+
+static void ownerless_cartridge_tree(const char *system, unsigned seed)
+{
+	struct {
+		unsigned char digest[BBP_OWNER_ID_BYTES];
+		uint32_t crc;
+	} record = {{seed}, 0}, foreign = {{seed + 1}, 0};
+	record.crc = crc32(0, record.digest, sizeof record.digest);
+	foreign.crc = crc32(0, foreign.digest, sizeof foreign.digest);
+	bbp_cartridge_owner cartridge = {&record, 0};
+	bbp_folder_owner owner = {
+		.system_folder = system, .title = "Original title", .tag = "Ownerless",
+		.owner_record = &record, .owner_bytes = sizeof record,
+		.verify = bbp_verify_cartridge_owner, .context = &cartridge,
+	};
+	char root[512], out[512], slot[600], nested[620], file[660], id[600], parent[512];
+	assert(bbp_game_folder_path(root, sizeof root, system, "Renamed folder", owner.tag));
+	snprintf(parent, sizeof parent, "%s/%s", BB_PROGRESS_ROOT, system);
+	assert(!test_mkdir(parent, 0700) || errno == EEXIST);
+	assert(!test_mkdir(root, 0700));
+	snprintf(slot, sizeof slot, "%s/Slot 1", root);
+	snprintf(nested, sizeof nested, "%s/Deeper", slot);
+	assert(!test_mkdir(slot, 0700) && !test_mkdir(nested, 0700));
+	snprintf(file, sizeof file, "%s/Unknown file", nested);
+	snprintf(id, sizeof id, "%s/game.id", root);
+	legacy_proof proof = {.result = BBP_LEGACY_CLEAR};
+
+	assert(bbp_route_game_folder(out, sizeof out, &owner, verify_legacy, &proof, false) == BBP_ROUTE_LEGACY);
+	assert(!access(nested, F_OK) && access(id, F_OK));
+	owner_file(file, "keep this file");
+	assert(bbp_route_game_folder(out, sizeof out, &owner, verify_legacy, &proof, true) == BBP_ROUTE_BLOCKED);
+	assert(safe_verify(file, "keep this file", 14) && access(id, F_OK));
+	assert(!unlink(file));
+	struct stat info;
+	assert(!stat(nested, &info));
+	fail_dir_inode = info.st_ino;
+	assert(bbp_route_game_folder(out, sizeof out, &owner, verify_legacy, &proof, true) == BBP_ROUTE_BLOCKED);
+	fail_dir_inode = 0;
+	assert(!access(nested, F_OK) && access(id, F_OK));
+	late_progress = file;
+	owner.launch_publish = publish_with_late_progress;
+	assert(bbp_route_game_folder(out, sizeof out, &owner, verify_legacy, &proof, true) == BBP_ROUTE_BLOCKED);
+	assert(safe_verify(file, "kept at publication", 19) && access(id, F_OK));
+	assert(!unlink(file));
+	owner.launch_publish = NULL;
+	assert(bbp_route_game_folder(out, sizeof out, &owner, verify_legacy, &proof, true) == BBP_ROUTE_NEW);
+	assert(!strcmp(out, root) && safe_verify(id, &record, sizeof record));
+	bbp_session_end();
+
+	write_cartridge_record(id, (const unsigned char *)&foreign, sizeof foreign);
+	assert(bbp_route_game_folder(out, sizeof out, &owner, verify_legacy, &proof, true) == BBP_ROUTE_NEW);
+	assert(strcmp(out, root) && safe_verify(id, &foreign, sizeof foreign));
+	bbp_session_end();
+}
+
 void log_printf(const char *fmt, ...) { (void)fmt; }   /* the route logs a launch whose first move did not happen */
 
 int main(void)
@@ -595,6 +658,9 @@ int main(void)
 	directory_listing();
 	cartridge_records();
 	folder_publication();
+	ownerless_cartridge_tree("Game Boy Advance", 10);
+	ownerless_cartridge_tree("Game Boy", 20);
+	ownerless_cartridge_tree("Nintendo Entertainment System", 30);
 	canceled_folder_launch();
 	folder_lookup();
 	legacy_progress();

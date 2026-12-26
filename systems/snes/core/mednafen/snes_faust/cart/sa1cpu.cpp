@@ -85,6 +85,8 @@ INLINE uint8 Core65816::OpRead(uint32 addr)
 }
 
 static Core65816 core;
+#define BB_CPU65816_IO_CYCLES 2
+#define BB_CPU65816_VECTOR_PULL_PTR(c) (&(c)->VectorPull)
 #include "../cpu_hlif.inc"
 }
 }

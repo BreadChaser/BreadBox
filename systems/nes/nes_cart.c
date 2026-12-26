@@ -34,7 +34,7 @@ extern const bb_resident_imports *mod_imports(void);
 #define CART_READ local_read
 BB_MENU_OBJECT;
 #endif
-#include "nes_list_key.h"
+#include "cart_list_key.h"
 #if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
 #define OWNER_ARG , bb_nes_owner *owner
 #define OWNER_PASS , owner
@@ -212,7 +212,7 @@ bool CART_READ(const bb_nes_cart_io *io, const char *path, bb_content_id *id, bb
                              read_raw(io, path, id, legacy, rom, size OWNER_PASS, cancel, arg));
  if(ok && entry) {
   if(!archive) title_from_file(path, entry->title, sizeof(entry->title));
-  bb_nes_list_key(entry, path);
+  bb_cart_list_key(entry, path, "NES-LIST-%016llX");
  }
  if(!ok && rom) {
   free(*rom);
@@ -233,7 +233,7 @@ bb_probe_result CART_PROBE(const bb_nes_cart_io *io, const bb_probe_input *in, b
    return BB_PROBE_NO;
   title_from_file(in->name, out->title, sizeof(out->title));
  }
- bb_nes_list_key(out, in->path ? in->path : in->name);
+ bb_cart_list_key(out, in->path ? in->path : in->name, "NES-LIST-%016llX");
  return BB_PROBE_YES;
 }
 
@@ -289,12 +289,57 @@ bb_probe_result bb_nes_probe(const bb_probe_input *in, bb_entry *out)
  return CART_PROBE(&cart_io,in,out);
 }
 
+#include "../common/cart_identity.h"
+
+typedef struct {
+ bb_content_id id,legacy;
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ bb_nes_owner owner;
+ unsigned char header[BB_NES_HEADER_BYTES];
+#endif
+} nes_identity;
+
+typedef struct {const char *path; nes_identity *result;} nes_request;
+
+static BB_MENU_CODE bool nes_compute(void *data,bb_cart_cancel cancel,void *arg)
+{
+ nes_request *request=data;
+ nes_identity *r=request->result;
+ bb_nes_cart_io io=cart_io;
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ io.import_header=r->header;
+ return CART_READ(&io,request->path,&r->id,&r->legacy,NULL,NULL,NULL,&r->owner,cancel,arg);
+#else
+ return CART_READ(&io,request->path,&r->id,&r->legacy,NULL,NULL,NULL,cancel,arg);
+#endif
+}
+
+static BB_MENU_CODE bool nes_cached(const char *path,bb_content_id *id,bb_content_id *legacy,
+                                    void *owner,unsigned char *header,bb_cart_cancel cancel,void *arg)
+{
+ static cart_cache cache BB_MENU_BSS;
+ nes_identity result;
+ nes_request request={path,&result};
+ if(!cart_identity(&cache,path,false,&result,sizeof result,nes_compute,&request,cancel,arg))return false;
+ if(id)*id=result.id;
+ if(legacy)*legacy=result.legacy;
+#if defined(BB_NEW_GAME_FOLDERS) && BB_NEW_GAME_FOLDERS
+ if(owner)*(bb_nes_owner *)owner=result.owner;
+ if(header)memcpy(header,result.header,sizeof result.header);
+#else
+ (void)owner;(void)header;
+#endif
+ return true;
+}
+
 bool bb_nes_cart_read(const char *path, bb_content_id *id, bb_content_id *legacy, bb_entry *entry,
                       void **rom, size_t *size, bool (*cancel)(void *), void *arg)
 {
 #ifdef BB_USE_RESIDENT_MODULE
  if(!cart_api())return false;
 #endif
+ if(!rom && !entry && (id || legacy) && cart_zip_ext(path,".zip"))
+  return nes_cached(path,id,legacy,NULL,NULL,cancel,arg);
  return CART_READ(&cart_io,path,id,legacy,entry,rom,size OWNER_NONE,cancel,arg);
 }
 
@@ -305,6 +350,7 @@ BB_MENU_CODE bool bb_nes_import_header(const char *path, unsigned char *header)
 #ifdef BB_USE_RESIDENT_MODULE
  if(!cart_api())return false;
 #endif
+ if(cart_zip_ext(path,".zip"))return nes_cached(path,NULL,NULL,NULL,header,NULL,NULL);
  bb_nes_cart_io io = cart_io;
  io.import_header = header;
  bb_content_id id;
@@ -317,6 +363,8 @@ bool bb_nes_cart_read_owned(const char *path, bb_content_id *id, bb_content_id *
 #ifdef BB_USE_RESIDENT_MODULE
  if(!cart_api())return false;
 #endif
+ if(!rom && !entry && cart_zip_ext(path,".zip"))
+  return nes_cached(path,id,legacy,owner,NULL,cancel,arg);
  return CART_READ(&cart_io,path,id,legacy,entry,rom,size,owner,cancel,arg);
 }
 #endif

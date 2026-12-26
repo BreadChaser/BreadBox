@@ -5,7 +5,8 @@ import sys
 
 rom = bytearray(0x8000)
 rom[0x100:0x104] = bytes.fromhex('00 c3 50 01')
-rom[0x134:0x13f] = b'BB PAL LINES'
+title = b'BB PAL LINES'
+rom[0x134:0x134 + len(title)] = title
 rom[0x143] = 0xc0
 rom[0x14d] = (-sum(rom[0x134:0x14d]) - 25) & 255
 
@@ -33,4 +34,5 @@ leave = len(code); emit('f0 41 e6 03'); jr_back(0x28, leave)
 target = 0x150 + main
 code.extend((0xc3, target & 255, target >> 8))
 rom[0x150:0x150 + len(code)] = code
+assert len(rom) == 0x8000, 'the cartridge loader requires two complete 16 KiB banks'
 Path(sys.argv[1]).write_bytes(rom)

@@ -368,8 +368,8 @@ void r15_home_draw_live(const r15_home_live_state *st)
 	v.has_continue = st->has_continue;
 	v.active_slot = (st->home_slot >= 1 && st->home_slot <= R15_SLOT_PILL_COUNT) ? st->home_slot : 1;
 	v.heading = "BreadBox";
-	ui_format_games(total_buf, sizeof(total_buf), bb_system_total());
-	v.right_meta = NULL;
+	ui_format_games(total_buf, sizeof(total_buf), bb_system_total_shown());
+	v.right_meta = bb_app_version_tag();
 	bool wifi_on = osGetWifiStrength() > 0;
 	home_clean_title(st->cont_title ? st->cont_title : "", title_buf, sizeof(title_buf));
 

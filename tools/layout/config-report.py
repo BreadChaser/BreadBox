@@ -22,7 +22,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from compare import TOOLS, load, nearest, one, word
+from compare import TOOLS, load, nearest, word
 
 PAGE = 0x1000
 # Code ranges whose words decide the PlayStation and GBA speed (start symbol, end symbol).
@@ -155,6 +155,7 @@ def explain(off, on, lo, hi, gaps, strings=None, functions=frozenset()):
         o = w & 0xffffff
         return at + 8 + 4 * (o - (1 << 24) if o & 0x800000 else o)
     relocated = lambda kind, at: at in off['relocs'][kind] and at in on['relocs'][kind]
+    unsized = lambda x, y: off['exact'].get(x, set()) & on['exact'].get(y, set()) - set(off['linker']) - set(on['linker'])
     why, examples = Counter(), []
     for at in range(lo, hi, 4):
         a, b = word(off, at), word(on, at)
@@ -170,6 +171,9 @@ def explain(off, on, lo, hi, gaps, strings=None, functions=frozenset()):
         elif (a >> 25) & 7 == 5 and a >> 24 == b >> 24 and relocated('call', at) and inside(off, target(a, at)) and \
                 inside(off, target(a, at)) == inside(on, target(b, at)):
             why['call to moved ' + inside(off, target(a, at))[0]] += 1
+        elif (a >> 25) & 7 == 5 and a >> 24 == b >> 24 and relocated('call', at) and not inside(off, target(a, at)) and \
+                not inside(on, target(b, at)) and unsized(target(a, at), target(b, at)):   # assembly without a size: its start only
+            why['call to moved ' + min(unsized(target(a, at), target(b, at)))] += 1
         elif not relocated('pointer', at):
             why['unexplained'] += 1
             if len(examples) < 5:
@@ -221,8 +225,8 @@ def report(off_path, on_path, label, maps=None):
     off['extent'], on['extent'] = extents(off_path), extents(on_path)
     off['relocs'], on['relocs'] = relocations(off_path), relocations(on_path)
     for what, lo_name, hi_name in CODE:
-        lo, hi = one(off, lo_name), one(off, hi_name)
-        if lo is None or hi is None or (one(on, lo_name), one(on, hi_name)) != (lo, hi):
+        lo, hi = address(off, lo_name), address(off, hi_name)
+        if lo is None or hi is None or (address(on, lo_name), address(on, hi_name)) != (lo, hi):
             lines.append(f'{what}: range moved or missing ({lo_name}..{hi_name})')
             clean = False
             continue

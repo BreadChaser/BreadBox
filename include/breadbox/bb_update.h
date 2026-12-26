@@ -4,7 +4,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdatomic.h>
-enum { BB_UPDATE_NOTES_ROW=2, BB_UPDATE_ROWS=3 };
+enum {
+ BB_UPDATE_NOTES_ROW=2,
+ BB_UPDATE_ROWS=3,
+ BB_UPDATE_NOTE_MAX=24,
+ BB_UPDATE_NOTE_LINE_LEN=64,
+ BB_UPDATE_NOTES_BYTES_MAX=16384
+};
 #define BB_UPDATE_TITLE UINT64_C(0x000400000B0B0B00)
 #define BB_UPDATE_MAX (64u*1024u*1024u)
 typedef struct {
@@ -22,6 +28,8 @@ typedef struct {
 /* One phase per invocation. No work at all while a game is active. */
 void bb_update_step(bb_update_machine *,const bb_update_ops *,bool idle);
 bool bb_update_manifest_parse(const char *,size_t,bb_update_manifest *);
+bool bb_update_notes_url(const char *cia_url,char *out,size_t cap);
+unsigned bb_update_notes_parse(const char *data,size_t len,char lines[][BB_UPDATE_NOTE_LINE_LEN],unsigned max_lines);
 bool bb_update_release_asset(const char *,size_t,char *,size_t);
 bool bb_update_newer(uint64_t title,unsigned candidate,unsigned installed);
 bool bb_update_known_answer(void);

@@ -111,9 +111,15 @@ void config_icon_pack_set_id(const char *id);
 /* Independent paper override (-1 = Theme, 0 = Notebook, 1 = Blue grid, 2 = Black sketchbook, 3 = Green ledger). */
 int config_paper_style(void);
 void config_paper_style_set(int paper);
-/* In-game bottom screen auto-dim on idle (outside psx3d_config so frozen offsets never move). Default: 1 (On). */
+/* In-game bottom screen auto-dim on idle (outside psx3d_config so frozen offsets never move).
+ * -1 = Auto (off for systems with auto_dim_off, on for others), 0 = Off, 1 = On. */
+struct bb_system;
 int config_auto_dim(void);
-void config_auto_dim_set(int on);
+void config_auto_dim_set(int mode);
+bool config_auto_dim_for(const struct bb_system *sys);
+/* Audio boost for quiet games (outside psx3d_config so frozen offsets never move). 0=Off, 1=+3dB, 2=+6dB, 3=+9dB, 4=+12dB. */
+int config_audio_boost(void);
+void config_audio_boost_set(int level);
 
 /* Physical Controls edits. Values are indexed by physical slot. */
 void config_open_control_hotkeys(const char *key);

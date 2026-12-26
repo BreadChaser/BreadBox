@@ -9,6 +9,11 @@
 
 static unsigned boot_kinds;
 
+#ifdef BB_HOME_IMAGE_BUILD
+void bb_welcome_state_save(unsigned *kinds) { *kinds = boot_kinds; }
+void bb_welcome_state_restore(unsigned kinds) { boot_kinds = kinds; }
+#endif
+
 PSX3D_COLD int bb_welcome_boot_key(bool had_config, int key)
 {
 	if (!had_config) return 0;   // a first start: the tour waits for the room

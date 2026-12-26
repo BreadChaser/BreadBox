@@ -50,7 +50,8 @@ void r15_draw_header_bounded(const bb_theme_pack *pack, const r15_rect *header,
 		ew = ui_text_width(bf, sub_sz, fit_e);
 		if (ew > (right - x) * R15_SCR_VAL_MAX_FRAC) {
 			float title_w = title ? ui_text_width(bf, r15_scr_font_sz(bf, R15_SCR_TITLE_FONT), title) : R15_ZERO;
-			fit_e = ui_fit_ex(bf, fit_e, sub_sz, sub_sz, r15_right_room(right - x, title_w), NULL);
+			float min_e = r15_scr_font_sz(bf, R15_SCR_TAG_FONT);
+			fit_e = ui_fit_ex(bf, fit_e, sub_sz, min_e, r15_right_room(right - x, title_w), &sub_sz);
 			ew = ui_text_width(bf, sub_sz, fit_e);
 		}
 		u32 ec = col->heading_meta ? col->heading_meta : col->accent;

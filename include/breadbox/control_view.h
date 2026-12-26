@@ -12,7 +12,7 @@
 typedef enum {
  CV_A, CV_B, CV_X, CV_Y, CV_L, CV_R, CV_ZL, CV_ZR, CV_START, CV_SELECT,
  CV_DPAD, CV_CPAD, CV_CSTICK,
- CV_TOUCH0, CV_TOUCH1, CV_TOUCH2, CV_TOUCH3, CV_TOUCH4, CV_TOUCH5, CV_TOUCH_STICK,   /* PlayStation touch slots, drawn on the screen */
+ CV_TOUCH0, CV_TOUCH1, CV_TOUCH2, CV_TOUCH3, CV_TOUCH4, CV_TOUCH5, CV_TOUCH_STICK,   /* shared slots, plus the PlayStation stick */
  CV_UP, CV_DOWN, CV_LEFT, CV_RIGHT,       /* the four editable arms of the shared D-pad / Circle Pad */
  CV_BUTTON_COUNT
 } cv_button_t;

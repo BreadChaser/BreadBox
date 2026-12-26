@@ -81,6 +81,8 @@ static void tile(u16 *dst, const u16 *src, int w, int h)
 // frame in Azahar, about twice that on the console): never all at once.
 static float prepare_ms = 1.5f;
 void room_hands_prepare_ms(float ms) { prepare_ms = ms; }
+void room_hands_state_save(float *out_prepare_ms) { *out_prepare_ms = prepare_ms; }
+void room_hands_state_restore(float in_prepare_ms) { if (in_prepare_ms > 0.0f) prepare_ms = in_prepare_ms; }
 static int load_parts;
 static u64 load_ticks;
 static bb_later_task cpu;
@@ -331,7 +333,7 @@ bool room_hands_open(void)
 
 void room_hands_release(void)
 {
-	if (room_show_hands && load_parts == 1) bb_later_finish(&cpu);   // its thread writes H's memory: done first
+	if (cpu.fn) { bb_later_finish(&cpu); cpu.fn = NULL; }   // its thread writes H's memory: done first
 	if (pre.on) {
 		bb_later_cancel(&pre.job);
 		bb_later_cancel(&pre.props);
@@ -339,6 +341,7 @@ void room_hands_release(void)
 		free(pre.props.buf);
 	}
 	memset(&pre, 0, sizeof(pre));
+	memset(&cpu, 0, sizeof(cpu));
 	if (H.dvlb) { shaderProgramFree(&H.prog); DVLB_Free(H.dvlb); }
 	if (H.style.data) C3D_TexDelete(&H.style);
 	if (H.case_tex.data) C3D_TexDelete(&H.case_tex);
@@ -469,12 +472,13 @@ static void draw_prop(const char *role, const float place[12], const float obj[1
 	const u16 *ix = H.pib + p->first;
 	unsigned art = f[FACE_FRONT_] + f[FACE_BACK_], spine_end = art + f[FACE_SPINE_];
 	bool cover = box->cover && box->cover_sub && art, spine = box->spine && f[FACE_SPINE_];
-	if (cover) {   // the cover; the back: the shelf's generated one, else the cover darker
+	if (cover || (art && box->back)) {   // the cover; the back: the shelf's generated one, else the cover darker
 		// Each pass takes the stage with C3D_GetTexEnv, which marks it for upload: 2490 reset it with
 		// C3D_TexEnvInit on the pointer it already had, which citro3d does not upload again, so the
 		// back's darkening stayed on for the next draws (the held PS1 cover at 0.59 on 2490)
 		for (int pass = 0; pass < 2; pass++) {
 			bool back = pass == 0, made = back && box->back;
+			if (!cover && !made) continue;
 			unsigned n = f[back ? FACE_BACK_ : FACE_FRONT_];
 			C3D_TexEnv *env = C3D_GetTexEnv(1);
 			C3D_TexEnvInit(env);
@@ -498,7 +502,9 @@ static void draw_prop(const char *role, const float place[12], const float obj[1
 	// the rest from the case texture (and front / back / spine of a box without that picture)
 	C3D_TexBind(0, &H.case_tex);
 	set_vec(H.u_texscale, 1.0f / (16 * CASE_TEX), -1.0f / (16 * CASE_TEX), 0, 1);
-	unsigned from = cover ? art : 0, to = spine ? art : spine_end;   // what of front / back / spine is not live
+	if (!cover && box->back && f[FACE_FRONT_])
+		C3D_DrawElements(GPU_TRIANGLES, f[FACE_FRONT_], C3D_UNSIGNED_SHORT, ix);
+	unsigned from = cover || box->back ? art : 0, to = spine ? art : spine_end;   // what of front / back / spine is not live
 	if (to > from) C3D_DrawElements(GPU_TRIANGLES, to - from, C3D_UNSIGNED_SHORT, ix + from);
 	if (p->count > spine_end) C3D_DrawElements(GPU_TRIANGLES, p->count - spine_end, C3D_UNSIGNED_SHORT, ix + spine_end);
 }
