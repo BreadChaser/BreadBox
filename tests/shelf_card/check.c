@@ -81,7 +81,10 @@ void ui_card_clip_sheet(void){clip0=-1e9f;clip1=1e9f;}
 static int measures;
 float ui_text_width(C2D_Font f,float size,const char *s){measures++;return measure(s,size,f);}
 #include "../../app/ui/ui_marquee.c"
+#include <time.h>
+#define time(unused) ((void)(unused),(time_t)1795003200)   /* 2026-11-18: the card's clock stands still here, whatever day the test runs */
 #include "../../app/ui/shelf_card.c"
+#undef time
 
 static shelf_box boxes[40];
 static shelf_row row;

@@ -93,7 +93,46 @@ with tempfile.TemporaryDirectory() as folder:
 # (A record of an earlier commit was found here and nowhere else: the 0.9.6.1 export stopped at it.)
 public = json.loads((ROOT / 'tools/layout/baseline.json').read_text())['public_reference']
 version = re.search(r'^#define BB_VERSION "([0-9.]+)"$', (ROOT / 'apps/breadbox/version.h').read_text(), re.M)[1]
-if public['version'] == version:
+# A later commit may correct texts of that release: then its history has the recorded sources, and no other counted file differs.
+TEXT_ONLY = {'CHANGELOG.md', 'tools/compat_pages.py'}
+
+
+def texts_after(wanted):
+    """The commit with the recorded sources, when this tree differs from it in texts only."""
+    base = source_id.commit_with(wanted)
+    changed = {path for path in source_id.git('diff', '--name-only', '--no-renames', '-z', base).decode().split('\0') if path and source_id.counted(path)}
+    assert changed <= TEXT_ONLY, f'sources changed after the recorded {base[:12]}: {sorted(changed - TEXT_ONLY)}'
+    return base
+
+
+with tempfile.TemporaryDirectory() as folder:
+    source_id.ROOT = root = Path(folder)
+    commit = lambda: source_id.git('-c', 'user.name=x', '-c', 'user.email=x@example.invalid', 'commit', '-q', '-m', 'x')
+    source_id.git('init', '-q')
+    (root / 'tools/layout').mkdir(parents=True)
+    for path, text in (('a.c', '1'), ('CHANGELOG.md', 'old'), ('tools/layout/baseline.json', '{}')):
+        (root / path).write_text(text)
+    source_id.git('add', '-A')
+    commit()
+    first, wanted = source_id.git('rev-parse', 'HEAD').decode().strip(), source_id.of_commit('HEAD')
+    (root / 'CHANGELOG.md').write_text('new')
+    source_id.git('add', '-A')
+    commit()
+    assert source_id.of_commit('HEAD') != wanted and texts_after(wanted) == first
+    (root / 'a.c').write_text('2')
+    source_id.git('add', '-A')
+    commit()
+    try:
+        texts_after(wanted)
+    except AssertionError as error:
+        assert "['a.c']" in str(error)
+    else:
+        raise SystemExit('a changed source passed as a text')
+source_id.ROOT = ROOT
+
+if public['version'] == version and source_id.of_tree() != public['source_sha256']:
+    print(f'the {version} reference is {texts_after(public["source_sha256"])[:12]}, this tree corrects its texts only PASS')
+elif public['version'] == version:
     source_id.ROOT = ROOT
     tracked = [path for path in source_id.git('ls-files', '-z').decode().split('\0') if path and (ROOT / path).is_symlink() | (ROOT / path).is_file()]
     with tempfile.TemporaryDirectory() as folder:
