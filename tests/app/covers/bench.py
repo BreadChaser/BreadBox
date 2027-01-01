@@ -7,7 +7,7 @@
 Profiles are taken from the White/Old hardware logs of 2026-11-24..26: the TLS handshake of a first request, the
 transfer rate of one connection, a decode on the console CPU (the host does it in ms; bench.c waits the difference).
 Prints one JSON line: the shelf's view (bench.c) and the servers' view (connections, requests, per-role)."""
-import argparse, http.server, json, os, random, shutil, socket, struct, subprocess, sys, tempfile, threading, time, urllib.parse, zlib
+import argparse, http.server, json, os, random, shutil, socket, struct, subprocess, tempfile, threading, time, urllib.parse, zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]

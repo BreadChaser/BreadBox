@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Real TCP transport/client integration; only loopback sockets are used."""
-import importlib.util
 from concurrent.futures import ThreadPoolExecutor
-import json
 import os
 from pathlib import Path
 import socket
