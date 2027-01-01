@@ -1,5 +1,9 @@
 # Cheat data
 
+How the bundled `.bbc` cheat lists are licensed, rebuilt and audited.
+
+[Developer docs](dev/README.md) · [Back to the README](../README.md)
+
 The cheat lists (`assets/romfs/cheats/ps1.bbc`, `gba.bbc`, `gb.bbc`) are data files that the app reads at run
 time. They are not linked into the program.
 

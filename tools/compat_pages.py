@@ -34,7 +34,7 @@ RATINGS = ['Perfect', 'Great', 'Playable', 'Not playable', "Doesn't start", 'Sta
 EVIDENCE = {'console', 'player-report', 'emulator'}
 CONSOLES = (('old', 'Old 3DS'), ('new', 'New 3DS'))
 FEATURE_SYSTEMS = (('ps1', 'PlayStation'), ('gba', 'Game Boy Advance'), ('gb', 'Game Boy / Color'), ('nes', 'NES'))
-FEATURE_SHORT = (('ps1', 'PS1'), ('gba', 'GBA'), ('gb', 'GB / GBC'), ('nes', 'NES'))
+FEATURE_SHORT = (('ps1', 'PS1'), ('gba', 'GBA'), ('gb', 'GB'), ('nes', 'NES'))
 
 
 def load():
@@ -140,10 +140,18 @@ def game_name(g):
     return esc(name)
 
 
+def console_result_cell(g, wiki=False):
+    old_s = esc(rating_cell(g['old'], wiki))
+    new_s = esc(rating_cell(g['new'], wiki))
+    head = f'Old: {old_s} · New: {new_s}'
+    notes = note_cell(g)
+    return f'{head}<br>{notes}' if notes else head
+
+
 def system_table(games, wiki=False):
-    lines = ['| Game | Old 3DS | New 3DS | Notes |', '|---|---|---|---|']
+    lines = ['| Game | Result |', '|---|---|']
     for g in sorted(games, key=sort_key):
-        lines.append(f'| {game_name(g)} | {esc(rating_cell(g["old"], wiki))} | {esc(rating_cell(g["new"], wiki))} | {note_cell(g)} |')
+        lines.append(f'| {game_name(g)} | {console_result_cell(g, wiki)} |')
     return '\n'.join(lines)
 
 
@@ -212,15 +220,39 @@ def note_numbers(feats):
     return order
 
 
+def feature_summary(row):
+    vals = [(short, feature_cell(row['cells'][sid])) for sid, short in FEATURE_SHORT]
+    unique = {v for _, v in vals}
+    if len(unique) == 1:
+        v = next(iter(unique))
+        return f'{v} (all four)'
+    # Group systems that share the exact same cell value, preserving system order
+    groups = []
+    for short, v in vals:
+        if v == '\u2014':
+            continue
+        if row.get('id', '').startswith('ext.') and v == 'No':
+            continue
+        for g_val, g_sys in groups:
+            if g_val == v:
+                g_sys.append(short)
+                break
+        else:
+            groups.append((v, [short]))
+    if not groups:
+        return 'No (all four)'
+    if len(groups) == 1 and len(groups[0][1]) == 4:
+        return f'{groups[0][0]} (all four)'
+    return '; '.join(f'{", ".join(sys_list)}: {v}' for v, sys_list in groups)
+
+
 def feature_table(group, order):
-    lines = [f'### {group["title"]}', '',
-             '| | ' + ' | '.join(n for _, n in FEATURE_SHORT) + ' |', '|---|---|---|---|---|']
+    lines = [f'### {group["title"]}', '', '| Feature | Support |', '|---|---|']
     for r in group['rows']:
         label = esc(r['label'])
         if r.get('notes'):
             label += ' ' + ' '.join(f'[{order[i]}](#note-{order[i]})' for i in r['notes'])
-        cells = [esc(feature_cell(r['cells'][s])) for s, _ in FEATURE_SHORT]
-        lines.append(f'| {label} | ' + ' | '.join(cells) + ' |')
+        lines.append(f'| {label} | {esc(feature_summary(r))} |')
     return '\n'.join(lines)
 
 
@@ -263,20 +295,7 @@ preservation. All checked discs are US (NTSC-U).
 Where a newer run on a console exists, the speed in this table is from that run. A speed is for the saved scene
 named, not for the whole game."""
 
-GBA_INTRO = """**Start-up checks.** 301 cartridges were each started on a 3DS emulator (Old 3DS model) and in a PC
-build of BreadBox's Game Boy Advance emulator, and compared with mGBA, with the built-in BIOS. They ran on a
-test build a few days before 0.9.0, with scripted START and A presses. The table lists {listed} of them; the others are patched or oversized
-files that the Collection does not show. {starts} of the {listed} start; two of those (Ms. Pac-Man - Maze Madness,
-and Game Boy Advance Video - Disney Channel Collection - Volume 1, when the cartridge's own rewind was used)
-stopped in that run, were fixed for 0.9.0 and were checked on a real Old 3DS. {bad} have a problem, listed below.
-An emulator result is shown as Starts with a star.
-
-**Saves** (battery saves, Continue, postcards, Start over, power cut) were checked on 12 games covering SRAM,
-EEPROM 512 B and 8 KB, and Flash 64 KB and 128 KB. The save files match the ones mGBA writes.
-
-**Speed** on real consoles: see [Performance](performance.md#game-boy-advance). A speed is for the scene named, not for the whole game.
-
-### Not supported
+GBA_PROBLEMS = """### Not supported
 
 - The 64 MB Game Boy Advance Video cartridges (Shrek, Shrek 2, Shark Tale) don't start. Other cartridges over 32 MB start with their first 32 MB mapped, as mGBA does.
 - ROMs patched for flash carts (for example SuperCard). They are not shown in the Collection; the original dumps work.
@@ -288,7 +307,20 @@ EEPROM 512 B and 8 KB, and Flash 64 KB and 128 KB. The save files match the ones
 - **Game Boy Advance Video - Disney Channel Collection - Volume 2** and **Cartoon Network Collection - Special Edition** (Rev 5 dumps): white, frozen picture, as in other emulators. BreadBox keeps running, and the pause menu works.
 - **ChuChu Rocket!** reached a link-cable notice in one run where mGBA reached a puzzle; not confirmed."""
 
-GB_INTRO = """Game Boy and Game Boy Color games play from one shelf. The games below were started on real consoles in
+GBA_INTRO = """**Start-up checks.** 301 cartridges were each started on a 3DS emulator (Old 3DS model) and in a PC
+build of BreadBox's Game Boy Advance emulator, and compared with mGBA, with the built-in BIOS. They ran on a
+test build a few days before 0.9.0, with scripted START and A presses. The table lists {listed} of them; the others are patched or oversized
+files that the Collection does not show. {starts} of the {listed} start; two of those (Ms. Pac-Man - Maze Madness,
+and Game Boy Advance Video - Disney Channel Collection - Volume 1, when the cartridge's own rewind was used)
+stopped in that run, were fixed for 0.9.0 and were checked on a real Old 3DS. {bad} have a problem, listed above.
+An emulator result is shown as Starts with a star.
+
+**Saves** (battery saves, Continue, postcards, Start over, power cut) were checked on 12 games covering SRAM,
+EEPROM 512 B and 8 KB, and Flash 64 KB and 128 KB. The save files match the ones mGBA writes.
+
+**Speed** on real consoles: see [Performance](performance.md#game-boy-advance). A speed is for the scene named, not for the whole game."""
+
+GB_INTRO = """Game Boy and Game Boy Color games play from one shelf. The games above were started on real consoles in
 builds made before 0.9.6, and their speed was measured; the list is short. Nobody has rated how they play."""
 
 NES_INTRO = """Two NES games have been started on a console, both on a New 3DS: The Legend of Zelda with 0.9.6 and
@@ -298,6 +330,12 @@ a scrolling game and one with a large cartridge): launch, pause, postcards, rewi
 saves worked. Bundled cheats were not part of that check."""
 
 INTROS = {'ps1': PS1_INTRO, 'gba': GBA_INTRO, 'gb': GB_INTRO, 'nes': NES_INTRO}
+ONE_LINERS = {
+    'ps1': 'PlayStation games tested on Old 3DS, New 3DS and start-up checks.',
+    'gba': 'Game Boy Advance games tested on Old 3DS, New 3DS and start-up checks.',
+    'gb': 'Game Boy and Game Boy Color games checked on real 3DS consoles.',
+    'nes': 'NES games and test programs checked on real 3DS consoles.',
+}
 EMPTY = {'nes': '_No games are listed yet._'}
 
 TELL = f"""## Tell us what you find
@@ -322,12 +360,26 @@ def system_page(sid, games, wiki=False, sub=True):
                  .replace('(performance.md)', f'({REPO_URL}/blob/main/docs/performance.md)'))
     else:
         intro = intro.replace('(performance.md#game-boy-advance)', '(../performance.md#game-boy-advance)').replace('(performance.md)', '(../performance.md)')
-    body = [f'# Compatibility: {title}', '']
+    body = [f'# Compatibility: {title}', '', ONE_LINERS[sid], '']
     if not wiki:
-        body += ['[Back to the compatibility index](../compatibility.md)', '']
-    body += [intro, '', '## Games', '']
+        perf_href = '../performance.md#game-boy-advance' if sid == 'gba' else '../performance.md'
+        body += [f'[Back to Compatibility](../compatibility.md) · [Back to the README](../../README.md) · [Performance]({perf_href})', '']
+    if sid == 'gba':
+        body += [GBA_PROBLEMS, '']
+    body += ['## Games', '', 'A dash (`\u2013`) means nobody has tried that game on that console yet.', '']
     body.append(system_table(mine, wiki) if mine else EMPTY[sid])
-    body += ['', '## How many', '', count_table(mine) if mine else '_No games listed._', '', KEY.strip(), '']
+    body += ['', '## How many', '', count_table(mine) if mine else '_No games listed._', '']
+    body += [
+        '<details>',
+        '<summary>How these were checked and how to read ratings</summary>',
+        '',
+        intro,
+        '',
+        KEY.strip(),
+        '',
+        '</details>',
+        '',
+    ]
     text = '\n'.join(body)
     if wiki:
         return text.rstrip() + '\n\n## Tell the project what you find\n\nOpen an [issue](' + REPO_URL + '/issues/new/choose) with the **Game report** form. A report counts for the console, version and region it names.\n'
@@ -337,22 +389,42 @@ def system_page(sid, games, wiki=False, sub=True):
 def index_page(games, feats, wiki=False):
     order = note_numbers(feats)
     tables = [feature_table(g, order) for g in feats['groups']]
-    out = ['# Compatibility', '',
-           'What works where, and how each game plays on your console. A game that is not listed has not been tried yet; '
-           'tell us how yours runs (see [' + ('Tell the project what you find](#tell-the-project-what-you-find)' if wiki else 'Tell us what you find](#tell-us-what-you-find)') + ').', '']
-    out += ['## What works where', '',
-            'The tables say what each system can do. Old 3DS and New 3DS are shown apart where they differ. '
-            'A cell that says **Not tested** is in the program but has not been tried on a console.', '']
-    for t in tables:
-        out += [t, '']
-    out += [feature_notes(feats, order), '']
-    out += ['## Games', '']
+    tell_anchor = '#tell-the-project-what-you-find' if wiki else '#tell-us-what-you-find'
+    out = [
+        '# Compatibility',
+        '',
+        f'What works on each system, and which games have been tried on real consoles (if yours is not listed, [tell us how it runs]({tell_anchor})).',
+        '',
+    ]
+    if not wiki:
+        out += ['[Back to the README](../README.md) · [Performance](performance.md) · [Known issues](known-issues.md)', '']
+    out += ['## Games by system', '']
     for sid, long_name, short, wiki_name in SYSTEMS:
         mine = [g for g in games if g['system'] == sid]
         link = f'({wiki_name})' if wiki else f'(compatibility/{FILES[sid]}.md)'
         out.append(f'- [{long_name}]{link}: {len(mine)} games listed; {sum(1 for g in mine if g["old"]["rating"] and g["old"]["evidence"] != "emulator")} with a result from a console on Old 3DS, '
                    f'{sum(1 for g in mine if g["new"]["rating"] and g["new"]["evidence"] != "emulator")} on New 3DS.')
-    out += ['', KEY.strip(), '', '## All games together', '', count_table(games), '']
+    out += ['', '## What works where', '',
+            'Old 3DS and New 3DS are shown apart where they differ. **Not tested** means it is in the app but has not been tried on a console.', '']
+    for t in tables:
+        out += [t, '']
+    out += [
+        '## All games together',
+        '',
+        count_table(games),
+        '',
+        '<details>',
+        '<summary>How to read the ratings</summary>',
+        '',
+        KEY.strip(),
+        '',
+        '</details>',
+        '',
+        '## Table notes',
+        '',
+        feature_notes(feats, order),
+        '',
+    ]
     out += ['## Known problems', '',
             '- Demanding PlayStation games run below full speed on an Old 3DS. See [Performance](' + ('' if not wiki else REPO_URL + '/blob/main/docs/') + 'performance.md).',
             '- Real 3D (New 3DS) and some PlayStation picture effects have drawing problems.',

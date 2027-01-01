@@ -22,7 +22,7 @@ About the log:
 
 ## Asking about a game
 
-Check [docs/compatibility.md](docs/compatibility.md) and the [known issues](README.md#known-issues) first.
+Check [docs/compatibility.md](docs/compatibility.md) and [docs/known-issues.md](docs/known-issues.md) first.
 A game that isn't listed hasn't been tested. Tell us how it ran with the **Game report** form and we will add it.
 
 ## Changing code

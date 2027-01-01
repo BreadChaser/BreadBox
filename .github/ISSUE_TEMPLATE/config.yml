@@ -1,7 +1,10 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Small problem in one PS1 game
+    url: https://github.com/BreadChaser/BreadBox/discussions/37
+    about: Slow in one spot or looks a little off? Drop it in the discussion.
   - name: Known issues
-    url: https://github.com/BreadChaser/BreadBox#known-issues
+    url: https://github.com/BreadChaser/BreadBox/blob/main/docs/known-issues.md
     about: Problems we already know about.
   - name: Compatibility list
     url: https://github.com/BreadChaser/BreadBox/blob/main/docs/compatibility.md

@@ -1,5 +1,9 @@
 # Widescreen
 
+How curated PlayStation widescreen fix bundles work and how contributors add or review one.
+
+[Developer docs](dev/README.md) · [Settings](settings-guide.md) · [Back to the README](../README.md)
+
 Setting **Screen** to **Widescreen** (Settings → Systems → PlayStation → Picture,
 or the game's own settings) turns on a game's widescreen fix. A fix is a curated bundle of game patches: the projection, the
 culling and level-of-detail fixes that keep the wider edges filled, and the HUD

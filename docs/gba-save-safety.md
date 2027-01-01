@@ -1,5 +1,9 @@
 # Game Boy Advance saves
 
+How BreadBox stores, checks and protects Game Boy Advance battery saves and postcards.
+
+[Developer docs](dev/README.md) · [Player save guide](getting-started.md#saves-postcards-and-backups) · [Back to the README](../README.md)
+
 ## Files and slots
 
 BreadBox checks the game content it can run, up to the first 32 MiB, before using its

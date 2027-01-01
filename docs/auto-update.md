@@ -1,7 +1,8 @@
 # Updates
 
-How BreadBox updates itself, for whoever publishes a release. What players see is
-in the [README](getting-started.md#updates).
+How BreadBox checks, verifies and installs updates, for maintainers publishing a release.
+
+[Developer docs](dev/README.md) · [Player update guide](getting-started.md#updates) · [Back to the README](../README.md)
 
 ## What the app does
 

@@ -52,7 +52,13 @@ Open GBA BIOS by Normmatt and the VBA/VBA-M team, GPLv2; see gba-core/bios.
 
 Game Boy and Game Boy Color: Gambatte by Sindre Aamås and the libretro contributors,
 GPL-2.0 (https://github.com/libretro/gambatte-libretro); see systems/gb/PROVENANCE.md and
-systems/gb/core/COPYING. Its sound resampler, blipper (systems/gb/core/libgambatte/libretro/
+systems/gb/core/COPYING.
+
+NES: QuickNES by Shay Green and the libretro contributors
+(https://github.com/libretro/QuickNES_Core), GPL-2.0 (with LGPL-2.1-or-later notices in
+individual emulator sources); see systems/nes/PROVENANCE.md and systems/nes/core/LICENSE.
+
+Gambatte's sound resampler, blipper (systems/gb/core/libgambatte/libretro/
 blipper.c and blipper.h), is under the Expat (MIT) license:
 
   Copyright (C) 2013 - Hans-Kristian Arntzen

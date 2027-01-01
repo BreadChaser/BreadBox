@@ -1,198 +1,144 @@
 # Getting started
 
-Where to put your games and what BreadBox keeps on the SD card. Install steps are in the [README](../README.md#install).
+Put your games on the SD card, open BreadBox, and start playing.
 
-**Games.** Put all your games under one folder, such as `sdmc:/roms/`. Subfolders
-are fine, and so is a mix of systems in one folder. BreadBox looks in common
-places by itself; to use another folder, pick it in **Settings → Collection →
-Games folder**. On first start, Setup checks the card for games. On later starts,
-the Collection opens while BreadBox checks for new,
-removed and renamed games in the background. Hold **Y** at the Room bookcase to
-check right away.
+[Back to the README](../README.md) · [Install](../README.md#install) · [Controls](controls.md) · [Settings](settings-guide.md)
 
-**Search.** With 50 or more games, move up to **Search** in the Collection and press **A**. Type words from the title or file name in any order. The file extension is ignored. **L** and **R** page through matches across systems. Press **A** to open a game card or edit the first row to search again. **B** goes back one page. Browsing results keeps your place on each shelf.
+## Put your games on the SD card
 
-| System | Files |
+Copy your games into a folder called `roms` on your SD card (shown as `sdmc:/roms/` on the 3DS). Subfolders and mixed systems in the same folder are fine.
+
+| System | Game files |
 |---|---|
-| PlayStation | `.cue/.bin`, `.chd`, `.pbp`, `.img`, `.mdf`, and `.m3u` playlists |
-| Game Boy Advance | `.gba`, and `.zip` with exactly one game inside (extract `.7z` first; rename `.agb` files to `.gba`) |
-| Game Boy / Game Boy Color | `.gb`, `.gbc`, or a `.zip` with one `.gb` or `.gbc` game inside |
-| Nintendo Entertainment System | `.nes`, and `.zip` with exactly one `.nes` game inside |
+| PlayStation | `.cue/.bin`, `.chd`, `.pbp`, `.img`, `.mdf`, `.m3u` |
+| Game Boy Advance | `.gba`, or `.zip` with one game inside |
+| Game Boy / Color | `.gb`, `.gbc`, or `.zip` with one game inside |
+| NES | `.nes`, or `.zip` with one game inside |
 
-`.iso` images are untested. The `.img` and `.mdf` checks cover raw, single-track
-images; other layouts are untested. Switching discs in `.pbp` and `.m3u` files is
-untested.
+No extra system files (BIOS) are needed for any system.
 
-Keep `.cue` files next to the tracks they name. A zipped Game Boy Advance game is
-unpacked when you play it, so leave about 32 MB free on the SD card. Games over
-32 MB start: BreadBox maps their first 32 MB, as mGBA does. The 64 MB Game Boy
-Advance Video cartridges don't start.
+<details>
+<summary>Extra file notes and size limits</summary>
 
-PlayStation CHDs save SD space and can be used as-is. On New 3DS, background
-disc decoding yields to rendering to reduce long video and audio pauses.
-Some games and scenes can still pause; BIN/CUE avoids decompression work when
-both formats are available.
+- Keep each `.cue` file next to the track files it names.
+- PlayStation `.chd` files save SD space and work as-is. On New 3DS, background decoding yields to rendering, though some scenes can still pause; `.bin`/`.cue` avoids decoding work.
+- `.iso` images are untested. `.img` and `.mdf` checks cover raw single-track images only. Switching discs in `.pbp` and `.m3u` files is untested.
+- Extract `.7z` archives first, and rename `.agb` files to `.gba`.
+- A zipped Game Boy Advance game unpacks when you play it, so leave about 32 MB free on your SD card. Games over 32 MB map their first 32 MB (as mGBA does). The 64 MB Game Boy Advance Video cartridges do not start.
 
-**BIOS.** Not needed. If you have a real BIOS, copy it to `sdmc:/3ds/BreadBox/bios/`:
-for PlayStation `scph5500.bin`, `scph5501.bin`, `scph5502.bin`, `scph1001.bin`,
-`scph7001.bin`, `scph101.bin` or `psxonpsp660.bin`; for Game Boy Advance
-`gba_bios.bin`. Each system's files can also sit in `bios/ps1/` or `bios/gba/`;
-there any name works, so a modified or translated BIOS is picked by its file name.
-**Automatic** can choose an added file, while **Built-in** or a
-per-game choice can select another BIOS. Continue points and postcards keep the BIOS
-they were made with.
+</details>
 
-**Box art** downloads when BreadBox finds a match by file name, disc serial or
-cartridge code and a source has a usable picture. To use your own picture (for
-example, for ROM hacks or multi-game discs), add a `.png`, `.jpg` (or `.jpeg`),
-or `.bmp` named like the game file. On every system, put the
-file next to the game, in a `covers/` subfolder next to the game, or in
-`sdmc:/3ds/BreadBox/covers/<system>/` (for PlayStation,
-`sdmc:/3ds/BreadBox/covers/` also works; for multi-disc games, the playlist name
-or disc 1 name both match). When more than one format exists for the same name,
-`.png` wins over `.jpg`, `.jpeg` and `.bmp`. A valid local picture is used
-instead of the download.
+## First start and finding games
 
-On a game's card, press **X** and open **Box art**. Choose **Front**,
-**Spine** or **Back**. Move through the pictures to preview them. Press **A**
-to keep one or **B** to cancel. While **Loading picture.** is shown, you can
-move on or press **B**. BreadBox keeps a small copy in the cache for next time. **Browse SD card** lets you choose a file
-anywhere on the card. Keep the picture in place. BreadBox remembers its path
-and falls back to Automatic if the file is missing.
+<p align="center">
+  <img src="images/room-continue.png" width="420" alt="BreadBox home notebook page showing Continue for Kirby, Collection, Share and Settings">
+</p>
 
-For `Atlas.gba`, use `Atlas.png`, `Atlas.spine.png` and `Atlas.back.png`
-beside the game or in its `covers/` folder. A spine can be upright or sideways.
-**Automatic** looks for a matching file first. Without one, BreadBox uses its usual front or draws the spine or back.
-The suffixes `.top`, `.bottom` and `.side` are reserved for future use.
+On your first start, Setup scans common SD card folders for games and a short welcome tour shows you around. To pick another folder later, open Settings → Collection → Games folder.
 
-Each dimension can be up to 4,096 pixels. JPEG and BMP files can be up to
-68 MiB. For large scans, save a standard JPEG. Progressive JPEGs need extra
-memory and must fit a 4 MiB coefficient buffer.
+After that, your Collection opens right away while BreadBox checks for new, renamed or removed games in the background. Hold Y at the bookcase to scan immediately.
 
-**Your files** live under `sdmc:/3ds/BreadBox/`:
+- Search: with 50 or more games, move up to Search and press A. Type words from the title or file name in any order (Chinese and Japanese names work too). Use L and R to page across systems, A to open a game card, or B to step back.
+- Cancel loading: press B while Cancel is shown on the loading card to stop starting a game.
+- HOME Menu shortcuts: from any game card, add that game to the 3DS HOME Menu with its own 3D box, art, spine and sound.
+- Share with a friend: walk to the coffee table in the room to show a QR code they can scan in FBI.
 
-| Folder or file | What it holds |
-|---|---|
-| `Saves/<system>/<game>/` | A moved game's **Slot 1** through **Slot 3**, with their saves, postcards and Continue |
-| `Saves/Backups/` | Imported originals, save history and removed slots, outside the game folders |
-| `Saves/Import/` | A convenient inbox for copies of saves to import |
-| `saves/`, `states/`, `games/`, `config/`, `backups/` | Older save files, save states and settings; some games still use these |
-| `Settings/BreadBox.ini`, `config.ini` | Global settings in the current and older layouts |
-| `covers/` | Box art you add yourself |
-| `Cache/` | Downloaded art, library indexes, and previews BreadBox can rebuild |
-| `bios/` | Optional BIOS files |
-| `Logs/log.txt` | What happened last session (older ones: `Logs/log.1.txt` to `Logs/log.4.txt`) |
+## Box art
 
-Close BreadBox after saves finish. Before you update, copy the **whole**
-`sdmc:/3ds/BreadBox/` folder from your SD card. One game's folder is not a full backup:
-imported originals, removed slots, save history and shared PlayStation cards live elsewhere.
+<p align="center">
+  <img src="images/room-shelf.png" width="680" alt="NES game spines on the bookcase next to a 3D Crash Team Racing PlayStation box">
+</p>
 
-If you go back to 0.9.5 after a Game Boy Advance game has moved, 0.9.5 uses its old
-save files. Progress you make there does not copy back when you return to 0.9.6; the
-game folder can still have your earlier progress. Keep both copies. To use the newer
-in-game save in 0.9.6, copy the battery save into `Saves/Import/` and import it into an
-empty slot below. This brings over the game save, not Continue or postcards.
+BreadBox downloads box art on its own when it matches a game by name, disc serial or cartridge code. In the room, press L or R while holding a game to turn its 3D box.
 
-When you start a game, the loading card shows its name and one progress bar.
-Press **B** while **Cancel** is shown to stop loading.
+To use your own art (for ROM hacks or multi-game discs), press X on a game card, open Box art, and pick Front, Spine or Back. Choose Browse SD card to pick any image, or place matching files beside your games. Keep custom image files in place; BreadBox remembers their path and falls back to Automatic if a file goes missing.
 
-## Backups, Quick Save and Undo
+<details>
+<summary>Custom box art filenames, folders and size limits</summary>
 
-On the **Load** board, press **R** for **Backups**: older Auto-saves and Game saves
-BreadBox kept for this game. Putting back a Game save asks first and keeps a copy of
-what you had. Loading an Auto-save does not ask; your latest Continue point stays in Backups.
+- Accepted formats: `.png`, `.jpg` (or `.jpeg`) and `.bmp`. When more than one exists for the same name, `.png` wins. A valid local picture overrides the download.
+- Where BreadBox looks: next to the game file, in a `covers/` subfolder next to the game, or in `sdmc:/3ds/BreadBox/covers/<system>/` (for PlayStation, `sdmc:/3ds/BreadBox/covers/` also works; for multi-disc games, either the playlist name or disc 1 name matches).
+- Naming: for `Atlas.gba`, use `Atlas.png`, `Atlas.spine.png` and `Atlas.back.png`. Spines can be upright or sideways. Without custom files, BreadBox uses Automatic or draws the spine and back. The suffixes `.top`, `.bottom` and `.side` are reserved.
+- Limits: up to 4,096 pixels per side; JPEG and BMP up to 68 MiB. Save large scans as standard JPEGs (progressive JPEGs must fit a 4 MiB buffer). While "Loading picture." shows, you can keep browsing or press B to cancel.
 
-In **Pause → Controls**, select a button on the drawing and press **A** to pick **Quick save**
-or **Quick load** from the list. Hold that button for half a second while playing to use it.
-To choose a hotkey instead, press **L** on the drawing. Quick Save keeps one save of its own, apart from your postcards. After a Quick Load, **Undo** in
-Pause returns to where you were.
+</details>
 
-In Room, press **L** or **R** to turn a box you’re holding. Tap **1**, **2** or **3** on the game card to choose a slot, or use **Up** or **Down** to highlight **Save slots** and press **A**.
+## Saves, postcards and backups
 
-## Bringing saves from another emulator
+<p align="center">
+  <img src="images/saves-notebook.png" width="680" alt="Game card notebook page showing Save Slots, Continue and Play from postcard next to the Pause menu">
+</p>
 
-1. Save inside the game in your other emulator. Use the same game and version
-   in BreadBox. Save states and clock files won’t work.
-2. Put the save on your SD card. For quick access, copy it into
-   `sdmc:/3ds/BreadBox/Saves/Import/`. You can also leave it in its own folder.
-3. Start the game once in BreadBox, then quit to the shelf.
-   In Room, open the game card. In Simple or PSX3D, highlight the game and
-   press **X** to open Options. Choose **Save slots**, then **Import save**.
-   Pick a file from the Import list or choose **Browse SD card**. Press **A**
-   to open a folder or choose a file. Press **B** to go up one level or leave
-   at the top.
-   Choose an empty slot, check the game and file names, then choose **Import**.
-4. Choose **Play Slot N** with the new slot number to use the imported save.
-   **Keep Slot N** selects the other named slot and saves that choice. **B** goes
-   back without changing the saved choice: a slot already shown on the shelf can be
-   used for now, but the saved active slot returns on a later start. Start the game
-   and load the save in the game’s own menu.
+Save inside your games just like on a real console. On top of that, Continue saves your exact spot when you quit and every few minutes while you play, and tells you if a save on quit fails. Each game has three separate Save Slots (tap 1, 2 or 3 on the game card, or open Save slots), twelve postcards (snapshots of any moment), and Play from postcard right on the game card.
 
-Some games keep using their old save files. If BreadBox could not finish moving saves
-because the card was full, free space, then start and quit the game again. Keep the old
-files and your full backup. You cannot import until **Save slots** is ready.
+- Undo brings back a deleted postcard, a Quick Load, or a game restart from Pause.
+- Backups on the Load board (press R) hold older Auto-saves and Game saves. Restoring a Game save asks first and keeps a copy of what you had; loading an Auto-save keeps your latest Continue point in Backups.
+- Earlier saves inside Save slots puts a removed slot back into an empty slot. Earlier saves in a game's Options restores an older whole copy. (Neither lists every old battery save or history file.)
+- Quick Save and Quick Load keep their own slot apart from postcards; assign them in [Controls](controls.md).
 
-The browser remembers the last folder you picked a file from until you close
-BreadBox. Folders come first and end in a slash. Choose **Next page** to see
-more. If names look alike or contain missing characters, match the file number
-on the confirmation screen. Check the folder, file size and date too.
+Before updating BreadBox, copy the whole `3ds/BreadBox/` folder off your SD card. One game folder is not a full backup.
 
-BreadBox leaves your input file where it is and puts an exact copy at
-`Saves/Backups/<system>-<save-id>-<copy>/Original save.bin`. The converted save goes
-into the chosen **Slot N**. Other slots keep their progress.
-The new slot’s clock starts fresh: any clock attached to the foreign save is discarded.
-Time-based behavior then depends on the game and its saved flags.
+### Bringing saves from another emulator
 
-**Earlier saves** in Save slots puts a removed slot back into an empty slot. The
-separate **Earlier saves** row in a game’s Options puts back an older whole copy.
-Neither screen lists every old battery save or history file.
+1. Make a normal in-game save in your other emulator (same game and version; save states and clock files do not work).
+2. Copy it into `3ds/BreadBox/Saves/Import/` on your SD card, or leave it in its own folder. BreadBox also scans common 3DS save folders, and you can import before playing a game.
+3. Open the game card in Room (or press X on the game in the Simple or PSX3D themes) and choose Save slots → Import save. If Save slots is not ready yet for a game with older saves, start the game once and quit back to the shelf first. Pick your file (or Browse SD card), choose an empty slot, check the names and confirm Import.
+4. Choose Play Slot N to switch to it (or Keep Slot N to stay on the other slot; B leaves the saved choice unchanged), then start the game and load from the game's menu.
 
-- **PlayStation** accepts whole raw 128 KiB cards and GME, VGS and VMP cards.
-  The imported card is stored as the slot’s private **Memory card 1**. The game uses
-  it when Memory card 1 is set to **Libretro (Default)**; a shared, disabled or Game
-  Code port keeps its configured behavior. BreadBox handles **Memory card 2** as it
-  does when you create a slot. BreadBox needs to recognize this game’s disc number
-  on the card. It copies the whole card, including saves for other games.
-  Single-save files won’t work.
-- **Game Boy Advance** accepts raw SRAM and Flash saves, 512-byte and 8 KiB
-  EEPROM saves, and saves padded to 128 KiB with erased bytes (`FF`). BreadBox
-  also reads mGBA saves with a clock, VBA Next `.srm` files and 3DS Virtual
-  Console AGBSAVE files. If a file holds two different records, export just
-  one save first. The game chooses the EEPROM capacity when it runs.
-  If BreadBox asks where you saved, choose the app that made the file.
-  In RetroArch, check which emulator you used. If the game shows no save
-  after an EEPROM import, keep the original file, remove the newly imported
-  slot and try the other answer.
-- **Game Boy and Game Boy Color** accept raw battery saves, including packed
-  and unpacked MBC2 saves and MBC3 saves with a 44- or 48-byte clock footer.
-- **NES** accepts raw 8 KiB saves for games with battery-backed memory.
+BreadBox leaves your original file untouched and keeps an exact copy in `Saves/Backups/`. Other slots keep their progress, and the new slot's clock starts fresh.
 
-## Moving from PSX3D
+<details>
+<summary>Accepted save formats, browser tips and downgrading</summary>
 
-On its first start, BreadBox copies from `sdmc:/3ds/PSX3D/` your memory cards,
-postcards (save states and Continue) with their pictures, per-game settings,
-cheats, BIOS files and play history. If BreadBox has no settings of its own yet,
-it also takes PSX3D's app settings. A notice says how many files came over.
+- PlayStation: whole raw 128 KiB memory cards, plus GME, VGS and VMP cards (single-save files won't work). Stored as the slot's private Memory card 1 when Memory card 1 is set to Per game; Per disc, Shared or Off keep their setting, and Memory card 2 behaves as on a new slot. BreadBox checks for this game's disc number on the card and copies the whole card.
+- Game Boy Advance: raw SRAM and Flash saves, 512-byte and 8 KiB EEPROM saves, 128 KiB `FF`-padded saves, mGBA saves with a clock, VBA Next `.srm` files, and 3DS Virtual Console AGBSAVE files. Export one save if a file holds two records. If BreadBox asks which app made an EEPROM save and the game sees no save, keep the original, remove the new slot and try the other choice.
+- Game Boy / Color: raw battery saves, including packed/unpacked MBC2 saves and MBC3 saves with a 44- or 48-byte clock footer.
+- NES: raw 8 KiB battery saves.
+- File browser: remembers your last folder until you close BreadBox. Folders come first ending in `/`; use Next page for more, and check file number, folder, size and date if names look alike.
+- Full card or older saves: if BreadBox could not finish moving a game's older saves because the card was full, free space, then start and quit the game once (keep old files and your backup). Save slots must be ready before importing.
+- Downgrading to 0.9.5: after a GBA game moves to Save Slots, 0.9.5 still reads its older save files and new progress there will not copy back to 0.9.6 automatically. Keep both copies, or copy the battery save into `Saves/Import/` and import it into an empty slot in 0.9.6.
 
-It is a one-way copy: PSX3D's files are never changed, and what you play in
-BreadBox does not go back to PSX3D. Both apps can stay installed. PSX3D numbered
-its saved states from 0 and BreadBox numbers postcards from 1, so PSX3D state 0 is
-postcard 1. **Settings → Collection → Import again from PSX3D** copies anything
-new. Details: [Moving from PSX3D](moving-from-psx3d.md).
+</details>
 
 ## Updates
 
-BreadBox checks for a new version from the room when it starts, about once a
-day while it sits idle, and when the 3DS wakes up if the last check was over an
-hour ago. After two failed checks the wake-up wait is six hours; after three or
-more it is 24 hours. It never checks during a
-game. It asks before it installs an update (**Ask first**, the default).
-**Settings → Updates** switches to **Automatic**, where a short countdown runs
-and any button puts it off, or to **Off**; **Check now** looks right away and asks before
-downloading. Downloads keep going while you browse Settings. After you accept, return to the room to install, or close BreadBox:
-it installs the downloaded update the next time you open it. An interrupted
-download stays on your SD card for a later try; some errors wait before retrying. If the
-battery is below 10% or its level cannot be read, plug in the charger. For another
-problem, the room and Updates tell you what to do. Keep power on while it
-installs. Updates need the HOME Menu app installed on SD. The tested
-settings for PlayStation games can also update from the room.
+BreadBox checks for updates from the room on startup, about once a day while idle, and on wake-up if the last check was over an hour ago (6 hours after two failed checks, 24 hours after three or more). It never checks during a game.
+
+By default (Ask first), it asks before installing. In Settings → Updates, you can switch to Automatic (a short countdown any button cancels), turn updates Off, or run Check now (which asks before downloading). Downloads keep going while you browse Settings; once accepted, return to the room to install or close BreadBox to install on next start. Interrupted downloads stay on the card to resume later, and some errors wait before retrying.
+
+Keep power on while installing, and plug in your charger if the battery is below 10% or its level cannot be read. Updates need the installed HOME Menu app (the `.cia` version on SD); a `.3dsx` in the Homebrew Launcher cannot update itself. Tested PlayStation per-game settings can also update from the room.
+
+## Optional BIOS files and SD folders
+
+You do not need to touch either of these for normal play.
+
+<details>
+<summary>Adding your own BIOS files</summary>
+
+PlayStation and Game Boy Advance include built-in BIOS files. To use your own, copy them into `sdmc:/3ds/BreadBox/bios/`:
+
+- PlayStation: `scph5500.bin`, `scph5501.bin`, `scph5502.bin`, `scph1001.bin`, `scph7001.bin`, `scph101.bin` or `psxonpsp660.bin`
+- Game Boy Advance: `gba_bios.bin`
+
+You can also place files in `bios/ps1/` or `bios/gba/`, where any filename works (handy for modified or translated BIOS files). Pick Automatic, Built-in or a specific file in [Settings](settings-guide.md). Continue points and postcards keep the BIOS they were made with.
+
+</details>
+
+<details>
+<summary>Where BreadBox keeps files on your SD card</summary>
+
+Everything lives under `sdmc:/3ds/BreadBox/` (always close BreadBox after saves finish before copying files):
+
+- `Saves/<system>/<game>/`: Slot 1–3 saves, postcards and Continue
+- `Saves/Backups/`: imported originals, save history and removed slots
+- `Saves/Import/`: inbox for saves you want to import
+- `saves/`, `states/`, `games/`, `config/`, `backups/`: older save, state and config layout
+- `Settings/BreadBox.ini` and `config.ini`: global settings (current and older layouts)
+- `covers/`: box art you added yourself
+- `Cache/`: rebuildable art, indexes and previews
+- `bios/`: optional BIOS files
+- `Logs/log.txt`: last session log (`log.1.txt`–`log.4.txt` are older sessions)
+
+</details>
+
+Coming from PSX3D? See [Moving from PSX3D](moving-from-psx3d.md). Want to change the room and pages? See [Themes](theming.md).

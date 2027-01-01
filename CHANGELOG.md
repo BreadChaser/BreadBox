@@ -239,7 +239,7 @@ What changed in each release, newest first. The first block lists short in-app h
 - Finds your games and box art by itself; no BIOS files needed.
 - Copies your saves and settings from PSX3D on first start.
 - Updates itself over Wi-Fi.
-- Known issues are in the [README](README.md#known-issues).
+- Known issues are in [docs/known-issues.md](docs/known-issues.md).
 
 ## Earlier
 

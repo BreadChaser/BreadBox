@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Played something? A quick report helps a lot, even if it works perfectly.
-        If something is clearly broken, a Bug report is better.
+        If it crashes, freezes or messes with your saves, a Bug report is better.
   - type: dropdown
     id: system
     attributes:
@@ -14,9 +14,11 @@ body:
       options:
         - PlayStation
         - Game Boy Advance
-        - Game Boy
-        - Game Boy Color
+        - Game Boy / Game Boy Color
         - NES
+        - SNES
+        - Nintendo 64
+        - Another system
     validations:
       required: true
   - type: input
@@ -39,7 +41,7 @@ body:
     id: version
     attributes:
       label: BreadBox version
-      placeholder: 0.9.6
+      placeholder: 0.9.6.1
     validations:
       required: true
   - type: dropdown

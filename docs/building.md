@@ -1,5 +1,9 @@
 # Building and testing
 
+How to build BreadBox, run host tests and check layout gates.
+
+[Developer docs](dev/README.md) · [Back to the README](../README.md)
+
 The repository builds BreadBox from one shared frontend, the vendored GPU-only
 PCSX-ReARMed core and the other system cores. No submodules or patch regeneration
 are required. PSX3D is retired (frozen at v0.5.2, `9cb4f7ad` in the PSX3D repo):

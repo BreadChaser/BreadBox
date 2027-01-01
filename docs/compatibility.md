@@ -1,88 +1,136 @@
 <!-- Made from docs/compatibility/*.json by tools/compat_pages.py -->
 # Compatibility
 
-What works where, and how each game plays on your console. A game that is not listed has not been tried yet; tell us how yours runs (see [Tell us what you find](#tell-us-what-you-find)).
+What works on each system, and which games have been tried on real consoles (if yours is not listed, [tell us how it runs](#tell-us-what-you-find)).
+
+[Back to the README](../README.md) · [Performance](performance.md) · [Known issues](known-issues.md)
+
+## Games by system
+
+- [PlayStation](compatibility/playstation.md): 69 games listed; 12 with a result from a console on Old 3DS, 4 on New 3DS.
+- [Game Boy Advance](compatibility/game-boy-advance.md): 298 games listed; 14 with a result from a console on Old 3DS, 8 on New 3DS.
+- [Game Boy and Game Boy Color](compatibility/game-boy.md): 11 games listed; 9 with a result from a console on Old 3DS, 11 on New 3DS.
+- [NES](compatibility/nes.md): 2 games listed; 0 with a result from a console on Old 3DS, 2 on New 3DS.
 
 ## What works where
 
-The tables say what each system can do. Old 3DS and New 3DS are shown apart where they differ. A cell that says **Not tested** is in the program but has not been tried on a console.
+Old 3DS and New 3DS are shown apart where they differ. **Not tested** means it is in the app but has not been tried on a console.
 
 ### Files
 
-| | PS1 | GBA | GB / GBC | NES |
-|---|---|---|---|---|
-| .cue and .bin disc images [1](#note-1) | Yes | No | No | No |
-| .chd [2](#note-2) | Yes | No | No | No |
-| .pbp | Not tested | No | No | No |
-| .iso | Not tested | No | No | No |
-| .img and .mdf [3](#note-3) | Not tested | No | No | No |
-| .m3u playlists (several discs) [4](#note-4) | Not tested | No | No | No |
-| .gba | No | Yes | No | No |
-| .agb [5](#note-5) | No | No | No | No |
-| .gb and .gbc | No | No | Yes | No |
-| .nes | No | No | No | Yes |
-| .zip [6](#note-6) | No | Yes | Not tested | Not tested |
-| .7z [7](#note-7) | No | No | No | No |
-| Large or unusual games [8](#note-8) | — | Over 32 MB: first 32 MB mapped | — | Over 16 MB: No |
-| ROMs patched for flash carts [9](#note-9) | — | No | — | — |
-| BIOS file [10](#note-10) | Optional | Optional | Not used | Not used |
-| Your own box art (.png, .jpg, .jpeg, .bmp) [11](#note-11) | Yes | Yes | Not tested | Not tested |
-| Custom spine and back pictures | Not tested | Not tested | Not tested | Not tested |
-| Bundled cheat list [12](#note-12) | Yes | Yes | Yes | No |
-| Your own cheat codes [13](#note-13) | Yes | Yes | Not tested | Not tested |
-| Themes (the room, papers, fonts) | Yes | Yes | Yes | Yes |
+| Feature | Support |
+|---|---|
+| .cue and .bin disc images [1](#note-1) | PS1: Yes |
+| .chd [2](#note-2) | PS1: Yes |
+| .pbp | PS1: Not tested |
+| .iso | PS1: Not tested |
+| .img and .mdf [3](#note-3) | PS1: Not tested |
+| .m3u playlists (several discs) [4](#note-4) | PS1: Not tested |
+| .gba | GBA: Yes |
+| .agb [5](#note-5) | No (all four) |
+| .gb and .gbc | GB: Yes |
+| .nes | NES: Yes |
+| .zip [6](#note-6) | GBA: Yes; GB, NES: Not tested |
+| .7z [7](#note-7) | No (all four) |
+| Large or unusual games [8](#note-8) | GBA: Over 32 MB: first 32 MB mapped; NES: Over 16 MB: No |
+| ROMs patched for flash carts [9](#note-9) | GBA: No |
+| BIOS file [10](#note-10) | PS1, GBA: Optional; GB, NES: Not used |
+| Your own box art (.png, .jpg, .jpeg, .bmp) [11](#note-11) | PS1, GBA: Yes; GB, NES: Not tested |
+| Custom spine and back pictures | Not tested (all four) |
+| Bundled cheat list [12](#note-12) | PS1, GBA, GB: Yes; NES: No |
+| Your own cheat codes [13](#note-13) | PS1, GBA: Yes; GB, NES: Not tested |
+| Themes (the room, papers, fonts) | Yes (all four) |
 
 ### Saves
 
-| | PS1 | GBA | GB / GBC | NES |
-|---|---|---|---|---|
-| Game saves | Memory cards | Battery file | Battery file | Battery file (games that have one) |
-| Copy everything from PSX3D [14](#note-14) | Yes | — | — | — |
-| Bring a save from another emulator [15](#note-15) | Not tested | Yes | Old: Not tested; New: Yes | Old: Not tested; New: Yes |
-| Postcards (save states) | Yes | Yes | Yes | Yes |
-| Save Slots (three playthroughs per game) [16](#note-16) | Yes | Yes | Old: Not tested; New: Yes | Old: Not tested; New: Yes |
-| Continue | Yes | Yes | Not tested | Not tested |
-| Earlier saves of a replaced slot | Old: Not tested; New: Yes | Old: Not tested; New: Yes | Old: Not tested; New: Yes | Old: Not tested; New: Yes |
-| Quick Save, Quick Load and Undo | Not tested | Not tested | Not tested | Not tested |
+| Feature | Support |
+|---|---|
+| Game saves | PS1: Memory cards; GBA, GB: Battery file; NES: Battery file (games that have one) |
+| Copy everything from PSX3D [14](#note-14) | PS1: Yes |
+| Bring a save from another emulator [15](#note-15) | PS1: Not tested; GBA: Yes; GB, NES: Old: Not tested; New: Yes |
+| Postcards (save states) | Yes (all four) |
+| Save Slots (three playthroughs per game) [16](#note-16) | PS1, GBA: Yes; GB, NES: Old: Not tested; New: Yes |
+| Continue | PS1, GBA: Yes; GB, NES: Not tested |
+| Earlier saves of a replaced slot | Old: Not tested; New: Yes (all four) |
+| Quick Save, Quick Load and Undo | Not tested (all four) |
 
 ### Playing
 
-| | PS1 | GBA | GB / GBC | NES |
-|---|---|---|---|---|
-| Pause | Yes | Yes | Yes | Yes |
-| Rewind [17](#note-17) | New only (off by default) | New only | Old: Yes (off by default); New: Yes | Old: Yes (off by default); New: Yes |
-| Fast forward | Yes | Yes | Yes | Yes |
-| 3D slider [18](#note-18) | New only (screen depth) | Yes | Old: Not tested; New: Yes | No |
-| Screen sizes [19](#note-19) | Original, Stretch, Widescreen | Original, Fit, Stretch | Original, Fit, Stretch | Original, Fit, Stretch |
-| Smoothing | Yes | Sharp or Smooth | Yes | Yes |
-| Palettes [20](#note-20) | No | No | 12 palettes (Game Boy) | No |
-| Color setting | No | Yes | No | No |
-| LCD ghosting | No | Yes | No | No |
-| FPS counter | Yes | Yes | Not tested | Yes |
-| Audio boost [21](#note-21) | Not tested | Not tested | Not tested | Not tested |
-| Change buttons | Yes | Yes | Yes | Yes |
-| Turbo | Not tested | Not tested | Not tested | Not tested |
-| On-screen touch buttons [22](#note-22) | Yes | Not tested | Not tested | Not tested |
-| Circle Pad | Yes (D-pad or left stick) | Yes (D-pad) | Not tested | Not tested |
-| C-Stick | New only (right stick) | Old: No; New: Not tested | Old: No; New: Not tested | Old: No; New: Not tested |
-| ZL and ZR | New only (L2, R2) | Old: No; New: Not tested | Old: No; New: Not tested | Old: No; New: Not tested |
-| Choose game or system settings from a game | Not tested | Not tested | Not tested | Not tested |
-| Auto-dim bottom screen [23](#note-23) | Yes | Yes | Not tested | Not tested |
+| Feature | Support |
+|---|---|
+| Pause | Yes (all four) |
+| Rewind [17](#note-17) | PS1: New only (off by default); GBA: New only; GB, NES: Old: Yes (off by default); New: Yes |
+| Fast forward | Yes (all four) |
+| 3D slider [18](#note-18) | PS1: New only (screen depth); GBA: Yes; GB: Old: Not tested; New: Yes; NES: No |
+| Screen sizes [19](#note-19) | PS1: Original, Stretch, Widescreen; GBA, GB, NES: Original, Fit, Stretch |
+| Smoothing | PS1, GB, NES: Yes; GBA: Sharp or Smooth |
+| Palettes [20](#note-20) | PS1, GBA, NES: No; GB: 12 palettes (Game Boy) |
+| Color setting | PS1, GB, NES: No; GBA: Yes |
+| LCD ghosting | PS1, GB, NES: No; GBA: Yes |
+| FPS counter | PS1, GBA, NES: Yes; GB: Not tested |
+| Audio boost [21](#note-21) | Not tested (all four) |
+| Change buttons | Yes (all four) |
+| Turbo | Not tested (all four) |
+| On-screen touch buttons [22](#note-22) | PS1: Yes; GBA, GB, NES: Not tested |
+| Circle Pad | PS1: Yes (D-pad or left stick); GBA: Yes (D-pad); GB, NES: Not tested |
+| C-Stick | PS1: New only (right stick); GBA, GB, NES: Old: No; New: Not tested |
+| ZL and ZR | PS1: New only (L2, R2); GBA, GB, NES: Old: No; New: Not tested |
+| Choose game or system settings from a game | Not tested (all four) |
+| Auto-dim bottom screen [23](#note-23) | PS1, GBA: Yes; GB, NES: Not tested |
 
 ### System
 
-| | PS1 | GBA | GB / GBC | NES |
-|---|---|---|---|---|
-| Runs on | Old and New | Old and New | Old and New | Old and New |
-| HOME Menu shortcuts [24](#note-24) | Not tested | Not tested | Not tested | Not tested |
-| Closing the lid [25](#note-25) | Not tested | Not tested | Not tested | Not tested |
-| Link cable, Download Play, two players | No | No | No | No |
-| Real-time clock games | — | Old: Not tested; New: Yes | Not tested | — |
-| Sunlight sensor (Boktai) | — | Not tested | — | — |
-| Gyro and tilt cartridges [26](#note-26) | — | No | — | — |
-| Rumble [27](#note-27) | No | No | No | No |
-| Infrared and Super Game Boy borders | — | — | No | — |
-| Luma3DS [28](#note-28) | Needed for full speed | Needed for full speed | Needed | Needed |
+| Feature | Support |
+|---|---|
+| Runs on | Old and New (all four) |
+| HOME Menu shortcuts [24](#note-24) | Not tested (all four) |
+| Closing the lid [25](#note-25) | Not tested (all four) |
+| Link cable, Download Play, two players | No (all four) |
+| Real-time clock games | GBA: Old: Not tested; New: Yes; GB: Not tested |
+| Sunlight sensor (Boktai) | GBA: Not tested |
+| Gyro and tilt cartridges [26](#note-26) | GBA: No |
+| Rumble [27](#note-27) | No (all four) |
+| Infrared and Super Game Boy borders | GB: No |
+| Luma3DS [28](#note-28) | PS1, GBA: Needed for full speed; GB, NES: Needed |
+
+## All games together
+
+| | Old 3DS | New 3DS |
+|---|---:|---:|
+| Perfect | 0 | 0 |
+| Great | 0 | 0 |
+| Playable | 1 | 2 |
+| Not playable | 3 | 1 |
+| Doesn't start | 3 | 0 |
+| Starts | 34 | 22 |
+| Starts (emulator only) | 277 | 0 |
+| Reported, no rating | 1 | 1 |
+| Not tested | 61 | 354 |
+| **Games listed** | 380 | 380 |
+
+51 of these were checked only on a PC. They have no result for either console.
+
+<details>
+<summary>How to read the ratings</summary>
+
+**Ratings** (the same five as the [Game report form](https://github.com/BreadChaser/BreadBox/issues/new/choose)):
+Perfect (plays like the real thing), Great (small issues, fully playable),
+Playable (noticeable problems, but you can finish it), Not playable (too slow or too broken),
+Doesn't start. **Starts** means the game was only checked to start; it says nothing about how it plays.
+
+- A star (\*) marks a result seen in an emulator on a PC, not on a console (a test build made a few days before 0.9.0).
+- **Reported** is a player report with no rating; the note says what was reported.
+- – means nobody has tried this game on that console. It is not a bad sign.
+- Old 3DS and New 3DS are always separate. A result on one never counts for the other.
+- A player report counts only for the console, version and region it names.
+- Speed is given only where it was measured on a console; the Notes say with which version. 100% is full speed.
+  It was measured in the scene named, not over the whole game. "A build before 0.9.6" is a test build made while preparing 0.9.6.
+- **Not tested** in the feature tables means it is in the program but nobody has tried it on a console yet.
+  **—** means it does not apply.
+
+</details>
+
+## Table notes
 
 <a id="note-1"></a>**1.** Keep each .cue file next to the track files it names.
 
@@ -139,45 +187,6 @@ The tables say what each system can do. Old 3DS and New 3DS are shown apart wher
 <a id="note-27"></a>**27.** The 3DS has no rumble motor.
 
 <a id="note-28"></a>**28.** Without Luma3DS, PlayStation and Game Boy Advance run in a slow mode. Game Boy and NES do not start.
-
-## Games
-
-- [PlayStation](compatibility/playstation.md): 69 games listed; 12 with a result from a console on Old 3DS, 4 on New 3DS.
-- [Game Boy Advance](compatibility/game-boy-advance.md): 298 games listed; 14 with a result from a console on Old 3DS, 8 on New 3DS.
-- [Game Boy and Game Boy Color](compatibility/game-boy.md): 11 games listed; 9 with a result from a console on Old 3DS, 11 on New 3DS.
-- [NES](compatibility/nes.md): 2 games listed; 0 with a result from a console on Old 3DS, 2 on New 3DS.
-
-**Ratings** (the same five as the [Game report form](https://github.com/BreadChaser/BreadBox/issues/new/choose)):
-Perfect (plays like the real thing), Great (small issues, fully playable),
-Playable (noticeable problems, but you can finish it), Not playable (too slow or too broken),
-Doesn't start. **Starts** means the game was only checked to start; it says nothing about how it plays.
-
-- A star (\*) marks a result seen in an emulator on a PC, not on a console (a test build made a few days before 0.9.0).
-- **Reported** is a player report with no rating; the note says what was reported.
-- – means nobody has tried this game on that console. It is not a bad sign.
-- Old 3DS and New 3DS are always separate. A result on one never counts for the other.
-- A player report counts only for the console, version and region it names.
-- Speed is given only where it was measured on a console; the Notes say with which version. 100% is full speed.
-  It was measured in the scene named, not over the whole game. "A build before 0.9.6" is a test build made while preparing 0.9.6.
-- **Not tested** in the feature tables means it is in the program but nobody has tried it on a console yet.
-  **—** means it does not apply.
-
-## All games together
-
-| | Old 3DS | New 3DS |
-|---|---:|---:|
-| Perfect | 0 | 0 |
-| Great | 0 | 0 |
-| Playable | 1 | 2 |
-| Not playable | 3 | 1 |
-| Doesn't start | 3 | 0 |
-| Starts | 34 | 22 |
-| Starts (emulator only) | 277 | 0 |
-| Reported, no rating | 1 | 1 |
-| Not tested | 61 | 354 |
-| **Games listed** | 380 | 380 |
-
-51 of these were checked only on a PC. They have no result for either console.
 
 ## Known problems
 

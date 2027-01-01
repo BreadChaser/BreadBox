@@ -1,5 +1,9 @@
 # Data packs
 
+How over-the-air data packs bundle cheat lists, per-game settings and cover presets.
+
+[Developer docs](dev/README.md) · [Back to the README](../README.md)
+
 A data pack is a folder of data files and one `manifest.json`. It carries lists that can change without a new app
 release: the cheat lists for each system and the per-game settings. An app that finds no pack, or a pack it cannot use,
 keeps working with the lists that came with it.

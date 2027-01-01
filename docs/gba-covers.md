@@ -1,6 +1,8 @@
 # Game Boy Advance box art (internals)
 
-The player-facing summary is in the [getting started guide](getting-started.md).
+How the shared cover worker matches and caches Game Boy Advance box art.
+
+[Developer docs](dev/README.md) · [Player box art guide](getting-started.md#box-art) · [Back to the README](../README.md)
 
 GBA box art uses the same cover worker, pause/drain transaction, HTTPS driver,
 Wi-Fi backoff, 14-day miss state and RGB565 256x256 `.cv2` textures as PS1.
